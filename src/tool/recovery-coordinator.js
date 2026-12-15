@@ -43,6 +43,15 @@ function readRecord(value) {
   }
 }
 
+function sameTopLevelRecord(left, right) {
+  if (!left || typeof left !== 'object' || Array.isArray(left) ||
+      !right || typeof right !== 'object' || Array.isArray(right)) return false;
+  const normalize = value => Object.fromEntries(
+    Object.keys(value).sort().map(key => [key, value[key]]),
+  );
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
 export function isCapabilityReadOnlyInvocation(call) {
   if (!call) return false;
   if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
@@ -175,6 +184,30 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
         receipt.capability !== 'house_update_checkpoint' ||
         receipt.effect_type !== 'checkpoint_update' ||
         receipt.target_id !== args.checkpoint_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  }
+
+  if (call.capability === 'house_link_memories') {
+    if (typeof call.call_id !== 'string' || !call.call_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let receipt;
+    try {
+      receipt = storage.getMemoryLinkToolCallEffectReceipt?.(turn.id, call.call_id) || null;
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (!receipt) return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    const effect = readRecord(receipt.effect);
+    if (receipt.turn_id !== turn.id ||
+        receipt.call_id !== call.call_id ||
+        receipt.resident_id !== turn.resident_id ||
+        receipt.capability !== 'house_link_memories' ||
+        typeof receipt.link_id !== 'string' || !receipt.link_id ||
+        effect.link_id !== receipt.link_id ||
+        !sameTopLevelRecord(effect.requested_arguments, args)) {
       return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
     }
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
