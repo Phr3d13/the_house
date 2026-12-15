@@ -652,7 +652,7 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
 
   const native = executor.getNativeToolDefinitions('resident-kym', ['house_knowyourmeme']);
   assert.equal(native.length, 1);
-  assert.match(native[0].function.description, /searches KYM/);
+  assert.match(native[0].function.description, /queries both DuckDuckGo and Bing/);
   assert.match(native[0].function.description, /returns the first complete entry page/);
 
   const result = JSON.parse((await tool.execute('kym-lookup', { meme: 'Test Meme' })).content[0].text);
