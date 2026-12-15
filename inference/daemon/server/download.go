@@ -34,6 +34,7 @@ const maxRetries = 6
 var (
 	errMaxRetriesExceeded   = errors.New("max retries exceeded")
 	errPartStalled          = errors.New("part stalled")
+	errInvalidRangeResponse = errors.New("invalid ranged download response")
 	errMaxRedirectsExceeded = errors.New("maximum redirects exceeded (10) for directURL")
 )
 
@@ -291,6 +292,9 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 				case errors.Is(err, context.Canceled), errors.Is(err, syscall.ENOSPC):
 					// return immediately if the context is canceled or the device is out of space
 					return err
+				case errors.Is(err, errInvalidRangeResponse):
+					// Repeating a response that misstates or ignores Range cannot repair the chunk.
+					return err
 				case errors.Is(err, errPartStalled):
 					try--
 					continue
@@ -376,13 +380,16 @@ func validateDownloadRangeResponse(resp *http.Response, start, end, total int64)
 		end+1 == total && resp.ContentLength == total {
 		return nil
 	}
+	if resp.StatusCode == http.StatusOK {
+		return fmt.Errorf("%w: registry ignored byte range %d-%d and returned the full blob", errInvalidRangeResponse, start, end)
+	}
 	if resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("unexpected status code %d for byte range %d-%d (want %d)", resp.StatusCode, start, end, http.StatusPartialContent)
 	}
 
 	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
 	if !strings.HasPrefix(contentRange, "bytes ") {
-		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
+		return fmt.Errorf("%w: invalid Content-Range %q for byte range %d-%d", errInvalidRangeResponse, contentRange, start, end)
 	}
 	rangeAndTotal := strings.SplitN(strings.TrimPrefix(contentRange, "bytes "), "/", 2)
 	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
@@ -400,14 +407,14 @@ func validateDownloadRangeResponse(resp *http.Response, start, end, total int64)
 		return fmt.Errorf("invalid Content-Range %q for byte range %d-%d", contentRange, start, end)
 	}
 	if actualStart != start || actualEnd != end {
-		return fmt.Errorf("unexpected Content-Range %q (want bytes %d-%d/%d)", contentRange, start, end, total)
+		return fmt.Errorf("%w: unexpected Content-Range %q (want bytes %d-%d/%d)", errInvalidRangeResponse, contentRange, start, end, total)
 	}
 	if total > 0 && actualTotal != total {
-		return fmt.Errorf("unexpected Content-Range total %d (want %d)", actualTotal, total)
+		return fmt.Errorf("%w: unexpected Content-Range total %d (want %d)", errInvalidRangeResponse, actualTotal, total)
 	}
 	expectedLength := end - start + 1
 	if resp.ContentLength >= 0 && resp.ContentLength != expectedLength {
-		return fmt.Errorf("unexpected ranged response length %d (want %d)", resp.ContentLength, expectedLength)
+		return fmt.Errorf("%w: unexpected ranged response length %d (want %d)", errInvalidRangeResponse, resp.ContentLength, expectedLength)
 	}
 	return nil
 }
