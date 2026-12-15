@@ -284,3 +284,43 @@ test('migrates legacy environment-provided House TLS paths into persistent setti
   assert.equal(restarted.settings.server_tls_key_file, '/home/test/My TLS/server key.pem');
   assert.equal(restarted.settings.server_tls_cert_file, '/home/test/My TLS/server cert.pem');
 });
+
+
+test('persists OllamaDB API credentials in private server.env, separate from operational settings', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-ollamadb-secret-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const env = {};
+  const configuration = loadHouseConfiguration({ env, configPath });
+  const ownerKey = env.HOUSE_OWNER_API_KEY;
+  const apiKey = 'ollamadb-test-credential-123';
+
+  const saved = configuration.secretStore.update({ ollamadb_api_key: apiKey });
+  assert.equal(saved.ollamadb_api_key_configured, true);
+  assert.equal(configuration.secretStore.getOllamaDbApiKey(), apiKey);
+  assert.equal(env.HOUSE_OLLAMADB_API_KEY, apiKey);
+
+  const serverSecrets = await (await import('node:fs/promises')).readFile(configPath, 'utf8');
+  const operationalSettings = await (await import('node:fs/promises')).readFile(configuration.settingsPath, 'utf8');
+  assert.match(serverSecrets, /HOUSE_OWNER_API_KEY=/);
+  assert.match(serverSecrets, /HOUSE_OLLAMADB_API_KEY="ollamadb-test-credential-123"/);
+  assert.doesNotMatch(operationalSettings, /HOUSE_OLLAMADB_API_KEY|ollamadb-test-credential-123/);
+  assert.equal(serverSecrets.includes(ownerKey), true);
+
+  const reloaded = loadHouseConfiguration({ env: {}, configPath });
+  assert.equal(reloaded.secretStore.getStatus().ollamadb_api_key_configured, true);
+  assert.equal(reloaded.secretStore.getOllamaDbApiKey(), apiKey);
+  assert.equal(reloaded.settings.ollamadb_api_key, undefined);
+  if (process.platform !== 'win32') {
+    const fs = await import('node:fs/promises');
+    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+  }
+
+  const cleared = reloaded.secretStore.update({ ollamadb_api_key: '' });
+  assert.equal(cleared.ollamadb_api_key_configured, false);
+  assert.equal(reloaded.secretStore.getOllamaDbApiKey(), '');
+  const clearedServerSecrets = await (await import('node:fs/promises')).readFile(configPath, 'utf8');
+  assert.doesNotMatch(clearedServerSecrets, /HOUSE_OLLAMADB_API_KEY=/);
+  assert.match(clearedServerSecrets, /HOUSE_OWNER_API_KEY=/);
+  assert.equal(reloaded.settingsStore.get().inference_context_length, 65_536);
+});
