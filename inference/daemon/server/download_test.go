@@ -306,6 +306,77 @@ func TestDownloadChunkAcceptsExactWholeBlobWithoutRangeSupport(t *testing.T) {
 	}
 }
 
+func TestPrepareResumesOnlyACompleteValidPartialPartition(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("request method = %s, want HEAD", r.Method)
+		}
+		w.Header().Set("Content-Length", "6")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	requestURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("valid partial chunks are retained", func(t *testing.T) {
+		blobPath := filepath.Join(t.TempDir(), "blob")
+		download := &blobDownload{Name: blobPath, Digest: "sha256:" + strings.Repeat("a", 64)}
+		if err := os.WriteFile(blobPath+"-partial", []byte("abcdef"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range []struct {
+			n, offset, size, completed int64
+		}{
+			{n: 0, offset: 0, size: 3, completed: 3},
+			{n: 1, offset: 3, size: 3, completed: 1},
+		} {
+			part := &blobDownloadPart{
+				N: int(spec.n), Offset: spec.offset, Size: spec.size, blobDownload: download,
+			}
+			part.Completed.Store(spec.completed)
+			if err := download.writePart(part.Name(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+			t.Fatal(err)
+		}
+		if download.Total != 6 || len(download.Parts) != 2 || download.Completed.Load() != 4 {
+			t.Fatalf("restored state: total=%d parts=%d completed=%d, want 6/2/4",
+				download.Total, len(download.Parts), download.Completed.Load())
+		}
+	})
+
+	t.Run("missing chunk metadata restarts cleanly", func(t *testing.T) {
+		blobPath := filepath.Join(t.TempDir(), "blob")
+		download := &blobDownload{Name: blobPath, Digest: "sha256:" + strings.Repeat("b", 64)}
+		if err := os.WriteFile(blobPath+"-partial", []byte("abcdef"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		part := &blobDownloadPart{N: 0, Offset: 0, Size: 3, blobDownload: download}
+		part.Completed.Store(3)
+		if err := download.writePart(part.Name(), part); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := download.Prepare(t.Context(), requestURL, &registryOptions{Insecure: true}); err != nil {
+			t.Fatal(err)
+		}
+		if download.Total != 6 || len(download.Parts) != 1 ||
+			download.Parts[0].Offset != 0 || download.Parts[0].Size != 6 ||
+			download.Completed.Load() != 0 {
+			t.Fatalf("inconsistent state was not reset: total=%d parts=%+v completed=%d",
+				download.Total, download.Parts, download.Completed.Load())
+		}
+		if _, err := os.Stat(blobPath + "-partial"); !os.IsNotExist(err) {
+			t.Fatalf("stale partial blob still exists after reset: %v", err)
+		}
+	})
+}
+
 func TestBlobDownloadFinishUnblocksWaitersOnPrepareFailure(t *testing.T) {
 	download := &blobDownload{done: make(chan struct{})}
 	waiterResult := make(chan error, 1)
