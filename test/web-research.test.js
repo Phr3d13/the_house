@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { parseDuckDuckGo, parseBing, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
+import { parseDuckDuckGo, parseBing, parseKnowYourMemeFeed, searchPublicWeb, readPublicWeb } from '../src/web/research.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
@@ -23,6 +23,27 @@ test('web search parsers return source URLs and snippets', () => {
   assert.equal(bing[0].url, 'https://example.org/page');
   assert.equal(bing[0].title, 'Example Page');
   assert.equal(bing[0].snippet, 'Another snippet');
+});
+
+test('Know Your Meme official RSS parser extracts safe entry URLs, summaries, and publication dates', () => {
+  const xml = '<?xml version="1.0"?>' +
+    '<rss version="2.0"><channel><title>Know Your Meme Entries</title>' +
+    '<item><title>Example Meme</title>' +
+    '<link>https://knowyourmeme.com/sensitive/memes/example-meme</link>' +
+    '<pubDate>Mon, 14 Dec 2026 18:30:00 GMT</pubDate>' +
+    '<description><![CDATA[<p>A public summary of the meme.</p>]]></description>' +
+    '</item>' +
+    '<item><title>External Link</title><link>https://example.com/not-kym</link>' +
+    '<description>Must be rejected.</description></item></channel></rss>';
+  const feed = parseKnowYourMemeFeed(xml);
+  assert.equal(feed.title, 'Know Your Meme Entries');
+  assert.equal(feed.items.length, 1);
+  assert.equal(feed.items[0].title, 'Example Meme');
+  assert.equal(feed.items[0].url, 'https://knowyourmeme.com/sensitive/memes/example-meme');
+  assert.equal(feed.items[0].slug, 'example-meme');
+  assert.equal(feed.items[0].page_type, 'meme_entry');
+  assert.equal(feed.items[0].published_at, '2026-12-14T18:30:00.000Z');
+  assert.equal(feed.items[0].snippet, 'A public summary of the meme.');
 });
 
 test('web page reader extracts readable text, metadata, and links without executing page scripts', async () => {
@@ -211,7 +232,8 @@ test('Know Your Meme reader extracts entry facts and named research sections fro
     '<article><h1>Advertisement</h1></article>' +
     '<main><h1>Example Meme</h1>' +
     '<p>Meme Status</p><p>Confirmed</p><p>Type:</p><p>Image Macro, Viral Video</p>' +
-    '<p>Year</p><p>2023</p><p>Origin</p><p>Reddit</p>' +
+    '<p>Year</p><p>2023</p><p>Origin</p><p>Reddit</p><p>Region</p><p>United States</p>' +
+    '<p>Tags</p><p>example, meme, viral</p><p>Additional References</p><p>Reddit, Wikipedia</p>' +
     '<p>Navigation</p><p>About • Origin • Spread • Various Examples • Search Interest • External References</p>' +
     '<h2>About</h2><p>What the meme means and how people use it.</p>' +
     '<h2>Origin</h2><p>It first appeared on Reddit in 2023.</p>' +
@@ -221,13 +243,18 @@ test('Know Your Meme reader extracts entry facts and named research sections fro
   const fetchImpl = async () => new Response(html, {
     status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
   });
-  const page = await readPublicWeb('https://knowyourmeme.com/memes/example-meme', { fetchImpl });
+  const page = await readPublicWeb('https://knowyourmeme.com/sensitive/memes/example-meme', { fetchImpl });
   assert.match(page.content, /It first appeared on Reddit in 2023/);
   assert.deepEqual(page.knowyourmeme.types, ['Image Macro', 'Viral Video']);
   assert.equal(page.knowyourmeme.status, 'Confirmed');
   assert.equal(page.knowyourmeme.year, '2023');
   assert.equal(page.knowyourmeme.origin, 'Reddit');
+  assert.equal(page.knowyourmeme.region, 'United States');
+  assert.deepEqual(page.knowyourmeme.tags, ['example', 'meme', 'viral']);
+  assert.deepEqual(page.knowyourmeme.additional_references, ['Reddit', 'Wikipedia']);
   assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin', 'Spread', 'Various Examples']);
+  assert.equal(page.knowyourmeme.section_content.length, 4);
+  assert.match(page.knowyourmeme.section_content[1].content, /It first appeared on Reddit in 2023/);
   assert.equal(page.knowyourmeme.page_type, 'meme_entry');
 });
 
@@ -248,11 +275,26 @@ test('Know Your Meme reader can fall back to Article JSON-LD when the HTML page 
   assert.equal(page.description, 'A structured description');
 });
 
-test('public web search supports a validated hostname filter for focused source research', async () => {
-  let requestedUrl = null;
+test('public web search supplements KYM search-engine results with official RSS matches', async () => {
+  let requestedSearchUrl = null;
   const searchHtml = '<a class="result__a" href="https://knowyourmeme.com/memes/example-meme">Example Meme</a>';
+  const rss = '<?xml version="1.0"?><rss><channel><title>Entries</title>' +
+    '<item><title>Example Meme</title><link>https://knowyourmeme.com/memes/example-meme</link>' +
+    '<pubDate>Mon, 14 Dec 2026 18:30:00 GMT</pubDate><description><![CDATA[Official summary]]></description></item>' +
+    '</channel></rss>';
   const fetchImpl = async url => {
-    requestedUrl = String(url);
+    const requested = String(url);
+    if (requested.includes('duckduckgo.com/html/')) {
+      requestedSearchUrl = requested;
+      return new Response(searchHtml, {
+        status: 200, headers: { 'content-type': 'text/html' },
+      });
+    }
+    if (requested.endsWith('.rss')) {
+      return new Response(rss, {
+        status: 200, headers: { 'content-type': 'application/rss+xml' },
+      });
+    }
     return new Response(searchHtml, {
       status: 200, headers: { 'content-type': 'text/html' },
     });
@@ -262,9 +304,11 @@ test('public web search supports a validated hostname filter for focused source 
     fetchImpl,
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
   });
-  assert.equal(new URL(requestedUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
+  assert.equal(new URL(requestedSearchUrl).searchParams.get('q'), 'site:knowyourmeme.com Example Meme origin spread');
   assert.equal(result.site, 'knowyourmeme.com');
+  assert.equal(result.source_strategy, 'public search index supplemented by official Know Your Meme RSS feeds');
   assert.equal(result.results[0].url, 'https://knowyourmeme.com/memes/example-meme');
+  assert.equal(result.results[0].kym_feed_summary, 'Official summary');
   await assert.rejects(searchPublicWeb('test meme', { site: 'knowyourmeme.com/path' }), /hostname only/);
 });
 
@@ -285,4 +329,56 @@ test('Know Your Meme metadata parser handles compact inline labels and pages wit
   assert.equal(page.knowyourmeme.year, '2020');
   assert.equal(page.knowyourmeme.origin, 'Tumblr');
   assert.deepEqual(page.knowyourmeme.sections, ['About', 'Origin', 'Spread']);
+});
+
+
+test('Know Your Meme reader retries one transient gateway failure but does not retry a persistent 403', async () => {
+  let calls = 0;
+  const html = '<html><body><main><h1>Retry Meme</h1><h2>About</h2><p>Readable after retry.</p></main></body></html>';
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) return new Response('temporarily unavailable', { status: 503 });
+    return new Response(html, { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/retry-meme', { fetchImpl });
+  assert.equal(calls, 2);
+  assert.match(page.content, /Readable after retry/);
+
+  let forbiddenCalls = 0;
+  await assert.rejects(readPublicWeb('https://knowyourmeme.com/memes/blocked-meme', {
+    fetchImpl: async () => {
+      forbiddenCalls += 1;
+      return new Response('Forbidden', { status: 403 });
+    },
+  }), /HTTP 403/);
+  assert.equal(forbiddenCalls, 1);
+});
+
+test('Know Your Meme reader uses an exact official RSS summary when a page is unavailable', async () => {
+  const rss = '<?xml version="1.0"?><rss><channel><title>Confirmed Entries</title>' +
+    '<item><title>Feed Only Meme</title><link>https://knowyourmeme.com/memes/feed-only-meme</link>' +
+    '<pubDate>Mon, 14 Dec 2026 18:30:00 GMT</pubDate>' +
+    '<description><![CDATA[A feed summary only.]]></description></item></channel></rss>';
+  let pageRequests = 0;
+  const fetchImpl = async url => {
+    const requested = String(url);
+    if (requested.endsWith('/memes/feed-only-meme')) {
+      pageRequests += 1;
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (requested.endsWith('.rss')) {
+      return new Response(rss, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+    }
+    return new Response('', { status: 404 });
+  };
+  const page = await readPublicWeb('https://knowyourmeme.com/memes/feed-only-meme', {
+    fetchImpl,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  assert.equal(pageRequests, 1);
+  assert.equal(page.partial, true);
+  assert.equal(page.source, 'knowyourmeme-rss');
+  assert.match(page.content, /A feed summary only/);
+  assert.match(page.content, /not the complete entry/);
+  assert.equal(page.knowyourmeme.complete_entry_available, false);
 });
