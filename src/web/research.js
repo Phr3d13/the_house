@@ -703,6 +703,7 @@ const KYM_FEED_URLS = Object.freeze({
   submissions: 'https://knowyourmeme.com/memes/submissions.rss',
   newsfeed: 'https://knowyourmeme.com/newsfeed.rss',
 });
+const KYM_RECENT_SITEMAP_URL = 'https://knowyourmeme.com/sitemap.xml';
 
 function xmlTagValue(block, tagName) {
   const safeTag = String(tagName || '').replace(/[^a-z0-9:_-]/gi, '');
@@ -763,10 +764,54 @@ export function parseKnowYourMemeFeed(xml, { limit = 30 } = {}) {
   return { title: channelTitle, items };
 }
 
+export function parseKnowYourMemeSitemap(xml, { limit = 100 } = {}) {
+  if (typeof xml !== 'string' || xml.length > MAX_RESPONSE_BYTES) {
+    throw new TypeError('Know Your Meme sitemap must be bounded XML text');
+  }
+  const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 1000)) : 100;
+  const items = [];
+  for (const match of xml.matchAll(/<url\b[^>]*>([\s\S]*?)<\/url>/gi)) {
+    const block = match[1];
+    const rawUrl = xmlTagValue(block, 'loc');
+    if (!rawUrl) continue;
+    let url;
+    try {
+      url = new URL(rawUrl);
+      if (url.protocol !== 'https:' || !isKnowYourMemeHost(url.hostname) || url.username || url.password) continue;
+    } catch { continue; }
+    const lastmod = xmlTagValue(block, 'lastmod');
+    const parsedDate = lastmod ? new Date(lastmod) : null;
+    const slug = url.pathname.split('/').filter(Boolean).at(-1) || null;
+    items.push({
+      title: (slug || 'Know Your Meme entry').replace(/[-_]+/g, ' '),
+      url: url.href,
+      slug,
+      page_type: classifyKnowYourMemePath(url.pathname),
+      lastmod: parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : null,
+      source: 'knowyourmeme-sitemap',
+    });
+    if (items.length >= safeLimit) break;
+  }
+  return { items };
+}
+
+async function fetchKnowYourMemeSitemap(options = {}) {
+  const { response } = await fetchKnowYourMemePage(KYM_RECENT_SITEMAP_URL, {
+    ...options,
+    accept: 'application/xml, text/xml;q=0.9, */*;q=0.5',
+  });
+  const contentType = response.headers.get('content-type') || '';
+  if (!/(xml|text\/plain)/i.test(contentType)) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Know Your Meme recent sitemap returned an unexpected content type: ' + (contentType || 'unknown'));
+  }
+  return parseKnowYourMemeSitemap(await readBoundedBody(response));
+}
+
 async function fetchKnowYourMemeFeed(name, options = {}) {
   const url = KYM_FEED_URLS[name];
   if (!url) throw new Error('Unsupported Know Your Meme feed');
-  const { response } = await fetchPublic(url, {
+  const { response } = await fetchKnowYourMemePage(url, {
     ...options,
     accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
   });
@@ -795,6 +840,7 @@ async function searchKnowYourMemeFeeds(query, options = {}) {
     fetchKnowYourMemeFeed('confirmed', options),
     fetchKnowYourMemeFeed('submissions', options),
     fetchKnowYourMemeFeed('newsfeed', options),
+    fetchKnowYourMemeSitemap(options),
   ]);
   const unique = new Map();
   for (const result of feeds) {
@@ -808,7 +854,7 @@ async function searchKnowYourMemeFeeds(query, options = {}) {
     }
   }
   return [...unique.values()]
-    .sort((a, b) => b.relevance - a.relevance || (b.published_at || '').localeCompare(a.published_at || ''))
+    .sort((a, b) => b.relevance - a.relevance || (b.published_at || b.lastmod || '').localeCompare(a.published_at || a.lastmod || ''))
     .slice(0, 8);
 }
 
@@ -820,6 +866,7 @@ async function findKnowYourMemeFeedEntry(url, options = {}) {
   const feeds = await Promise.allSettled([
     fetchKnowYourMemeFeed('confirmed', options),
     fetchKnowYourMemeFeed('submissions', options),
+    fetchKnowYourMemeSitemap(options),
   ]);
   for (const result of feeds) {
     if (result.status !== 'fulfilled') continue;
