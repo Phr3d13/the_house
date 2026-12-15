@@ -1,12 +1,12 @@
 package server
 
 import (
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"log/slog"
 )
 
 // fixBlobs walks the provided dir and replaces (":") to ("-") in the file
