@@ -35,7 +35,13 @@ import {
   isMutatingResidentCapabilityInvocation,
 } from '../tool/action-limit.js';
 import { parseOwnerChatDebugCommand, OWNER_CHAT_DEBUG_HELP } from '../diagnostics/chat-commands.js';
-import { getResidentVisualIdentity, reviewResidentPalette } from '../identity/resident-visual-identity.js';
+import {
+  getResidentVisualIdentity,
+  reviewResidentPalette,
+  activateResidentPalette,
+  setResidentPaletteFavorite,
+  duplicateResidentPalette,
+} from '../identity/resident-visual-identity.js';
 import {
   getRuntimeAssociation,
   setRuntimeAssociation,
@@ -1028,6 +1034,40 @@ export class HouseAPI {
     }
     try {
       const data = reviewResidentPalette(this.storage, residentId, proposalId, body.decision, body.review_note || '', actor);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  activateResidentVisualPalette(residentId, paletteId) {
+    try {
+      const data = activateResidentPalette(this.storage, residentId, paletteId);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  setResidentVisualPaletteFavorite(residentId, paletteId, body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.favorite !== 'boolean') {
+      return { success: false, error: 'A boolean favorite value is required', timestamp: new Date().toISOString() };
+    }
+    try {
+      const data = setResidentPaletteFavorite(this.storage, residentId, paletteId, body.favorite);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+    }
+  }
+
+  duplicateResidentVisualPalette(residentId, paletteId, body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        (body.name !== undefined && typeof body.name !== 'string')) {
+      return { success: false, error: 'Palette duplicate name must be text', timestamp: new Date().toISOString() };
+    }
+    try {
+      const data = duplicateResidentPalette(this.storage, residentId, paletteId, body.name || '');
       return { success: true, data, timestamp: new Date().toISOString() };
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
@@ -3953,6 +3993,8 @@ export class HouseAPI {
             source: actor?.kind === 'user' ? 'human_user' : (metadata?.source || 'house_api'),
             ...(actor?.kind === 'user' ? {
               sender: { kind: 'user', id: actor.subjectId, display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User' },
+            } : actor?.kind === 'owner' ? {
+              sender: { kind: 'owner', id: actor.subjectId || 'house-owner', display_name: 'House owner' },
             } : {}),
             created_at: timestamp,
           },
@@ -4764,6 +4806,7 @@ export class HouseAPI {
       for (const call of persistedCalls || []) {
         toolCalls.push({
           turn_id: turn.id,
+          resident_id: turn.resident_id,
           user_message_id: turn.user_message_id,
           call_id: call.call_id,
           capability: call.capability,
