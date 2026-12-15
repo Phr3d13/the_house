@@ -311,6 +311,8 @@ test('persists OllamaDB API credentials in private server.env, separate from ope
   assert.equal(reloaded.secretStore.getStatus().ollamadb_api_key_configured, true);
   assert.equal(reloaded.secretStore.getOllamaDbApiKey(), apiKey);
   assert.equal(reloaded.settings.ollamadb_api_key, undefined);
+  assert.throws(() => reloaded.secretStore.update({ ollamadb_api_key: 'x'.repeat(513) }), /512 characters/);
+  assert.throws(() => reloaded.secretStore.update({ ollamadb_api_key: 'bad' + String.fromCharCode(10) + 'key' }), /control characters/);
   if (process.platform !== 'win32') {
     const fs = await import('node:fs/promises');
     assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
