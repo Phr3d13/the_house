@@ -2551,7 +2551,7 @@ test('scheduler-generated resume-awake checkpoints close only when their exact a
     work_item_id: autoWorkItem.id,
     active_attempt_key: autoAttemptKey,
     associated_attempt_key: autoAttemptKey,
-    source_event_ids: [],
+    source_event_ids: [autoWorkItem.id],
   });
 
   const ordinaryAttemptKey = 'lifecycle:recovery-resident:ordinary:attempt:1';
