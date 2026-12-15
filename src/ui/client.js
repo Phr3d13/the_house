@@ -709,7 +709,15 @@ const managedModelPullProgress = document.getElementById("managedModelPullProgre
 const managedModelPullProgressLabel = document.getElementById("managedModelPullProgressLabel");
 const managedModelPullProgressBar = document.getElementById("managedModelPullProgressBar");
 const refreshManagedModelsBtn = document.getElementById("refreshManagedModelsBtn");
+const refreshManagedCatalogBtn = document.getElementById("refreshManagedCatalogBtn");
+const managedModelSuggestions = document.getElementById("managedModelSuggestions");
+const managedModelCatalogStatus = document.getElementById("managedModelCatalogStatus");
+const managedModelSelectionDetails = document.getElementById("managedModelSelectionDetails");
 let managedModelPullController = null;
+let managedModelSearchController = null;
+let managedModelSearchTimer = null;
+let managedModelSearchSequence = 0;
+let managedCatalogModels = [];
 const terminalConfiguratorBtn = document.getElementById("terminalConfiguratorBtn");
 const terminalHudModal = document.getElementById("terminalHudModal");
 const terminalHudPreview = document.getElementById("terminalHudPreview");
@@ -906,6 +914,182 @@ function formatModelBytes(value) {
     return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+function formatModelParameters(value) {
+    const count = Number(value);
+    if (!Number.isFinite(count) || count <= 0) return null;
+    if (count >= 1e12) return `${(count / 1e12).toFixed(1).replace(/\.0$/, "")}T parameters`;
+    if (count >= 1e9) return `${(count / 1e9).toFixed(1).replace(/\.0$/, "")}B parameters`;
+    if (count >= 1e6) return `${(count / 1e6).toFixed(0)}M parameters`;
+    return `${count.toLocaleString()} parameters`;
+}
+
+function managedModelMetadataLine(model) {
+    const parts = [
+        formatModelParameters(model.params),
+        Number.isFinite(Number(model.size)) && Number(model.size) > 0 ? formatModelBytes(model.size) : null,
+        Number.isFinite(Number(model.context_length)) && Number(model.context_length) > 0
+            ? `${Number(model.context_length).toLocaleString()} context` : null,
+        model.quantization || null,
+        Array.isArray(model.capability) && model.capability.length ? model.capability.join(", ") : null,
+    ].filter(Boolean);
+    return parts.join(" · ") || "Model details not available";
+}
+
+function mergeManagedCatalogModels(models) {
+    const merged = new Map(managedCatalogModels.map(model => [String(model.identifier).toLowerCase(), model]));
+    for (const model of Array.isArray(models) ? models : []) {
+        if (!model || typeof model.identifier !== "string") continue;
+        merged.set(model.identifier.toLowerCase(), model);
+    }
+    managedCatalogModels = [...merged.values()].slice(-500);
+}
+
+function filterManagedCatalogLocally(query) {
+    const needle = query.trim().toLowerCase();
+    if (needle.length < 2) return [];
+    return managedCatalogModels.filter(model => [
+        model.identifier, model.family, model.tag, model.description,
+        model.quantization, ...(Array.isArray(model.capability) ? model.capability : []),
+    ].some(value => typeof value === "string" && value.toLowerCase().includes(needle)))
+        .sort((a, b) => {
+            const aName = a.identifier.toLowerCase();
+            const bName = b.identifier.toLowerCase();
+            const aPrefix = aName.startsWith(needle) ? 0 : 1;
+            const bPrefix = bName.startsWith(needle) ? 0 : 1;
+            return aPrefix - bPrefix || aName.localeCompare(bName);
+        }).slice(0, 12);
+}
+
+function hideManagedModelSuggestions() {
+    if (!managedModelSuggestions) return;
+    managedModelSuggestions.hidden = true;
+    managedModelNameInput?.setAttribute("aria-expanded", "false");
+}
+
+function selectManagedCatalogModel(model) {
+    if (!model || typeof model.identifier !== "string") return;
+    managedModelNameInput.value = model.identifier;
+    managedModelSelectionDetails.textContent = managedModelMetadataLine(model);
+    managedModelSelectionDetails.hidden = false;
+    managedModelCatalogStatus.textContent = "Selected from the OllamaDB catalog. Pull will download this exact model tag.";
+    hideManagedModelSuggestions();
+    managedModelNameInput.focus();
+}
+
+function renderManagedModelSuggestions(models, query, source = "cache") {
+    if (!managedModelSuggestions) return;
+    managedModelSuggestions.replaceChildren();
+    if (!models.length) {
+        hideManagedModelSuggestions();
+        managedModelCatalogStatus.textContent = query.length < 2
+            ? "Type at least 2 characters to search model names and tags."
+            : "No catalog matches. You can still enter an exact Ollama model name.";
+        return;
+    }
+
+    for (const model of models) {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.style.cssText = "display:grid;width:100%;gap:4px;text-align:left;padding:9px 11px;border:0;border-bottom:1px solid var(--house-border);background:transparent;color:var(--house-text);cursor:pointer";
+        const title = document.createElement("strong");
+        title.textContent = model.identifier;
+        const detail = document.createElement("span");
+        detail.style.cssText = "font-size:.75rem;color:var(--house-muted);line-height:1.4";
+        detail.textContent = managedModelMetadataLine(model);
+        option.append(title, detail);
+        if (model.description) {
+            const description = document.createElement("span");
+            description.style.cssText = "font-size:.75rem;color:var(--house-muted);line-height:1.4";
+            description.textContent = model.description;
+            option.append(description);
+        }
+        option.addEventListener("click", () => selectManagedCatalogModel(model));
+        managedModelSuggestions.append(option);
+    }
+
+    managedModelSuggestions.hidden = false;
+    managedModelNameInput.setAttribute("aria-expanded", "true");
+    managedModelCatalogStatus.textContent = `${models.length} suggestions from ${source === "cache+ollamadb" ? "OllamaDB" : "the local catalog cache"}.`;
+}
+
+function scheduleManagedModelCatalogSearch() {
+    const query = managedModelNameInput.value.trim();
+    managedModelSelectionDetails.hidden = true;
+    managedModelSelectionDetails.textContent = "";
+    managedModelSearchSequence += 1;
+    if (managedModelSearchTimer) clearTimeout(managedModelSearchTimer);
+    managedModelSearchController?.abort();
+
+    if (query.length < 2) {
+        hideManagedModelSuggestions();
+        managedModelCatalogStatus.textContent = "Type at least 2 characters to search model names and tags.";
+        return;
+    }
+
+    renderManagedModelSuggestions(filterManagedCatalogLocally(query), query, "cache");
+    managedModelSearchTimer = setTimeout(() => {
+        void searchManagedModelCatalog(query, managedModelSearchSequence);
+    }, 450);
+}
+
+async function searchManagedModelCatalog(query, sequence) {
+    const controller = new AbortController();
+    managedModelSearchController = controller;
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/inference/managed/catalog/search?q=${encodeURIComponent(query)}`,
+            { cache: "no-store", signal: controller.signal },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (sequence !== managedModelSearchSequence || controller.signal.aborted) return;
+        if (!response.ok || result.success !== true) {
+            throw new Error(result.error || "Catalog search failed");
+        }
+        const data = result.data || {};
+        mergeManagedCatalogModels(data.models);
+        renderManagedModelSuggestions(data.models || [], query, data.source || "cache");
+        if (data.error) managedModelCatalogStatus.textContent += ` Catalog refresh unavailable: ${data.error}`;
+        if (data.rate_limited) managedModelCatalogStatus.textContent += " Online search is rate-limited; showing cached matches.";
+    } catch (error) {
+        if (error.name === "AbortError" || sequence !== managedModelSearchSequence) return;
+        managedModelCatalogStatus.textContent = "Catalog search unavailable: " + error.message + ". Cached matches remain available.";
+    } finally {
+        if (managedModelSearchController === controller) managedModelSearchController = null;
+    }
+}
+
+async function refreshManagedCatalog(force = false) {
+    if (!managedModelCatalogStatus) return;
+    managedModelCatalogStatus.textContent = force ? "Refreshing OllamaDB catalog…" : "Loading cached OllamaDB catalog…";
+    try {
+        const suffix = force ? "?refresh=true" : "";
+        const response = await apiFetch(`${API_BASE_URL}/inference/managed/catalog${suffix}`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Could not load the model catalog");
+        const data = result.data || {};
+        mergeManagedCatalogModels(data.popular_models);
+        const status = data.status || {};
+        if (!status.configured) {
+            managedModelCatalogStatus.textContent = managedCatalogModels.length
+                ? `Using ${managedCatalogModels.length} cached suggestions. Add an OllamaDB API key in House Settings to search the online catalog.`
+                : "OllamaDB API key not configured. Add one in House Settings to enable online model suggestions.";
+        } else if (status.key_format_valid === false) {
+            managedModelCatalogStatus.textContent = "The saved key should start with odb_. Update it in House Settings.";
+        } else {
+            managedModelCatalogStatus.textContent = [
+                `${managedCatalogModels.length} models cached`,
+                status.refreshing ? "Catalog refresh running" : null,
+                status.cache_updated_at ? `Cache updated ${new Date(status.cache_updated_at).toLocaleString()}` : null,
+                status.last_error ? `Last refresh: ${status.last_error}` : null,
+            ].filter(Boolean).join(" · ");
+        }
+    } catch (error) {
+        managedModelCatalogStatus.textContent = "Catalog cache unavailable: " + error.message;
+    }
+}
+
 async function refreshManagedModels() {
     if (!managedModelList) return;
     managedModelList.textContent = "Loading House model inventory…";
@@ -1002,7 +1186,7 @@ async function refreshManagedModels() {
 
 async function openManagedModelManager() {
     managedModelManagerModal.classList.remove("hidden");
-    await refreshManagedModels();
+    await Promise.all([refreshManagedModels(), refreshManagedCatalog(false)]);
 }
 
 async function removeManagedModel(model) {
@@ -1121,6 +1305,9 @@ async function pullManagedModel(event) {
 
 function closeManagedModelManager() {
     if (managedModelPullController) managedModelPullController.abort();
+    if (managedModelSearchTimer) clearTimeout(managedModelSearchTimer);
+    managedModelSearchController?.abort();
+    hideManagedModelSuggestions();
     managedModelManagerModal.classList.add("hidden");
 }
 
@@ -5588,6 +5775,36 @@ async function init() {
     modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
         managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
     }));
+    managedModelNameInput?.addEventListener("input", scheduleManagedModelCatalogSearch);
+    managedModelNameInput?.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            hideManagedModelSuggestions();
+            return;
+        }
+        if (event.key === "ArrowDown" && !managedModelSuggestions.hidden) {
+            event.preventDefault();
+            managedModelSuggestions.querySelector("button[role=option]")?.focus();
+        }
+        if (event.key === "Enter" && !managedModelSuggestions.hidden) {
+            const first = managedModelSuggestions.querySelector("button[role=option]");
+            if (first) {
+                event.preventDefault();
+                first.click();
+            }
+        }
+    });
+    managedModelSuggestions?.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            hideManagedModelSuggestions();
+            managedModelNameInput.focus();
+        }
+    });
+    document.addEventListener("pointerdown", event => {
+        if (!managedModelSuggestions?.contains(event.target) && event.target !== managedModelNameInput) {
+            hideManagedModelSuggestions();
+        }
+    });
+    refreshManagedCatalogBtn?.addEventListener("click", () => refreshManagedCatalog(true));
     document.getElementById("closeManagedModelManagerBtn")?.addEventListener("click", closeManagedModelManager);
     managedModelPullForm?.addEventListener("submit", pullManagedModel);
     managedModelPullCancelBtn?.addEventListener("click", () => managedModelPullController?.abort());
