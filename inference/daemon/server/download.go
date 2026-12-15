@@ -369,6 +369,13 @@ func sameRegistryOrigin(a, b *url.URL) bool {
 // writer can silently assemble a corrupt blob which only fails much later at
 // whole-file SHA-256 verification.
 func validateDownloadRangeResponse(resp *http.Response, start, end, total int64) error {
+	// Some registries do not implement byte ranges. A complete 200 response is
+	// safe only when this request is the entire known blob and Content-Length
+	// proves that the response contains exactly that blob.
+	if resp.StatusCode == http.StatusOK && start == 0 && total > 0 &&
+		end+1 == total && resp.ContentLength == total {
+		return nil
+	}
 	if resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("unexpected status code %d for byte range %d-%d (want %d)", resp.StatusCode, start, end, http.StatusPartialContent)
 	}
