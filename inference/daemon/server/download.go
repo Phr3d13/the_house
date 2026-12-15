@@ -490,7 +490,7 @@ func validateDownloadRangeResponse(resp *http.Response, start, end, total int64)
 	// safe only when this request is the entire known blob and Content-Length
 	// proves that the response contains exactly that blob.
 	if resp.StatusCode == http.StatusOK && start == 0 && total > 0 &&
-		end+1 == total && resp.ContentLength == total {
+		end+1 == total && (resp.ContentLength < 0 || resp.ContentLength == total) {
 		return nil
 	}
 	if resp.StatusCode == http.StatusOK {
