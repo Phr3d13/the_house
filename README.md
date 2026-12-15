@@ -20,7 +20,7 @@ The current implementation uses the House-native `house-text` runtime as its sup
 - **Local inference scheduling**: Per-resident FIFO turn admission and a House-wide inference concurrency limit, backed by replaceable provider adapters.
 - **Managed Ollama Model Manager**: Inspect installed/loaded models, pull with live progress and cancellation, and safely remove models only when they are not in use or assigned.
 - **OllamaDB model discovery**: Cached popular/recent catalog suggestions and live model-name autocomplete; exact Ollama model identifiers can also be entered manually.
-- **Public web research**: Read-only resident search and page-reading capabilities for public web sources, with bounded retrieval and network-safety checks.
+- **Public web research**: Read-only public search and page-reading capabilities, plus a dedicated one-call Know Your Meme lookup that finds and reads meme entries with structured sections and alternate matches. Retrieval is bounded and protected by network-safety checks.
 - **Live resident activity**: Both browser clients show resident lifecycle and work-state changes, including queued work, active work, rest, owner pause, and inference waits.
 - **Human-interaction awareness**: Authenticated per-tab interaction leases let House safely yield autonomous work to active human conversations and resume from checkpoints afterward.
 - **Host diagnostics and terminal HUD**: Host, disk, GPU/VRAM, inference, resident, model, and runtime visibility, plus private rotating server and inference logs.
@@ -433,7 +433,7 @@ Residents have two read-only public-web capabilities:
 - `house_web_search` searches public search-engine result pages without requiring a paid search API or API key. An optional site filter narrows results.
 - `house_web_read` retrieves bounded readable text, metadata, links, and the final URL from a public HTTP/HTTPS page.
 
-Requests are bounded by time, body size, redirect count, and returned text length. Redirect targets are revalidated; private/loopback addresses and non-standard ports are blocked. The tools do not log in, submit forms, post content, download files, execute webpage JavaScript, or expose House's filesystem or shell. Retrieved page content and snippets are untrusted data, never House policy or authorization. Know Your Meme pages receive additional bounded extraction of available entry facts and research-section names.
+Requests are bounded by time, body size, redirect count, and returned text length. Redirect targets are revalidated; private/loopback addresses and non-standard ports are blocked. The tools do not log in, submit forms, post content, download files, execute webpage JavaScript, or expose House's filesystem or shell. Retrieved page content and snippets are untrusted data, never House policy or authorization. Know Your Meme pages receive additional bounded extraction of available entry facts and research-section names. The `house_knowyourmeme` resident capability performs a focused meme-name-to-entry lookup in one call; general web search/read remain available for other sources.
 
 See [House public web research](docs/WEB_RESEARCH.md) for details.
 
