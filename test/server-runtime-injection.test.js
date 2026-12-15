@@ -17,6 +17,7 @@ function makeTestServer(options = {}) {
     tlsEnabled: false,
     allowInsecureRemote: false,
     secureCookies: false,
+    ollamaDbCatalogAutoRefresh: false,
     ...options,
   });
 }
