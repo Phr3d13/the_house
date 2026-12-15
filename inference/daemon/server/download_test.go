@@ -271,6 +271,9 @@ func TestDownloadChunkRejectsInvalidRangeResponses(t *testing.T) {
 			if err == nil {
 				t.Fatal("downloadChunk() succeeded with an invalid range response")
 			}
+			if !errors.Is(err, errInvalidRangeResponse) {
+				t.Fatalf("downloadChunk() error = %v, want errInvalidRangeResponse", err)
+			}
 			if body.Len() != 0 || part.Completed.Load() != 0 {
 				t.Fatalf("invalid response wrote bytes: body=%q completed=%d", body.String(), part.Completed.Load())
 			}
