@@ -36,7 +36,7 @@ test('House Settings loads, validates, and submits managed inference settings', 
   assert.match(client, /server_https_enabled: houseHttpsEnabledCheckbox\.checked/);
   assert.match(client, /server_secure_cookies: houseSecureCookiesCheckbox\.checked/);
   assert.match(client, /server_tls_key_file: houseTlsKeyFileInput\.value\.trim\(\)/);
-  assert.match(client, /network listener, HTTPS, and managed inference changes take effect after you restart House/i);
+  assert.match(client, /network listener, HTTPS, or managed-daemon startup changes require a House restart/i);
 
 });
 
