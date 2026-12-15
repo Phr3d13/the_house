@@ -956,7 +956,8 @@ function filterManagedCatalogLocally(query) {
             const bName = b.identifier.toLowerCase();
             const aPrefix = aName.startsWith(needle) ? 0 : 1;
             const bPrefix = bName.startsWith(needle) ? 0 : 1;
-            return aPrefix - bPrefix || aName.localeCompare(bName);
+            const popularity = (Number(b.pulls) || 0) - (Number(a.pulls) || 0);
+            return aPrefix - bPrefix || popularity || aName.localeCompare(bName);
         }).slice(0, 12);
 }
 
