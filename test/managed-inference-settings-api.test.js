@@ -215,7 +215,7 @@ test('House Settings stores the OllamaDB credential without ever returning its v
   assert.doesNotMatch(JSON.stringify(api.getHouseSettings()), /secret-value-for-ollamadb/);
 
   assert.equal(api.updateHouseSettings({ ollamadb_api_key: 'x'.repeat(513) }).success, false);
-  assert.equal(api.updateHouseSettings({ ollamadb_api_key: 'invalid\\nkey' }).success, false);
+  assert.equal(api.updateHouseSettings({ ollamadb_api_key: 'invalid' + String.fromCharCode(10) + 'key' }).success, false);
 
   const cleared = api.updateHouseSettings({ ollamadb_api_key: '' });
   assert.equal(cleared.success, true);
