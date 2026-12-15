@@ -399,7 +399,11 @@ func TestPrepareRejectsUnknownBlobSizeInsteadOfCreatingAnEmptyBlob(t *testing.T)
 }
 
 func TestBlobDownloadFinishUnblocksWaitersOnPrepareFailure(t *testing.T) {
-	download := &blobDownload{done: make(chan struct{})}
+	download := &blobDownload{
+		Digest: "sha256:" + strings.Repeat("0", 64),
+		Total:  1,
+		done:   make(chan struct{}),
+	}
 	waiterResult := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
