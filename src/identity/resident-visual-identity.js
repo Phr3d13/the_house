@@ -96,8 +96,8 @@ export function getResidentVisualIdentity(storage, residentId) {
     ? identity.palette_library
     : proposals.filter(item => item?.status === 'approved' && item.palette).map(item => ({
         id: item.id, proposal_id: item.id, palette: item.palette,
-        created_at: item.reviewed_at || item.created_at || null,
-        approved_at: item.reviewed_at || null, approved_by: null, favorite: false,
+        created_at: item.created_at || null, approved_at: item.reviewed_at || null,
+        created_by: { kind: 'resident', id: residentId }, approved_by: null, favorite: false,
       }));
   return { active_palette: identity.active_palette || null, proposals, palette_library: paletteLibrary };
 }
@@ -135,7 +135,7 @@ export function setResidentPaletteFavorite(storage, residentId, paletteId, favor
   return { palette_library: library, entry: library[index] };
 }
 
-export function duplicateResidentPalette(storage, residentId, paletteId, requestedName = '') {
+export function duplicateResidentPalette(storage, residentId, paletteId, requestedName = '', actor = { kind: 'owner', subjectId: 'house-owner' }) {
   const resident = storage.getResident(residentId);
   if (!resident) throw new Error('Resident not found');
   const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state) ? { ...resident.state } : {};
@@ -143,10 +143,14 @@ export function duplicateResidentPalette(storage, residentId, paletteId, request
   const library = getResidentVisualIdentity(storage, residentId).palette_library.slice();
   const source = library.find(item => item.id === paletteId || item.proposal_id === paletteId);
   if (!source?.palette) throw new Error('Palette library entry not found');
-  const name = requestedName.trim() || `Copy of ${source.palette.name}`;
+  const defaultName = `Copy of ${source.palette.name || 'Palette'}`.slice(0, 80);
+  const name = requestedName.trim() || defaultName;
   if (!name || name.length > 80) throw new Error('Duplicate palette name must contain 1 to 80 characters');
   const entry = { id: randomUUID(), palette: { ...source.palette, name }, source_palette_id: source.id,
-    created_at: new Date().toISOString(), approved_at: source.approved_at || source.created_at || null,
+    created_at: new Date().toISOString(),
+    created_by: { kind: actor?.kind === 'user' ? 'user' : 'owner',
+      id: typeof actor?.subjectId === 'string' ? actor.subjectId : null },
+    approved_at: source.approved_at || source.created_at || null,
     approved_by: source.approved_by || null, favorite: false };
   library.push(entry);
   identity.palette_library = library;
@@ -195,7 +199,8 @@ export function reviewResidentPalette(storage, residentId, proposalId, decision,
     const entry = {
       id: existingIndex >= 0 ? library[existingIndex].id : randomUUID(),
       proposal_id: proposalId, palette: proposals[index].palette,
-      created_at: reviewedAt, approved_at: reviewedAt,
+      created_at: proposals[index].created_at || reviewedAt, approved_at: reviewedAt,
+      created_by: { kind: 'resident', id: residentId },
       approved_by: { kind: actor?.kind === 'user' ? 'user' : 'owner',
         id: typeof actor?.subjectId === 'string' ? actor.subjectId : null },
       favorite: existingIndex >= 0 ? library[existingIndex].favorite === true : false,

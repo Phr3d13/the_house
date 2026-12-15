@@ -2494,7 +2494,7 @@ export class HouseServer {
             : action === 'favorite'
               ? this.api.setResidentVisualPaletteFavorite(residentId, paletteId, body || {})
               : action === 'duplicate'
-                ? this.api.duplicateResidentVisualPalette(residentId, paletteId, body || {})
+                ? this.api.duplicateResidentVisualPalette(residentId, paletteId, body || {}, principal)
                 : this.api.updateResidentVisualPalette(residentId, paletteId, body || {});
           return { statusCode: response.success ? 200 : 400, body: response };
         }

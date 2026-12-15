@@ -174,6 +174,7 @@ test('approved palettes can be saved without activation, favorited, restored, an
   assert.equal(saved.palette_library.some(item => item.palette.name === 'Legacy Palette'), true);
   const savedEntry = saved.palette_library.find(item => item.proposal_id === proposal.id);
   assert.equal(savedEntry.palette.name, 'Midnight Library');
+  assert.deepEqual(savedEntry.created_by, { kind: 'resident', id: resident.id });
   assert.deepEqual(savedEntry.approved_by, { kind: 'user', id: 'user-a' });
   const paletteId = savedEntry.id;
   const favorite = setResidentPaletteFavorite(storage, resident.id, paletteId, true);
@@ -184,6 +185,7 @@ test('approved palettes can be saved without activation, favorited, restored, an
   assert.equal(updated.entry.palette.name, 'Midnight Library - Warmer');
   const duplicate = duplicateResidentPalette(storage, resident.id, paletteId, 'Midnight Library - Variant');
   assert.equal(duplicate.entry.palette.name, 'Midnight Library - Variant');
+  assert.deepEqual(duplicate.entry.created_by, { kind: 'user', id: 'user-a' });
   assert.equal(duplicate.palette_library.length, 3);
   const restored = activateResidentPalette(storage, resident.id, paletteId);
   assert.equal(restored.active_palette.name, 'Midnight Library - Warmer');

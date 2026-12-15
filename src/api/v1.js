@@ -1066,13 +1066,13 @@ export class HouseAPI {
     }
   }
 
-  duplicateResidentVisualPalette(residentId, paletteId, body = {}) {
+  duplicateResidentVisualPalette(residentId, paletteId, body = {}, actor = { kind: 'owner', subjectId: 'house-owner' }) {
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         (body.name !== undefined && typeof body.name !== 'string')) {
       return { success: false, error: 'Palette duplicate name must be text', timestamp: new Date().toISOString() };
     }
     try {
-      const data = duplicateResidentPalette(this.storage, residentId, paletteId, body.name || '');
+      const data = duplicateResidentPalette(this.storage, residentId, paletteId, body.name || '', actor);
       return { success: true, data, timestamp: new Date().toISOString() };
     } catch (error) {
       return { success: false, error: error.message, timestamp: new Date().toISOString() };
