@@ -435,6 +435,7 @@ function redactLogLine(line) {
     .replace(/\bhouse_(?:owner|user)_[A-Za-z0-9_-]{20,}\b/gi, '[REDACTED_HOUSE_KEY]')
     .replace(/\b(Authorization\s*:\s*Bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
     .replace(/\b((?:HOUSE_[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)|api[_-]?key|password|secret)\s*=\s*)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/(["']?(?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)|authorization)["']?\s*:\s*["'])[^"']*(["'])/gi, '$1[REDACTED]$2')
     .slice(0, 1200);
 }
 
