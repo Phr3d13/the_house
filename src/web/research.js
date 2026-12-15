@@ -292,6 +292,7 @@ async function fetchPublic(rawUrl, {
   fetchImpl = null,
   requestImpl = null,
   dnsLookup = dns.lookup,
+  allowedRedirectHost = null,
 } = {}) {
   // One timeout covers DNS resolution, redirects, and body reads for the
   // entire logical request; redirects cannot reset the total time budget.
@@ -323,7 +324,11 @@ async function fetchPublic(rawUrl, {
       const location = response.headers.get('location');
       await response.body?.cancel().catch(() => {});
       if (!location) throw new Error('Web server returned a redirect without a location');
-      target = await assertPublicUrl(new URL(location, target.url).toString(), { dnsLookup, signal: requestSignal });
+      const redirectUrl = new URL(location, target.url);
+      if (allowedRedirectHost && !allowedRedirectHost(redirectUrl.hostname)) {
+        throw new Error('Web redirect left the allowed host scope');
+      }
+      target = await assertPublicUrl(redirectUrl.toString(), { dnsLookup, signal: requestSignal });
       continue;
     }
 
@@ -365,7 +370,10 @@ async function fetchKnowYourMemePage(url, options = {}) {
   const delays = [400, 900];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await fetchPublic(url, options);
+      return await fetchPublic(url, {
+        ...options,
+        allowedRedirectHost: isKnowYourMemeHost,
+      });
     } catch (error) {
       const retryable = [502, 503, 504].includes(error?.httpStatus);
       if (!retryable || attempt === 2 || options.signal?.aborted) throw error;
@@ -1015,6 +1023,207 @@ export async function searchPublicWeb(query, { limit = 8, site, signal, fetchImp
     }
   }
   throw new Error(`Public web search failed: ${lastError?.message || 'no search provider returned usable results'}`);
+}
+
+
+function normalizeKymSearchText(value) {
+  return String(value || '').toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function scoreKymEntryCandidate(item, query) {
+  const normalizedQuery = normalizeKymSearchText(query);
+  const normalizedTitle = normalizeKymSearchText(item.title);
+  let slug = '';
+  try {
+    slug = normalizeKymSearchText(new URL(item.url).pathname.split('/').filter(Boolean).at(-1));
+  } catch { /* malformed URLs are filtered before ranking */ }
+  const ignored = new Set([
+    'a', 'an', 'and', 'for', 'from', 'how', 'in', 'is', 'of', 'on', 'or',
+    'the', 'to', 'what', 'when', 'where', 'who', 'why', 'meme', 'memes',
+    'knowyourmeme', 'origin', 'origins', 'spread', 'history', 'meaning',
+    'example', 'examples', 'variation', 'variations', 'controversy',
+    'explained', 'about',
+  ]);
+  const terms = normalizedQuery.split(' ').filter(term => term.length > 1 && !ignored.has(term));
+  let score = Number(item.relevance || 0);
+  if (normalizedTitle === normalizedQuery || slug === normalizedQuery) score += 1000;
+  else if (normalizedTitle.includes(normalizedQuery) || slug.includes(normalizedQuery)) score += 600;
+  if (terms.length) {
+    const matches = terms.filter(term => normalizedTitle.includes(term) || slug.includes(term)).length;
+    score += Math.round((matches / terms.length) * 250);
+  }
+  return score;
+}
+
+/**
+ * Purpose-built Know Your Meme lookup. A plain meme name is expanded into
+ * KYM keyword search, on-domain meme-entry candidates are ranked, and the
+ * strongest candidates are opened automatically. An exact KYM URL skips
+ * discovery entirely.
+ */
+export async function lookupKnowYourMeme(memeOrUrl, {
+  maxChars = MAX_PAGE_CHARS,
+  signal,
+  fetchImpl = null,
+  requestImpl = null,
+  dnsLookup = dns.lookup,
+} = {}) {
+  if (typeof memeOrUrl !== 'string' || memeOrUrl.trim().length < 2 || memeOrUrl.length > 2048) {
+    throw new Error('Know Your Meme lookup requires a meme name or URL between 2 and 2048 characters');
+  }
+  const input = memeOrUrl.trim();
+  const readOptions = { maxChars, signal, fetchImpl, requestImpl, dnsLookup };
+
+  if (/^https?:\/\//i.test(input)) {
+    let target;
+    try { target = new URL(input); } catch { throw new Error('Know Your Meme URL is invalid'); }
+    if (target.protocol !== 'https:' || !isKnowYourMemeHost(target.hostname) ||
+        target.username || target.password || classifyKnowYourMemePath(target.pathname) !== 'meme_entry') {
+      throw new Error('Provide an HTTPS Know Your Meme meme-entry URL');
+    }
+    const page = await readPublicWeb(target.href, readOptions);
+    if (!isKnowYourMemeHost(new URL(page.url).hostname) ||
+        page.knowyourmeme?.page_type !== 'meme_entry') {
+      throw new Error('The supplied URL did not resolve to a Know Your Meme meme entry');
+    }
+    return {
+      ...page,
+      found: true,
+      lookup: {
+        input,
+        exact_url: true,
+        candidates_found: 1,
+        candidates_checked: 1,
+        complete_page: page.partial !== true,
+        alternatives: [],
+      },
+    };
+  }
+
+  if (input.length > 300) {
+    throw new Error('Know Your Meme search text must be 300 characters or fewer');
+  }
+  const search = await searchPublicWeb(input, {
+    limit: 8,
+    site: 'knowyourmeme.com',
+    signal,
+    fetchImpl,
+    requestImpl,
+    dnsLookup,
+  });
+  const candidates = search.results
+    .filter(item => isSearchResultOnSite(item.url, 'knowyourmeme.com'))
+    .map((item, index) => ({
+      ...item,
+      page_type: classifyKnowYourMemePath(new URL(item.url).pathname),
+      search_rank: index + 1,
+    }))
+    .filter(item => item.page_type === 'meme_entry')
+    .map(item => ({ ...item, match_score: scoreKymEntryCandidate(item, input) }))
+    .sort((a, b) => b.match_score - a.match_score || a.search_rank - b.search_rank);
+
+  const candidateSummary = (item) => ({
+    title: item.title,
+    url: item.url,
+    snippet: item.snippet || item.kym_feed_summary || null,
+    source: item.source || item.search_provider || search.provider,
+    page_type: item.page_type,
+  });
+
+  if (!candidates.length) {
+    return {
+      found: false,
+      query: input,
+      search_provider: search.provider,
+      search_strategy: search.search_strategy || null,
+      candidates_found: 0,
+      other_kym_results: search.results.slice(0, 5).map(item => ({
+        ...candidateSummary({
+          ...item,
+          page_type: classifyKnowYourMemePath(new URL(item.url).pathname),
+        }),
+      })),
+      retrieved_at: new Date().toISOString(),
+      note: 'No Know Your Meme meme-entry page was found for this query. Other KYM page types, if listed, are not confirmed meme entries. Try the meme name alone or a distinctive alternate name.',
+    };
+  }
+
+  const attempted = [];
+  let partialPage = null;
+  let partialCandidate = null;
+  for (const candidate of candidates.slice(0, 3)) {
+    if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error('Know Your Meme lookup cancelled'));
+    try {
+      const page = await readPublicWeb(candidate.url, readOptions);
+      if (!isKnowYourMemeHost(new URL(page.url).hostname) ||
+          page.knowyourmeme?.page_type !== 'meme_entry') {
+        throw new Error('The candidate did not resolve to a Know Your Meme meme entry');
+      }
+      if (page.partial === true) {
+        if (!partialPage) {
+          partialPage = page;
+          partialCandidate = candidate;
+        }
+        continue;
+      }
+      return {
+        ...page,
+        found: true,
+        lookup: {
+          input,
+          exact_url: false,
+          search_provider: search.provider,
+          search_strategy: search.search_strategy || null,
+          candidates_found: candidates.length,
+          candidates_checked: attempted.length + 1,
+          complete_page: true,
+          alternatives: candidates.filter(item => item.url !== candidate.url).slice(0, 4).map(candidateSummary),
+          read_failures: attempted,
+        },
+      };
+    } catch (error) {
+      attempted.push({
+        url: candidate.url,
+        title: candidate.title,
+        error: String(error?.message || error).slice(0, 300),
+      });
+    }
+  }
+
+  if (partialPage) {
+    return {
+      ...partialPage,
+      found: true,
+      lookup: {
+        input,
+        exact_url: false,
+        search_provider: search.provider,
+        search_strategy: search.search_strategy || null,
+        candidates_found: candidates.length,
+        candidates_checked: Math.min(candidates.length, 3),
+        complete_page: false,
+        selected_candidate: candidateSummary(partialCandidate),
+        alternatives: candidates.filter(item => item.url !== partialCandidate.url).slice(0, 4).map(candidateSummary),
+        read_failures: attempted,
+      },
+    };
+  }
+
+  return {
+    found: false,
+    query: input,
+    search_provider: search.provider,
+    search_strategy: search.search_strategy || null,
+    candidates_found: candidates.length,
+    candidates_checked: Math.min(candidates.length, 3),
+    candidates: candidates.slice(0, 5).map(candidateSummary),
+    read_failures: attempted,
+    retrieved_at: new Date().toISOString(),
+    note: 'Know Your Meme entry candidates were found, but none of the attempted pages could be read. Access denials are not bypassed; try an exact URL or another candidate.',
+  };
 }
 
 export async function readPublicWeb(url, { maxChars = MAX_PAGE_CHARS, signal, fetchImpl = null, requestImpl = null, dnsLookup = dns.lookup } = {}) {
