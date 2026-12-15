@@ -248,6 +248,10 @@ export class ManagedModelPullManager {
         body: JSON.stringify({ model: job.model, stream: true }),
         signal: controller.signal,
       });
+      if (controller.signal.aborted) {
+        try { await response.body?.cancel(); } catch {}
+        throw new DOMException('The operation was aborted', 'AbortError');
+      }
       if (!response.ok) {
         const detail = await response.json().catch(() => ({}));
         throw new Error(detail.error || 'House Ollama rejected the model pull (HTTP ' + response.status + ').');
