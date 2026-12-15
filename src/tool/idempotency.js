@@ -38,7 +38,6 @@ const HOUSE_MUTATION_WITH_ATOMIC_RECEIPT = Object.freeze({
 });
 
 export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
-  house_tool_catalog: REPEATABLE_READ,
   house_datetime: REPEATABLE_READ,
   house_system_info: REPEATABLE_READ,
   house_system_resources: REPEATABLE_READ,
@@ -102,10 +101,19 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_dream: HOUSE_MUTATION,
 });
 
+// House-managed infrastructure can participate in the same recovery
+// classification without being represented as resident-grantable tools.
+const HOUSE_INFRASTRUCTURE_EXECUTION_POLICIES = Object.freeze({
+  house_tool_catalog: REPEATABLE_READ,
+});
+
 export function getCapabilityExecutionPolicy(capability) {
-  return typeof capability === 'string' &&
-    Object.hasOwn(RESIDENT_CAPABILITY_EXECUTION_POLICIES, capability)
-    ? RESIDENT_CAPABILITY_EXECUTION_POLICIES[capability]
+  if (typeof capability !== 'string') return null;
+  if (Object.hasOwn(RESIDENT_CAPABILITY_EXECUTION_POLICIES, capability)) {
+    return RESIDENT_CAPABILITY_EXECUTION_POLICIES[capability];
+  }
+  return Object.hasOwn(HOUSE_INFRASTRUCTURE_EXECUTION_POLICIES, capability)
+    ? HOUSE_INFRASTRUCTURE_EXECUTION_POLICIES[capability]
     : null;
 }
 

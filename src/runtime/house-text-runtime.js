@@ -1071,7 +1071,7 @@ export class HouseTextResidentRuntime {
         // Never accept a capability that was not included in the exact
         // inference invocation which emitted the call. Newly discovered tools
         // become callable only on a subsequent inference invocation.
-        const error = `Unsupported House capability: ${call.name}. Use only the exact function definitions supplied for this inference step.`;
+        const error = `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
         await reportEvent('tool.call.status', {
           call_id: call.id, capability: call.name, status: 'not_executed', error,
         });
