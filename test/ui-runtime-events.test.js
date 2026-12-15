@@ -282,7 +282,7 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
   assert.match(source, /dataset\.toolCallId = call\.call_id/);
-  assert.ok(source.includes("Jarvis used ${capability}."));
+  assert.ok(source.includes("${residentName} used ${capability}."));
   assert.match(source, /insertionAnchor\.after\(notice\)/);
   assert.match(source, /tool-use-notice/);
 });
@@ -319,7 +319,8 @@ test('server admin chat loads and reviews resident-authored palette proposals', 
   assert.match(source, /Decline/);
   assert.match(source, /resident-palette-review/);
   assert.match(source, /result\.success/);
-  assert.match(source, /Palette approved and applied\./);
+  assert.match(source, /Palette approved, saved, and applied\./);
+  assert.match(source, /Palette saved to library; active theme unchanged\./);
   assert.match(source, /Palette declined\./);
 });
 

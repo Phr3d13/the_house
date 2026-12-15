@@ -183,7 +183,7 @@ test('approved palettes can be saved without activation, favorited, restored, an
     ...savedEntry.palette, name: 'Midnight Library - Warmer', accent: '#d39b32',
   });
   assert.equal(updated.entry.palette.name, 'Midnight Library - Warmer');
-  const duplicate = duplicateResidentPalette(storage, resident.id, paletteId, 'Midnight Library - Variant');
+  const duplicate = duplicateResidentPalette(storage, resident.id, paletteId, 'Midnight Library - Variant', { kind: 'user', subjectId: 'user-a' });
   assert.equal(duplicate.entry.palette.name, 'Midnight Library - Variant');
   assert.deepEqual(duplicate.entry.created_by, { kind: 'user', id: 'user-a' });
   assert.equal(duplicate.palette_library.length, 3);

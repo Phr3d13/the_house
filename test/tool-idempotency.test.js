@@ -38,6 +38,7 @@ test('read-only capabilities are classified as repeatable without enabling autom
     'house_system_info',
     'house_system_resources',
     'house_model_inventory',
+    'house_model_store_triage',
     'house_process_snapshot',
     'house_list_recent_changes',
     'house_list_goals',

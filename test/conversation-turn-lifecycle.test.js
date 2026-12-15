@@ -1036,6 +1036,7 @@ test('conversation state includes durable tool-use records for the matching turn
   assert.equal(state.data.tool_calls.length, 1);
   assert.deepEqual(state.data.tool_calls[0], {
     turn_id: created.turn.id,
+    resident_id: 'resident-turn-test',
     user_message_id: 'durable-tool-history-user',
     call_id: 'durable-clock-call',
     capability: 'house_datetime',
