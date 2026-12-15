@@ -87,6 +87,14 @@ test('managed model manager is owner-authenticated and unavailable in external m
 
   const unauthorized = await fetch(endpoint);
   assert.equal(unauthorized.status, 401);
+  const unauthorizedPullStatus = await fetch(baseUrl + '/api/v1/inference/managed/models/pull');
+  assert.equal(unauthorizedPullStatus.status, 401);
+  const unauthorizedPullStart = await fetch(baseUrl + '/api/v1/inference/managed/models/pull', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'qwen3:4b' }),
+  });
+  assert.equal(unauthorizedPullStart.status, 401);
 
   const external = await fetch(endpoint, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } });
   assert.equal(external.status, 409);
