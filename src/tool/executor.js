@@ -1473,7 +1473,21 @@ export class ToolExecutor {
         data = getResidentMemoryHistory(this.storage, residentId, args.memory_id);
         if (data === null) throw new Error('Memory not found');
       } else if (capability === 'house_link_memories') {
-        data = createResidentMemoryLink(this.storage, residentId, args, { createdBy: 'resident' });
+        const hasNativeReceiptContext = provenance.house_native_runtime === true;
+        if (hasNativeReceiptContext &&
+            (typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
+             typeof provenance.call_id !== 'string' || !provenance.call_id ||
+             typeof this.storage.getMemoryLinkToolCallEffectReceipt !== 'function')) {
+          throw markNotExecuted(new Error(
+            'House cannot safely link memories without a durable native-call effect receipt',
+          ));
+        }
+        data = createResidentMemoryLink(this.storage, residentId, args, {
+          createdBy: 'resident',
+          ...(hasNativeReceiptContext
+            ? { turnId: provenance.turn_id, callId: provenance.call_id }
+            : {}),
+        });
       } else if (capability === 'house_retract_memory_link') {
         if (typeof args.link_id !== 'string' || !args.link_id.trim()) throw new Error('link_id is required');
         optionalText(args, 'reason', 2000);
