@@ -1220,6 +1220,11 @@ function renderManagedModelPull(job) {
         managedModelPullProgressLabel.textContent = parts.join(" · ");
     }
 
+    if (["failed", "interrupted", "cancelled"].includes(job.status) &&
+        !managedModelNameInput.value.trim()) {
+        managedModelNameInput.value = job.model;
+    }
+
     if (job.status === "succeeded") {
         if (managedModelNameInput.value.trim() === job.model) managedModelNameInput.value = "";
         managedModelPullProgressBar.value = 100;
