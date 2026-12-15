@@ -1265,10 +1265,12 @@ export async function lookupKnowYourMeme(memeOrUrl, {
   }
 
   const attempted = [];
+  let candidatesChecked = 0;
   let partialPage = null;
   let partialCandidate = null;
   for (const candidate of candidates.slice(0, 3)) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error('Know Your Meme lookup cancelled'));
+    candidatesChecked += 1;
     try {
       const page = await readPublicWeb(candidate.url, readOptions);
       if (!isKnowYourMemeHost(new URL(page.url).hostname) ||
@@ -1291,7 +1293,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
           search_provider: search.provider,
           search_strategy: search.search_strategy || null,
           candidates_found: candidates.length,
-          candidates_checked: attempted.length + 1,
+          candidates_checked: candidatesChecked,
           complete_page: true,
           alternatives: candidates.filter(item => item.url !== candidate.url).slice(0, 4).map(candidateSummary),
           read_failures: attempted,
@@ -1316,7 +1318,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
         search_provider: search.provider,
         search_strategy: search.search_strategy || null,
         candidates_found: candidates.length,
-        candidates_checked: Math.min(candidates.length, 3),
+        candidates_checked: candidatesChecked,
         complete_page: false,
         selected_candidate: candidateSummary(partialCandidate),
         alternatives: candidates.filter(item => item.url !== partialCandidate.url).slice(0, 4).map(candidateSummary),
