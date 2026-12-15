@@ -483,7 +483,7 @@ async function readHouseLogEvidence(logDirectory) {
       filesRead.push({ name: fileName, size_bytes: stat.size, bytes_read: actualBytesRead });
       for (const line of text.split(/\r?\n/)) {
         if (!line) continue;
-        if (!/(startup stage|startup diagnostics|startup timed out|model manager|ollama pull|pulling manifest|downloading|part stalled|retrying|partial|cancel|abort|failed|error|digest mismatch|unexpected eof|no space left|permission denied|read-only file system|input\/output error|fix_blobs|prune_split_model|ordinary_pruning|manifest|rename)/i.test(line)) continue;
+        if (!/(startup stage|startup diagnostics|startup timed out|model manager|ollama pull|download stream|stream ended|client disconnect|connection reset|socket hang up|aborted|pulling manifest|downloading|part stalled|retrying|partial|cancel|abort|failed|error|digest mismatch|unexpected eof|no space left|permission denied|read-only file system|input\/output error|fix_blobs|prune_split_model|ordinary_pruning|manifest|rename)/i.test(line)) continue;
         if (evidence.length >= MAX_EVIDENCE_LINES) break;
         evidence.push({ file: fileName, line: redactLogLine(line) });
       }
@@ -565,7 +565,7 @@ function inferHypotheses(manifestScan, blobs, pullHistory, logEvidence) {
     });
   }
 
-  const partialGroups = manifestScan.available ? manifestScan.partial_groups || [] : [];
+  const partialGroups = [...(blobs.partial_groups?.values?.() || [])];
   if (partialGroups.length) {
     const referencedPartials = partialGroups.filter(group =>
       (manifestScan.missing_blobs || []).some(item =>
@@ -720,12 +720,12 @@ export function createModelStoreTriager(options = {}) {
       summary: {
         manifest_count: manifestScan.manifest_count,
         readable_manifest_count: manifestRecords.filter(item => !item.error).length,
-        invalid_manifest_count: manifestScan.invalid_manifests.length,
+        invalid_manifest_count: manifestScan.invalid_manifest_count ?? manifestScan.invalid_manifests.length,
         blob_file_count: blobScan.file_count ?? null,
         blob_total_bytes: blobScan.total_bytes ?? null,
-        missing_blob_reference_count: manifestScan.missing_blobs.length,
-        blob_size_mismatch_count: manifestScan.size_mismatches.length,
-        legacy_blob_name_count: manifestScan.legacy_blob_names.length,
+        missing_blob_reference_count: manifestScan.missing_blob_reference_count ?? manifestScan.missing_blobs.length,
+        blob_size_mismatch_count: manifestScan.size_mismatch_count ?? manifestScan.size_mismatches.length,
+        legacy_blob_name_count: manifestScan.legacy_blob_reference_count ?? manifestScan.legacy_blob_names.length,
         unreferenced_blob_count: manifestScan.orphan_blob_count ?? null,
         unreferenced_blob_bytes: manifestScan.orphan_blob_bytes ?? null,
         partial_download_group_count: blobScan.partial_groups?.size ?? null,
@@ -765,7 +765,7 @@ export function createModelStoreTriager(options = {}) {
         missing_blobs: manifestScan.missing_blobs,
         size_mismatches: manifestScan.size_mismatches,
         legacy_blob_names: manifestScan.legacy_blob_names,
-        partial_downloads: manifestScan.partial_groups,
+        partial_downloads: [...(blobScan.partial_groups?.values?.() || [])].slice(0, 100),
       },
       limitations: [
         'Blob contents were not read or cryptographically hashed; same-size blobs are not proven to match their SHA-256 names.',
