@@ -1232,7 +1232,7 @@ function renderManagedModelPull(job) {
     managedModelPullJob = job || null;
     const active = isManagedModelPullActive(job);
     managedModelPullBtn.disabled = active;
-    managedModelPullCancelBtn.disabled = !active || job.status === "cancelling";
+    managedModelPullCancelBtn.disabled = !active || job?.status === "cancelling";
     if (!job) {
         managedModelPullProgress.hidden = true;
         return;
@@ -5868,6 +5868,21 @@ async function init() {
     modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
         managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
     }));
+    const modelPrefillParams = new URLSearchParams(window.location.search);
+    const requestedModelPrefill = modelPrefillParams.get("model");
+    if (currentAccessRole === "owner" && requestedModelPrefill &&
+        /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,254}$/.test(requestedModelPrefill) &&
+        !requestedModelPrefill.split("/").some(part => part === "..")) {
+        managedModelNameInput.value = requestedModelPrefill;
+        modelPrefillParams.delete("model");
+        const remainingQuery = modelPrefillParams.toString();
+        const cleanUrl = window.location.pathname +
+            (remainingQuery ? "?" + remainingQuery : "") + window.location.hash;
+        window.history.replaceState(window.history.state, "", cleanUrl);
+        void openManagedModelManager().catch(error => {
+            managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
+        });
+    }
     managedModelNameInput?.addEventListener("input", scheduleManagedModelCatalogSearch);
     managedModelNameInput?.addEventListener("keydown", event => {
         if (event.key === "Escape") {
