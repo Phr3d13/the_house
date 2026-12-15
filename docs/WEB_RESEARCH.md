@@ -38,8 +38,8 @@ sparse.
 
 Transient 502/503/504 responses get up to three total attempts with short
 bounded backoff. Persistent 403/429 responses and access challenges are not
-bypassed. If the live page cannot be
-retrieved but the exact entry appears in an official feed, the reader returns
+bypassed. If the live page cannot be retrieved but the exact entry appears in an
+official feed or the recent sitemap, the reader returns
 a clearly marked `partial: true` RSS summary instead of pretending it has the
 full entry. Jarvis should use the canonical page URL for follow-up reading and
 treat the RSS summary as a lead, not a substitute for the entry's history.
@@ -47,6 +47,53 @@ treat the RSS summary as a lead, not a substitute for the entry's history.
 This is ordinary public-page/feed/sitemap retrieval: House does not execute
 site JavaScript, log into KYM, submit forms, or call a third-party scraping
 API.
+
+### Recommended resident workflow
+
+For a meme-origin question, the model-facing tool schemas include this same
+workflow:
+
+1. Search the subject and the angle together. For example, use
+   `house_web_search` with query `"Dancing Baby origin spread"`,
+   site `"knowyourmeme.com"`, and limit 5–8.
+2. Choose a result whose title/URL matches the subject. Pass its exact `url`
+   to `house_web_read`; do not invent a slug. When a URL was provided by the
+   owner, skip search and read it directly.
+3. Read `data.content` and `data.knowyourmeme.section_content`. The latter
+   contains named section headings and extracted body text when the page's HTML
+   exposes them. Check status, type, year, origin, region, tags, and references
+   as supplementary metadata; do not substitute metadata labels for the
+   explanatory section text.
+4. Check `partial`. When it is `true`, the response is an RSS/sitemap summary,
+   not the complete entry. Do not state that the entry lacks history or
+   examples just because they are absent from the summary. Search a more
+   specific query, open another matching entry, or corroborate the claim from
+   another source.
+5. Keep the source URL with any factual conclusion. For historical claims,
+   separate the first documented appearance from later popularization and
+   distinguish KYM's account from independent corroboration.
+
+A search call has this argument shape:
+
+```json
+{
+  "query": "Dancing Baby origin spread",
+  "site": "knowyourmeme.com",
+  "limit": 8
+}
+```
+
+A read call uses the exact result URL:
+
+```json
+{
+  "url": "https://knowyourmeme.com/memes/dancing-baby",
+  "max_chars": 30000
+}
+```
+
+The example URL is illustrative; models must use the actual returned or
+owner-provided URL, not assume that any slug exists.
 
 ## Design boundary
 
