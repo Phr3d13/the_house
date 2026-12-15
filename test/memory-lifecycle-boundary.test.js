@@ -334,6 +334,16 @@ test('resident memory governance verifies evidence and preserves a complete revi
   const executor = new ToolExecutor({ storage });
   const principal = createResidentPrincipal(resident.id);
 
+  const missingUpdate = await executor.executeResidentCapability(
+    resident.id, 'house_update_memory',
+    { memory_id: 'missing-memory-id', content: 'This must not be saved.', reason: 'Exercise missing target handling.' },
+    principal,
+  );
+  assert.equal(missingUpdate.success, false);
+  assert.equal(missingUpdate.error, 'Memory not found');
+  assert.equal(missingUpdate.not_executed, true,
+    'a missing resident-owned target is a proven no-op, not an uncertain mutation');
+
   const invalidEvidence = await executor.executeResidentCapability(
     resident.id, 'house_save_memory',
     { content: 'This provenance must be rejected.', source_experience_ids: ['message:invented-id'] },
