@@ -8,7 +8,7 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
   type: 'function',
   function: {
     name: HOUSE_TOOL_CATALOG_NAME,
-    description: 'Search the House tool catalog for capabilities relevant to a task. Search by what you want to accomplish or by a capability name. Only tools currently enabled for you are returned. Matching function definitions are supplied on your next inference step so you can invoke them. Discovery does not grant permission; House checks authorization and any required owner approval again when a tool runs. Use the catalog when a task genuinely needs a House capability; ordinary conversation usually needs no tool.',
+    description: 'Search the House tool catalog for capabilities relevant to a task. This is the only House function initially callable in catalog mode: do not call or guess another House capability until its complete function definition is supplied on a later inference step. Names in house_list_capabilities are inventory metadata, not callable tools; when an entry says availability=discoverable, search this catalog using its exact capability name or describe the task. Only currently enabled tools are returned. Matching function definitions are supplied on your next inference step; invoke only an exact function supplied there. Discovery does not grant permission; House checks authorization and any required owner approval again when a tool runs. Use the catalog when a task genuinely needs a House capability; ordinary conversation usually needs no tool.',
     parameters: {
       type: 'object',
       properties: {
