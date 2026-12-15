@@ -287,6 +287,9 @@ export class HouseServer {
       getOllamaBaseUrl: () => this.runtime?.inferenceBaseUrl || process.env.HOUSE_OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
       getRuntimeStatus: () => this.runtime?.getStats?.() || { initialized: false },
       getResidencyStatus: () => this.runtime?.broker?.getResidencyStatus?.() || { available: false },
+      modelStoreTriageDirectory: options.modelStoreTriageDirectory || process.env.HOUSE_MODEL_STORE_TRIAGE_DIRECTORY || null,
+      modelPullHistoryPath: resolve(this.dataDir, 'inference', 'managed-model-pulls.json'),
+      houseLogDirectory: resolve(houseConfiguration.directoryPath, 'logs'),
     });
     this.toolExecutor = new ToolExecutor({
       spaces: this.residentSpaces,

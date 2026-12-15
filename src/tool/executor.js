@@ -32,7 +32,7 @@ import {
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_process_snapshot', 'house_workspace_write', 'house_start_work_run', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome']);
+const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_model_store_triage', 'house_process_snapshot', 'house_workspace_write', 'house_start_work_run', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome']);
 export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   'builtin-datetime': 'house_datetime',
   datetime: 'house_datetime',
@@ -520,7 +520,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
     const authorization = authorize(
@@ -579,6 +579,7 @@ export class ToolExecutor {
             : ({
             house_system_resources: 'Read CPU, memory, House data-directory disk space, and available NVIDIA GPU metrics. No system settings are changed.',
             house_model_inventory: 'Read the configured local Ollama model inventory and currently loaded model resource usage. No models are loaded or unloaded.',
+            house_model_store_triage: 'Read the owner-configured existing Ollama model store, House pull-job history, and bounded rotating logs. Checks manifest/blob references and infers likely failure causes; does not read or hash large blob contents, rename files, repair, or delete anything.',
             house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
             house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
             house_resolve_recovery_operation: `Record an owner-approved recovery decision for turn ${String(args.turn_id || '').slice(0, 80)}, call ${String(args.call_id || '').slice(0, 80)}. Requested decision: ${String(args.decision || '')}. Evidence supplied: ${String(args.evidence_note || '').slice(0, 700)}. This writes a formal owner review and may release the capability safety hold; it does not unpause the resident or authorize replay.`,
@@ -1508,6 +1509,9 @@ export class ToolExecutor {
       } else if (capability === 'house_model_inventory') {
         if (!this.diagnostics?.modelInventory) throw new Error('Model inventory provider is unavailable');
         data = await this.diagnostics.modelInventory();
+      } else if (capability === 'house_model_store_triage') {
+        if (!this.diagnostics?.modelStoreTriage) throw new Error('Model store triage diagnostics provider is unavailable');
+        data = await this.diagnostics.modelStoreTriage();
       } else if (capability === 'house_process_snapshot') {
         if (!this.diagnostics?.processSnapshot) throw new Error('Process snapshot provider is unavailable');
         data = await this.diagnostics.processSnapshot();
@@ -1859,6 +1863,9 @@ export class ToolExecutor {
         type: 'object', properties: {},
       }],
       ['house_model_inventory', 'Read installed and currently loaded models from the configured local Ollama instance, including Ollama-declared native capabilities (text generation, tool calling, vision, thinking, embeddings), context length, architecture, and reported model/VRAM sizes. Capability profiles are provider-reported metadata, not performance guarantees. Requires the owner to enable this resident capability; individual read-only inventory requests do not require a separate approval prompt.', {
+        type: 'object', properties: {},
+      }],
+      ['house_model_store_triage', 'Triage an existing Ollama model store by inference. House reads the owner-configured store metadata, small manifest JSON files, House managed-pull history, and bounded rotating logs. It checks manifest-to-blob references and correlates download outcomes and startup-stage evidence to rank likely failure causes. It does not compare against the current clean store, read or hash large blob contents, follow symlinks, modify files, rename blobs, repair, or delete anything. The store path is configured by the owner with HOUSE_MODEL_STORE_TRIAGE_DIRECTORY; no resident-supplied path is accepted. Every invocation requires owner approval.', {
         type: 'object', properties: {},
       }],
       ['house_process_snapshot', 'Read a bounded snapshot of process names/resource use and listening TCP ports. Command lines and environment variables are not exposed. Requires owner approval for this invocation.', {

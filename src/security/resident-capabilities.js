@@ -3,7 +3,7 @@
  * These names are stable House contracts, not Letta tool IDs.
  */
 export const RESIDENT_CAPABILITIES = Object.freeze([
-  'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_process_snapshot', 'house_request_model_residency',
+  'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_request_model_residency',
   'house_request_model_handoff', 'house_return_to_assigned_model',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
   'house_list_goals', 'house_create_goal', 'house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work', 'house_rest',
@@ -26,7 +26,7 @@ export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
   'house_publish_to_house_space',
 ]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
-  'house_system_resources', 'house_model_inventory', 'house_process_snapshot',
+  'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
 ]);
 
