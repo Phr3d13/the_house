@@ -180,6 +180,7 @@ export class HouseServer {
       eventBus: this.eventBus,
       humanInteractionRegistry: this.humanInteractionRegistry,
       operationalSettings: houseConfiguration.settingsStore,
+      secretSettings: houseConfiguration.secretStore,
     }); // Runtime will be set in initialize()
     this.server = null;
     this.listenerClosePromise = null;
