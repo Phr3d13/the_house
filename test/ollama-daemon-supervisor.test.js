@@ -261,7 +261,7 @@ test('House daemon startup timeout reports the last daemon startup stage without
     selectPort: async () => 41244,
     spawnImpl: () => {
       setImmediate(() => child.stderr.emit('data',
-        Buffer.from('time=... level=INFO msg="startup stage started" stage="fix_blobs"\\n'));
+        Buffer.from('time=... level=INFO msg="startup stage started" stage="fix_blobs"\n'));
       return child;
     },
     fetchImpl: async () => { throw Object.assign(new Error('request timed out'), { name: 'AbortError' }); },
