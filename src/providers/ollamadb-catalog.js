@@ -264,15 +264,13 @@ export class OllamaDbCatalog {
     try {
       let now = this.now();
       this.keyedRequestTimes = this.keyedRequestTimes.filter(time => now - time < 60_000);
-      if (this.keyedRequestTimes.length >= this.maxKeyedRequestsPerMinute) return false;
+      // Honor an upstream Retry-After without holding a browser autocomplete
+      // request open. Search falls back to cached results until the window ends.
+      if (now < this.retryAfterAt || this.keyedRequestTimes.length >= this.maxKeyedRequestsPerMinute) return false;
 
-      const waitMs = Math.max(
-        0,
-        this.lastKeyedRequestAt + this.requestIntervalMs - now,
-        this.retryAfterAt - now,
-      );
+      const waitMs = Math.max(0, this.lastKeyedRequestAt + this.requestIntervalMs - now);
       if (waitMs > 0) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 60_000)));
+        await new Promise(resolve => setTimeout(resolve, waitMs));
         now = this.now();
         this.keyedRequestTimes = this.keyedRequestTimes.filter(time => now - time < 60_000);
       }
