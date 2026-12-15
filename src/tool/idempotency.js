@@ -38,6 +38,7 @@ const HOUSE_MUTATION_WITH_ATOMIC_RECEIPT = Object.freeze({
 });
 
 export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
+  house_tool_catalog: REPEATABLE_READ,
   house_datetime: REPEATABLE_READ,
   house_system_info: REPEATABLE_READ,
   house_system_resources: REPEATABLE_READ,
