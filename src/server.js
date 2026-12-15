@@ -199,6 +199,7 @@ export class HouseServer {
     this.shutdownRequested = false;
     this.shutdownSignalCount = 0;
     this.forceExitImpl = options.forceExitImpl || (code => process.exit(code));
+    this.exitImpl = options.exitImpl || (code => process.exit(code));
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
 
     // Runtime integration (House-native runtime)
@@ -705,6 +706,9 @@ export class HouseServer {
           }
         }
         await this.stop();
+        // A successful signal-driven stop is terminal for this server process.
+        // Keep stop() itself reusable by embedded callers and in-process tests.
+        this.exitImpl(process.exitCode ?? 0);
       } catch (error) {
         console.error(`[House server] Error during ${signal} shutdown:`, error);
         process.exitCode = 1;
