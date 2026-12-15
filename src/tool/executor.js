@@ -26,6 +26,7 @@ import {
 } from './action-limit.js';
 import {
   HOUSE_TOOL_CATALOG_DEFINITION,
+  HOUSE_TOOL_CATALOG_NAME,
   searchNativeToolDefinitions,
 } from './native-tool-catalog.js';
 
@@ -1536,9 +1537,15 @@ export class ToolExecutor {
         // Distinguish tools the resident can invoke from services House
         // orchestrates internally. "Exposed" reflects the actual tool set
         // supplied to this turn when the caller provides that snapshot.
-        const suppliedCapabilities = Array.isArray(provenance.available_capabilities)
-          ? new Set(provenance.available_capabilities)
-          : null;
+        const suppliedCapabilities = Array.isArray(provenance.exposed_capabilities)
+          ? new Set(provenance.exposed_capabilities)
+          : Array.isArray(provenance.available_capabilities)
+            ? new Set(provenance.available_capabilities)
+            : null;
+        const discoverableCapabilities = new Set(
+          Array.isArray(provenance.available_capabilities) ? provenance.available_capabilities : [],
+        );
+        const catalogEnabled = provenance.house_tool_catalog_enabled === true;
         const handoffEnabled = this.storage.isResidentCapabilityEnabled(residentId, 'house_request_model_handoff');
         const handoffExposed = suppliedCapabilities
           ? suppliedCapabilities.has('house_request_model_handoff')
@@ -1553,6 +1560,8 @@ export class ToolExecutor {
               : enabled && (registeredCapability !== 'house_dream' ||
                 (typeof this.dreamingCoordinator?.runManual === 'function' && provenance.agency_cycle !== true)) &&
                 (!['house_request_model_handoff', 'house_return_to_assigned_model'].includes(registeredCapability) || provenance.house_native_runtime === true);
+            const discoverable = enabled && catalogEnabled &&
+              discoverableCapabilities.has(registeredCapability);
             return {
               capability: registeredCapability,
               access_layer: 'resident_tool',
@@ -1560,8 +1569,10 @@ export class ToolExecutor {
               enabled,
               exposed_to_session: exposed,
               callable_now: enabled && exposed,
-              availability: !enabled ? 'disabled_by_owner' : exposed ? 'available' : 'not_exposed_to_this_turn',
-              request_via: registeredCapability,
+              availability: !enabled ? 'disabled_by_owner' :
+                exposed ? 'available' :
+                  discoverable ? 'discoverable' : 'not_exposed_to_this_turn',
+              request_via: discoverable && !exposed ? HOUSE_TOOL_CATALOG_NAME : registeredCapability,
               requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability),
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: false,
@@ -1865,7 +1876,7 @@ export class ToolExecutor {
       ['house_workspace_write', 'Create, update, or delete a regular text file inside the owner-configured workspace. Every invocation requires one-time owner approval before execution. The approval request shows the operation and arguments. Absolute paths, hidden paths, symlinks, sensitive files, binary content, and directories are not allowed.', {
         type: 'object', properties: { operation: { type: 'string', enum: ['create', 'update', 'delete'] }, path: { type: 'string', minLength: 1, maxLength: 1000 }, content: { type: 'string', maxLength: 131072, description: 'UTF-8 file content, required for create and update; omit for delete.' } }, required: ['operation', 'path'],
       }],
-      ['house_list_capabilities', 'List the House capabilities registered and exposed to your session, including which ones the owner has enabled. This reports authorization state, not proof that a tool has successfully run.', {
+      ['house_list_capabilities', 'List House capabilities, whether the owner has enabled them, whether their function definitions are currently supplied, and whether they can be discovered through the House tool catalog. This reports authorization and discovery state, not proof that a tool has successfully run.', {
         type: 'object', properties: {},
       }],
       ['house_list_goals', 'List this resident\'s House goals.', {
