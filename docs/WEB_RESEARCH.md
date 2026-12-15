@@ -36,8 +36,9 @@ region rather than assuming the first `<article>` wrapper contains the entry,
 and uses Article JSON-LD as a bounded fallback when the visible page shell is
 sparse.
 
-A transient 502/503/504 response gets one bounded retry. Persistent 403/429
-responses and access challenges are not bypassed. If the live page cannot be
+Transient 502/503/504 responses get up to three total attempts with short
+bounded backoff. Persistent 403/429 responses and access challenges are not
+bypassed. If the live page cannot be
 retrieved but the exact entry appears in an official feed, the reader returns
 a clearly marked `partial: true` RSS summary instead of pretending it has the
 full entry. Jarvis should use the canonical page URL for follow-up reading and
