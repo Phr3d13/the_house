@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseTextResidentRuntime } from '../src/runtime/house-text-runtime.js';
+import { HOUSE_TOOL_CATALOG_DEFINITION, HOUSE_TOOL_CATALOG_NAME } from '../src/tool/native-tool-catalog.js';
 import { houseDebug } from '../src/diagnostics/debug-logger.js';
 import { INFERENCE_ADAPTER_CONTRACT_VERSION } from '../src/inference/contract.js';
 import { HouseInferenceAdmissionLease } from '../src/inference/admission-lease.js';
@@ -2818,5 +2819,132 @@ test('interactive conversation turn yields at a safe provider boundary for a tar
     error.houseCooperativeYieldReason === 'human_interjection' &&
     error.houseCooperativeYieldCheckpoint?.progress_text === 'This is a partial answer.',
   );
+  await runtime.stop();
+});
+
+
+test('native runtime advertises only the tool catalog, exposes discovered schemas on the next inference, and resets them next turn', async () => {
+  const calls = [];
+  const executions = [];
+  const journal = [];
+  const webSearchDefinition = {
+    type: 'function',
+    function: {
+      name: 'house_web_search',
+      description: 'Search publicly indexed web sources for current information.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', minLength: 2, maxLength: 300 } },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  };
+  const broker = {
+    async execute(request, options) {
+      calls.push({
+        request_id: request.request_id,
+        tools: structuredClone(request.tools || []),
+        messages: structuredClone(request.messages || []),
+      });
+      await options.onDispatch?.();
+
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'catalog-call-1',
+            name: HOUSE_TOOL_CATALOG_NAME,
+            arguments: { query: 'search the web for current documentation' },
+          },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      if (calls.length === 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: {
+            id: 'web-search-call-1',
+            name: 'house_web_search',
+            arguments: { query: 'Ollama API documentation' },
+          },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: calls.length === 3 ? 'I searched the web and found the documentation.' : 'Ordinary conversation needs no tool.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-tool-catalog' });
+  const execution = executionContext();
+  const sharedRequest = {
+    resident_id: 'resident-tool-catalog',
+    available_capabilities: ['house_web_search', 'house_save_memory'],
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    capability_catalog: async args => {
+      assert.equal(args.query, 'search the web for current documentation');
+      return [webSearchDefinition];
+    },
+    capability_executor: async (name, args, _signal, lifecycle) => {
+      executions.push({ name, args });
+      await lifecycle.onExecutionStarting();
+      return { success: true, data: { results: [{ title: 'Ollama API', url: 'https://example.invalid/api' }] } };
+    },
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: execution.context,
+  };
+
+  const first = await runtime.executeTurn({
+    ...sharedRequest,
+    turn_id: 'turn-tool-catalog-1',
+    conversation_id: 'conversation-tool-catalog-1',
+    house_context: houseContext('resident-tool-catalog', 'conversation-tool-catalog-1'),
+    input: { role: 'user', content: 'Find the current Ollama API documentation.' },
+  });
+
+  assert.equal(first.content, 'I searched the web and found the documentation.');
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.ok(calls[1].messages.some(message =>
+    message.role === 'tool' && message.tool_call_id === 'catalog-call-1' &&
+    message.content.includes('house_web_search')
+  ));
+  const initialSystem = calls[0].messages.filter(message => message.role === 'system')
+    .map(message => message.content).join('\n');
+  assert.match(initialSystem, /HOUSE TOOL CATALOG/);
+  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL|MEMORY CHECKPOINT/);
+  assert.deepEqual(executions, [{
+    name: 'house_web_search',
+    args: { query: 'Ollama API documentation' },
+  }]);
+  assert.deepEqual(journal.map(step => [step.capability, step.status]), [
+    [HOUSE_TOOL_CATALOG_NAME, 'requested'],
+    [HOUSE_TOOL_CATALOG_NAME, 'executing'],
+    [HOUSE_TOOL_CATALOG_NAME, 'succeeded'],
+    ['house_web_search', 'requested'],
+    ['house_web_search', 'executing'],
+    ['house_web_search', 'succeeded'],
+  ]);
+
+  const second = await runtime.executeTurn({
+    ...sharedRequest,
+    turn_id: 'turn-tool-catalog-2',
+    conversation_id: 'conversation-tool-catalog-2',
+    house_context: houseContext('resident-tool-catalog', 'conversation-tool-catalog-2'),
+    input: { role: 'user', content: 'What is a tool catalog?' },
+    capability_catalog: async () => [webSearchDefinition],
+  });
+  assert.equal(second.content, 'Ordinary conversation needs no tool.');
+  assert.deepEqual(calls[3].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   await runtime.stop();
 });
