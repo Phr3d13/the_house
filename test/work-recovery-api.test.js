@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
-import { listResidentInterruptedWorkCheckpoints } from '../src/tool/interrupted-work-recovery.js';
+import {
+  listResidentInterruptedWorkCheckpoints,
+  reconcileOrphanedAutoResumeCheckpoints,
+} from '../src/tool/interrupted-work-recovery.js';
 
 async function createHarness(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-work-recovery-'));
@@ -2523,4 +2526,110 @@ test('owner cannot directly continue an obsolete checkpoint from an earlier retr
   assert.equal(result.code, 'WORK_RECOVERY_BLOCKED');
   assert.ok(result.data.blockers.some(message => /newer work-item attempt/i.test(message)));
   assert.equal(harness.workStack.list(harness.resident.id).items.length, before);
+});
+
+
+test('scheduler-generated resume-awake checkpoints close only when their exact attempt created no turn', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation } = harness;
+  const autoAttemptKey = 'lifecycle:recovery-resident:resume-awake:attempt:1';
+  const autoWorkItem = {
+    id: 'resume-awake:recovery-resident:2026-12-15T23:23:26.016Z',
+    type: 'self_directed',
+    status: 'failed',
+    active_attempt_key: autoAttemptKey,
+    last_attempt_key: autoAttemptKey,
+    payload: { reason: 'resume_awake_lifecycle' },
+  };
+  const autoCheckpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Resume awake resident lifecycle',
+    next_action: 'Continue the resident after House restart.',
+    status: 'interrupted',
+    work_item_id: autoWorkItem.id,
+    active_attempt_key: autoAttemptKey,
+    associated_attempt_key: autoAttemptKey,
+    source_event_ids: [],
+  });
+
+  const ordinaryAttemptKey = 'lifecycle:recovery-resident:ordinary:attempt:1';
+  const ordinaryWorkItem = {
+    id: 'self-directed:resident-requested-work',
+    type: 'self_directed',
+    status: 'failed',
+    active_attempt_key: ordinaryAttemptKey,
+    last_attempt_key: ordinaryAttemptKey,
+    payload: { reason: 'resident_requested_work' },
+  };
+  const ordinaryCheckpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Preserve ordinary interrupted work',
+    next_action: 'Review the work before continuing.',
+    status: 'interrupted',
+    work_item_id: ordinaryWorkItem.id,
+    active_attempt_key: ordinaryAttemptKey,
+    associated_attempt_key: ordinaryAttemptKey,
+    source_event_ids: [],
+  });
+
+  const lifecycle = {
+    mode: 'awake',
+    items: [autoWorkItem, ordinaryWorkItem],
+    recovered_checkpoint_ids: [],
+  };
+  const closed = reconcileOrphanedAutoResumeCheckpoints(storage, resident.id, lifecycle);
+
+  assert.deepEqual(closed, [autoCheckpoint.id]);
+  const closedCheckpoint = storage.getWorkCheckpoint(autoCheckpoint.id);
+  assert.equal(closedCheckpoint.status, 'abandoned');
+  assert.equal(closedCheckpoint.next_action, null);
+  assert.ok(closedCheckpoint.completed_steps.some(step =>
+    step.includes('exact work attempt never created a House turn')
+  ));
+  assert.equal(storage.getWorkCheckpoint(ordinaryCheckpoint.id).status, 'interrupted');
+
+  const visible = listResidentInterruptedWorkCheckpoints(storage, resident.id, lifecycle);
+  assert.deepEqual(visible.map(checkpoint => checkpoint.id), [ordinaryCheckpoint.id]);
+});
+
+test('orphaned resume-awake checkpoints remain reviewable when their exact turn exists or provenance is ambiguous', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation } = harness;
+  const attemptKey = 'lifecycle:recovery-resident:resume-awake:attempt:with-turn';
+  const workItem = {
+    id: 'resume-awake:recovery-resident:2026-12-15T23:24:00.000Z',
+    type: 'self_directed',
+    status: 'failed',
+    active_attempt_key: attemptKey,
+    last_attempt_key: attemptKey,
+    payload: { reason: 'resume_awake_lifecycle' },
+  };
+  const checkpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Keep a real originating turn visible',
+    next_action: 'Wait for its real outcome.',
+    status: 'interrupted',
+    work_item_id: workItem.id,
+    active_attempt_key: attemptKey,
+    associated_attempt_key: attemptKey,
+    source_event_ids: [],
+  });
+  const turn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: attemptKey,
+    user_message: { id: 'resume-awake-turn-user-message', content: 'A real turn exists.' },
+  });
+  const lifecycle = {
+    mode: 'awake',
+    items: [workItem],
+    recovered_checkpoint_ids: [],
+  };
+
+  assert.deepEqual(reconcileOrphanedAutoResumeCheckpoints(storage, resident.id, lifecycle), []);
+  assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
+  assert.equal(storage.getConversationTurn(turn.turn.id).status, 'pending');
 });
