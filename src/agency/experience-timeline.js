@@ -16,9 +16,9 @@ function timestampMs(value) {
   // SQLite CURRENT_TIMESTAMP values have no timezone suffix but are UTC.
   // Date.parse() treats these as local time, which shifts cursor boundaries
   // on machines outside UTC and can replay already-reflected experiences.
-  const normalized = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(trimmed)
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
     ? trimmed.replace(' ', 'T') + 'Z'
-    : /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/.test(trimmed)
+    : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
       ? trimmed + 'Z' : trimmed;
   return Date.parse(normalized);
 }
