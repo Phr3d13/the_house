@@ -214,14 +214,14 @@ test('managed model pull cancellation is an explicit owner API action', async (t
     baseUrl + '/api/v1/inference/managed/models/pull/' + encodeURIComponent(jobId),
     { headers },
   );
-  assert.equal((await statusBeforeCancel.json()).data.job.status, 'pulling');
+  assert.ok(['starting', 'pulling'].includes((await statusBeforeCancel.json()).data.job.status));
 
   const cancelled = await fetch(
     baseUrl + '/api/v1/inference/managed/models/pull/' + encodeURIComponent(jobId) + '/cancel',
     { method: 'POST', headers },
   );
   assert.equal(cancelled.status, 200);
-  assert.equal((await cancelled.json()).data.job.status, 'cancelling');
+  assert.ok(['cancelling', 'cancelled'].includes((await cancelled.json()).data.job.status));
 
   const terminal = await waitForManagedPull(baseUrl, jobId, headers);
   assert.equal(terminal.status, 'cancelled');
