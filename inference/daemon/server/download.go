@@ -52,6 +52,7 @@ type blobDownload struct {
 	context.CancelFunc
 
 	done       chan struct{}
+	finishOnce sync.Once
 	err        error
 	references atomic.Int32
 }
@@ -135,8 +136,6 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 		return err
 	}
 
-	b.done = make(chan struct{})
-
 	for _, partFilePath := range partFilePaths {
 		part, err := b.readPart(partFilePath)
 		if err != nil {
@@ -186,9 +185,15 @@ func (b *blobDownload) Prepare(ctx context.Context, requestURL *url.URL, opts *r
 	return nil
 }
 
+func (b *blobDownload) finish(err error) {
+	b.finishOnce.Do(func() {
+		b.err = err
+		close(b.done)
+	})
+}
+
 func (b *blobDownload) Run(ctx context.Context, requestURL *url.URL, opts *registryOptions) {
-	defer close(b.done)
-	b.err = b.run(ctx, requestURL, opts)
+	b.finish(b.run(ctx, requestURL, opts))
 }
 
 func newBackoff(maxBackoff time.Duration) func(ctx context.Context) error {
@@ -543,6 +548,7 @@ func (b *blobDownload) Wait(ctx context.Context, fn func(api.ProgressResponse)) 
 	defer b.release()
 
 	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-b.done:
@@ -594,19 +600,27 @@ func downloadBlob(ctx context.Context, opts downloadOpts) (cacheHit bool, _ erro
 		return true, nil
 	}
 
-	data, ok := blobDownloadManager.LoadOrStore(opts.digest, &blobDownload{Name: fp, Digest: opts.digest})
+	data, ok := blobDownloadManager.LoadOrStore(opts.digest, &blobDownload{
+		Name: fp, Digest: opts.digest, done: make(chan struct{}),
+	})
 	download := data.(*blobDownload)
 	if !ok {
 		requestURL := opts.n.BaseURL()
 		requestURL = requestURL.JoinPath("v2", opts.n.DisplayNamespaceModel(), "blobs", opts.digest)
-		// Deferred so a panic in Prepare doesn't leave the digest stuck.
+		// Other pulls may already be waiting on this shared digest while Prepare
+		// performs its HEAD request and restores partial-chunk metadata. Every
+		// exit from Prepare must close done, including errors and panics, or those
+		// waiters can remain blocked forever.
 		prepared := false
 		defer func() {
 			if !prepared {
-				blobDownloadManager.Delete(opts.digest)
+				blobDownloadManager.CompareAndDelete(opts.digest, download)
+				download.finish(errors.New("blob download preparation did not complete"))
 			}
 		}()
 		if err := download.Prepare(ctx, requestURL, opts.regOpts); err != nil {
+			blobDownloadManager.CompareAndDelete(opts.digest, download)
+			download.finish(err)
 			return false, err
 		}
 		prepared = true
