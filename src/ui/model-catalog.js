@@ -19,24 +19,28 @@ export function mergeModelCatalogs(runtimeData = {}, ollamaData = {}) {
   for (const entry of runtimeEntries) {
     const providerId = typeof entry === "object" && typeof entry?.provider_id === "string"
       ? entry.provider_id.trim()
-      : '';
+      : "";
     const modelId = typeof entry === "object" && typeof entry?.model_id === "string"
       ? entry.model_id.trim()
-      : '';
+      : "";
     const handle = typeof entry === "string"
       ? entry
-      : (entry?.handle || entry?.name || (providerId && modelId ? providerId + '/' + modelId : null));
+      : (entry?.handle || entry?.name || (providerId && modelId ? providerId + "/" + modelId : null));
     if (typeof handle !== "string" || !handle.trim()) continue;
-    models.set(handle, {
-      handle,
-      runtimeAvailable: true,
-      ollama: null,
-      provider_id: providerId || (handle.includes('/') ? handle.slice(0, handle.indexOf('/')) : null),
-      model_id: modelId || (handle.includes('/') ? handle.slice(handle.indexOf('/') + 1) : null),
-      loaded: entry?.loaded === true,
-      capabilities: Array.isArray(entry?.capabilities) ? entry.capabilities : [],
-      size_bytes: Number.isSafeInteger(entry?.size_bytes) ? entry.size_bytes : null,
-    });
+    if (providerId && modelId) {
+      models.set(handle, {
+        handle,
+        runtimeAvailable: true,
+        ollama: null,
+        provider_id: providerId,
+        model_id: modelId,
+        loaded: entry.loaded === true,
+        capabilities: Array.isArray(entry.capabilities) ? entry.capabilities : [],
+        size_bytes: Number.isSafeInteger(entry.size_bytes) ? entry.size_bytes : null,
+      });
+    } else {
+      models.set(handle, { handle, runtimeAvailable: true, ollama: null });
+    }
   }
 
   for (const model of Array.isArray(ollamaData.models) ? ollamaData.models : []) {
