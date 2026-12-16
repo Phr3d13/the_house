@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -228,6 +228,11 @@ test('Model Space serves host and staged House runtimes using Go platform names'
     await mkdir(join(stagedDir, 'build', 'lib', 'ollama'), { recursive: true });
     await writeFile(join(stagedDir, stagedEntrypoint), stagedBinary);
     await writeFile(join(stagedDir, 'build', 'lib', 'ollama', 'libstaged-test.so'), 'staged library');
+    const stagedHelperPath = join(stagedDir, 'build', 'lib', 'ollama', 'llama-server');
+    await writeFile(stagedHelperPath, 'staged runtime helper');
+    if (process.platform !== 'win32' && targetPlatform !== 'windows') {
+      await chmod(stagedHelperPath, 0o755);
+    }
 
     const staged = await enrollWorker(server, baseUrl, targetPlatform, targetArchitecture);
     const stagedPath = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(staged.node_id)}/runtime`;
@@ -241,6 +246,12 @@ test('Model Space serves host and staged House runtimes using Go platform names'
     assert.equal(manifest.entrypoint, stagedEntrypoint);
     assert.match(manifest.runtime_id, new RegExp(targetPlatform + '-' + targetArchitecture));
     assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/libstaged-test.so'));
+    const helperRecord = manifest.files.find(file => file.path === 'build/lib/ollama/llama-server');
+    assert.ok(helperRecord, 'runtime manifest must include its helper executable');
+    assert.equal(
+      helperRecord.executable,
+      process.platform !== 'win32' && targetPlatform !== 'windows',
+    );
 
     const binaryRecord = manifest.files.find(file => file.path === stagedEntrypoint);
     assert.ok(binaryRecord, 'runtime manifest must include its entrypoint');
