@@ -1137,3 +1137,94 @@ test('granted human users can review pending palettes only for residents granted
   );
   assert.equal(forbiddenDecision.status, 404, 'a user cannot review a palette for an ungranted resident');
 });
+
+test('Model Space enrollment and heartbeats use single-use keys and node-scoped credentials', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const ownerHeaders = {
+    'Content-Type': 'application/json',
+    'X-API-Key': TEST_OWNER_API_KEY,
+  };
+  assert.equal((await fetch(`${baseUrl}/api/v1/model-space`)).status, 401);
+
+  const keyResponse = await fetch(`${baseUrl}/api/v1/model-space/enrollment-keys`, {
+    method: 'POST', headers: ownerHeaders,
+    body: JSON.stringify({ label: 'test worker', expires_in_seconds: 900 }),
+  });
+  assert.equal(keyResponse.status, 201);
+  const key = (await keyResponse.json()).data;
+  assert.equal(typeof key.enrollment_key, 'string');
+
+  const node = {
+    name: 'test-node', worker_version: '0.1.0', platform: 'linux',
+    architecture: 'amd64', availability: 'available',
+    capabilities: {
+      cpu: { logical_processors: 8 },
+      memory: { status: 'available', total_bytes: 16000000000, available_bytes: 8000000000 },
+      gpu: { status: 'unknown', source: 'nvidia-smi', devices: [] },
+      runtimes: { ollama: { status: 'unavailable', endpoint: 'http://127.0.0.1:11434', installed_models: [], loaded_models: [] } },
+    },
+  };
+  const enrollResponse = await fetch(`${baseUrl}/api/v1/model-space/enroll`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollment_key: key.enrollment_key, node }),
+  });
+  assert.equal(enrollResponse.status, 200);
+  const credentials = (await enrollResponse.json()).data;
+  assert.ok(credentials.node_id && credentials.node_token);
+  assert.equal(credentials.heartbeat_interval_seconds, 30);
+
+  const duplicate = await fetch(`${baseUrl}/api/v1/model-space/enroll`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollment_key: key.enrollment_key, node }),
+  });
+  assert.equal(duplicate.status, 401);
+
+  const heartbeatPath = `${baseUrl}/api/v1/model-space/nodes/${credentials.node_id}/heartbeat`;
+  const heartbeatBody = { worker_version: '0.1.0', availability: 'available', active_jobs: 0, capabilities: node.capabilities };
+  const invalid = await fetch(heartbeatPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer not-the-node-token' },
+    body: JSON.stringify(heartbeatBody),
+  });
+  assert.equal(invalid.status, 404);
+
+  const heartbeat = await fetch(heartbeatPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.node_token}` },
+    body: JSON.stringify(heartbeatBody),
+  });
+  assert.equal(heartbeat.status, 200);
+  assert.equal((await heartbeat.json()).data.enabled, true);
+
+  const snapshotResponse = await fetch(`${baseUrl}/api/v1/model-space`, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } });
+  assert.equal(snapshotResponse.status, 200);
+  const snapshot = (await snapshotResponse.json()).data;
+  assert.equal(snapshot.nodes.length, 1);
+  assert.equal(snapshot.nodes[0].status, 'online');
+  assert.equal(snapshot.nodes[0].name, 'test-node');
+  assert.equal(JSON.stringify(snapshot).includes(credentials.node_token), false);
+
+  const disabled = await fetch(`${baseUrl}/api/v1/model-space/nodes/${credentials.node_id}/disable`, {
+    method: 'POST', headers: ownerHeaders,
+  });
+  assert.equal(disabled.status, 200);
+  const disabledHeartbeat = await fetch(heartbeatPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.node_token}` },
+    body: JSON.stringify(heartbeatBody),
+  });
+  assert.equal(disabledHeartbeat.status, 200);
+  assert.equal((await disabledHeartbeat.json()).data.enabled, false);
+
+  const revoked = await fetch(`${baseUrl}/api/v1/model-space/nodes/${credentials.node_id}/revoke`, {
+    method: 'POST', headers: ownerHeaders,
+  });
+  assert.equal(revoked.status, 200);
+  const afterRevoke = await fetch(heartbeatPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.node_token}` },
+    body: JSON.stringify(heartbeatBody),
+  });
+  assert.equal(afterRevoke.status, 404);
+});
+

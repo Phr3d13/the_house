@@ -46,6 +46,7 @@ import { createUserApiKey } from './security/user-api-key.js';
 import { createOwnerPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
+import { ModelSpaceRegistry } from './model-space/registry.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
@@ -171,10 +172,12 @@ export class HouseServer {
     this.ownerSessions = new OwnerSessionStore();
     this.userSessions = new UserSessionStore();
     this.loginRateLimiter = new LoginRateLimiter();
+    this.modelSpaceEnrollmentRateLimiter = new LoginRateLimiter({ maxFailures: 8 });
     this.dataDir = options.dataDir || './data';
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
+    this.modelSpaceRegistry = new ModelSpaceRegistry({ storage: this.storage });
     this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
     this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
     this.eventStreams = new Set();
@@ -827,6 +830,10 @@ export class HouseServer {
         const loginAddress = req.socket.remoteAddress || 'unknown';
         const loginPaths = ['/api/auth/login', '/api/auth/user/login'];
         const isLoginRequest = req.method === 'POST' && loginPaths.includes(requestPath);
+        const isModelSpaceEnrollmentRequest =
+          req.method === 'POST' && requestPath === '/api/v1/model-space/enroll';
+        const isModelSpaceHeartbeatRequest =
+          req.method === 'POST' && /^\/api\/v1\/model-space\/nodes\/[^/]+\/heartbeat$/.test(requestPath);
         if (isLoginRequest) {
           const loginStatus = this.loginRateLimiter.getStatus(loginAddress);
           if (!loginStatus.allowed) {
@@ -835,6 +842,18 @@ export class HouseServer {
               'Retry-After': String(Math.max(1, Math.ceil(loginStatus.retry_after_ms / 1000))),
             });
             res.end(JSON.stringify({ success: false, error: 'Too many unsuccessful sign-in attempts. Try again later.' }));
+            return;
+          }
+        }
+
+        if (isModelSpaceEnrollmentRequest) {
+          const enrollmentStatus = this.modelSpaceEnrollmentRateLimiter.getStatus(loginAddress);
+          if (!enrollmentStatus.allowed) {
+            res.writeHead(429, {
+              'Content-Type': 'application/json',
+              'Retry-After': String(Math.max(1, Math.ceil(enrollmentStatus.retry_after_ms / 1000))),
+            });
+            res.end(JSON.stringify({ success: false, error: 'Too many unsuccessful Model Space enrollment attempts. Try again later.' }));
             return;
           }
         }
@@ -976,7 +995,7 @@ export class HouseServer {
           return;
         }
 
-        if (requestPath.startsWith('/api/')) {
+        if (requestPath.startsWith('/api/') && !isModelSpaceEnrollmentRequest && !isModelSpaceHeartbeatRequest) {
           const ownerToken = this.#ownerSessionFromRequest(req);
           const ownerSessionValid = this.ownerSessions.isValid(ownerToken);
           const userToken = this.#userSessionFromRequest(req);
@@ -1133,6 +1152,14 @@ export class HouseServer {
 
         // Route request
         const response = await this.#routeRequest(method, pathname, query, body, req.headers, req.housePrincipal || null);
+
+        if (isModelSpaceEnrollmentRequest) {
+          if (response.statusCode >= 200 && response.statusCode < 300) {
+            this.modelSpaceEnrollmentRateLimiter.reset(loginAddress);
+          } else if (response.statusCode === 401) {
+            this.modelSpaceEnrollmentRateLimiter.recordFailure(loginAddress);
+          }
+        }
 
         // Send response
         const headers = {
@@ -2020,6 +2047,91 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
+
+
+      // The only unauthenticated API v1 paths are the explicit worker protocol.
+      // Enrollment keys are single-use; heartbeats require a node-scoped token.
+      if (path === 'model-space/enroll' && method === 'POST') {
+        try {
+          const enrolled = this.modelSpaceRegistry.enroll(body || {});
+          if (!enrolled) return { statusCode: 401, body: { success: false, error: 'Enrollment key is invalid, expired, already used, or revoked.' } };
+          return { statusCode: 200, body: { success: true, data: enrolled, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
+          console.error('[House Model Space] Worker enrollment failed:', error?.message || error);
+          return { statusCode: 500, body: { success: false, error: 'Worker enrollment failed.' } };
+        }
+      }
+
+      const workerHeartbeatMatch = path.match(/^model-space\/nodes\/([^/]+)\/heartbeat$/);
+      if (workerHeartbeatMatch && method === 'POST') {
+        const authorization = typeof headers?.authorization === 'string' ? headers.authorization : '';
+        const bearer = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(authorization)?.[1] || '';
+        try {
+          const heartbeat = this.modelSpaceRegistry.heartbeat(workerHeartbeatMatch[1], bearer, body || {});
+          if (!heartbeat) return { statusCode: 404, body: { success: false, error: 'Worker node is unavailable or its credential is invalid.' } };
+          return { statusCode: 200, body: { success: true, data: heartbeat, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
+          console.error('[House Model Space] Worker heartbeat failed:', error?.message || error);
+          return { statusCode: 500, body: { success: false, error: 'Worker heartbeat failed.' } };
+        }
+      }
+
+      // Owner-only Model Space administration. These routes never enter the
+      // two-path worker allowlist above.
+      if (path === 'model-space' && method === 'GET') {
+        return { statusCode: 200, body: { success: true, data: this.modelSpaceRegistry.getSnapshot(), timestamp: new Date().toISOString() } };
+      }
+
+      if (path === 'model-space/enrollment-keys' && method === 'POST') {
+        try {
+          const expiresInSeconds = body?.expires_in_seconds === undefined ? 900 : body.expires_in_seconds;
+          if (!Number.isSafeInteger(expiresInSeconds)) {
+            return { statusCode: 400, body: { success: false, error: 'expires_in_seconds must be an integer between 60 and 3600.' } };
+          }
+          const key = this.modelSpaceRegistry.createEnrollmentKey({
+            label: body?.label ?? '',
+            expiresInSeconds,
+          });
+          return { statusCode: 201, body: { success: true, data: key, timestamp: new Date().toISOString() } };
+        } catch (error) {
+          if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
+          if (error?.code === 'MODEL_SPACE_KEY_LIMIT') return { statusCode: 409, body: { success: false, error: error.message } };
+          console.error('[House Model Space] Enrollment-key creation failed:', error?.message || error);
+          return { statusCode: 500, body: { success: false, error: 'Could not create a Model Space enrollment key.' } };
+        }
+      }
+
+      const enrollmentKeyMatch = path.match(/^model-space\/enrollment-keys\/([^/]+)$/);
+      if (enrollmentKeyMatch && method === 'DELETE') {
+        try {
+          const revoked = this.modelSpaceRegistry.revokeEnrollmentKey(enrollmentKeyMatch[1]);
+          return revoked
+            ? { statusCode: 200, body: { success: true, data: { revoked: true }, timestamp: new Date().toISOString() } }
+            : { statusCode: 404, body: { success: false, error: 'Active enrollment key not found.' } };
+        } catch (error) {
+          if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
+          return { statusCode: 500, body: { success: false, error: 'Could not revoke the enrollment key.' } };
+        }
+      }
+
+      const nodeActionMatch = path.match(/^model-space\/nodes\/([^/]+)\/(enable|disable|revoke)$/);
+      if (nodeActionMatch && method === 'POST') {
+        const [, nodeId, action] = nodeActionMatch;
+        try {
+          const changed = action === 'revoke'
+            ? this.modelSpaceRegistry.revokeNode(nodeId)
+            : this.modelSpaceRegistry.setNodeEnabled(nodeId, action === 'enable');
+          return changed
+            ? { statusCode: 200, body: { success: true, data: { node_id: nodeId, action }, timestamp: new Date().toISOString() } }
+            : { statusCode: 404, body: { success: false, error: 'Active worker node not found.' } };
+        } catch (error) {
+          if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
+          console.error('[House Model Space] Node update failed:', error?.message || error);
+          return { statusCode: 500, body: { success: false, error: 'Could not update the worker node.' } };
+        }
+      }
 
       // A per-tab lease tells House that a human is actively engaged with a
       // resident. It is scoped to the authenticated principal and exact

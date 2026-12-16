@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.34.0';
+export const SCHEMA_VERSION = '1.35.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1278,13 +1278,60 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_memory_link_effect_receipts;
     `,
   },
+
+  {
+    version: '1.35.0',
+    up: `
+      -- Owner-enrolled external compute nodes. Workers receive independent
+      -- credentials and never receive House owner, resident, or chat access.
+      CREATE TABLE model_space_nodes (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 128),
+        worker_version TEXT NOT NULL,
+        platform TEXT NOT NULL CHECK(platform IN ('linux','windows','darwin')),
+        architecture TEXT NOT NULL,
+        availability TEXT NOT NULL CHECK(availability IN ('available','busy','paused','unavailable')),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+        token_hash TEXT UNIQUE,
+        capabilities TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(capabilities)),
+        heartbeat_interval_seconds INTEGER NOT NULL DEFAULT 30 CHECK(heartbeat_interval_seconds BETWEEN 10 AND 300),
+        active_jobs INTEGER NOT NULL DEFAULT 0 CHECK(active_jobs >= 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        revoked_at TEXT
+      );
+      CREATE INDEX idx_model_space_nodes_enabled_seen
+        ON model_space_nodes(enabled, last_seen_at DESC);
+
+      CREATE TABLE model_space_enrollment_keys (
+        id TEXT PRIMARY KEY NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        revoked_at TEXT,
+        node_id TEXT,
+        FOREIGN KEY (node_id) REFERENCES model_space_nodes(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_model_space_enrollment_keys_active
+        ON model_space_enrollment_keys(expires_at, consumed_at, revoked_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_model_space_enrollment_keys_active;
+      DROP TABLE IF EXISTS model_space_enrollment_keys;
+      DROP INDEX IF EXISTS idx_model_space_nodes_enabled_seen;
+      DROP TABLE IF EXISTS model_space_nodes;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.34.0',
+      version: '1.35.0',
     },
   },
 ];
