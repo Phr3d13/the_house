@@ -76,7 +76,11 @@ async function createFixture(t) {
   return { root, server, baseUrl, runtimeRoot: server.modelSpaceRuntimeRoot, hostPlatform, hostArchitecture };
 }
 
-function workerNode(platform, architecture, { models = [] } = {}) {
+function workerNode(platform, architecture, {
+  models = [],
+  gpuDevices = [],
+  computeBackends = ['cpu'],
+} = {}) {
   return {
     name: 'test-worker',
     worker_version: '0.3.0',
@@ -86,7 +90,8 @@ function workerNode(platform, architecture, { models = [] } = {}) {
     capabilities: {
       cpu: { logical_processors: 4 },
       memory: { status: 'unknown' },
-      gpu: { status: 'unknown', devices: [] },
+      gpu: { status: gpuDevices.length ? 'available' : 'unknown', devices: gpuDevices },
+      compute: { available_backends: computeBackends },
       runtimes: {
         house: {
           status: 'available',
@@ -252,6 +257,45 @@ test('Model Space serves host and staged House runtimes using Go platform names'
   );
   assert.equal(unsupportedResponse.status, 409);
   assert.equal((await unsupportedResponse.json()).error, 'runtime_not_available');
+});
+
+test('Model Space falls back to a staged CPU runtime when the preferred GPU package is unavailable', async t => {
+  const { server, baseUrl, hostPlatform, hostArchitecture } = await createFixture(t);
+  const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
+    gpuDevices: [{ vendor: 'nvidia', backends: ['cuda', 'vulkan'] }],
+    computeBackends: ['cpu', 'cuda', 'vulkan'],
+  });
+  const response = await fetch(
+    baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
+    { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
+  );
+  assert.equal(response.status, 200, await response.text());
+  const manifest = await response.json();
+  assert.equal(manifest.backend, 'cpu');
+  assert.match(manifest.selection_reason, /falling back to CPU/i);
+});
+
+test('Model Space selects a staged accelerated package when it is available', async t => {
+  const { server, baseUrl, hostPlatform, hostArchitecture, runtimeRoot } = await createFixture(t);
+  const platformRoot = join(runtimeRoot, hostPlatform + '-' + hostArchitecture);
+  const cudaRoot = join(platformRoot, 'cuda');
+  await mkdir(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13'), { recursive: true });
+  await writeFile(join(cudaRoot, 'ollama'), 'staged CUDA runtime');
+  await writeFile(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13', 'libggml-cuda.so'), 'CUDA backend');
+
+  const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
+    gpuDevices: [{ vendor: 'nvidia', backends: ['cuda', 'vulkan'] }],
+    computeBackends: ['cpu', 'cuda', 'vulkan'],
+  });
+  const response = await fetch(
+    baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
+    { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
+  );
+  assert.equal(response.status, 200, await response.text());
+  const manifest = await response.json();
+  assert.equal(manifest.backend, 'cuda');
+  assert.equal(manifest.runtime_id.includes('-cuda-'), true);
+  assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/cuda_v13/libggml-cuda.so'));
 });
 
 test('Model Space HTTP connection accepts v2 workers and streams inference events back to House', async t => {
