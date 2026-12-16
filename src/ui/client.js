@@ -279,7 +279,7 @@ function ensureConversationToolbar() {
     addConversationParticipantButton.addEventListener("click", () => void openAddConversationParticipant());
     label.htmlFor = "houseConversationThreadSelect";
     conversationThreadSelect.id = "houseConversationThreadSelect";
-    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton, inferenceUsagePanel, addConversationParticipantButton);
+    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, addConversationParticipantButton, conversationInvitationsButton, inferenceUsagePanel);
     chatContainer.parentElement.insertBefore(conversationToolbar, chatContainer);
 }
 
