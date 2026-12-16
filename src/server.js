@@ -4041,10 +4041,6 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     throw error;
   }
 }
-));
-  if (!match) return null;
-  try { return decodeURIComponent(match[1]); } catch { return null; }
-}
 
 function watchUiAssets(onChange) {
   const directories = [
