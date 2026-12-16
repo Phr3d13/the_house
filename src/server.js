@@ -2178,7 +2178,8 @@ export class HouseServer {
       entrypoint,
       files: Object.freeze(files),
       environment: Object.freeze({
-        num_parallel: process.env.HOUSE_INFERENCE_NUM_PARALLEL || process.env.OLLAMA_NUM_PARALLEL || '1',
+        // A worker connection currently runs one inference job at a time.
+        num_parallel: '1',
         context_length: process.env.HOUSE_INFERENCE_CONTEXT_LENGTH || null,
         flash_attention: process.env.HOUSE_INFERENCE_FLASH_ATTENTION || null,
         kv_cache_type: process.env.HOUSE_INFERENCE_KV_CACHE_TYPE || null,
