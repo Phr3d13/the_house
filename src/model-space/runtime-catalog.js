@@ -11,7 +11,7 @@ const SUPPORTED_ARCHITECTURES = new Set(['amd64', 'arm64']);
 const SUPPORTED_BACKENDS = new Set(['cpu', 'cuda', 'rocm', 'vulkan', 'metal']);
 
 function versionParts(value) {
-  if (typeof value !== 'string' || !/^\\d+(?:\\.\\d+){0,3}$/.test(value.trim())) return null;
+  if (typeof value !== 'string' || !/^\d+(?:\.\d+){0,3}$/.test(value.trim())) return null;
   return value.trim().split('.').map(part => Number(part));
 }
 
