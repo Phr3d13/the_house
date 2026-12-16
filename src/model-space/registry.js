@@ -265,6 +265,13 @@ export class ModelSpaceRegistry {
     return this.sessions.get(String(nodeId)) || null;
   }
 
+  async closeSessions(reason = new Error('House is closing Model Space worker connections')) {
+    const entries = [...this.sessions.entries()];
+    for (const [nodeId, session] of entries) this.detachSession(nodeId, session);
+    await Promise.all(entries.map(([, session]) => session.close(reason)));
+    return entries.length;
+  }
+
   listAvailableRemoteModels() {
     const profiles = new Map();
     for (const [nodeId, session] of this.sessions.entries()) {
