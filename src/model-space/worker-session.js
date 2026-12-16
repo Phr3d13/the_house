@@ -75,16 +75,17 @@ export class ModelSpaceWorkerSession {
     this.workerVersion = null;
     this.capabilities = {};
     this.activeJob = null;
+    this.awaitingIdleHeartbeat = false;
     this.connectedAt = new Date().toISOString();
     this.lastMessageAt = this.connectedAt;
   }
 
   get activeJobs() {
-    return this.activeJob ? 1 : 0;
+    return this.activeJob || this.awaitingIdleHeartbeat ? 1 : 0;
   }
 
   supportsModel(modelId) {
-    if (!this.ready || this.closed || this.activeJob) return false;
+    if (!this.ready || this.closed || this.activeJobs > 0) return false;
     if (typeof modelId !== 'string' || !modelId.trim()) return false;
     const runtimes = this.capabilities?.runtimes || {};
     const runtime = runtimes.house || runtimes.ollama;
@@ -123,11 +124,17 @@ export class ModelSpaceWorkerSession {
     const availability = typeof message.availability === 'string' ? message.availability : 'available';
     const workerVersion = typeof message.worker_version === 'string'
       ? message.worker_version : this.workerVersion;
+    const reportedActiveJobs = Number.isSafeInteger(message.active_jobs) && message.active_jobs >= 0
+      ? message.active_jobs : 0;
+    if (message.type === 'heartbeat' && reportedActiveJobs === 0) {
+      this.awaitingIdleHeartbeat = false;
+    }
+    const activeJobs = Math.max(this.activeJobs, reportedActiveJobs);
 
     const result = this.registry.heartbeat(this.nodeId, this.nodeToken, {
       worker_version: workerVersion,
-      availability,
-      active_jobs: this.activeJobs,
+      availability: activeJobs > 0 ? 'busy' : availability,
+      active_jobs: activeJobs,
       capabilities,
     });
     if (!result) {
@@ -166,6 +173,7 @@ export class ModelSpaceWorkerSession {
     if (event.type === 'completed' || event.type === 'failed' || event.type === 'cancelled') {
       const job = this.activeJob;
       this.activeJob = null;
+      this.awaitingIdleHeartbeat = true;
       if (job.cancelResolve) {
         job.cancelResolve(event.type === 'cancelled' && event.data.confirmed === true);
         job.cancelResolve = null;
