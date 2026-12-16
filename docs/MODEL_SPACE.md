@@ -56,7 +56,7 @@ runtimes/
       lib/ollama/...
 ```
 
-Use the backend directory names `cpu`, `cuda`, `rocm`, `vulkan`, and `metal`. The executable must be named `ollama.exe` on Windows and `ollama` on Linux/macOS. Supporting libraries belong under `build/lib/ollama` or `lib/ollama`. House includes regular files from those locations in the manifest. Symlinks are deliberately excluded.
+Use the backend directory names `cpu`, `cuda`, `rocm`, `vulkan`, and `metal`. The executable must be named `ollama.exe` on Windows and `ollama` on Linux/macOS. Supporting libraries belong under `build/lib/ollama` or `lib/ollama`. House includes regular files and safely resolved in-bundle file symlinks from those locations in the manifest. File symlinks are materialized as regular files for workers; directory symlinks and links resolving outside the runtime bundle are excluded.
 
 Build each bundle from the House-vendored inference source for its actual target platform, architecture, and backend. Do not copy a Linux executable into a Windows or macOS folder and rename it. Do not put an NVIDIA-only build into the `cpu` directory. A bundle must include its complete executable and runtime dependencies.
 
