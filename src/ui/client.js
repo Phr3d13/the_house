@@ -4622,6 +4622,11 @@ function renderMessage(message) {
     } else if (message.role === "user" && metadata.sender?.kind === "user") {
         speaker.classList.add("human-user-speaker");
         speaker.textContent = metadata.sender.display_name || "User";
+    } else if (message.role === "user" && metadata.optimistic_sender === true) {
+        // The optimistic bubble is local-only; do not attribute it to the
+        // House owner while the server is still resolving its real sender.
+        speaker.classList.add("human-user-speaker");
+        speaker.textContent = "You";
     } else if (message.role === "user") {
         speaker.classList.add("owner-speaker");
         speaker.textContent = ownerDisplayName;
@@ -5065,7 +5070,7 @@ async function interjectActiveWorkRun() {
             content: content.trim(),
             resident_id: targetResidentId,
             conversation_id: conversationId,
-            metadata: { source: "owner_interjection", interjection_after_turn_id: precedingTurnId },
+            metadata: { source: "owner_interjection", interjection_after_turn_id: precedingTurnId, optimistic_sender: true },
             created_at: new Date().toISOString(),
         };
         renderMessage(optimisticMessage);
@@ -5160,6 +5165,7 @@ async function sendMessage() {
         content: text || `📷 ${selectedFiles.length} image${selectedFiles.length === 1 ? '' : 's'} attached`,
         resident_id: targetResidentId,
         conversation_id: targetConversationId,
+        metadata: { optimistic_sender: true },
         created_at: new Date(promptStartedAt).toISOString()
     };
     renderMessage(optimisticMessage);
