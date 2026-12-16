@@ -393,6 +393,20 @@ test('resident memory governance verifies evidence and preserves a complete revi
   assert.equal(invalidTags.not_executed, true,
     'invalid tags are rejected before the tag transaction begins');
 
+  const missingTagMemory = await executor.executeResidentCapability(
+    resident.id, 'house_manage_memory_tags',
+    { action: 'add', tags: ['valid-tag'] }, principal,
+  );
+  assert.equal(missingTagMemory.success, false);
+  assert.equal(missingTagMemory.not_executed, true);
+
+  const invalidRetraction = await executor.executeResidentCapability(
+    resident.id, 'house_retract_memory_link',
+    { link_id: '', reason: 'Exercise preflight validation.' }, principal,
+  );
+  assert.equal(invalidRetraction.success, false);
+  assert.equal(invalidRetraction.not_executed, true);
+
   const update = await executor.executeResidentCapability(
     resident.id, 'house_update_memory',
     { memory_id: oldMemory.id, content: 'The meme attribution was incorrect; the verified entry names the correct film.', reason: 'Checked the original reference.', source_experience_ids: [evidenceId] },

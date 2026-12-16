@@ -1514,15 +1514,19 @@ export class ToolExecutor {
             : {}),
         });
       } else if (capability === 'house_retract_memory_link') {
-        if (typeof args.link_id !== 'string' || !args.link_id.trim()) throw new Error('link_id is required');
-        optionalText(args, 'reason', 2000);
-        if (!args.reason?.trim()) throw new Error('A reason is required when retracting a memory relationship');
+        validateBeforeExecution(() => {
+          if (typeof args.link_id !== 'string' || !args.link_id.trim()) throw new Error('link_id is required');
+          optionalText(args, 'reason', 2000);
+          if (!args.reason?.trim()) throw new Error('A reason is required when retracting a memory relationship');
+        });
         data = retractResidentMemoryLink(this.storage, residentId, args.link_id, args.reason, { createdBy: 'resident' });
       } else if (capability === 'house_list_memory_links') {
         if (args.memory_id !== undefined && (typeof args.memory_id !== 'string' || !args.memory_id.trim())) throw new Error('memory_id must be a non-empty string');
         data = listResidentMemoryLinks(this.storage, residentId, args.memory_id || null);
       } else if (capability === 'house_manage_memory_tags') {
-        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        validateBeforeExecution(() => {
+          if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+        });
         const action = args.action || 'list';
         data = manageResidentMemoryTags(this.storage, residentId, args.memory_id, action, args.tags || []);
       } else if (capability === 'house_save_memory') {
