@@ -1157,12 +1157,12 @@ export class DatabaseStorage {
     return this.getConversationParticipants(conversationId);
   }
 
-  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId, { owner = false } = {}) {
+  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId)
     const conversation = this.getConversation(conversationId);
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
     const invitee = this.getHouseUser(inviteeUserId);
     if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
-    if (owner !== true && (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId))) {
+    if (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId)) {
       throw new Error('Inviter is not an active member of this conversation');
     }
     const residentIds = this.db.prepare(`
@@ -1187,7 +1187,7 @@ export class DatabaseStorage {
       DO UPDATE SET status = 'pending', invited_by_user_id = excluded.invited_by_user_id
       WHERE house_conversation_participants.status = 'declined'
     `).run({
-      ':conversation_id': conversationId, ':invitee_id': inviteeUserId, ':inviter_id': owner ? null : inviterUserId,
+      ':conversation_id': conversationId, ':invitee_id': inviteeUserId, ':inviter_id': inviterUserId,
     });
     return { invited: true, participants: this.getConversationParticipants(conversationId) };
   }
