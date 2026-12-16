@@ -1806,7 +1806,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             <div class="modal-header">
                 <div>
                     <h2 class="modal-title" id="modelSpaceTitle">Model Space</h2>
-                    <p style="color:#999;font-size:.84rem;margin:5px 0 0">Enroll machines that contribute House-managed local inference through a persistent outbound connection. Models must already be present in each worker's model cache; resource reservations and distributed single-model inference are not implemented yet.</p>
+                    <p style="color:#999;font-size:.84rem;margin:5px 0 0">Enroll machines that contribute House-managed local inference through a persistent outbound connection. Use `house-worker models` to list House-installed models and `house-worker install --model NAME` to transfer one selected model into the worker's private cache. Transfers are SHA-256 verified and resumable. Resource reservations and distributed single-model inference are not implemented yet.</p>
                 </div>
                 <button class="close-btn" id="closeModelSpaceBtn" type="button" aria-label="Close Model Space">&times;</button>
             </div>
