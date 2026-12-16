@@ -310,6 +310,11 @@ function checkEnv {
     } else {
         $script:VERSION=$env:VERSION
     }
+    # Git describe can return only a commit hash when this vendored source has
+    # no reachable v-prefixed tag. Never embed an empty Ollama API version.
+    if ([string]::IsNullOrWhiteSpace($script:VERSION)) {
+        $script:VERSION = "0.0.0"
+    }
     $pattern = "(\d+[.]\d+[.]\d+).*"
     if ($script:VERSION -match $pattern) {
         $script:PKG_VERSION=$matches[1]
