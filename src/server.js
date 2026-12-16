@@ -129,6 +129,8 @@ function runtimeBackendFromDirectoryName(name) {
 
 async function detectRuntimeBundleBackends(root) {
   const backends = new Set();
+  const rootBackend = runtimeBackendFromDirectoryName(basename(root));
+  if (rootBackend) backends.add(rootBackend);
   const visited = new Set();
   const inspect = async (directory, depth) => {
     if (depth > 2 || visited.has(directory)) return;
@@ -143,6 +145,8 @@ async function detectRuntimeBundleBackends(root) {
     }
   };
   await inspect(root, 0);
+  await inspect(resolve(root, 'build', 'lib', 'ollama'), 0);
+  await inspect(resolve(root, 'lib', 'ollama'), 0);
   if (backends.size === 0) backends.add('cpu');
   return backends;
 }
