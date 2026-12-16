@@ -243,7 +243,8 @@ test('Model Space serves host and staged House runtimes using Go platform names'
     assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/libstaged-test.so'));
 
     const binaryRecord = manifest.files.find(file => file.path === stagedEntrypoint);
-    assert.ok(binaryRecord?.executable);
+    assert.ok(binaryRecord, 'runtime manifest must include its entrypoint');
+    assert.equal(binaryRecord.executable, targetPlatform !== 'windows');
     assert.equal(binaryRecord.sha256, createHash('sha256').update(stagedBinary).digest('hex'));
     const downloadResponse = await fetch(
       stagedPath + '/file?path=' + encodeURIComponent(binaryRecord.path),
