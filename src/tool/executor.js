@@ -858,7 +858,7 @@ export class ToolExecutor {
         data = listResidentToolHistory(this.storage, residentId, args);
       } else if (capability === 'house_read_tool_call') {
         data = readResidentToolCall(this.storage, residentId, args.turn_id, args.call_id);
-        if (!data) throw markNotExecuted(new Error('The requested native tool call was not found in this resident\\'s own turn history'));
+        if (!data) throw markNotExecuted(new Error('The requested native tool call was not found in this resident\'s own turn history'));
       } else if (capability === 'house_record_tool_learning') {
         data = recordResidentToolLearning(this.storage, residentId, args, provenance);
         recordActivity('note', 'succeeded', 'Resident recorded a sourced tool-learning assessment', {
@@ -2151,7 +2151,7 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         },
       }],
-      ['house_read_tool_call', 'Read one exact native House capability journal entry from your own history. Requires the exact turn_id and call_id pair returned by house_list_tool_history. Returns bounded arguments, result, and evidence status with common secret fields redacted. Does not expose another resident\\'s calls. A journal preview is marked and must not be treated as the complete result.', {
+      ['house_read_tool_call', 'Read one exact native House capability journal entry from your own history. Requires the exact turn_id and call_id pair returned by house_list_tool_history. Returns bounded arguments, result, and evidence status with common secret fields redacted. Does not expose another resident\'s calls. A journal preview is marked and must not be treated as the complete result.', {
         type: 'object', properties: {
           turn_id: { type: 'string', minLength: 1, maxLength: 200 },
           call_id: { type: 'string', minLength: 1, maxLength: 200 },
