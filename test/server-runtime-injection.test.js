@@ -75,7 +75,9 @@ test('HouseServer initializes through an injected runtime adapter without spawni
   assert.equal(initializeCalls, 1);
 });
 
-test('HouseServer defaults runtime inference concurrency to one', async (t) => {
+test('HouseServer defaults runtime inference concurrency to one when no environment override is set', async (t) => {
+  const priorConcurrency = process.env.HOUSE_MAX_CONCURRENT_INFERENCE;
+  delete process.env.HOUSE_MAX_CONCURRENT_INFERENCE;
   const dataDir = await mkdtemp(join(tmpdir(), 'house-runtime-concurrency-default-'));
   let received;
   const adapter = {
@@ -102,8 +104,13 @@ test('HouseServer defaults runtime inference concurrency to one', async (t) => {
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  await server.initialize();
-  assert.equal(received, 1);
+  try {
+    await server.initialize();
+    assert.equal(received, 1);
+  } finally {
+    if (priorConcurrency === undefined) delete process.env.HOUSE_MAX_CONCURRENT_INFERENCE;
+    else process.env.HOUSE_MAX_CONCURRENT_INFERENCE = priorConcurrency;
+  }
 });
 
 test('terminal HUD distinguishes idle House default, assigned resident model, and active specialist model', async (t) => {
