@@ -50,7 +50,7 @@ import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { ModelSpaceRegistry } from './model-space/registry.js';
 import { ModelSpaceWorkerSession } from './model-space/worker-session.js';
-import { selectModelSpaceRuntimeBackend } from './model-space/runtime-selection.js';
+import { getModelSpaceRuntimeBackendPreferences, selectModelSpaceRuntimeBackend } from './model-space/runtime-selection.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
@@ -1955,13 +1955,6 @@ export class HouseServer {
     const architecture = typeof node?.architecture === 'string' ? node.architecture : '';
     const housePlatform = houseRuntimePlatform();
     const houseArchitecture = houseRuntimeArchitecture();
-    const selection = selectModelSpaceRuntimeBackend(node?.capabilities || {});
-    const backend = selection.backend;
-    const cacheKey = [platform, architecture, backend].join('/');
-    const cached = this.modelSpaceRuntimeManifest.get(cacheKey);
-    if (cached) {
-      return { statusCode: 200, body: cached.manifest, runtimeRoot: cached.root };
-    }
 
     if (!['linux', 'windows', 'darwin'].includes(platform) ||
         !['amd64', 'arm64'].includes(architecture)) {
@@ -1975,7 +1968,6 @@ export class HouseServer {
           house_architecture: houseArchitecture,
           worker_platform: platform,
           worker_architecture: architecture,
-          requested_backend: backend,
         },
       };
     }
@@ -1983,66 +1975,95 @@ export class HouseServer {
     const entrypoint = platform === 'windows' ? 'ollama.exe' : 'ollama';
     const runsOnHouseHost = platform === housePlatform && architecture === houseArchitecture;
     const supervisor = runsOnHouseHost ? this.runtime?.inferenceDaemonSupervisor : null;
-    let root = null;
-    let binaryPath = null;
-    let runtimeVersion = 'staged';
-    let hostRuntimeBackends = new Set();
+    const hostRuntimeBackends = new Set();
+    const availableBundles = new Map();
 
+    const registerBundle = async (candidateRoot, runtimeVersion = 'staged') => {
+      let rootInfo;
+      let binaryInfo;
+      const candidateBinary = resolve(candidateRoot, entrypoint);
+      try {
+        rootInfo = await lstat(candidateRoot);
+        binaryInfo = await lstat(candidateBinary);
+      } catch {
+        return new Set();
+      }
+      if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
+          !binaryInfo.isFile() || binaryInfo.isSymbolicLink()) {
+        return new Set();
+      }
+      const backends = await detectRuntimeBundleBackends(candidateRoot);
+      for (const backend of backends) {
+        if (!availableBundles.has(backend)) {
+          availableBundles.set(backend, {
+            root: candidateRoot,
+            binaryPath: candidateBinary,
+            runtimeVersion,
+          });
+        }
+      }
+      return backends;
+    };
+
+    // Prefer the runtime already managed by House when it matches this worker's
+    // OS and architecture. This keeps the host and its local worker on the
+    // exact same verified runtime build.
     if (runsOnHouseHost && supervisor?.binaryPath) {
       const hostRoot = dirname(supervisor.binaryPath);
-      hostRuntimeBackends = await detectRuntimeBundleBackends(hostRoot);
-      if (hostRuntimeBackends.has(backend)) {
-        root = hostRoot;
-        binaryPath = supervisor.binaryPath;
-        runtimeVersion = String(supervisor.getStatus?.()?.version || 'managed');
-      }
+      const backends = await registerBundle(
+        hostRoot,
+        String(supervisor.getStatus?.()?.version || 'managed'),
+      );
+      for (const backend of backends) hostRuntimeBackends.add(backend);
     }
 
-    if (!root) {
-      const platformRoot = resolve(this.modelSpaceRuntimeRoot, platform + '-' + architecture);
-      const backendRoot = resolve(platformRoot, backend);
-      const candidates = [backendRoot, platformRoot];
-      for (const candidateRoot of candidates) {
-        let rootInfo;
-        let binaryInfo;
-        const candidateBinary = resolve(candidateRoot, entrypoint);
-        try {
-          rootInfo = await lstat(candidateRoot);
-          binaryInfo = await lstat(candidateBinary);
-        } catch {
-          continue;
-        }
-        if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
-            !binaryInfo.isFile() || binaryInfo.isSymbolicLink()) {
-          continue;
-        }
-        const availableBackends = await detectRuntimeBundleBackends(candidateRoot);
-        if (!availableBackends.has(backend)) continue;
-        root = candidateRoot;
-        binaryPath = candidateBinary;
-        break;
-      }
+    // Each target may have isolated packages at <platform>-<arch>/<backend>.
+    // A legacy flat bundle at <platform>-<arch> remains supported when it
+    // contains the target executable. Explicit backend packages are registered
+    // first so a mixed legacy bundle cannot shadow a more specific package.
+    const platformRoot = resolve(this.modelSpaceRuntimeRoot, platform + '-' + architecture);
+    for (const backend of ['cuda', 'rocm', 'vulkan', 'metal', 'cpu']) {
+      await registerBundle(resolve(platformRoot, backend));
+    }
+    await registerBundle(platformRoot);
+
+    const availableBackends = new Set(availableBundles.keys());
+    const selection = selectModelSpaceRuntimeBackend(
+      node?.capabilities || {},
+      availableBackends,
+    );
+    const backend = selection.backend;
+    const cacheKey = [platform, architecture, backend].join('/');
+    const cached = backend ? this.modelSpaceRuntimeManifest.get(cacheKey) : null;
+    if (cached) {
+      return { statusCode: 200, body: cached.manifest, runtimeRoot: cached.root };
     }
 
-    if (!root || !binaryPath) {
+    const selectedBundle = backend ? availableBundles.get(backend) : null;
+    if (!selectedBundle) {
+      const preferences = getModelSpaceRuntimeBackendPreferences(node?.capabilities || {});
       return {
         statusCode: 409,
         body: {
           success: false,
           error: 'runtime_not_available',
-          message: 'House has no compatible ' + backend + ' inference runtime for ' +
-            platform + '/' + architecture + '. Stage a matching bundle under ' +
-            platform + '-' + architecture + '/' + backend + '/ in the Model Space runtime root.',
+          message: 'House has no compatible inference runtime for ' + platform + '/' +
+            architecture + '. No reported hardware backend or CPU fallback has a staged package.',
           house_platform: housePlatform,
           house_architecture: houseArchitecture,
           worker_platform: platform,
           worker_architecture: architecture,
-          requested_backend: backend,
+          requested_backends: preferences,
+          available_backends: [...availableBackends],
           selection_reason: selection.reason,
           host_runtime_backends: [...hostRuntimeBackends],
         },
       };
     }
+
+    const root = selectedBundle.root;
+    const binaryPath = selectedBundle.binaryPath;
+    const runtimeVersion = selectedBundle.runtimeVersion;
 
     const roots = [
       { path: binaryPath, prefix: entrypoint },
@@ -2089,7 +2110,7 @@ export class HouseServer {
     }
     files.sort((left, right) => left.path.localeCompare(right.path));
     const fingerprint = createHash('sha256')
-      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\n'))
+      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\\n'))
       .digest('hex')
       .slice(0, 24);
     const manifest = Object.freeze({
@@ -2100,6 +2121,7 @@ export class HouseServer {
       platform,
       architecture,
       backend,
+      runtime_version: runtimeVersion,
       selection_reason: selection.reason,
       entrypoint,
       files: Object.freeze(files),
