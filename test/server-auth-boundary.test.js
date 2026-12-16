@@ -1250,3 +1250,30 @@ test('Model Space enrollment and heartbeats use single-use keys and node-scoped 
   assert.equal(afterRevoke.status, 404);
 });
 
+test('Model Space enrollment attempts are rate-limited by remote address', async (t) => {
+  const { baseUrl } = await startIsolatedServer(t);
+  const node = {
+    name: 'rate-limit-test',
+    worker_version: '0.1.0',
+    platform: 'linux',
+    architecture: 'amd64',
+    availability: 'available',
+    capabilities: { cpu: { logical_processors: 2 } },
+  };
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await fetch(`${baseUrl}/api/v1/model-space/enroll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enrollment_key: 'invalid-enrollment-key-'.padEnd(40, 'x'), node }),
+    });
+    assert.equal(response.status, 401);
+  }
+  const limited = await fetch(`${baseUrl}/api/v1/model-space/enroll`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollment_key: 'invalid-enrollment-key-'.padEnd(40, 'x'), node }),
+  });
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
+});
+

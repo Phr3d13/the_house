@@ -1663,7 +1663,7 @@ function renderModelSpaceNodes(nodes) {
             toggle.className = "btn btn-secondary";
             toggle.dataset.modelSpaceAction = node.enabled ? "disable" : "enable";
             toggle.dataset.nodeId = node.id;
-            toggle.textContent = node.enabled ? "Pause worker" : "Resume worker";
+            toggle.textContent = node.enabled ? "Pause worker" : "Enable worker";
             actions.append(toggle);
 
             const revoke = document.createElement("button");
@@ -1791,7 +1791,7 @@ async function setModelSpaceNodeAction(nodeId, action) {
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.success !== true) throw new Error(result.error || "Worker update failed");
         await refreshModelSpace();
-        modelSpaceStatus.textContent = action === "revoke" ? "Worker credential revoked." : action === "disable" ? "Worker paused." : "Worker resumed.";
+        modelSpaceStatus.textContent = action === "revoke" ? "Worker credential revoked." : action === "disable" ? "Worker paused; it will stop at its next heartbeat." : "Worker enabled. Start `house-worker run` on that machine to reconnect.";
     } catch (error) {
         modelSpaceStatus.textContent = "Worker update failed: " + error.message;
     }

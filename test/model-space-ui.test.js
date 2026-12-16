@@ -25,6 +25,8 @@ test('Model Space UI creates one-time keys and never persists the raw secret in 
 test('Model Space worker controls support pause, resume, and credential revocation', () => {
   assert.match(client, /async function setModelSpaceNodeAction/);
   assert.match(client, /"enable", "disable", "revoke"/);
+  assert.match(client, /Enable worker/);
+  assert.match(client, /house-worker run.*reconnect/);
   assert.match(client, /Revoke access/);
   assert.match(client, /Worker credential revoked/);
 });
