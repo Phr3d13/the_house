@@ -37,3 +37,10 @@ test('Model Space UI displays House-managed worker runtime inventory', () => {
   assert.match(client, /appendModelSpaceLine\(details, "House runtime"/);
   assert.match(client, /model\.vram_bytes \?\? model\.size_vram_bytes/);
 });
+
+
+test('Model Space panel explains how to list and install verified worker models', () => {
+  assert.match(html, /house-worker models/);
+  assert.match(html, /house-worker install --model NAME/);
+  assert.match(html, /SHA-256 verified and resumable/);
+});
