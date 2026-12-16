@@ -168,6 +168,23 @@ test('tool learning is appended to the Memory Palace with exact validated call p
   assert.equal(duplicate.success, true);
   assert.equal(duplicate.data.duplicate, true);
   assert.equal(duplicate.data.memory.id, saved.data.memory.id);
+
+  const disputed = await executor.executeResidentCapability(resident.id, 'house_dispute_memory', {
+    memory_id: saved.data.memory.id,
+    reason: 'A later review found that the original assessment overstated the lookup quality.',
+  }, principal);
+  assert.equal(disputed.success, true);
+  assert.equal(disputed.data.status, 'disputed');
+  const replacement = await executor.executeResidentCapability(resident.id, 'house_record_tool_learning', {
+    turn_id: turn.id, call_id: 'call-learn', assessment: 'helpful',
+    context: 'Identify the origin of a meme mentioned in the conversation.',
+    reason: 'A complete entry was subsequently verified in the same call evidence.',
+    takeaway: 'The direct KYM lookup was helpful when the result was complete and matched the intended entry.',
+  }, principal);
+  assert.equal(replacement.success, true);
+  assert.equal(replacement.data.saved, true);
+  assert.notEqual(replacement.data.memory.id, saved.data.memory.id);
+  assert.equal(replacement.data.memory.metadata.assessment, 'helpful');
 });
 
 test('non-terminal and uncertain tool calls cannot be labeled helpful or unhelpful', async (t) => {

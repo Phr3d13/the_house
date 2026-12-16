@@ -64,6 +64,17 @@ export function residentOwnsExperience(storage, residentId, experienceId) {
       "AND p.participant_kind = 'resident' AND p.participant_id = :resident_id AND p.status = 'accepted'))"
     ).get({ ':source_id': sourceId, ':resident_id': residentId }));
   }
+  if (kind === 'tool_call') {
+    const separator = sourceId.indexOf('/');
+    if (separator <= 0 || separator === sourceId.length - 1) return false;
+    const turnId = sourceId.slice(0, separator);
+    const callId = sourceId.slice(separator + 1);
+    return Boolean(db.prepare(
+      'SELECT 1 FROM conversation_turn_tool_calls c ' +
+      'JOIN conversation_turns t ON t.id = c.turn_id ' +
+      'WHERE c.turn_id = :turn_id AND c.call_id = :call_id AND t.resident_id = :resident_id'
+    ).get({ ':turn_id': turnId, ':call_id': callId, ':resident_id': residentId }));
+  }
   if (kind === 'activity') {
     return Boolean(db.prepare(
       'SELECT 1 FROM house_agency_activity WHERE id = :source_id AND resident_id = :resident_id'
@@ -79,8 +90,8 @@ export function residentOwnsExperience(storage, residentId, experienceId) {
 
 export function validateResidentExperienceIds(storage, residentId, ids, { maxItems = 20 } = {}) {
   if (!Array.isArray(ids) || ids.length > maxItems ||
-      ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200)) {
-    throw new TypeError('source_experience_ids must contain at most ' + maxItems + ' non-empty experience IDs');
+      ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 500)) {
+    throw new TypeError('source_experience_ids must contain at most ' + maxItems + ' non-empty experience IDs (500 characters each)');
   }
   const normalized = normalizedEvidenceIds(ids);
   if (normalized.length !== ids.length) throw new TypeError('source_experience_ids must not contain duplicate IDs');

@@ -262,7 +262,7 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   }
   if (canAssessToolLearning) {
     guidance.push(
-      'When a tool attempt teaches a reusable lesson, inspect its exact journal entry and compare the returned evidence with the task goal. Use house_record_tool_learning to record a contextual assessment and a narrow reusable takeaway. A resident assessment is interpretation, not independent proof. Do not assess a running call; unresolved/non-terminal calls can only be marked inconclusive. One assessment is stored per call; correct it through the Memory Palace lifecycle rather than creating duplicates.'
+      'When a tool attempt teaches a reusable lesson, inspect its exact journal entry and compare the returned evidence with the task goal. Use house_record_tool_learning to record a contextual assessment and a narrow reusable takeaway. A resident assessment is interpretation, not independent proof. Do not assess a running call; unresolved/non-terminal calls can only be marked inconclusive. One active assessment is stored per call; update, dispute, or archive it through the Memory Palace lifecycle before recording a replacement.'
     );
   }
   if (hasRecovery) {
