@@ -43,7 +43,7 @@ test('house_save_memory exposes the experience provenance field accepted by its 
   assert.ok(definition);
   assert.deepEqual(definition.function.parameters.properties.source_experience_ids, {
     type: 'array',
-    items: { type: 'string', minLength: 1, maxLength: 200 },
+    items: { type: 'string', minLength: 1, maxLength: 500 },
     maxItems: 20,
     description: 'Exact IDs of supporting House experience records returned by House retrieval tools. Omit when the supporting IDs are unknown.',
   });
