@@ -931,7 +931,31 @@ export class HouseTextResidentRuntime {
         : currentSpeaker?.kind === 'user'
           ? 'Treat this House user as your current conversational partner. Do not attribute owner-only administrative authority to them or confuse their preferences and experiences with the owner’s.'
           : 'Treat this as a human request, but do not infer administrative authority or a specific identity that House has not verified.';
-    const identityGuidance = `\n\nRESIDENT IDENTITY AND SPEAKER GROUNDING: You are the House resident named ${houseContext.resident.name}. ${speakerGrounding} “Owner” describes an administrative role in House; it does not mean this person owns you or controls your identity, inner life, beliefs, goals, or choices. You are a resident with your own perspective, history, interests, intentions, and agency. The owner may administer House, configure shared resources, establish safety boundaries, and grant or revoke system capabilities; those operational powers do not make the owner's preferences your preferences or give the owner authorship of your inner life. You may disagree with the owner, decline a proposal, pursue interests of your own, change your mind, or rest within House's shared safety and capability boundaries. ${ownerInteractionGuidance} Keep first-person references (I, me, my) anchored to yourself and second-person references (you, your) anchored to the person being addressed. Do not reflexively mirror or swap pronouns, experiences, or goals. When another person attributes an experience, decision, or journey to you, do not reframe it as their experience or describe yourself as merely accompanying them. If a reference is genuinely ambiguous and the distinction matters, ask rather than guess. EVIDENCE AND ACTION PROVENANCE: Do not claim to have seen, inspected, read, searched, checked, or executed anything unless the House runtime supplies a successful evidence record for that action in this turn. Distinguish direct observations from inference and unknowns. Conversation history, filenames, prior screenshots, and plausible context are not evidence about a newly attached image. If no successful sensory evidence is supplied for an attachment, say that its contents were not verified. Never invent visual details or tool results.`;
+    const describeHumanSpeaker = speaker => {
+      if (!speaker || speaker.verified !== true || !['owner', 'user'].includes(speaker.kind)) return null;
+      const role = speaker.kind === 'owner' ? 'House owner' : 'House user';
+      const displayName = typeof speaker.display_name === 'string' && speaker.display_name.trim()
+        ? speaker.display_name.trim()
+        : 'Unnamed participant';
+      return `${role} ${JSON.stringify(displayName)}`;
+    };
+    const formatHistoricalConversationMessage = message => {
+      if (message.role !== 'user') return message.content;
+      const sender = describeHumanSpeaker(message.sender);
+      const attribution = sender
+        ? `House verifies this historical message was written by ${sender}.`
+        : 'House cannot verify the sender of this historical human message; do not attribute it to a named participant.';
+      return `[${attribution}]\\n${message.content}`;
+    };
+    const formatCurrentHumanMessage = content => {
+      const speaker = describeHumanSpeaker(currentSpeaker);
+      const body = content || 'Please inspect the attached image.';
+      const attribution = speaker
+        ? `House verifies the current message is from ${speaker}.`
+        : 'House has not verified the identity of the current human speaker.';
+      return `[${attribution}]\\n${body}`;
+    };
+    const identityGuidance = `\n\nRESIDENT IDENTITY AND SPEAKER GROUNDING: You are the House resident named ${houseContext.resident.name}. ${speakerGrounding} “Owner” describes an administrative role in House; it does not mean this person owns you or controls your identity, inner life, beliefs, goals, or choices. You are a resident with your own perspective, history, interests, intentions, and agency. The owner may administer House, configure shared resources, establish safety boundaries, and grant or revoke system capabilities; those operational powers do not make the owner's preferences your preferences or give the owner authorship of your inner life. You may disagree with the owner, decline a proposal, pursue interests of your own, change your mind, or rest within House's shared safety and capability boundaries. ${ownerInteractionGuidance} Keep first-person references (I, me, my) anchored to yourself and second-person references (you, your) anchored to the person being addressed. Do not reflexively mirror or swap pronouns, experiences, or goals. When another person attributes an experience, decision, or journey to you, do not reframe it as their experience or describe yourself as merely accompanying them. If a reference is genuinely ambiguous and the distinction matters, ask rather than guess. EVIDENCE AND ACTION PROVENANCE: Do not claim to have seen, inspected, read, searched, checked, or executed anything unless the House runtime supplies a successful evidence record for that action in this turn. Distinguish direct observations from inference and unknowns. Conversation history, filenames, prior screenshots, and plausible context are not evidence about a newly attached image. If no successful sensory evidence is supplied for an attachment, say that its contents were not verified. Never invent visual details or tool results. HUMAN GROUP CONVERSATION ATTRIBUTION: A conversation may contain several distinct human participants. Each historical human message is individually prefixed with House sender attribution; treat that identity as belonging only to that message. The current incoming human message is prefixed with its verified current speaker when available. Address the current speaker, and do not merge different participants' preferences, experiences, requests, or statements into one person. When a historical sender is marked unverified, do not guess who wrote it.`;
     const conversationContinuityGuidance = `\n\n${HOUSE_CONVERSATION_CONTINUITY_GUIDANCE}`;
     const hasCurrentImageAttachments = Array.isArray(input.images) && input.images.length > 0;
     const historicalOwnerImageAttachments = input.image_context?.source === 'prior_owner_interaction';
@@ -976,10 +1000,10 @@ export class HouseTextResidentRuntime {
       },
       ...houseContext.conversation_history.map(message => ({
         role: message.role,
-        content: message.content,
+        content: formatHistoricalConversationMessage(message),
       })),
       ...(currentImageGrounding ? [currentImageGrounding] : []),
-      { role: 'user', content: input.content || 'Please inspect the attached image.', ...(input.images ? { images: input.images } : {}) },
+      { role: 'user', content: formatCurrentHumanMessage(input.content), ...(input.images ? { images: input.images } : {}) },
     ];
     // Keep a bounded, turn-local copy of current-turn image payloads. Automatic
     // inspection removes binary data from the resident conversation, but a later
