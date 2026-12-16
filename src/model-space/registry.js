@@ -101,6 +101,7 @@ export class ModelSpaceRegistry {
     if (typeof now !== 'function') throw new TypeError('ModelSpaceRegistry now must be a function');
     this.storage = storage;
     this.now = now;
+    this.sessions = new Map();
   }
 
   #database() {
@@ -214,6 +215,107 @@ export class ModelSpaceRegistry {
     return Object.freeze({ node_id: nodeId, node_token: nodeToken, heartbeat_interval_seconds: DEFAULT_HEARTBEAT_SECONDS });
   }
 
+  authenticateNode(nodeId, token) {
+    const id = text(nodeId, 'node ID', 128);
+    if (typeof token !== 'string' || token.length < 32 || token.length > 4096) return null;
+    const db = this.#database();
+    const row = db.prepare(`
+      SELECT id, name, worker_version, platform, architecture, availability, enabled,
+             token_hash, heartbeat_interval_seconds
+      FROM model_space_nodes WHERE id = :id AND revoked_at IS NULL
+    `).get({ ':id': id });
+    if (!row || typeof row.token_hash !== 'string') return null;
+    const suppliedHash = Buffer.from(sha256(token), 'hex');
+    const storedHash = Buffer.from(row.token_hash, 'hex');
+    if (suppliedHash.length !== storedHash.length || !timingSafeEqual(suppliedHash, storedHash)) return null;
+    return Object.freeze({
+      id: row.id,
+      name: row.name,
+      worker_version: row.worker_version,
+      platform: row.platform,
+      architecture: row.architecture,
+      availability: row.availability,
+      enabled: Number(row.enabled) === 1,
+      heartbeat_interval_seconds: Number(row.heartbeat_interval_seconds) || DEFAULT_HEARTBEAT_SECONDS,
+    });
+  }
+
+  attachSession(nodeId, token, session) {
+    if (!session || typeof session.close !== 'function') {
+      throw new TypeError('Model Space session must expose close()');
+    }
+    const node = this.authenticateNode(nodeId, token);
+    if (!node || !node.enabled) return false;
+    const previous = this.sessions.get(node.id);
+    if (previous && previous !== session) void previous.close(new Error('Replaced by a newer worker connection'));
+    this.sessions.set(node.id, session);
+    return true;
+  }
+
+  detachSession(nodeId, session) {
+    const id = text(nodeId, 'node ID', 128);
+    if (session === undefined || this.sessions.get(id) === session) {
+      this.sessions.delete(id);
+      return true;
+    }
+    return false;
+  }
+
+  getSession(nodeId) {
+    return this.sessions.get(String(nodeId)) || null;
+  }
+
+  listAvailableRemoteModels() {
+    const profiles = new Map();
+    for (const [nodeId, session] of this.sessions.entries()) {
+      if (!session || session.closed || !session.ready) continue;
+      const capabilities = session.capabilities && typeof session.capabilities === 'object'
+        ? session.capabilities : {};
+      const runtimes = capabilities.runtimes && typeof capabilities.runtimes === 'object'
+        ? capabilities.runtimes : {};
+      const runtime = runtimes.house || runtimes.ollama;
+      const models = Array.isArray(runtime?.installed_models) ? runtime.installed_models : [];
+      for (const model of models) {
+        const modelId = typeof model?.name === 'string' ? model.name.trim() : '';
+        if (!modelId) continue;
+        const existing = profiles.get(modelId);
+        const capabilitiesList = Array.isArray(model?.capabilities)
+          ? model.capabilities.filter(value => typeof value === 'string' && value.trim())
+          : [];
+        const candidate = {
+          provider_id: 'model-space',
+          model_id: modelId,
+          size_bytes: Number.isSafeInteger(model?.size_bytes) ? model.size_bytes : null,
+          loaded: model?.loaded === true,
+          capabilities: [...new Set(capabilitiesList)],
+          worker_node_id: nodeId,
+        };
+        if (!existing ||
+            Number(candidate.loaded) > Number(existing.loaded) ||
+            ((candidate.size_bytes ?? Number.MAX_SAFE_INTEGER) < (existing.size_bytes ?? Number.MAX_SAFE_INTEGER))) {
+          profiles.set(modelId, candidate);
+        } else {
+          existing.capabilities = [...new Set([...existing.capabilities, ...candidate.capabilities])];
+        }
+      }
+    }
+    return [...profiles.values()].sort((left, right) =>
+      Number(right.loaded) - Number(left.loaded) ||
+      (left.size_bytes ?? Number.MAX_SAFE_INTEGER) - (right.size_bytes ?? Number.MAX_SAFE_INTEGER) ||
+      left.model_id.localeCompare(right.model_id)
+    );
+  }
+
+  findSessionForModel(modelId) {
+    const candidates = [...this.sessions.values()]
+      .filter(session => session && session.ready && !session.closed && session.activeJobs === 0 && session.supportsModel(modelId));
+    candidates.sort((left, right) =>
+      String(left.lastMessageAt || '').localeCompare(String(right.lastMessageAt || '')) ||
+      String(left.nodeId).localeCompare(String(right.nodeId))
+    );
+    return candidates[0] || null;
+  }
+
   heartbeat(nodeId, token, input = {}) {
     const id = text(nodeId, 'node ID', 128);
     if (typeof token !== 'string' || token.length < 32 || token.length > 4096) return null;
@@ -260,6 +362,11 @@ export class ModelSpaceRegistry {
       UPDATE model_space_nodes SET enabled = :enabled, updated_at = :updated_at
       WHERE id = :id AND revoked_at IS NULL
     `).run({ ':id': nodeId, ':enabled': enabled ? 1 : 0, ':updated_at': this.#currentDate().toISOString() });
+    if (Number(result.changes) === 1 && !enabled) {
+      const session = this.sessions.get(nodeId);
+      this.sessions.delete(nodeId);
+      if (session) void session.close(new Error('House disabled this worker'));
+    }
     return Number(result.changes) === 1;
   }
 
@@ -271,6 +378,11 @@ export class ModelSpaceRegistry {
       SET enabled = 0, token_hash = NULL, revoked_at = :revoked_at, updated_at = :updated_at
       WHERE id = :id AND revoked_at IS NULL
     `).run({ ':id': nodeId, ':revoked_at': now, ':updated_at': now });
+    if (Number(result.changes) === 1) {
+      const session = this.sessions.get(nodeId);
+      this.sessions.delete(nodeId);
+      if (session) void session.close(new Error('House revoked this worker'));
+    }
     return Number(result.changes) === 1;
   }
 
