@@ -1623,8 +1623,8 @@ function renderModelSpaceNodes(nodes) {
             for (const device of devices.slice(0, 8)) {
                 const facts = [
                     modelSpaceBytes(device.memory_total_bytes) ? modelSpaceBytes(device.memory_total_bytes) + " VRAM" : null,
-                    Number.isFinite(Number(device.utilization_percent)) ? Number(device.utilization_percent).toFixed(0) + "% utilization" : null,
-                    Number.isFinite(Number(device.temperature_celsius)) ? Number(device.temperature_celsius).toFixed(0) + "°C" : null,
+                    typeof device.utilization_percent === "number" && Number.isFinite(device.utilization_percent) ? Number(device.utilization_percent).toFixed(0) + "% utilization" : null,
+                    typeof device.temperature_celsius === "number" && Number.isFinite(device.temperature_celsius) ? Number(device.temperature_celsius).toFixed(0) + "°C" : null,
                 ].filter(Boolean);
                 appendModelSpaceLine(details, "GPU", modelSpaceText(device.name, "GPU") + (facts.length ? " · " + facts.join(" · ") : ""));
             }
