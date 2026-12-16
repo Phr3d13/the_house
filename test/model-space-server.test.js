@@ -62,6 +62,9 @@ async function createFixture(t) {
     dataDir,
     port: 0,
     host: '127.0.0.1',
+    // These tests intentionally exercise the plain loopback HTTP transport.
+    // Do not inherit a developer machine's HOUSE_TLS_ENABLED setting.
+    tlsEnabled: false,
     runtimeAdapter: createRuntimeAdapter(binaryPath),
     modelSpaceRuntimeRoot: join(root, 'staged-runtimes'),
   });
