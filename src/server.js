@@ -251,6 +251,7 @@ export class HouseServer {
     this.eventStreams = new Set();
     this.uiAssetWatcher = null;
     this.modelSpaceRuntimeManifest = new Map();
+    this.modelSpaceTransferPlans = new Map();
     this.modelSpaceRuntimeRoot = options.modelSpaceRuntimeRoot ||
       process.env.HOUSE_MODEL_SPACE_RUNTIME_ROOT ||
       resolve(this.dataDir, 'model-space', 'runtimes');
@@ -2411,7 +2412,7 @@ export class HouseServer {
     };
   }
 
-  async #modelSpaceTransferManifest(modelName) {
+  async #modelSpaceTransferManifest(nodeId, modelName) {
     const endpoint = this.#getManagedInferenceEndpoint();
     const modelsDirectory = endpoint?.supervisorStatus?.models_directory;
     if (!modelsDirectory) {
@@ -2421,9 +2422,25 @@ export class HouseServer {
       };
     }
     try {
+      const plan = await createModelTransferPlan(modelsDirectory, modelName);
+      const now = Date.now();
+      for (const [id, grant] of this.modelSpaceTransferPlans) {
+        if (grant.expiresAt <= now) this.modelSpaceTransferPlans.delete(id);
+      }
+      while (this.modelSpaceTransferPlans.size >= 500) {
+        const oldest = this.modelSpaceTransferPlans.keys().next().value;
+        if (oldest === undefined) break;
+        this.modelSpaceTransferPlans.delete(oldest);
+      }
+      const transferId = randomUUID();
+      this.modelSpaceTransferPlans.set(transferId, {
+        nodeId,
+        expiresAt: now + 6 * 60 * 60 * 1000,
+        digests: new Set(plan.blobs.map(blob => blob.digest.toLowerCase())),
+      });
       return {
         statusCode: 200,
-        body: await createModelTransferPlan(modelsDirectory, modelName),
+        body: { ...plan, transfer_id: transferId, transfer_expires_at: new Date(now + 6 * 60 * 60 * 1000).toISOString() },
       };
     } catch (error) {
       if (error?.code === 'INVALID_MODEL_NAME') {
@@ -2437,7 +2454,13 @@ export class HouseServer {
     }
   }
 
-  async #modelSpaceTransferBlob(digest, rangeHeader) {
+  async #modelSpaceTransferBlob(nodeId, transferId, digest, rangeHeader) {
+    const grant = this.modelSpaceTransferPlans.get(String(transferId || ''));
+    if (!grant || grant.nodeId !== nodeId || grant.expiresAt <= Date.now() ||
+        !grant.digests.has(String(digest || '').toLowerCase())) {
+      if (grant && grant.expiresAt <= Date.now()) this.modelSpaceTransferPlans.delete(String(transferId));
+      return { statusCode: 404, body: { success: false, error: 'The requested blob is not authorized by an active model transfer.' } };
+    }
     const endpoint = this.#getManagedInferenceEndpoint();
     const modelsDirectory = endpoint?.supervisorStatus?.models_directory;
     if (!modelsDirectory) {
@@ -2514,9 +2537,9 @@ export class HouseServer {
         case 'catalog':
           return await this.#modelSpaceTransferCatalog();
         case 'manifest':
-          return await this.#modelSpaceTransferManifest(query?.model);
+          return await this.#modelSpaceTransferManifest(authenticated.id, query?.model);
         case 'blob':
-          return await this.#modelSpaceTransferBlob(query?.digest, headers?.range);
+          return await this.#modelSpaceTransferBlob(authenticated.id, query?.transfer_id, query?.digest, headers?.range);
         default:
           return { statusCode: 404, body: { success: false, error: 'Model transfer route not found.' } };
       }
