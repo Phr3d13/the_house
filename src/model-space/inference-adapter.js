@@ -17,7 +17,7 @@ export class ModelSpaceInferenceAdapter {
 
   async listModelsWithCapabilities() {
     return (await this.listModels()).filter(model =>
-      Array.isArray(model.capabilities) && model.capabilities.length > 0
+      Array.isArray(model.capabilities) && model.capabilities.includes('vision')
     );
   }
 
