@@ -50,3 +50,35 @@ test('Legacy NVIDIA telemetry cannot by itself claim CUDA availability', () => {
     gpu: { status: 'available', source: 'nvidia-smi', devices: [{ name: 'NVIDIA GPU' }] },
   }).backend, 'cpu');
 });
+
+
+test('Model Space falls back to the best packaged backend when the preferred one is absent', () => {
+  const capabilities = {
+    gpu: { devices: [{ vendor: 'nvidia', backends: ['cuda', 'vulkan'] }] },
+    compute: { available_backends: ['cpu', 'cuda', 'vulkan'] },
+  };
+  assert.deepEqual(selectModelSpaceRuntimeBackend(capabilities, ['cpu', 'vulkan']), {
+    backend: 'vulkan',
+    reason: 'Preferred CUDA runtime is unavailable; falling back to VULKAN.',
+  });
+  assert.equal(selectModelSpaceRuntimeBackend(capabilities, ['cpu']).backend, 'cpu');
+});
+
+test('Model Space reports no selection when neither acceleration nor CPU package exists', () => {
+  const selection = selectModelSpaceRuntimeBackend({
+    gpu: { devices: [{ vendor: 'amd', backends: ['rocm'] }] },
+    compute: { available_backends: ['cpu', 'rocm'] },
+  }, []);
+  assert.equal(selection.backend, null);
+  assert.match(selection.reason, /no compatible CPU fallback/i);
+});
+
+test('Model Space always keeps CPU as the final backend preference', () => {
+  assert.deepEqual(
+    (await import('../src/model-space/runtime-selection.js'))
+      .getModelSpaceRuntimeBackendPreferences({
+        gpu: { devices: [{ vendor: 'intel', backends: ['vulkan'] }] },
+      }),
+    ['vulkan', 'cpu'],
+  );
+});
