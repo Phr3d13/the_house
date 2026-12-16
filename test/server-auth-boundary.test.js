@@ -1139,12 +1139,34 @@ test('granted human users can review pending palettes only for residents granted
 });
 
 test('Model Space enrollment and heartbeats use single-use keys and node-scoped credentials', async (t) => {
-  const { baseUrl } = await startIsolatedServer(t);
+  const { server, baseUrl } = await startIsolatedServer(t);
   const ownerHeaders = {
     'Content-Type': 'application/json',
     'X-API-Key': TEST_OWNER_API_KEY,
   };
   assert.equal((await fetch(`${baseUrl}/api/v1/model-space`)).status, 401);
+
+  const user = server.storage.createHouseUser({
+    login_name: 'model-space-user',
+    display_name: 'Model Space User',
+  });
+  const userCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: userCredential.key_hash,
+    key_prefix: userCredential.key_prefix,
+    label: 'Model Space boundary test',
+  });
+  const userSnapshot = await fetch(`${baseUrl}/api/v1/model-space`, {
+    headers: { 'X-API-Key': userCredential.key },
+  });
+  assert.equal(userSnapshot.status, 403);
+  const userKeyCreation = await fetch(`${baseUrl}/api/v1/model-space/enrollment-keys`, {
+    method: 'POST',
+    headers: { 'X-API-Key': userCredential.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label: 'should be denied' }),
+  });
+  assert.equal(userKeyCreation.status, 403);
 
   const keyResponse = await fetch(`${baseUrl}/api/v1/model-space/enrollment-keys`, {
     method: 'POST', headers: ownerHeaders,

@@ -1605,6 +1605,8 @@ function renderModelSpaceNodes(nodes) {
         const capabilities = node.capabilities && typeof node.capabilities === "object" ? node.capabilities : {};
         const details = document.createElement("div");
         details.style.cssText = "display:grid;gap:3px;margin-top:10px";
+        appendModelSpaceLine(details, "Availability", modelSpaceText(node.availability, "unknown") +
+            " · active jobs " + String(Number.isFinite(Number(node.active_jobs)) ? Number(node.active_jobs) : 0));
         const cpu = capabilities.cpu || {};
         if (Number.isFinite(Number(cpu.logical_processors)) && Number(cpu.logical_processors) > 0) {
             appendModelSpaceLine(details, "CPU", Number(cpu.logical_processors).toLocaleString() + " logical processors");
@@ -1768,8 +1770,8 @@ async function createModelSpaceEnrollmentKey(event) {
             : "This key can be used once.";
         modelSpaceEnrollmentSecretPanel.hidden = !modelSpaceEnrollmentSecretValue;
         if (modelSpaceEnrollmentKeyLabel) modelSpaceEnrollmentKeyLabel.value = "";
-        modelSpaceStatus.textContent = "Pairing key created. Copy it now; House stores only its hash and will not show it again.";
         await refreshModelSpace();
+        modelSpaceStatus.textContent = "Pairing key created. Copy it now; House stores only its hash and will not show it again.";
     } catch (error) {
         modelSpaceStatus.textContent = "Could not create pairing key: " + error.message;
     } finally {
@@ -1788,8 +1790,8 @@ async function setModelSpaceNodeAction(nodeId, action) {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.success !== true) throw new Error(result.error || "Worker update failed");
-        modelSpaceStatus.textContent = action === "revoke" ? "Worker credential revoked." : action === "disable" ? "Worker paused." : "Worker resumed.";
         await refreshModelSpace();
+        modelSpaceStatus.textContent = action === "revoke" ? "Worker credential revoked." : action === "disable" ? "Worker paused." : "Worker resumed.";
     } catch (error) {
         modelSpaceStatus.textContent = "Worker update failed: " + error.message;
     }
@@ -1803,8 +1805,8 @@ async function revokeModelSpaceEnrollmentKey(keyId) {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.success !== true) throw new Error(result.error || "Could not revoke the enrollment key");
-        modelSpaceStatus.textContent = "Enrollment key revoked.";
         await refreshModelSpace();
+        modelSpaceStatus.textContent = "Enrollment key revoked.";
     } catch (error) {
         modelSpaceStatus.textContent = "Enrollment-key revocation failed: " + error.message;
     }
