@@ -234,6 +234,7 @@ let newConversationButton = null;
 let newGroupConversationButton = null;
 let conversationTargetSelect = null;
 let conversationInvitationsButton = null;
+let addConversationParticipantButton = null;
 let conversationParticipants = [];
 let groupTargetResidentId = null;
 
@@ -271,9 +272,14 @@ function ensureConversationToolbar() {
     conversationInvitationsButton.className = "btn btn-secondary";
     conversationInvitationsButton.textContent = "Invitations";
     conversationInvitationsButton.addEventListener("click", () => void openConversationInvitations());
+    addConversationParticipantButton = document.createElement("button");
+    addConversationParticipantButton.type = "button";
+    addConversationParticipantButton.className = "btn btn-secondary";
+    addConversationParticipantButton.textContent = "Add participant";
+    addConversationParticipantButton.addEventListener("click", () => void openAddConversationParticipant());
     label.htmlFor = "houseConversationThreadSelect";
     conversationThreadSelect.id = "houseConversationThreadSelect";
-    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton, inferenceUsagePanel);
+    conversationToolbar.append(label, conversationThreadSelect, newConversationButton, newGroupConversationButton, conversationTargetSelect, conversationInvitationsButton, addConversationParticipantButton, inferenceUsagePanel);
     chatContainer.parentElement.insertBefore(conversationToolbar, chatContainer);
 }
 
@@ -340,6 +346,8 @@ function renderConversationToolbar() {
         groupTargetResidentId = targetValue;
     }
     conversationInvitationsButton.hidden = currentAccessRole !== "user";
+    addConversationParticipantButton.hidden = currentAccessRole !== "owner" || !activeConversationId;
+    addConversationParticipantButton.disabled = !conversationParticipants.some(item => item.participant_kind === "resident" && item.status === "accepted");
 }
 async function createConversationThread() {
     if (!selectedResidentId) return;
@@ -363,6 +371,97 @@ async function createConversationThread() {
     }
 }
 
+
+async function openAddConversationParticipant() {
+    if (currentAccessRole !== "owner" || !activeConversationId) return;
+    const residentIds = conversationParticipants
+        .filter(item => item.participant_kind === "resident" && item.status === "accepted")
+        .map(item => item.participant_id);
+    if (!residentIds.length) {
+        showSystemMessage("This conversation has no resident participants to authorize.");
+        return;
+    }
+    const existingUserIds = new Set(conversationParticipants
+        .filter(item => item.participant_kind === "user")
+        .map(item => item.participant_id));
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText = "width:min(520px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
+    const heading = document.createElement("h2");
+    heading.textContent = "Add participant to this conversation";
+    const list = document.createElement("div");
+    list.style.cssText = "display:grid;gap:8px;margin:14px 0;";
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "btn btn-secondary";
+    close.textContent = "Close";
+    close.addEventListener("click", () => dialog.close());
+    actions.appendChild(close);
+    dialog.append(heading, list, status, actions);
+    document.body.appendChild(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    status.textContent = "Loading users with access to every resident in this conversation…";
+    try {
+        const url = API_BASE_URL + "/users/available?resident_ids=" + encodeURIComponent(residentIds.join(","));
+        const response = await apiFetch(url, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load eligible users");
+        const eligible = (Array.isArray(result.data) ? result.data : [])
+            .filter(user => !existingUserIds.has(user.id));
+        list.replaceChildren();
+        if (!eligible.length) {
+            status.textContent = "No additional active users currently have grants for every resident in this conversation.";
+            return;
+        }
+        status.textContent = "Invitees must accept before they can see the existing conversation history.";
+        for (const user of eligible) {
+            const row = document.createElement("div");
+            row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid var(--house-border);border-radius:9px;";
+            const label = document.createElement("span");
+            label.textContent = user.display_name + " (" + user.login_name + ")";
+            const invite = document.createElement("button");
+            invite.type = "button";
+            invite.className = "btn btn-primary";
+            invite.textContent = "Invite";
+            invite.addEventListener("click", async () => {
+                invite.disabled = true;
+                try {
+                    const action = await apiFetch(API_BASE_URL + "/conversations/" + encodeURIComponent(activeConversationId) + "/invitations", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ user_id: user.id })
+                    });
+                    const outcome = await action.json();
+                    if (!action.ok || !outcome.success) throw new Error(outcome.error || "Could not invite user");
+                    row.remove();
+                    status.textContent = outcome.data?.reason === "already_member"
+                        ? user.display_name + " is already a participant."
+                        : "Invitation sent to " + user.display_name + ".";
+                    if (outcome.data?.invited) {
+                        const participant = outcome.data.participants?.find(item =>
+                            item.participant_kind === "user" && item.participant_id === user.id);
+                        if (participant) conversationParticipants = [
+                            ...conversationParticipants.filter(item => !(item.participant_kind === "user" && item.participant_id === user.id)),
+                            participant
+                        ];
+                    }
+                    renderConversationToolbar();
+                } catch (error) {
+                    status.textContent = error.message;
+                    invite.disabled = false;
+                }
+            });
+            row.append(label, invite);
+            list.appendChild(row);
+        }
+    } catch (error) {
+        status.textContent = "Could not load eligible users: " + error.message;
+    }
+}
 
 async function openConversationInvitations() {
     if (currentAccessRole !== "user") return;
