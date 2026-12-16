@@ -17,7 +17,7 @@ test('owner navigation exposes the Model Space administration panel', () => {
 test('Model Space UI creates one-time keys and never persists the raw secret in the inventory', () => {
   assert.match(client, /async function createModelSpaceEnrollmentKey/);
   assert.match(client, /modelSpaceEnrollmentSecretValue/);
-  assert.match(client, /House stores only its hash/);
+  assert.match(html, /House stores only its hash/);
   assert.match(client, /model-space\/enrollment-keys/);
   assert.match(client, /copyModelSpaceEnrollmentKey/);
 });
