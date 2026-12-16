@@ -9,7 +9,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { basename, dirname, resolve } from 'path';
+import { basename, dirname, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { lstat, readFile, readdir } from 'fs/promises';
 import { Readable } from 'node:stream';
@@ -103,6 +103,10 @@ function workerNodeIdFromPath(pathname, suffix) {
   const encodedId = remainder.slice(0, -suffixMarker.length);
   if (!encodedId || encodedId.includes('/')) return null;
   try { return decodeURIComponent(encodedId); } catch { return null; }
+}
+
+function houseRuntimePlatform() {
+  return process.platform === 'win32' ? 'windows' : process.platform;
 }
 
 function houseRuntimeArchitecture() {
@@ -209,7 +213,10 @@ export class HouseServer {
     this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
     this.eventStreams = new Set();
     this.uiAssetWatcher = null;
-    this.modelSpaceRuntimeManifest = null;
+    this.modelSpaceRuntimeManifest = new Map();
+    this.modelSpaceRuntimeRoot = options.modelSpaceRuntimeRoot ||
+      process.env.HOUSE_MODEL_SPACE_RUNTIME_ROOT ||
+      resolve(this.dataDir, 'model-space', 'runtimes');
     this.humanInteractionRegistry = new HumanInteractionRegistry();
     this.api = new HouseAPI(this.storage, {
       runtime: null,
@@ -1906,29 +1913,82 @@ export class HouseServer {
   }
 
   async #modelSpaceRuntimeManifest(node) {
+    const platform = typeof node?.platform === 'string' ? node.platform : '';
+    const architecture = typeof node?.architecture === 'string' ? node.architecture : '';
+    const housePlatform = houseRuntimePlatform();
     const houseArchitecture = houseRuntimeArchitecture();
-    if (node.platform !== process.platform || node.architecture !== houseArchitecture) {
+    const cacheKey = platform + '/' + architecture;
+    const cached = this.modelSpaceRuntimeManifest.get(cacheKey);
+    if (cached) {
+      return { statusCode: 200, body: cached.manifest, runtimeRoot: cached.root };
+    }
+
+    if (!['linux', 'windows', 'darwin'].includes(platform) ||
+        !['amd64', 'arm64'].includes(architecture)) {
       return {
         statusCode: 409,
         body: {
           success: false,
           error: 'runtime_not_available',
-          message: 'House currently exposes its bundled inference runtime only for the House server platform and architecture.',
-          house_platform: process.platform,
+          message: 'House Model Space runtime delivery supports Linux, Windows, and macOS on amd64 or arm64.',
+          house_platform: housePlatform,
           house_architecture: houseArchitecture,
-          worker_platform: node.platform,
-          worker_architecture: node.architecture,
+          worker_platform: platform,
+          worker_architecture: architecture,
         },
       };
     }
 
-    const supervisor = this.runtime?.inferenceDaemonSupervisor;
-    const binaryPath = supervisor?.binaryPath;
-    if (!binaryPath) return { statusCode: 503, body: { success: false, error: 'House managed inference runtime is not available.' } };
-    if (this.modelSpaceRuntimeManifest) return { statusCode: 200, body: this.modelSpaceRuntimeManifest };
+    const runsOnHouseHost = platform === housePlatform && architecture === houseArchitecture;
+    const supervisor = runsOnHouseHost ? this.runtime?.inferenceDaemonSupervisor : null;
+    let root;
+    let binaryPath;
+    let entrypoint;
+    let runtimeVersion = 'staged';
 
-    const root = dirname(binaryPath);
-    const entrypoint = basename(binaryPath);
+    if (runsOnHouseHost) {
+      binaryPath = supervisor?.binaryPath;
+      if (!binaryPath) {
+        return {
+          statusCode: 503,
+          body: { success: false, error: 'House managed inference runtime is not available.' },
+        };
+      }
+      root = dirname(binaryPath);
+      entrypoint = basename(binaryPath);
+      runtimeVersion = String(supervisor.getStatus?.()?.version || 'managed');
+    } else {
+      root = resolve(this.modelSpaceRuntimeRoot, platform + '-' + architecture);
+      entrypoint = platform === 'windows' ? 'ollama.exe' : 'ollama';
+      binaryPath = resolve(root, entrypoint);
+      let rootInfo;
+      let binaryInfo;
+      try {
+        rootInfo = await lstat(root);
+        binaryInfo = await lstat(binaryPath);
+      } catch {
+        rootInfo = null;
+        binaryInfo = null;
+      }
+      if (!rootInfo?.isDirectory() || rootInfo.isSymbolicLink() ||
+          !binaryInfo?.isFile() || binaryInfo.isSymbolicLink()) {
+        return {
+          statusCode: 409,
+          body: {
+            success: false,
+            error: 'runtime_not_available',
+            message: 'House has no staged inference runtime for ' + platform + '/' + architecture +
+              '. Place the House-managed runtime bundle in the configured Model Space runtime root under ' +
+              platform + '-' + architecture + '/.',
+            house_platform: housePlatform,
+            house_architecture: houseArchitecture,
+            worker_platform: platform,
+            worker_architecture: architecture,
+          },
+        };
+      }
+    }
+
     const roots = [
       { path: binaryPath, prefix: entrypoint },
       { path: resolve(root, 'build', 'lib', 'ollama'), prefix: 'build/lib/ollama' },
@@ -1966,22 +2026,26 @@ export class HouseServer {
     };
 
     await Promise.all(roots.map(rootEntry => collect(rootEntry.path, rootEntry.prefix)));
-    if (!files.some(file => file.path === entrypoint)) {
-      return { statusCode: 503, body: { success: false, error: 'House bundled inference runtime executable is missing.' } };
+    if (!files.some(file => file.path === entrypoint && file.executable)) {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House inference runtime executable is missing or unavailable.' },
+      };
     }
 
     files.sort((left, right) => left.path.localeCompare(right.path));
     const runtimeFingerprint = createHash('sha256')
       .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\n'))
       .digest('hex');
-    const supervisorStatus = supervisor.getStatus?.() || {};
+    const safeVersion = runtimeVersion.replace(/[^0-9A-Za-z._-]/g, '_').slice(0, 64) || 'managed';
     const manifest = Object.freeze({
       success: true,
       protocol_version: 2,
-      runtime_id: 'house-ollama-' + String(supervisorStatus.version || 'managed') + '-' + runtimeFingerprint.slice(0, 16),
+      runtime_id: 'house-ollama-' + platform + '-' + architecture + '-' +
+        safeVersion + '-' + runtimeFingerprint.slice(0, 16),
       engine: 'house-ollama',
-      platform: process.platform,
-      architecture: houseArchitecture,
+      platform,
+      architecture,
       entrypoint,
       files: Object.freeze(files),
       environment: Object.freeze({
@@ -1991,8 +2055,8 @@ export class HouseServer {
         kv_cache_type: process.env.HOUSE_INFERENCE_KV_CACHE_TYPE || null,
       }),
     });
-    this.modelSpaceRuntimeManifest = manifest;
-    return { statusCode: 200, body: manifest };
+    this.modelSpaceRuntimeManifest.set(cacheKey, { manifest, root });
+    return { statusCode: 200, body: manifest, runtimeRoot: root };
   }
 
   async #modelSpaceRuntimeFile(node, rawPath) {
@@ -2002,9 +2066,14 @@ export class HouseServer {
     const file = manifestResult.body.files.find(candidate => candidate.path === relativePath);
     if (!file) return { statusCode: 404, body: { success: false, error: 'Runtime file is not part of the House runtime manifest.' } };
 
-    const supervisor = this.runtime?.inferenceDaemonSupervisor;
-    const root = dirname(supervisor.binaryPath);
+    const root = manifestResult.runtimeRoot;
+    if (typeof root !== 'string' || !root) {
+      return { statusCode: 503, body: { success: false, error: 'House inference runtime root is unavailable.' } };
+    }
     const fullPath = resolve(root, relativePath);
+    if (fullPath === root || !fullPath.startsWith(root + sep)) {
+      return { statusCode: 404, body: { success: false, error: 'Runtime file path is outside the House runtime bundle.' } };
+    }
     try {
       const info = await lstat(fullPath);
       if (!info.isFile() || info.isSymbolicLink() || info.size !== file.size_bytes) {
