@@ -19,6 +19,7 @@ import {
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
+import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearning } from './resident-learning.js';
 import {
   validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
   getResidentMemoryHistory, createResidentMemoryLink, listResidentMemoryLinks,
@@ -526,7 +527,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
@@ -853,6 +854,19 @@ export class ToolExecutor {
             ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
             : 'Search covered the currently available bounded House experience timeline.',
         };
+      } else if (capability === 'house_list_tool_history') {
+        data = listResidentToolHistory(this.storage, residentId, args);
+      } else if (capability === 'house_read_tool_call') {
+        data = readResidentToolCall(this.storage, residentId, args.turn_id, args.call_id);
+        if (!data) throw markNotExecuted(new Error('The requested native tool call was not found in this resident\'s own turn history'));
+      } else if (capability === 'house_record_tool_learning') {
+        data = recordResidentToolLearning(this.storage, residentId, args, provenance);
+        recordActivity('note', 'succeeded', 'Resident recorded a sourced tool-learning assessment', {
+          memory_id: data.memory?.id || null,
+          duplicate: data.duplicate === true,
+          capability: data.memory?.metadata?.capability || null,
+          assessment: data.memory?.metadata?.assessment || null,
+        });
       } else if (capability === 'house_list_recovery_operations') {
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 50;
         data = listResidentRecoveryOperations(this.storage, residentId, { limit });
@@ -2127,6 +2141,31 @@ export class ToolExecutor {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 50 },
         },
+      }],
+      ['house_list_tool_history', 'List your own recorded native House capability calls across previous turns. Filter by exact capability, journal status, or House turn status; results are paginated and metadata-only. This covers the native House-text call journal, not older activity-only tool paths or non-native runtimes. Use house_read_tool_call with the exact turn_id and call_id to inspect bounded arguments/results. A succeeded call means its executor returned success, not that the call helped or the task was completed.', {
+        type: 'object', properties: {
+          capability: { type: 'string', maxLength: 128, description: 'Optional exact capability name, such as house_knowyourmeme.' },
+          status: { type: 'string', enum: ['requested', 'awaiting_approval', 'executing', 'succeeded', 'failed', 'not_executed', 'uncertain'] },
+          turn_status: { type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'interrupted', 'cancelled'] },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        },
+      }],
+      ['house_read_tool_call', 'Read one exact native House capability journal entry from your own history. Requires the exact turn_id and call_id pair returned by house_list_tool_history. Returns bounded arguments, result, and evidence status with common secret fields redacted. Does not expose another resident\'s calls. A journal preview is marked and must not be treated as the complete result.', {
+        type: 'object', properties: {
+          turn_id: { type: 'string', minLength: 1, maxLength: 200 },
+          call_id: { type: 'string', minLength: 1, maxLength: 200 },
+        }, required: ['turn_id', 'call_id'],
+      }],
+      ['house_record_tool_learning', 'Record a deliberate, durable assessment of one exact native tool call in your own history. First inspect the call with house_read_tool_call and compare its actual result with the task context. Store whether it was helpful, partially helpful, unhelpful, or inconclusive, why, and the reusable takeaway. This creates a sourced working-note in your Memory Palace linked to the exact journal record. One assessment per call; revise or dispute the saved memory to correct it. A succeeded tool call is not automatically useful. For requested, executing, awaiting-approval, not-executed, or uncertain calls, only inconclusive is allowed.', {
+        type: 'object', properties: {
+          turn_id: { type: 'string', minLength: 1, maxLength: 200 },
+          call_id: { type: 'string', minLength: 1, maxLength: 200 },
+          assessment: { type: 'string', enum: ['helpful', 'partially_helpful', 'unhelpful', 'inconclusive'] },
+          context: { type: 'string', minLength: 1, maxLength: 1000, description: 'What task were you trying to accomplish with this call?' },
+          reason: { type: 'string', minLength: 1, maxLength: 2000, description: 'Why did the returned evidence help, partly help, fail to help, or remain inconclusive?' },
+          takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
+        }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
       ['house_list_recovery_operations', 'Read-only inventory of your entire resident-wide unresolved recovery backlog. Returns every bounded capability outcome with its exact (turn_id, call_id) pair and every provider outcome with its exact (turn_id, request_id) pair; legacy provider dispatches explicitly have no request_id. These ID types are not interchangeable. Use this first to discover exact targets, then inspect each target before proposing a resolution. Check the truncation flags before treating the list as complete.', {
         type: 'object', properties: {

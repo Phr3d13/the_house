@@ -87,3 +87,16 @@ test('catalog-mode closure guidance marks resident rest as terminal when availab
   assert.match(guidance, /house_rest is a terminal lifecycle choice/);
   assert.match(guidance, /before invoking it/);
 });
+
+
+test('resident record guidance teaches evidence-based tool-history learning only when available', () => {
+  const guidance = buildHouseRecordRetrievalGuidance([
+    'house_list_tool_history', 'house_read_tool_call', 'house_record_tool_learning',
+  ]);
+  assert.match(guidance, /house_list_tool_history/);
+  assert.match(guidance, /house_read_tool_call/);
+  assert.match(guidance, /succeeded means the executor returned success, not that the call was useful/);
+  assert.match(guidance, /house_record_tool_learning/);
+  assert.match(guidance, /resident assessment is interpretation, not independent proof/);
+  assert.doesNotMatch(buildHouseRecordRetrievalGuidance([]), /tool-call journal/);
+});
