@@ -53,6 +53,14 @@ function markNotExecuted(error) {
   return error;
 }
 
+function validateBeforeExecution(validate) {
+  try {
+    return validate();
+  } catch (error) {
+    throw markNotExecuted(error);
+  }
+}
+
 async function getProviderRecoveryResolutionTarget(inspector, residentId, args = {}, sourceTurnId = null) {
   if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) {
     throw markNotExecuted(new Error('A House turn ID is required for provider recovery'));
@@ -1457,16 +1465,15 @@ export class ToolExecutor {
           throw new Error(data.error || 'Resident-initiated dreaming was cancelled');
         }
       } else if (capability === 'house_update_memory') {
-        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
-        // A missing or cross-resident target is a proven no-op. Mark it
-        // explicitly so the native runtime does not misclassify this failed
-        // validation as an uncertain mutation outcome.
-        if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
-          throw markNotExecuted(new Error('Memory not found'));
-        }
-        optionalText(args, 'reason', 2000);
-        if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
-        if (args.source_experience_ids !== undefined) validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
+        validateBeforeExecution(() => {
+          if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+          if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
+            throw new Error('Memory not found');
+          }
+          optionalText(args, 'reason', 2000);
+          if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
+          if (args.source_experience_ids !== undefined) validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
+        });
         data = reviseResidentMemory(this.storage, residentId, args.memory_id, {
           ...(args.content === undefined ? {} : { content: args.content }),
           ...(args.type === undefined ? {} : { type: args.type }),
@@ -1474,12 +1481,14 @@ export class ToolExecutor {
         }, { reason: args.reason, createdBy: 'resident' });
       } else if (capability === 'house_dispute_memory' || capability === 'house_archive_memory' ||
                  capability === 'house_delete_memory' || capability === 'house_restore_memory') {
-        if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
-        if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
-          throw markNotExecuted(new Error('Memory not found'));
-        }
-        optionalText(args, 'reason', 2000);
-        if (!args.reason?.trim()) throw new Error('A reason is required for this memory lifecycle change');
+        validateBeforeExecution(() => {
+          if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
+          if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
+            throw new Error('Memory not found');
+          }
+          optionalText(args, 'reason', 2000);
+          if (!args.reason?.trim()) throw new Error('A reason is required for this memory lifecycle change');
+        });
         const status = capability === 'house_dispute_memory' ? 'disputed'
           : capability === 'house_archive_memory' ? 'archived'
           : capability === 'house_delete_memory' ? 'deleted' : 'active';
@@ -1517,22 +1526,24 @@ export class ToolExecutor {
         const action = args.action || 'list';
         data = manageResidentMemoryTags(this.storage, residentId, args.memory_id, action, args.tags || []);
       } else if (capability === 'house_save_memory') {
-        if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
-          throw new Error('Memory content is required and must be at most 12000 characters');
-        }
-        optionalText(args, 'reason', 2000);
-        if (args.source_experience_ids !== undefined &&
-            (!Array.isArray(args.source_experience_ids) || args.source_experience_ids.length > 20 ||
-              args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 500))) {
-          throw new Error('source_experience_ids must contain at most 20 non-empty experience IDs');
-        }
-        if (Array.isArray(args.source_experience_ids) && args.source_experience_ids.length) {
-          validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
-        }
         const memoryType = args.type ?? 'working_note';
-        if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
-          throw new Error('Memory type must be fact, preference, or working_note');
-        }
+        validateBeforeExecution(() => {
+          if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 12000) {
+            throw new Error('Memory content is required and must be at most 12000 characters');
+          }
+          optionalText(args, 'reason', 2000);
+          if (args.source_experience_ids !== undefined &&
+              (!Array.isArray(args.source_experience_ids) || args.source_experience_ids.length > 20 ||
+                args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 500))) {
+            throw new Error('source_experience_ids must contain at most 20 non-empty experience IDs');
+          }
+          if (Array.isArray(args.source_experience_ids) && args.source_experience_ids.length) {
+            validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
+          }
+          if (!['fact', 'preference', 'working_note'].includes(memoryType)) {
+            throw new Error('Memory type must be fact, preference, or working_note');
+          }
+        });
         const trackMemoryPhase = provenance.agency_cycle === true &&
           typeof this.workStack?.setPhase === 'function';
         if (trackMemoryPhase) {

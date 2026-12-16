@@ -16,6 +16,21 @@ function dbOf(storage) {
   return storage.db;
 }
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
+function rollbackOrMarkNotExecuted(db, error) {
+  let rollbackConfirmed = false;
+  try {
+    db.exec('ROLLBACK');
+    rollbackConfirmed = true;
+  } catch {}
+  if (rollbackConfirmed) markNotExecuted(error);
+  throw error;
+}
+
 function normalizedEvidenceIds(ids) {
   return [...new Set(Array.isArray(ids) ? ids : [])];
 }
@@ -134,30 +149,45 @@ function appendRevision(db, memory, {
 export function reviseResidentMemory(storage, residentId, memoryId, updates = {}, {
   reason, createdBy = 'resident',
 } = {}) {
-  const db = dbOf(storage);
-  const existing = getMemory(storage, memoryId, residentId);
-  if (!existing) throw new Error('Memory not found');
-  if (['deleted', 'superseded'].includes(existing.status)) {
-    throw new Error('A ' + existing.status + ' memory cannot be revised; restore or create a new memory instead');
+  let db;
+  let existing;
+  let content;
+  let type;
+  let evidenceIds;
+  let metadata;
+  let revision;
+  try {
+    db = dbOf(storage);
+    existing = getMemory(storage, memoryId, residentId);
+    if (!existing) throw new Error('Memory not found');
+    if (['deleted', 'superseded'].includes(existing.status)) {
+      throw new Error('A ' + existing.status + ' memory cannot be revised; restore or create a new memory instead');
+    }
+    content = updates.content === undefined ? existing.content : String(updates.content).trim();
+    type = updates.type === undefined ? existing.type : updates.type;
+    if (!content || content.length > 12000) throw new TypeError('Memory content must contain 1-12000 characters');
+    if (!MEMORY_TYPES.has(type)) throw new TypeError('Unsupported House memory type');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
+      throw new TypeError('A correction reason of 1-2000 characters is required');
+    }
+    evidenceIds = updates.source_experience_ids === undefined
+      ? normalizedEvidenceIds(existing.metadata?.source_experience_ids || existing.metadata?.source_ids || [])
+      : validateResidentExperienceIds(storage, residentId, updates.source_experience_ids);
+    metadata = {
+      ...existing.metadata,
+      ...(updates.metadata && typeof updates.metadata === 'object' && !Array.isArray(updates.metadata) ? updates.metadata : {}),
+      ...(updates.source_experience_ids === undefined ? {} : { source_experience_ids: evidenceIds }),
+      last_change_reason: reason.trim(),
+    };
+    revision = Number(existing.revision || 1) + 1;
+  } catch (error) {
+    throw markNotExecuted(error);
   }
-  const content = updates.content === undefined ? existing.content : String(updates.content).trim();
-  const type = updates.type === undefined ? existing.type : updates.type;
-  if (!content || content.length > 12000) throw new TypeError('Memory content must contain 1-12000 characters');
-  if (!MEMORY_TYPES.has(type)) throw new TypeError('Unsupported House memory type');
-  if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
-    throw new TypeError('A correction reason of 1-2000 characters is required');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    throw markNotExecuted(error);
   }
-  const evidenceIds = updates.source_experience_ids === undefined
-    ? normalizedEvidenceIds(existing.metadata?.source_experience_ids || existing.metadata?.source_ids || [])
-    : validateResidentExperienceIds(storage, residentId, updates.source_experience_ids);
-  const metadata = {
-    ...existing.metadata,
-    ...(updates.metadata && typeof updates.metadata === 'object' && !Array.isArray(updates.metadata) ? updates.metadata : {}),
-    ...(updates.source_experience_ids === undefined ? {} : { source_experience_ids: evidenceIds }),
-    last_change_reason: reason.trim(),
-  };
-  const revision = Number(existing.revision || 1) + 1;
-  db.exec('BEGIN IMMEDIATE');
   try {
     appendRevision(db, existing, {
       revision, content, type, metadata, status: existing.status,
@@ -173,8 +203,7 @@ export function reviseResidentMemory(storage, residentId, memoryId, updates = {}
     });
     db.exec('COMMIT');
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw error;
+    rollbackOrMarkNotExecuted(db, error);
   }
   return getMemory(storage, memoryId, residentId);
 }
@@ -203,21 +232,34 @@ function setMemoryStatusInTransaction(db, memory, status, reason, createdBy) {
 export function setResidentMemoryStatus(storage, residentId, memoryId, status, reason, {
   createdBy = 'resident',
 } = {}) {
-  const db = dbOf(storage);
-  const existing = getMemory(storage, memoryId, residentId);
-  if (!existing) throw new Error('Memory not found');
-  if (existing.status === status) return existing;
-  if (existing.status === 'superseded' && status !== 'superseded') {
-    throw new Error('A superseded memory cannot be restored while its superseding relationship remains in place');
+  let db;
+  let existing;
+  try {
+    db = dbOf(storage);
+    existing = getMemory(storage, memoryId, residentId);
+    if (!existing) throw new Error('Memory not found');
+    if (!MEMORY_STATUSES.has(status)) throw new TypeError('Unsupported memory status');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
+      throw new TypeError('A lifecycle reason of 1-2000 characters is required');
+    }
+    if (existing.status === status) return existing;
+    if (existing.status === 'superseded' && status !== 'superseded') {
+      throw new Error('A superseded memory cannot be restored while its superseding relationship remains in place');
+    }
+    if (existing.status === 'deleted' && status !== 'active') throw new Error('Deleted memory must be restored before another lifecycle change');
+  } catch (error) {
+    throw markNotExecuted(error);
   }
-  if (existing.status === 'deleted' && status !== 'active') throw new Error('Deleted memory must be restored before another lifecycle change');
-  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    throw markNotExecuted(error);
+  }
   try {
     setMemoryStatusInTransaction(db, existing, status, reason, createdBy);
     db.exec('COMMIT');
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw error;
+    rollbackOrMarkNotExecuted(db, error);
   }
   return getMemory(storage, memoryId, residentId);
 }
@@ -251,19 +293,30 @@ export function listResidentMemoryTags(storage, residentId, memoryId = null) {
 }
 
 export function manageResidentMemoryTags(storage, residentId, memoryId, action, tags = []) {
-  const db = dbOf(storage);
-  const memory = getMemory(storage, memoryId, residentId);
-  if (!memory) throw new Error('Memory not found');
-  if (!['add', 'remove', 'list'].includes(action)) throw new TypeError('Tag action must be add, remove, or list');
-  if (action === 'list') return listResidentMemoryTags(storage, residentId, memoryId);
-  if (!Array.isArray(tags) || tags.length < 1 || tags.length > 20) throw new TypeError('Supply 1-20 tags');
-  const normalized = [...new Set(tags.map(tag => {
-    if (typeof tag !== 'string') throw new TypeError('Tags must be strings');
-    const name = tag.trim().toLocaleLowerCase().normalize('NFKC');
-    if (!/^[a-z0-9][a-z0-9._-]{0,39}$/.test(name)) throw new TypeError('Tags must be 1-40 characters using letters, numbers, dots, underscores, or hyphens');
-    return name;
-  }))];
-  db.exec('BEGIN IMMEDIATE');
+  let db;
+  let memory;
+  let normalized;
+  try {
+    db = dbOf(storage);
+    memory = getMemory(storage, memoryId, residentId);
+    if (!memory) throw new Error('Memory not found');
+    if (!['add', 'remove', 'list'].includes(action)) throw new TypeError('Tag action must be add, remove, or list');
+    if (action === 'list') return listResidentMemoryTags(storage, residentId, memoryId);
+    if (!Array.isArray(tags) || tags.length < 1 || tags.length > 20) throw new TypeError('Supply 1-20 tags');
+    normalized = [...new Set(tags.map(tag => {
+      if (typeof tag !== 'string') throw new TypeError('Tags must be strings');
+      const name = tag.trim().toLocaleLowerCase().normalize('NFKC');
+      if (!/^[a-z0-9][a-z0-9._-]{0,39}$/.test(name)) throw new TypeError('Tags must be 1-40 characters using letters, numbers, dots, underscores, or hyphens');
+      return name;
+    }))];
+  } catch (error) {
+    throw markNotExecuted(error);
+  }
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    throw markNotExecuted(error);
+  }
   try {
     for (const name of normalized) {
       if (action === 'add') {
@@ -287,8 +340,7 @@ export function manageResidentMemoryTags(storage, residentId, memoryId, action, 
     }
     db.exec('COMMIT');
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw error;
+    rollbackOrMarkNotExecuted(db, error);
   }
   return listResidentMemoryTags(storage, residentId, memoryId);
 }
@@ -303,14 +355,12 @@ export function createResidentMemoryLink(storage, residentId, input = {}, {
   if (hasReceiptContext &&
       (typeof turnId !== 'string' || !turnId.trim() ||
        typeof callId !== 'string' || !callId.trim())) {
-    throw new TypeError('Both the native House turn ID and tool call ID are required for a memory-link receipt');
+    throw markNotExecuted(new TypeError('Both the native House turn ID and tool call ID are required for a memory-link receipt'));
   }
 
   if (hasReceiptContext) {
     if (typeof storage.getMemoryLinkToolCallEffectReceipt !== 'function') {
-      const error = new Error('House cannot safely link memories without a durable native-call effect receipt');
-      error.not_executed = true;
-      throw error;
+      throw markNotExecuted(new Error('House cannot safely link memories without a durable native-call effect receipt'));
     }
     const priorReceipt = storage.getMemoryLinkToolCallEffectReceipt(turnId, callId);
     if (priorReceipt) {
@@ -318,7 +368,7 @@ export function createResidentMemoryLink(storage, residentId, input = {}, {
           priorReceipt.capability !== 'house_link_memories' ||
           !sameTopLevelRecord(priorReceipt.effect?.requested_arguments, input) ||
           priorReceipt.link_id !== priorReceipt.effect?.link_id) {
-        throw new Error('This native memory-link call already has a different durable effect receipt');
+        throw markNotExecuted(new Error('This native memory-link call already has a different durable effect receipt'));
       }
       return listResidentMemoryLinks(storage, residentId, input.source_memory_id);
     }
@@ -353,15 +403,13 @@ export function createResidentMemoryLink(storage, residentId, input = {}, {
     }
     if (hasReceiptContext) assertExecutingMemoryLinkCall(storage, residentId, input, turnId, callId);
   } catch (error) {
-    if (hasReceiptContext) error.not_executed = true;
-    throw error;
+    throw markNotExecuted(error);
   }
 
   try {
     db.exec('BEGIN IMMEDIATE');
   } catch (error) {
-    if (hasReceiptContext) error.not_executed = true;
-    throw error;
+    throw markNotExecuted(error);
   }
   try {
     // Recheck both the journal identity and resident-owned records under the
@@ -418,7 +466,7 @@ export function createResidentMemoryLink(storage, residentId, input = {}, {
       db.exec('ROLLBACK');
       rollbackConfirmed = true;
     } catch {}
-    if (hasReceiptContext && rollbackConfirmed) error.not_executed = true;
+    if (rollbackConfirmed) markNotExecuted(error);
     throw error;
   }
   return listResidentMemoryLinks(storage, residentId, sourceId);
@@ -533,17 +581,27 @@ export function listMemoryDreamingRuns(storage, residentId, limit = 20) {
 export function retractResidentMemoryLink(storage, residentId, linkId, reason, {
   createdBy = 'resident',
 } = {}) {
-  if (typeof linkId !== 'string' || !linkId.trim()) throw new TypeError('link_id is required');
-  if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
-    throw new TypeError('A relationship retraction reason of 1-2000 characters is required');
+  let db;
+  let link;
+  try {
+    if (typeof linkId !== 'string' || !linkId.trim()) throw new TypeError('link_id is required');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
+      throw new TypeError('A relationship retraction reason of 1-2000 characters is required');
+    }
+    db = dbOf(storage);
+    link = db.prepare(
+      'SELECT * FROM memory_links WHERE id = :id AND resident_id = :resident_id'
+    ).get({ ':id': linkId, ':resident_id': residentId });
+    if (!link) throw new Error('Memory relationship not found');
+    if (link.status === 'retracted') return listResidentMemoryLinks(storage, residentId, link.source_memory_id);
+  } catch (error) {
+    throw markNotExecuted(error);
   }
-  const db = dbOf(storage);
-  const link = db.prepare(
-    'SELECT * FROM memory_links WHERE id = :id AND resident_id = :resident_id'
-  ).get({ ':id': linkId, ':resident_id': residentId });
-  if (!link) throw new Error('Memory relationship not found');
-  if (link.status === 'retracted') return listResidentMemoryLinks(storage, residentId, link.source_memory_id);
-  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    throw markNotExecuted(error);
+  }
   try {
     const nextNotes = [link.notes, 'Retracted: ' + reason.trim()].filter(Boolean).join('\n').slice(0, 4000);
     db.prepare(
@@ -571,8 +629,7 @@ export function retractResidentMemoryLink(storage, residentId, linkId, reason, {
     }
     db.exec('COMMIT');
   } catch (cause) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw cause;
+    rollbackOrMarkNotExecuted(db, cause);
   }
   return listResidentMemoryLinks(storage, residentId, link.source_memory_id);
 }

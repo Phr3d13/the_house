@@ -350,6 +350,22 @@ test('resident memory governance verifies evidence and preserves a complete revi
     principal,
   );
   assert.equal(invalidEvidence.success, false);
+  assert.equal(invalidEvidence.not_executed, true,
+    'rejected evidence is a proven no-op, not an uncertain memory mutation');
+  assert.equal(storage.listMemories(resident.id, {}).length, 2,
+    'invalid evidence must not create a memory');
+
+  // A bare experience UUID is not a canonical House experience ID. Evidence
+  // must use the namespaced ID returned by House retrieval (message:<id>, etc.).
+  const unnamespacedEvidence = await executor.executeResidentCapability(
+    resident.id, 'house_save_memory',
+    { content: 'This UUID-only provenance must be rejected.', source_experience_ids: [evidence.id] },
+    principal,
+  );
+  assert.equal(unnamespacedEvidence.success, false);
+  assert.equal(unnamespacedEvidence.not_executed, true);
+  assert.match(unnamespacedEvidence.error, /Experience evidence is missing/);
+  assert.equal(storage.listMemories(resident.id, {}).length, 2);
 
   const crossResidentEvidence = await executor.executeResidentCapability(
     resident.id, 'house_update_memory',
@@ -357,6 +373,25 @@ test('resident memory governance verifies evidence and preserves a complete revi
     principal,
   );
   assert.equal(crossResidentEvidence.success, false);
+  assert.equal(crossResidentEvidence.not_executed, true,
+    'cross-resident evidence is rejected before the revision transaction begins');
+  assert.equal(storage.getMemoryForResident(oldMemory.id, resident.id).revision, 1);
+
+  const invalidLifecycleReason = await executor.executeResidentCapability(
+    resident.id, 'house_archive_memory',
+    { memory_id: oldMemory.id }, principal,
+  );
+  assert.equal(invalidLifecycleReason.success, false);
+  assert.equal(invalidLifecycleReason.not_executed, true,
+    'missing lifecycle reasons are pre-write validation failures');
+
+  const invalidTags = await executor.executeResidentCapability(
+    resident.id, 'house_manage_memory_tags',
+    { memory_id: oldMemory.id, action: 'add', tags: ['not a valid tag'] }, principal,
+  );
+  assert.equal(invalidTags.success, false);
+  assert.equal(invalidTags.not_executed, true,
+    'invalid tags are rejected before the tag transaction begins');
 
   const update = await executor.executeResidentCapability(
     resident.id, 'house_update_memory',
@@ -410,6 +445,8 @@ test('resident memory governance verifies evidence and preserves a complete revi
     principal,
   );
   assert.equal(missingEvidence.success, false);
+  assert.equal(missingEvidence.not_executed, true,
+    'missing relationship evidence is rejected before the link transaction begins');
 
   const link = await executor.executeResidentCapability(
     resident.id, 'house_link_memories',
