@@ -62,6 +62,25 @@ test('Model Space heartbeat updates observations and honors disable and revoke',
   assert.equal(registry.listNodes()[0].status, 'revoked');
 });
 
+test('Model Space closes persistent worker sessions during shutdown', async t => {
+  const { registry } = await createRegistry(t);
+  const key = registry.createEnrollmentKey();
+  const credentials = registry.enroll({ enrollment_key: key.enrollment_key, node: enrollmentNode() });
+  let closeCalls = 0;
+  const session = {
+    close: async reason => {
+      closeCalls += 1;
+      assert.match(reason.message, /shutting down/i);
+    },
+  };
+
+  assert.equal(registry.attachSession(credentials.node_id, credentials.node_token, session), true);
+  assert.equal(registry.getSession(credentials.node_id), session);
+  assert.equal(await registry.closeSessions(new Error('House is shutting down')), 1);
+  assert.equal(closeCalls, 1);
+  assert.equal(registry.getSession(credentials.node_id), null);
+});
+
 test('Model Space validates metadata before consuming enrollment keys', async t => {
   const { registry } = await createRegistry(t);
   const key = registry.createEnrollmentKey();
