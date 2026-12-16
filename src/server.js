@@ -4042,38 +4042,6 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   }
 }
 
-function watchUiAssets(onChange) {
-  const directories = [
-    resolve(SERVER_SOURCE_DIR, '..'),
-    SERVER_SOURCE_DIR,
-    resolve(SERVER_SOURCE_DIR, 'ui'),
-  ];
-  let lastVersion = null;
-  let debounce = null;
-  let closed = false;
-  const watchers = directories.map(directory => watch(directory, { persistent: false }, () => {
-    clearTimeout(debounce);
-    debounce = setTimeout(async () => {
-      if (closed) return;
-      try {
-        const nextVersion = await getUiClientVersion();
-        if (lastVersion && nextVersion !== lastVersion) onChange(nextVersion);
-        lastVersion = nextVersion;
-      } catch (error) {
-        console.warn('[House UI updates] Could not refresh asset fingerprint:', error.message);
-      }
-    }, 180);
-    debounce.unref?.();
-  }));
-  void getUiClientVersion().then(version => { lastVersion = version; }).catch(error => {
-    console.warn('[House UI updates] Initial asset fingerprint unavailable:', error.message);
-  });
-  return () => {
-    closed = true;
-    clearTimeout(debounce);
-    for (const watcher of watchers) watcher.close();
-  };
-}
 
 // Load ~/.config/the-house/server.env before the exported singleton or any
 // subsequently constructed server reads process.env.
