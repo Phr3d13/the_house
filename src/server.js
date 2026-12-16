@@ -52,6 +52,7 @@ import { ModelSpaceRegistry } from './model-space/registry.js';
 import { ModelSpaceWorkerSession } from './model-space/worker-session.js';
 import { getModelSpaceRuntimeBackendPreferences, selectModelSpaceRuntimeBackend } from './model-space/runtime-selection.js';
 import { validateRuntimeCatalog } from './model-space/runtime-catalog.js';
+import { createModelTransferPlan, resolveModelTransferBlob } from './model-space/model-transfer.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
@@ -2382,10 +2383,145 @@ export class HouseServer {
     };
   }
 
+  async #modelSpaceTransferCatalog() {
+    const inventory = await this.#getManagedInferenceModelInventory();
+    if (!inventory) {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House-managed inference is not available for model transfer.' },
+      };
+    }
+    if (inventory.running_models_error) {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House could not verify its installed model inventory.' },
+      };
+    }
+    return {
+      statusCode: 200,
+      body: {
+        success: true,
+        models: inventory.models.map(model => ({
+          name: model.name,
+          size_bytes: model.size,
+          digest: model.digest,
+          capabilities: model.capabilities || [],
+        })),
+      },
+    };
+  }
+
+  async #modelSpaceTransferManifest(modelName) {
+    const endpoint = this.#getManagedInferenceEndpoint();
+    const modelsDirectory = endpoint?.supervisorStatus?.models_directory;
+    if (!modelsDirectory) {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House-managed model store is unavailable.' },
+      };
+    }
+    try {
+      return {
+        statusCode: 200,
+        body: await createModelTransferPlan(modelsDirectory, modelName),
+      };
+    } catch (error) {
+      if (error?.code === 'INVALID_MODEL_NAME') {
+        return { statusCode: 400, body: { success: false, error: error.message } };
+      }
+      if (error?.code === 'MODEL_NOT_INSTALLED' || error?.code === 'ENOENT') {
+        return { statusCode: 404, body: { success: false, error: 'That model or one of its blobs is not available in the House model store.' } };
+      }
+      console.warn('[House Model Space] Could not prepare a model transfer:', error?.message || error);
+      return { statusCode: 409, body: { success: false, error: 'House could not prepare a verified transfer for that model.' } };
+    }
+  }
+
+  async #modelSpaceTransferBlob(digest, rangeHeader) {
+    const endpoint = this.#getManagedInferenceEndpoint();
+    const modelsDirectory = endpoint?.supervisorStatus?.models_directory;
+    if (!modelsDirectory) {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House-managed model store is unavailable.' },
+      };
+    }
+
+    try {
+      const blob = await resolveModelTransferBlob(modelsDirectory, digest);
+      let start = 0;
+      let statusCode = 200;
+      const headers = {
+        'Content-Type': 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(blob.size_bytes),
+        'Cache-Control': 'no-store',
+      };
+      if (rangeHeader !== undefined) {
+        const match = /^bytes=(\\d+)-$/.exec(String(rangeHeader).trim());
+        if (!match) {
+          return {
+            statusCode: 416,
+            headers: { 'Content-Range': 'bytes */' + blob.size_bytes },
+            body: { success: false, error: 'Only a single open-ended byte range is supported.' },
+          };
+        }
+        start = Number(match[1]);
+        if (!Number.isSafeInteger(start) || start < 0 || start >= blob.size_bytes) {
+          return {
+            statusCode: 416,
+            headers: { 'Content-Range': 'bytes */' + blob.size_bytes },
+            body: { success: false, error: 'Requested byte range is not satisfiable.' },
+          };
+        }
+        statusCode = 206;
+        headers['Content-Range'] = 'bytes ' + start + '-' + (blob.size_bytes - 1) + '/' + blob.size_bytes;
+        headers['Content-Length'] = String(blob.size_bytes - start);
+      }
+      return {
+        statusCode,
+        headers,
+        stream: Readable.toWeb(createReadStream(blob.path, { start })),
+      };
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        return { statusCode: 404, body: { success: false, error: 'Requested model blob is not available.' } };
+      }
+      console.warn('[House Model Space] Could not serve a model blob:', error?.message || error);
+      return { statusCode: 400, body: { success: false, error: 'Invalid or unavailable model blob request.' } };
+    }
+  }
+
   /**
    * Route request to appropriate handler
    */
   async #routeRequest(method, pathname, query, body, headers = {}, principal = null) {
+    const transferRoute = pathname.match(/^\\/api\\/v1\\/model-space\\/nodes\\/([^/]+)\\/models\\/transfer\\/(catalog|manifest|blob)$/);
+    if (method === 'GET' && transferRoute) {
+      let nodeId;
+      try { nodeId = decodeURIComponent(transferRoute[1]); } catch {
+        return { statusCode: 404, body: { success: false, error: 'Worker node is unavailable.' } };
+      }
+      const bearer = normalizeWorkerBearer(headers);
+      const authenticated = this.modelSpaceRegistry.authenticateNode(nodeId, bearer);
+      if (!authenticated) {
+        return { statusCode: 404, body: { success: false, error: 'Worker node is unavailable or its credential is invalid.' } };
+      }
+      if (!authenticated.enabled) {
+        return { statusCode: 403, body: { success: false, error: 'Worker node is disabled.' } };
+      }
+      switch (transferRoute[2]) {
+        case 'catalog':
+          return await this.#modelSpaceTransferCatalog();
+        case 'manifest':
+          return await this.#modelSpaceTransferManifest(query?.model);
+        case 'blob':
+          return await this.#modelSpaceTransferBlob(query?.digest, headers?.range);
+        default:
+          return { statusCode: 404, body: { success: false, error: 'Model transfer route not found.' } };
+      }
+    }
+
     if (method === 'GET' && (pathname.endsWith('/runtime') || pathname.endsWith('/runtime/file'))) {
       const manifestNodeId = workerNodeIdFromPath(pathname, 'runtime');
       const fileNodeId = workerNodeIdFromPath(pathname, 'runtime/file');
