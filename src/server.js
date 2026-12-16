@@ -9,7 +9,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { dirname, resolve } from 'path';
+import { basename, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { lstat, readFile, readdir } from 'fs/promises';
 import { Readable } from 'node:stream';
@@ -1902,7 +1902,7 @@ export class HouseServer {
     if (this.modelSpaceRuntimeManifest) return { statusCode: 200, body: this.modelSpaceRuntimeManifest };
 
     const root = dirname(binaryPath);
-    const entrypoint = process.platform === 'win32' ? 'ollama.exe' : 'ollama';
+    const entrypoint = basename(binaryPath);
     const roots = [
       { path: binaryPath, prefix: entrypoint },
       { path: resolve(root, 'build', 'lib', 'ollama'), prefix: 'build/lib/ollama' },
