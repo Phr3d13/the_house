@@ -16,6 +16,7 @@ test('Model Space worker heartbeats refresh the connected model inventory', asyn
 
   await session.receive({
     type: 'hello',
+    protocol_version: 2,
     worker_version: '0.2.0',
     capabilities: {
       runtimes: { house: { installed_models: [{ name: 'model-a', capabilities: ['completion'] }] } },
@@ -26,6 +27,7 @@ test('Model Space worker heartbeats refresh the connected model inventory', asyn
 
   await session.receive({
     type: 'heartbeat',
+    protocol_version: 2,
     worker_version: '0.2.1',
     capabilities: {
       runtimes: { house: { installed_models: [{ name: 'model-b', capabilities: ['completion', 'vision'] }] } },
@@ -59,6 +61,7 @@ test('Model Space worker heartbeats refresh the connected model inventory', asyn
 
   await session.receive({
     type: 'heartbeat',
+    protocol_version: 2,
     worker_version: '0.2.2',
     active_jobs: 0,
     capabilities: {
@@ -68,4 +71,27 @@ test('Model Space worker heartbeats refresh the connected model inventory', asyn
   assert.equal(session.activeJobs, 0);
   assert.equal(session.supportsModel('model-b'), true);
   assert.equal(writes[0].type, 'hello_ack');
+});
+
+
+test('Model Space persistent worker sessions reject unsupported protocol versions', async () => {
+  const registry = { heartbeat: () => ({ enabled: true, heartbeat_interval_seconds: 30 }) };
+  const session = new ModelSpaceWorkerSession({
+    nodeId: 'worker-node',
+    nodeToken: 'x'.repeat(32),
+    registry,
+    write: async () => {},
+  });
+  await assert.rejects(
+    session.receive({
+      type: 'hello',
+      protocol_version: 1,
+      worker_version: '0.2.0',
+      availability: 'available',
+      active_jobs: 0,
+      capabilities: {},
+    }),
+    /protocol version must be 2/,
+  );
+  assert.equal(session.ready, false);
 });
