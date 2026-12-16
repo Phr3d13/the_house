@@ -1,0 +1,71 @@
+name: The House Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: the-house-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test and publish source release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not read the House version from package.json."
+            exit 1
+          fi
+
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [[ "$tag_version" != "$version" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version v${version}."
+            exit 1
+          fi
+
+          echo "Testing The House v${version}."
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run the full test suite
+        run: npm test
+
+      - name: Publish GitHub source release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; preserving its description."
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "The House $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
+
+          echo "GitHub provides the tagged source as ZIP and tar.gz archives."
+          echo "The House is released as source; this workflow does not create platform binaries."
