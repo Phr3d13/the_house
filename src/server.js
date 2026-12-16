@@ -1789,6 +1789,7 @@ export class HouseServer {
     if (runtimeStopped) {
       this.runtime = null;
       this.modelSpaceRuntimeManifest.clear();
+      this.modelSpaceTransferPlans.clear();
     }
     this.isInitialized = false;
     this.isRunning = false;
