@@ -1634,17 +1634,18 @@ function renderModelSpaceNodes(nodes) {
             appendModelSpaceLine(details, "GPU", modelSpaceText(gpu.status, "No GPU telemetry") + (gpu.source ? " · " + gpu.source : ""));
         }
 
-        const ollama = capabilities.runtimes?.ollama || {};
-        const installed = Array.isArray(ollama.installed_models) ? ollama.installed_models : [];
-        const loaded = Array.isArray(ollama.loaded_models) ? ollama.loaded_models : [];
-        if (ollama.status || installed.length || loaded.length) {
-            appendModelSpaceLine(details, "Ollama", modelSpaceText(ollama.status, "unknown") +
-                (ollama.version ? " · " + ollama.version : "") +
+        const runtimeInfo = capabilities.runtimes?.house || capabilities.runtimes?.ollama || {};
+        const installed = Array.isArray(runtimeInfo.installed_models) ? runtimeInfo.installed_models : [];
+        const loaded = Array.isArray(runtimeInfo.loaded_models) ? runtimeInfo.loaded_models : [];
+        if (runtimeInfo.status || installed.length || loaded.length) {
+            appendModelSpaceLine(details, "House runtime", modelSpaceText(runtimeInfo.status, "unknown") +
+                (runtimeInfo.version ? " · " + runtimeInfo.version : "") +
                 (installed.length ? " · " + installed.length + " installed" : ""));
             if (loaded.length) {
-                appendModelSpaceLine(details, "Loaded models", loaded.slice(0, 8).map(model =>
-                    model.name + (model.size_vram_bytes ? " (" + modelSpaceBytes(model.size_vram_bytes) + " VRAM)" : "")
-                ).join(", "));
+                appendModelSpaceLine(details, "Loaded models", loaded.slice(0, 8).map(model => {
+                    const vramBytes = model.vram_bytes ?? model.size_vram_bytes;
+                    return model.name + (vramBytes ? " (" + modelSpaceBytes(vramBytes) + " VRAM)" : "");
+                }).join(", "));
             }
         }
         if (node.last_seen_at) {
