@@ -663,9 +663,12 @@ test('health and authentication-status endpoints expose only their intended publ
 });
 
 
-test('HTTP listener applies explicit request and header resource bounds', async (t) => {
+test('HTTP listener bounds ordinary request bodies and headers without timing out long-lived worker streams', async (t) => {
   const { server } = await startIsolatedServer(t);
-  assert.equal(server.server.requestTimeout, 120000);
+  // Model Space holds a full-duplex request open for the lifetime of the
+  // worker connection. Ordinary JSON bodies retain their own bounded timeout.
+  assert.equal(server.server.requestTimeout, 0);
+  assert.equal(server.requestBodyTimeoutMs, 120000);
   assert.equal(server.server.headersTimeout, 30000);
   assert.equal(server.server.keepAliveTimeout, 5000);
   assert.equal(server.server.maxHeadersCount, 100);
