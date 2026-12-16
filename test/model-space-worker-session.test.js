@@ -35,5 +35,37 @@ test('Model Space worker heartbeats refresh the connected model inventory', asyn
   assert.equal(session.workerVersion, '0.2.1');
   assert.equal(session.supportsModel('model-a'), false);
   assert.equal(session.supportsModel('model-b'), true);
+
+  // A terminal event does not make the node dispatchable until the worker
+  // confirms that its local active-job slot has been cleared.
+  session.activeJob = {
+    requestId: 'request-123',
+    queue: { push: () => true },
+    cancelResolve: null,
+  };
+  await session.receive({
+    type: 'event',
+    event: {
+      schema_version: 1,
+      request_id: 'request-123',
+      sequence: 1,
+      type: 'completed',
+      occurred_at: new Date().toISOString(),
+      data: { finish_reason: 'stop' },
+    },
+  });
+  assert.equal(session.activeJobs, 1);
+  assert.equal(session.supportsModel('model-b'), false);
+
+  await session.receive({
+    type: 'heartbeat',
+    worker_version: '0.2.2',
+    active_jobs: 0,
+    capabilities: {
+      runtimes: { house: { installed_models: [{ name: 'model-b', capabilities: ['completion', 'vision'] }] } },
+    },
+  });
+  assert.equal(session.activeJobs, 0);
+  assert.equal(session.supportsModel('model-b'), true);
   assert.equal(writes[0].type, 'hello_ack');
 });
