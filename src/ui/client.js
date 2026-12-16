@@ -1608,9 +1608,13 @@ function renderModelSpaceNodes(nodes) {
         appendModelSpaceLine(details, "Availability", modelSpaceText(node.availability, "unknown") +
             " · active jobs " + String(Number.isFinite(Number(node.active_jobs)) ? Number(node.active_jobs) : 0));
         const cpu = capabilities.cpu || {};
-        if (Number.isFinite(Number(cpu.logical_processors)) && Number(cpu.logical_processors) > 0) {
-            appendModelSpaceLine(details, "CPU", Number(cpu.logical_processors).toLocaleString() + " logical processors");
-        }
+        const cpuFacts = [
+            Number.isFinite(Number(cpu.logical_processors)) && Number(cpu.logical_processors) > 0
+                ? Number(cpu.logical_processors).toLocaleString() + " logical processors" : null,
+            cpu.architecture ? String(cpu.architecture) : null,
+            cpu.model ? String(cpu.model) : null,
+        ].filter(Boolean);
+        if (cpuFacts.length) appendModelSpaceLine(details, "CPU", cpuFacts.join(" · "));
         const memory = capabilities.memory || {};
         const memoryFacts = [
             modelSpaceBytes(memory.total_bytes) ? "total " + modelSpaceBytes(memory.total_bytes) : null,
@@ -1624,6 +1628,10 @@ function renderModelSpaceNodes(nodes) {
         if (devices.length) {
             for (const device of devices.slice(0, 8)) {
                 const facts = [
+                    device.vendor ? String(device.vendor).toUpperCase() : null,
+                    device.driver ? "driver " + String(device.driver) : null,
+                    device.driver_version ? "driver " + String(device.driver_version) : null,
+                    Array.isArray(device.backends) && device.backends.length ? device.backends.join("/") : null,
                     modelSpaceBytes(device.memory_total_bytes) ? modelSpaceBytes(device.memory_total_bytes) + " VRAM" : null,
                     typeof device.utilization_percent === "number" && Number.isFinite(device.utilization_percent) ? Number(device.utilization_percent).toFixed(0) + "% utilization" : null,
                     typeof device.temperature_celsius === "number" && Number.isFinite(device.temperature_celsius) ? Number(device.temperature_celsius).toFixed(0) + "°C" : null,
@@ -1634,11 +1642,19 @@ function renderModelSpaceNodes(nodes) {
             appendModelSpaceLine(details, "GPU", modelSpaceText(gpu.status, "No GPU telemetry") + (gpu.source ? " · " + gpu.source : ""));
         }
 
+        const compute = capabilities.compute || {};
+        const availableBackends = Array.isArray(compute.available_backends)
+            ? compute.available_backends.filter(value => typeof value === "string") : [];
+        if (availableBackends.length) {
+            appendModelSpaceLine(details, "Available backends", availableBackends.join(" · "));
+        }
+
         const runtimeInfo = capabilities.runtimes?.house || capabilities.runtimes?.ollama || {};
         const installed = Array.isArray(runtimeInfo.installed_models) ? runtimeInfo.installed_models : [];
         const loaded = Array.isArray(runtimeInfo.loaded_models) ? runtimeInfo.loaded_models : [];
         if (runtimeInfo.status || installed.length || loaded.length) {
             appendModelSpaceLine(details, "House runtime", modelSpaceText(runtimeInfo.status, "unknown") +
+                (runtimeInfo.backend ? " · " + String(runtimeInfo.backend).toUpperCase() : "") +
                 (runtimeInfo.version ? " · " + runtimeInfo.version : "") +
                 (installed.length ? " · " + installed.length + " installed" : ""));
             if (loaded.length) {
