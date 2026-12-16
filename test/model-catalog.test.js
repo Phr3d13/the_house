@@ -89,6 +89,23 @@ test("falls back to runtime entries and ignores malformed provider entries", () 
   ]);
 });
 
+
+test("accepts provider-qualified runtime model entries such as Model Space workers", () => {
+  const models = mergeModelCatalogs([
+    { provider_id: "model-space", model_id: "qwen3:4b", loaded: true, capabilities: ["completion", "tools"], size_bytes: 1234 },
+  ], {});
+  assert.deepEqual(models, [{
+    handle: "model-space/qwen3:4b",
+    runtimeAvailable: true,
+    ollama: null,
+    provider_id: "model-space",
+    model_id: "qwen3:4b",
+    loaded: true,
+    capabilities: ["completion", "tools"],
+    size_bytes: 1234,
+  }]);
+});
+
 test("accepts the runtime models.list array response shape", () => {
   const models = mergeModelCatalogs(
     [{ handle: "ollama/qwen3:4b" }, { name: "cloud/model" }, "ollama/gemma3:4b"],
