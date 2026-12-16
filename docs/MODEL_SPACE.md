@@ -109,13 +109,22 @@ The server caches each target/backend manifest in memory. Restart House after re
 5. The worker initiates a persistent outbound NDJSON connection to House.
 6. House authenticates the worker, records heartbeat/capability observations, and dispatches eligible inference requests through the Model Space provider adapter.
 
+After pairing, the worker can list House-installed models and explicitly transfer one selected model into its private model cache:
+
+```sh
+house-worker models
+house-worker install --model qwen3:4b
+```
+
+Model transfer uses the worker's node-scoped credential. House sends a manifest describing only the selected model's referenced content-addressed blobs. The worker supports byte-range resume for interrupted transfers, verifies every blob's SHA-256 digest, and installs the model's named manifest only after all blobs are verified. Repeating the same install command resumes retained partial data. The entire House model store is never copied.
+
 Remote House URLs must use HTTPS. Plain HTTP is allowed only for loopback development. TLS certificate verification remains enabled by the worker. A reverse proxy must preserve the long-lived streaming request and response.
 
 The worker receives inference messages, model options, House-assembled context, and bounded tool definitions. It does not receive House memory, conversation, filesystem, owner-credential, or general tool permissions. Any tool call produced by the model returns to House for normal authorization and execution.
 
 ## Current limitations
 
-- Model weights are not synchronized or provisioned by the worker protocol yet. A worker advertises only models already present in its House-managed model cache.
+- Model transfer is explicit and model-by-model through the node-authenticated transfer endpoints; the worker advertises only fully installed models in its private House-managed model cache.
 - Each worker connection runs one inference job at a time.
 - Cancellation remains unconfirmed unless the worker can establish that its local backend stopped. The current bundled runtime path reports cancellation conservatively.
 - Hardware telemetry is observational. No CPU, RAM, or GPU capacity is reserved for House.
