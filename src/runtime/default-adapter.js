@@ -2,6 +2,7 @@
 import { HouseTextResidentRuntime } from './house-text-runtime.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { OllamaInferenceAdapter } from '../inference/ollama-adapter.js';
+import { ModelSpaceInferenceAdapter } from '../model-space/inference-adapter.js';
 import { defaultOllamaDaemonPath, isExecutableOllamaDaemon, OllamaDaemonSupervisor } from '../inference/ollama-daemon-supervisor.js';
 
 function configuredInferenceMode(env) {
@@ -57,11 +58,15 @@ export async function createDefaultRuntimeAdapter(options = {}) {
 
   let broker = null;
   try {
+    const adapters = [new OllamaInferenceAdapter({ baseUrl })];
+    if (options.modelSpaceRegistry) {
+      adapters.push(new ModelSpaceInferenceAdapter({ registry: options.modelSpaceRegistry }));
+    }
     broker = new HouseInferenceBroker({
       scheduler: options.inferenceScheduler,
       idleTimeoutMs,
       storage: options.storage ?? null,
-      adapters: [new OllamaInferenceAdapter({ baseUrl })],
+      adapters,
     });
     const runtime = new HouseTextResidentRuntime({ broker, model });
     runtime.inferenceMode = useManagedDaemon ? 'managed' : 'external';
