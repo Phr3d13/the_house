@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectModelSpaceRuntimeBackend } from '../src/model-space/runtime-selection.js';
+import { getModelSpaceRuntimeBackendPreferences, selectModelSpaceRuntimeBackend } from '../src/model-space/runtime-selection.js';
 
 test('Model Space prefers reported NVIDIA CUDA support', () => {
   assert.deepEqual(selectModelSpaceRuntimeBackend({
@@ -75,8 +75,7 @@ test('Model Space reports no selection when neither acceleration nor CPU package
 
 test('Model Space always keeps CPU as the final backend preference', () => {
   assert.deepEqual(
-    (await import('../src/model-space/runtime-selection.js'))
-      .getModelSpaceRuntimeBackendPreferences({
+    getModelSpaceRuntimeBackendPreferences({
         gpu: { devices: [{ vendor: 'intel', backends: ['vulkan'] }] },
       }),
     ['vulkan', 'cpu'],
