@@ -46,7 +46,7 @@ function createRuntimeAdapter(binaryPath) {
   };
 }
 
-async function createFixture(t) {
+async function createFixture(t, { requestBodyTimeoutMs } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'house-model-space-http-'));
   const dataDir = join(root, 'data');
   const runtimeRoot = join(root, 'host-runtime');
@@ -67,6 +67,7 @@ async function createFixture(t) {
     tlsEnabled: false,
     runtimeAdapter: createRuntimeAdapter(binaryPath),
     modelSpaceRuntimeRoot: join(root, 'staged-runtimes'),
+    ...(requestBodyTimeoutMs !== undefined ? { requestBodyTimeoutMs } : {}),
   });
   await server.start();
   const address = server.server.address();
@@ -431,8 +432,42 @@ test('Model Space selects a staged accelerated package when it is available', as
   assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/cuda_v13/libggml-cuda.so'));
 });
 
+test('House retains a bounded total timeout for ordinary JSON request bodies', async t => {
+  const { server, baseUrl } = await createFixture(t, { requestBodyTimeoutMs: 50 });
+  assert.equal(server.server.requestTimeout, 0);
+
+  const address = new URL(baseUrl);
+  const responsePromise = new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: address.hostname,
+      port: Number(address.port),
+      method: 'POST',
+      path: '/api/auth/user/login',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': '100',
+      },
+    }, resolve);
+    request.on('error', reject);
+    request.write('{"api_key":');
+  });
+  const response = await responsePromise;
+  assert.equal(response.statusCode, 408);
+  assert.equal(response.headers.connection, 'close');
+  const body = await new Promise((resolve, reject) => {
+    let text = '';
+    response.setEncoding('utf8');
+    response.on('data', chunk => { text += chunk; });
+    response.on('end', () => resolve(text));
+    response.on('error', reject);
+  });
+  assert.match(body, /Request body was not completed within 50ms/);
+});
+
 test('Model Space HTTP connection accepts v2 workers and streams inference events back to House', async t => {
-  const { server, baseUrl, hostPlatform, hostArchitecture } = await createFixture(t);
+  // Use a short ordinary-body deadline to prove the persistent worker stream
+  // is not subject to that deadline.
+  const { server, baseUrl, hostPlatform, hostArchitecture } = await createFixture(t, { requestBodyTimeoutMs: 50 });
   const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
     models: ['test-model:latest'],
   });
@@ -469,8 +504,12 @@ test('Model Space HTTP connection accepts v2 workers and streams inference event
   assert.equal(hello.type, 'hello_ack');
   assert.equal(hello.protocol_version, 2);
 
+  assert.equal(server.server.requestTimeout, 0, 'Node whole-request timeout must not terminate a persistent Worker POST');
   const session = server.modelSpaceRegistry.getSession(enrolled.node_id);
   assert.ok(session?.ready);
+  await delay(100);
+  assert.equal(server.modelSpaceRegistry.getSession(enrolled.node_id), session);
+  assert.ok(session.ready, 'Worker connection must survive beyond the ordinary request-body timeout');
   assert.equal(session.supportsModel('test-model:latest'), true);
 
   const adapter = new ModelSpaceInferenceAdapter({ registry: server.modelSpaceRegistry });
