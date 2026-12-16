@@ -409,3 +409,39 @@ test('Model Space HTTP connection accepts v2 workers and streams inference event
   workerRequest.end();
   await delay(20);
 });
+
+
+test('Model Space rejects a staged GPU runtime when its catalog driver minimum is not met', async t => {
+  const { server, baseUrl, hostPlatform, hostArchitecture, runtimeRoot } = await createFixture(t);
+  const platformRoot = join(runtimeRoot, hostPlatform + '-' + hostArchitecture);
+  const entrypoint = hostPlatform === 'windows' ? 'ollama.exe' : 'ollama';
+  const cudaRoot = join(platformRoot, 'cuda');
+  const cpuRoot = join(platformRoot, 'cpu');
+  await mkdir(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13'), { recursive: true });
+  await mkdir(cpuRoot, { recursive: true });
+  await writeFile(join(cudaRoot, entrypoint), 'staged CUDA runtime');
+  await writeFile(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13', 'libggml-cuda.so'), 'CUDA backend');
+  await writeFile(join(cudaRoot, 'house-runtime-catalog.json'), JSON.stringify({
+    schema_version: 1,
+    platform: hostPlatform,
+    architecture: hostArchitecture,
+    backends: ['cuda'],
+    minimum_driver_versions: { cuda: '550.54.14' },
+  }));
+  await writeFile(join(cpuRoot, entrypoint), 'staged CPU runtime');
+
+  const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
+    gpuDevices: [{
+      vendor: 'nvidia', backends: ['cuda'], driver_version: '535.10.01',
+    }],
+    computeBackends: ['cpu', 'cuda'],
+  });
+  const response = await fetch(
+    baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
+    { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
+  );
+  assert.equal(response.status, 200, await response.text());
+  const manifest = await response.json();
+  assert.equal(manifest.backend, 'cpu');
+  assert.match(manifest.selection_reason, /falling back to CPU/i);
+});
