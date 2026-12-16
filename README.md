@@ -57,7 +57,7 @@ The architecture follows a three-layer model:
 
 ### Prerequisites
 
-- Node.js 20+ with npm
+- Node.js 26.11+ with npm
 - Install the project dependencies with `npm install`
 
 ### Installation
