@@ -682,6 +682,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ).get(),
     'forward migration must also recreate the capability-effect receipt table',
   );
+  assert.ok(
+    storage.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'house_memory_link_effect_receipts'",
+    ).get(),
+    'forward migration must also recreate the memory-link effect receipt table',
+  );
   assert.equal(migratedRun.last_checkpoint_id, checkpoint.id);
   assert.equal(storage.getWorkCheckpoint(checkpoint.id).work_run_id, run.id);
   assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
