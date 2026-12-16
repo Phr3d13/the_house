@@ -14,7 +14,7 @@ Worker platform values use Go's names: `linux`, `windows`, and `darwin`. House n
 
 Building a worker executable for a target does not itself create that target's inference runtime. House serves its bundled managed runtime when the worker matches the House server's own platform and architecture. For other targets, a corresponding runtime bundle must be staged on the House server.
 
-## Staging another platform's runtime
+## Staging platform and backend runtimes
 
 The default runtime bundle root is:
 
@@ -22,38 +22,65 @@ The default runtime bundle root is:
 <dataDir>/model-space/runtimes/
 ```
 
-Set `HOUSE_MODEL_SPACE_RUNTIME_ROOT` to use a different directory. Each staged runtime belongs in a directory named `<platform>-<architecture>`, for example:
+Set `HOUSE_MODEL_SPACE_RUNTIME_ROOT` to use a different directory. Runtime bundles are organized first by worker platform/architecture, then by acceleration backend:
 
 ```text
 runtimes/
-  windows-amd64/
-    ollama.exe
-    build/
-      lib/
-        ollama/
-          ...
-  darwin-arm64/
-    ollama
-    lib/
-      ollama/
-        ...
+  linux-amd64/
+    cpu/
+      ollama
+      build/lib/ollama/...
+    cuda/
+      ollama
+      build/lib/ollama/cuda_v13/...
+    vulkan/
+      ollama
+      build/lib/ollama/vulkan/...
   linux-arm64/
-    ollama
-    build/
-      lib/
-        ollama/
-          ...
+    cpu/
+      ollama
+      build/lib/ollama/...
+  windows-amd64/
+    cpu/
+      ollama.exe
+      build/lib/ollama/...
+    vulkan/
+      ollama.exe
+      build/lib/ollama/vulkan/...
+  darwin-arm64/
+    cpu/
+      ollama
+      lib/ollama/...
+    metal/
+      ollama
+      lib/ollama/...
 ```
 
-The executable must be named `ollama.exe` for Windows and `ollama` for Linux/macOS. Runtime dependencies may be placed under `build/lib/ollama` or `lib/ollama`; House includes regular files from those directories in the manifest. Symlinks are deliberately excluded.
+Use the backend directory names `cpu`, `cuda`, `rocm`, `vulkan`, and `metal`. The executable must be named `ollama.exe` on Windows and `ollama` on Linux/macOS. Supporting libraries belong under `build/lib/ollama` or `lib/ollama`. House includes regular files from those locations in the manifest. Symlinks are deliberately excluded.
 
-Build each runtime from the House-vendored inference source for its actual target platform and architecture. Do not copy a Linux executable into a Windows or macOS folder and rename it. The staged bundle must be complete enough to start on the target host.
+Build each bundle from the House-vendored inference source for its actual target platform, architecture, and backend. Do not copy a Linux executable into a Windows or macOS folder and rename it. Do not put an NVIDIA-only build into the `cpu` directory. A bundle must include its complete executable and runtime dependencies.
 
-House creates a protocol-v2 manifest per target containing each file's relative path, byte size, SHA-256 digest, executable flag, and runtime environment. It serves only files named in that manifest and requires the worker's node-scoped credential. The worker independently validates the manifest, downloads each file to a temporary file, checks size and SHA-256, and atomically installs verified files into its private runtime cache.
+A flat legacy bundle directly under `<platform>-<architecture>/` is still accepted when it has the target executable. Backend-specific subdirectories take precedence over a flat bundle. New build pipelines should always use the backend-specific layout so House can select each package independently.
 
-The server caches each target's manifest in memory. Restart House after replacing a staged runtime bundle so the manifest is rebuilt from the new files.
+## Hardware-aware backend selection
 
-If a staged bundle is missing, House returns `runtime_not_available` with the worker's platform and architecture. The worker cannot fall back to an arbitrary system Ollama installation.
+The worker reports CPU architecture/model and logical processor count, memory, detected GPU devices and vendors, driver information when available, and compute backends it can actually detect. GPU discovery uses platform-native inventory plus available tools such as `nvidia-smi`, `vulkaninfo`, and `rocminfo`; a missing optional utility does not prevent CPU participation.
+
+House ranks the worker's reported backends, then filters that preference against packages actually staged for the worker's platform and architecture:
+
+1. NVIDIA CUDA
+2. AMD ROCm
+3. Apple Metal
+4. Vulkan on a detected supported GPU
+5. CPU
+
+This is a preference order, not a promise that every backend exists on every platform. House chooses the highest-ranked backend for which it has a matching bundle. If the preferred GPU package is missing but a CPU package is available, House selects CPU instead of failing the worker. If no matching package exists, runtime provisioning returns `runtime_not_available`.
+
+The worker validates the selected backend name, platform, architecture, entrypoint, file paths, file sizes, and SHA-256 digests. It downloads each file to a private temporary file, checks its byte count and digest, then atomically installs it in its private runtime cache. The runtime manifest identifies the selected backend and records why it was selected.
+
+Building a House Worker executable does not build inference runtime packages. The worker executable is a small Go program; native inference bundles must be built separately for each required platform/backend combination.
+
+The server caches each target/backend manifest in memory. Restart House after replacing a staged runtime bundle so the manifest is rebuilt from the new files.
 
 ## Pairing and connection flow
 
