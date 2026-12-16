@@ -1883,8 +1883,9 @@ export class HouseServer {
     if (this.modelSpaceRuntimeManifest) return { statusCode: 200, body: this.modelSpaceRuntimeManifest };
 
     const root = dirname(binaryPath);
+    const entrypoint = process.platform === 'win32' ? 'ollama.exe' : 'ollama';
     const roots = [
-      { path: binaryPath, prefix: '' },
+      { path: binaryPath, prefix: entrypoint },
       { path: resolve(root, 'build', 'lib', 'ollama'), prefix: 'build/lib/ollama' },
       { path: resolve(root, 'lib', 'ollama'), prefix: 'lib/ollama' },
     ];
@@ -1906,7 +1907,7 @@ export class HouseServer {
           path: prefix,
           size_bytes: info.size,
           sha256: hash.digest('hex'),
-          executable: prefix === '',
+          executable: prefix === entrypoint,
         });
         return;
       }
@@ -1920,7 +1921,7 @@ export class HouseServer {
     };
 
     await Promise.all(roots.map(rootEntry => collect(rootEntry.path, rootEntry.prefix)));
-    if (!files.some(file => file.path === '')) {
+    if (!files.some(file => file.path === entrypoint)) {
       return { statusCode: 503, body: { success: false, error: 'House bundled inference runtime executable is missing.' } };
     }
 
@@ -1936,7 +1937,7 @@ export class HouseServer {
       engine: 'house-ollama',
       platform: process.platform,
       architecture: process.arch,
-      entrypoint: process.platform === 'win32' ? 'ollama.exe' : 'ollama',
+      entrypoint,
       files: Object.freeze(files),
       environment: Object.freeze({
         num_parallel: process.env.HOUSE_INFERENCE_NUM_PARALLEL || process.env.OLLAMA_NUM_PARALLEL || '1',
