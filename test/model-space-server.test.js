@@ -117,8 +117,19 @@ function createNdjsonReader(request) {
   const waiters = [];
   let pending = '';
   let closedError = null;
+  let responseSettled = false;
   let resolveResponse;
-  const response = new Promise(resolve => { resolveResponse = resolve; });
+  let rejectResponse;
+  const response = new Promise((resolve, reject) => {
+    resolveResponse = value => {
+      responseSettled = true;
+      resolve(value);
+    };
+    rejectResponse = error => {
+      responseSettled = true;
+      reject(error);
+    };
+  });
 
   const deliver = message => {
     const waiter = waiters.shift();
@@ -156,7 +167,10 @@ function createNdjsonReader(request) {
     incoming.on('error', fail);
     incoming.on('end', () => fail(new Error('House ended the worker stream')));
   });
-  request.on('error', fail);
+  request.on('error', error => {
+    fail(error);
+    if (!responseSettled) rejectResponse(error);
+  });
 
   return {
     response,
