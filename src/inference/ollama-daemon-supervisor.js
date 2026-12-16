@@ -6,7 +6,7 @@
  * answer its local version endpoint before House routes inference to it.
  */
 import { constants } from 'node:fs';
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createServer as createNetServer } from 'node:net';
 import { delimiter, dirname, resolve } from 'node:path';
@@ -204,17 +204,43 @@ export class OllamaDaemonSupervisor {
       resolve(this.daemonDirectory, 'build', 'lib', 'ollama'),
       resolve(this.daemonDirectory, 'lib', 'ollama'),
     ];
-    const libraryDirectories = libraryRoots.flatMap(root => [root, resolve(root, 'cuda_v13')]);
-    const availableDirectories = [];
-    for (const directory of libraryDirectories) {
+    const availableDirectories = new Set();
+    const knownBackendDirectories = [
+      'cuda_v12', 'cuda_v13', 'cuda_jetpack6',
+      'rocm_v7_1', 'rocm_v7_2', 'vulkan', 'metal',
+    ];
+    for (const root of libraryRoots) {
       try {
-        await this.accessImpl(directory, constants.F_OK);
-        availableDirectories.push(directory);
+        await this.accessImpl(root, constants.F_OK);
+        availableDirectories.add(root);
       } catch {
-        // A CPU-only build or a platform-specific layout may omit these paths.
+        continue;
+      }
+      // Probe known backend folder names explicitly. The injected access
+      // function also keeps this deterministic in supervisor unit tests.
+      for (const name of knownBackendDirectories) {
+        const directory = resolve(root, name);
+        try {
+          await this.accessImpl(directory, constants.F_OK);
+          availableDirectories.add(directory);
+        } catch {
+          // This runtime build does not ship that backend.
+        }
+      }
+      // Include newly added backend folders without needing another House
+      // release just to teach the supervisor their directory name.
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.isSymbolicLink()) {
+            availableDirectories.add(resolve(root, entry.name));
+          }
+        }
+      } catch {
+        // A runtime may use a flat library layout with no backend subfolders.
       }
     }
-    appendLibraryEnvironment(childEnv, this.platform, availableDirectories);
+    appendLibraryEnvironment(childEnv, this.platform, [...availableDirectories]);
     return childEnv;
   }
 
