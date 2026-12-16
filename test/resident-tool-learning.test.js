@@ -79,7 +79,7 @@ test('native tool history lists only the resident own turns and paginates exact 
   );
   assert.equal(page.success, true);
   assert.equal(page.data.calls.length, 1);
-  assert.equal(page.data.total, 2);
+  assert.equal(page.data.total, 3, 'includes two completed calls and one awaiting-approval call');
   assert.equal(page.data.has_more, true);
   assert.equal(page.data.calls[0].turn_id, turn.id);
   assert.equal(page.data.coverage, 'native_house_text_journal');
