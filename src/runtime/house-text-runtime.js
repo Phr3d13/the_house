@@ -810,6 +810,13 @@ export class HouseTextResidentRuntime {
     return this;
   }
 
+  async listAvailableModels() {
+    if (!this.isInitialized || this.stopped) {
+      throw new Error('House text runtime is not available');
+    }
+    return this.broker.listAvailableModels();
+  }
+
 
   async provisionResident(resident) {
     if (!this.isInitialized || this.stopped) throw new Error('House text runtime is not available');
