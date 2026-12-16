@@ -647,11 +647,6 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP TABLE IF EXISTS model_space_nodes;
     -- Rewind the newest checkpoint marker and capability-effect receipt migrations as well.
     DROP INDEX IF EXISTS idx_house_checkpoints_recovery_queue;
-    -- Rewind Model Space tables too; their migration marker is removed below.
-    DROP INDEX IF EXISTS idx_model_space_enrollment_keys_active;
-    DROP TABLE IF EXISTS model_space_enrollment_keys;
-    DROP INDEX IF EXISTS idx_model_space_nodes_enabled_seen;
-    DROP TABLE IF EXISTS model_space_nodes;
     DROP INDEX IF EXISTS idx_house_memory_link_effect_receipts_resident;
     DROP TABLE IF EXISTS house_memory_link_effect_receipts;
     DROP INDEX IF EXISTS idx_house_capability_effect_receipts_resident;
@@ -1090,6 +1085,11 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     ALTER TABLE memories DROP COLUMN updated_at;
     ALTER TABLE memories DROP COLUMN revision;
     ALTER TABLE memories DROP COLUMN status;
+    -- Rewind Model Space tables too; their migration marker is removed below.
+    DROP INDEX IF EXISTS idx_model_space_enrollment_keys_active;
+    DROP TABLE IF EXISTS model_space_enrollment_keys;
+    DROP INDEX IF EXISTS idx_model_space_nodes_enabled_seen;
+    DROP TABLE IF EXISTS model_space_nodes;
     DROP INDEX IF EXISTS idx_house_memory_link_effect_receipts_resident;
     DROP TABLE IF EXISTS house_memory_link_effect_receipts;
     DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0');
