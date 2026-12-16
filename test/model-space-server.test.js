@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HouseServer } from '../src/server.js';
+import { ModelSpaceInferenceAdapter } from '../src/model-space/inference-adapter.js';
 
 function housePlatform() {
   return process.platform === 'win32' ? 'windows' : process.platform;
@@ -210,37 +211,39 @@ test('Model Space serves host and staged House runtimes using Go platform names'
     ['windows', 'amd64'], ['windows', 'arm64'],
     ['darwin', 'amd64'], ['darwin', 'arm64'],
   ];
-  const [targetPlatform, targetArchitecture] = targets.find(([platform, architecture]) =>
+  const stagedTargets = targets.filter(([platform, architecture]) =>
     platform !== hostPlatform || architecture !== hostArchitecture);
-  const stagedDir = join(runtimeRoot, targetPlatform + '-' + targetArchitecture);
-  const stagedEntrypoint = targetPlatform === 'windows' ? 'ollama.exe' : 'ollama';
-  const stagedBinary = Buffer.from('staged ' + targetPlatform + '/' + targetArchitecture + ' runtime');
-  await mkdir(join(stagedDir, 'build', 'lib', 'ollama'), { recursive: true });
-  await writeFile(join(stagedDir, stagedEntrypoint), stagedBinary);
-  await writeFile(join(stagedDir, 'build', 'lib', 'ollama', 'libstaged-test.so'), 'staged library');
+  for (const [targetPlatform, targetArchitecture] of stagedTargets) {
+    const stagedDir = join(runtimeRoot, targetPlatform + '-' + targetArchitecture);
+    const stagedEntrypoint = targetPlatform === 'windows' ? 'ollama.exe' : 'ollama';
+    const stagedBinary = Buffer.from('staged ' + targetPlatform + '/' + targetArchitecture + ' runtime');
+    await mkdir(join(stagedDir, 'build', 'lib', 'ollama'), { recursive: true });
+    await writeFile(join(stagedDir, stagedEntrypoint), stagedBinary);
+    await writeFile(join(stagedDir, 'build', 'lib', 'ollama', 'libstaged-test.so'), 'staged library');
 
-  const staged = await enrollWorker(server, baseUrl, targetPlatform, targetArchitecture);
-  const stagedPath = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(staged.node_id)}/runtime`;
-  const manifestResponse = await fetch(stagedPath, {
-    headers: { Authorization: 'Bearer ' + staged.node_token },
-  });
-  assert.equal(manifestResponse.status, 200);
-  const manifest = await manifestResponse.json();
-  assert.equal(manifest.platform, targetPlatform);
-  assert.equal(manifest.architecture, targetArchitecture);
-  assert.equal(manifest.entrypoint, stagedEntrypoint);
-  assert.match(manifest.runtime_id, new RegExp(targetPlatform + '-' + targetArchitecture));
-  assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/libstaged-test.so'));
+    const staged = await enrollWorker(server, baseUrl, targetPlatform, targetArchitecture);
+    const stagedPath = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(staged.node_id)}/runtime`;
+    const manifestResponse = await fetch(stagedPath, {
+      headers: { Authorization: 'Bearer ' + staged.node_token },
+    });
+    assert.equal(manifestResponse.status, 200);
+    const manifest = await manifestResponse.json();
+    assert.equal(manifest.platform, targetPlatform);
+    assert.equal(manifest.architecture, targetArchitecture);
+    assert.equal(manifest.entrypoint, stagedEntrypoint);
+    assert.match(manifest.runtime_id, new RegExp(targetPlatform + '-' + targetArchitecture));
+    assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/libstaged-test.so'));
 
-  const binaryRecord = manifest.files.find(file => file.path === stagedEntrypoint);
-  assert.ok(binaryRecord?.executable);
-  assert.equal(binaryRecord.sha256, createHash('sha256').update(stagedBinary).digest('hex'));
-  const downloadResponse = await fetch(
-    stagedPath + '/file?path=' + encodeURIComponent(binaryRecord.path),
-    { headers: { Authorization: 'Bearer ' + staged.node_token } },
-  );
-  assert.equal(downloadResponse.status, 200);
-  assert.deepEqual(Buffer.from(await downloadResponse.arrayBuffer()), stagedBinary);
+    const binaryRecord = manifest.files.find(file => file.path === stagedEntrypoint);
+    assert.ok(binaryRecord?.executable);
+    assert.equal(binaryRecord.sha256, createHash('sha256').update(stagedBinary).digest('hex'));
+    const downloadResponse = await fetch(
+      stagedPath + '/file?path=' + encodeURIComponent(binaryRecord.path),
+      { headers: { Authorization: 'Bearer ' + staged.node_token } },
+    );
+    assert.equal(downloadResponse.status, 200);
+    assert.deepEqual(Buffer.from(await downloadResponse.arrayBuffer()), stagedBinary);
+  }
 
   const unsupported = await enrollWorker(server, baseUrl, hostPlatform, '386');
   const unsupportedResponse = await fetch(
@@ -293,7 +296,10 @@ test('Model Space HTTP connection accepts v2 workers and streams inference event
   assert.ok(session?.ready);
   assert.equal(session.supportsModel('test-model:latest'), true);
 
-  const handle = await session.submitInference({
+  const adapter = new ModelSpaceInferenceAdapter({ registry: server.modelSpaceRegistry });
+  assert.deepEqual((await adapter.listModels()).map(model => model.model_id), ['test-model:latest']);
+  let dispatched;
+  const handle = await adapter.startInference({
     request_id: 'http-worker-request',
     turn_id: 'http-worker-turn',
     resident_id: 'http-worker-resident',
@@ -302,7 +308,9 @@ test('Model Space HTTP connection accepts v2 workers and streams inference event
     tools: [],
     options: {},
     deadline_at: null,
-  });
+  }, { onLifecycle: (event, details) => { dispatched = { event, details }; } });
+  assert.equal(dispatched.event, 'job_dispatched');
+  assert.equal(dispatched.details.node_id, enrolled.node_id);
   const command = await reader.nextMessage();
   assert.equal(command.type, 'job');
   assert.equal(command.request.request_id, 'http-worker-request');
