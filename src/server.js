@@ -50,6 +50,7 @@ import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { ModelSpaceRegistry } from './model-space/registry.js';
 import { ModelSpaceWorkerSession } from './model-space/worker-session.js';
+import { selectModelSpaceRuntimeBackend } from './model-space/runtime-selection.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
@@ -114,6 +115,36 @@ function houseRuntimeArchitecture() {
   if (process.arch === 'arm64') return 'arm64';
   if (process.arch === 'ia32') return '386';
   return process.arch;
+}
+
+function runtimeBackendFromDirectoryName(name) {
+  const value = String(name || '').toLowerCase();
+  if (/^cuda(?:_|$)/.test(value)) return 'cuda';
+  if (/^rocm(?:_|$)/.test(value)) return 'rocm';
+  if (/^vulkan(?:_|$)/.test(value)) return 'vulkan';
+  if (/^metal(?:_|$)/.test(value)) return 'metal';
+  if (/^cpu(?:_|$)/.test(value)) return 'cpu';
+  return null;
+}
+
+async function detectRuntimeBundleBackends(root) {
+  const backends = new Set();
+  const visited = new Set();
+  const inspect = async (directory, depth) => {
+    if (depth > 2 || visited.has(directory)) return;
+    visited.add(directory);
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const backend = runtimeBackendFromDirectoryName(entry.name);
+      if (backend) backends.add(backend);
+      if (depth < 2) await inspect(resolve(directory, entry.name), depth + 1);
+    }
+  };
+  await inspect(root, 0);
+  if (backends.size === 0) backends.add('cpu');
+  return backends;
 }
 
 function watchUiAssets(onChange) {
@@ -1920,7 +1951,9 @@ export class HouseServer {
     const architecture = typeof node?.architecture === 'string' ? node.architecture : '';
     const housePlatform = houseRuntimePlatform();
     const houseArchitecture = houseRuntimeArchitecture();
-    const cacheKey = platform + '/' + architecture;
+    const selection = selectModelSpaceRuntimeBackend(node?.capabilities || {});
+    const backend = selection.backend;
+    const cacheKey = [platform, architecture, backend].join('/');
     const cached = this.modelSpaceRuntimeManifest.get(cacheKey);
     if (cached) {
       return { statusCode: 200, body: cached.manifest, runtimeRoot: cached.root };
@@ -1938,62 +1971,78 @@ export class HouseServer {
           house_architecture: houseArchitecture,
           worker_platform: platform,
           worker_architecture: architecture,
+          requested_backend: backend,
         },
       };
     }
 
+    const entrypoint = platform === 'windows' ? 'ollama.exe' : 'ollama';
     const runsOnHouseHost = platform === housePlatform && architecture === houseArchitecture;
     const supervisor = runsOnHouseHost ? this.runtime?.inferenceDaemonSupervisor : null;
-    let root;
-    let binaryPath;
-    let entrypoint;
+    let root = null;
+    let binaryPath = null;
     let runtimeVersion = 'staged';
+    let hostRuntimeBackends = new Set();
 
-    if (runsOnHouseHost) {
-      binaryPath = supervisor?.binaryPath;
-      if (!binaryPath) {
-        return {
-          statusCode: 503,
-          body: { success: false, error: 'House managed inference runtime is not available.' },
-        };
+    if (runsOnHouseHost && supervisor?.binaryPath) {
+      const hostRoot = dirname(supervisor.binaryPath);
+      hostRuntimeBackends = await detectRuntimeBundleBackends(hostRoot);
+      if (hostRuntimeBackends.has(backend)) {
+        root = hostRoot;
+        binaryPath = supervisor.binaryPath;
+        runtimeVersion = String(supervisor.getStatus?.()?.version || 'managed');
       }
-      root = dirname(binaryPath);
-      entrypoint = basename(binaryPath);
-      runtimeVersion = String(supervisor.getStatus?.()?.version || 'managed');
-    } else {
-      root = resolve(this.modelSpaceRuntimeRoot, platform + '-' + architecture);
-      entrypoint = platform === 'windows' ? 'ollama.exe' : 'ollama';
-      binaryPath = resolve(root, entrypoint);
-      let rootInfo;
-      let binaryInfo;
-      try {
-        rootInfo = await lstat(root);
-        binaryInfo = await lstat(binaryPath);
-      } catch {
-        rootInfo = null;
-        binaryInfo = null;
+    }
+
+    if (!root) {
+      const platformRoot = resolve(this.modelSpaceRuntimeRoot, platform + '-' + architecture);
+      const backendRoot = resolve(platformRoot, backend);
+      const candidates = [backendRoot, platformRoot];
+      for (const candidateRoot of candidates) {
+        let rootInfo;
+        let binaryInfo;
+        const candidateBinary = resolve(candidateRoot, entrypoint);
+        try {
+          rootInfo = await lstat(candidateRoot);
+          binaryInfo = await lstat(candidateBinary);
+        } catch {
+          continue;
+        }
+        if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
+            !binaryInfo.isFile() || binaryInfo.isSymbolicLink()) {
+          continue;
+        }
+        const availableBackends = await detectRuntimeBundleBackends(candidateRoot);
+        if (!availableBackends.has(backend)) continue;
+        root = candidateRoot;
+        binaryPath = candidateBinary;
+        break;
       }
-      if (!rootInfo?.isDirectory() || rootInfo.isSymbolicLink() ||
-          !binaryInfo?.isFile() || binaryInfo.isSymbolicLink()) {
-        return {
-          statusCode: 409,
-          body: {
-            success: false,
-            error: 'runtime_not_available',
-            message: 'House has no staged inference runtime for ' + platform + '/' + architecture +
-              '. Place the House-managed runtime bundle in the configured Model Space runtime root under ' +
-              platform + '-' + architecture + '/.',
-            house_platform: housePlatform,
-            house_architecture: houseArchitecture,
-            worker_platform: platform,
-            worker_architecture: architecture,
-          },
-        };
-      }
+    }
+
+    if (!root || !binaryPath) {
+      return {
+        statusCode: 409,
+        body: {
+          success: false,
+          error: 'runtime_not_available',
+          message: 'House has no compatible ' + backend + ' inference runtime for ' +
+            platform + '/' + architecture + '. Stage a matching bundle under ' +
+            platform + '-' + architecture + '/' + backend + '/ in the Model Space runtime root.',
+          house_platform: housePlatform,
+          house_architecture: houseArchitecture,
+          worker_platform: platform,
+          worker_architecture: architecture,
+          requested_backend: backend,
+          selection_reason: selection.reason,
+          host_runtime_backends: [...hostRuntimeBackends],
+        },
+      };
     }
 
     const roots = [
       { path: binaryPath, prefix: entrypoint },
+      { path: resolve(root, 'house-runtime.json'), prefix: 'house-runtime.json' },
       { path: resolve(root, 'build', 'lib', 'ollama'), prefix: 'build/lib/ollama' },
       { path: resolve(root, 'lib', 'ollama'), prefix: 'lib/ollama' },
     ];
@@ -2006,49 +2055,48 @@ export class HouseServer {
       if (info.isFile()) {
         const hash = createHash('sha256');
         const stream = createReadStream(absolutePath);
-        await new Promise((resolvePromise, rejectPromise) => {
-          stream.on('data', chunk => hash.update(chunk));
-          stream.on('error', rejectPromise);
-          stream.on('end', resolvePromise);
-        });
+        for await (const chunk of stream) hash.update(chunk);
         files.push({
           path: prefix,
           size_bytes: info.size,
           sha256: hash.digest('hex'),
-          executable: prefix === entrypoint,
+          executable: prefix === entrypoint && platform !== 'windows',
         });
         return;
       }
       if (!info.isDirectory()) return;
       const entries = await readdir(absolutePath, { withFileTypes: true });
+      entries.sort((left, right) => left.name.localeCompare(right.name));
       for (const entry of entries) {
         if (entry.isSymbolicLink()) continue;
-        const childPrefix = prefix ? prefix + '/' + entry.name : entry.name;
-        await collect(resolve(absolutePath, entry.name), childPrefix);
+        const childPath = resolve(absolutePath, entry.name);
+        const childPrefix = prefix + '/' + entry.name;
+        if (entry.isDirectory()) await collect(childPath, childPrefix);
+        else if (entry.isFile()) await collect(childPath, childPrefix);
       }
     };
 
-    await Promise.all(roots.map(rootEntry => collect(rootEntry.path, rootEntry.prefix)));
-    if (!files.some(file => file.path === entrypoint && file.executable)) {
+    for (const item of roots) await collect(item.path, item.prefix);
+    if (!files.some(file => file.path === entrypoint && file.executable === (platform !== 'windows'))) {
       return {
         statusCode: 503,
-        body: { success: false, error: 'House inference runtime executable is missing or unavailable.' },
+        body: { success: false, error: 'House inference runtime entrypoint could not be included in its manifest.' },
       };
     }
-
     files.sort((left, right) => left.path.localeCompare(right.path));
-    const runtimeFingerprint = createHash('sha256')
+    const fingerprint = createHash('sha256')
       .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\n'))
-      .digest('hex');
-    const safeVersion = runtimeVersion.replace(/[^0-9A-Za-z._-]/g, '_').slice(0, 64) || 'managed';
+      .digest('hex')
+      .slice(0, 24);
     const manifest = Object.freeze({
       success: true,
       protocol_version: 2,
-      runtime_id: 'house-ollama-' + platform + '-' + architecture + '-' +
-        safeVersion + '-' + runtimeFingerprint.slice(0, 16),
+      runtime_id: 'house-ollama-' + platform + '-' + architecture + '-' + backend + '-' + fingerprint,
       engine: 'house-ollama',
       platform,
       architecture,
+      backend,
+      selection_reason: selection.reason,
       entrypoint,
       files: Object.freeze(files),
       environment: Object.freeze({
