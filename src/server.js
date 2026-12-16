@@ -3058,6 +3058,10 @@ export class HouseServer {
           );
           return { statusCode: result.success ? 201 : 403, body: result };
         }
+        if (createInviteMatch && method === 'POST' && principal?.kind === 'owner') {
+          const result = this.api.inviteOwnerToConversation(createInviteMatch[1], body?.user_id);
+          return { statusCode: result.success ? 201 : 403, body: result };
+        }
       }
 
       // Full diagnostic trace exports are owner-authenticated downloads. The
