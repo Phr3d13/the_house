@@ -1523,7 +1523,7 @@ export class ToolExecutor {
         optionalText(args, 'reason', 2000);
         if (args.source_experience_ids !== undefined &&
             (!Array.isArray(args.source_experience_ids) || args.source_experience_ids.length > 20 ||
-              args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200))) {
+              args.source_experience_ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 500))) {
           throw new Error('source_experience_ids must contain at most 20 non-empty experience IDs');
         }
         if (Array.isArray(args.source_experience_ids) && args.source_experience_ids.length) {
@@ -2264,7 +2264,7 @@ export class ToolExecutor {
           content: { type: 'string', minLength: 1, maxLength: 12000 },
           type: { type: 'string', enum: ['fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry'] },
           reason: { type: 'string', minLength: 1, maxLength: 2000 },
-          source_experience_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 20 },
+          source_experience_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 20 },
         }, required: ['memory_id', 'reason'],
       }],
       ['house_dispute_memory', 'Mark one of your memories as disputed when its accuracy or interpretation is uncertain. This excludes it from ordinary active-memory search but preserves its content and revision history.', {
@@ -2307,7 +2307,7 @@ export class ToolExecutor {
           relation: { type: 'string', enum: ['supports', 'contradicts', 'derived_from', 'refines', 'supersedes', 'related_to', 'part_of', 'caused_by', 'corroborates', 'expands'] },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
           notes: { type: 'string', maxLength: 2000 },
-          evidence_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 20 },
+          evidence_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 20 },
         }, required: ['source_memory_id', 'target_memory_id', 'relation'],
       }],
       ['house_list_memory_links', 'List your relationships between memories. Supply memory_id to inspect only links connected to one memory.', {
@@ -2327,7 +2327,7 @@ export class ToolExecutor {
           reason: { type: 'string', maxLength: 2000, description: 'Why this is worth remembering.' },
           source_experience_ids: {
             type: 'array',
-            items: { type: 'string', minLength: 1, maxLength: 200 },
+            items: { type: 'string', minLength: 1, maxLength: 500 },
             maxItems: 20,
             description: 'Exact IDs of supporting House experience records returned by House retrieval tools. Omit when the supporting IDs are unknown.',
           },

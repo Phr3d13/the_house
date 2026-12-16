@@ -91,7 +91,7 @@ export function residentOwnsExperience(storage, residentId, experienceId) {
 export function validateResidentExperienceIds(storage, residentId, ids, { maxItems = 20 } = {}) {
   if (!Array.isArray(ids) || ids.length > maxItems ||
       ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 500)) {
-    throw new TypeError('source_experience_ids must contain at most ' + maxItems + ' non-empty experience IDs');
+    throw new TypeError('source_experience_ids must contain at most ' + maxItems + ' non-empty experience IDs (500 characters each)');
   }
   const normalized = normalizedEvidenceIds(ids);
   if (normalized.length !== ids.length) throw new TypeError('source_experience_ids must not contain duplicate IDs');

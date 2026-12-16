@@ -66,6 +66,13 @@ test('native tool history lists only the resident own turns and paginates exact 
     { success: false, error: 'simulated failure' }, { url: 'https://example.com' });
   recordCall(otherTurn, 'call-private', 'house_web_search', 'succeeded',
     { success: true, data: { results: [] } }, { query: 'private query' });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'call-approval', capability: 'house_web_search',
+    arguments: { query: 'approval example' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'call-approval', capability: 'house_web_search', status: 'awaiting_approval',
+  });
 
   const page = await executor.executeResidentCapability(
     resident.id, 'house_list_tool_history', { limit: 1 }, principal,
@@ -87,6 +94,21 @@ test('native tool history lists only the resident own turns and paginates exact 
   );
   assert.equal(filtered.data.total, 1);
   assert.equal(filtered.data.calls[0].call_id, 'call-failed-2');
+  const awaiting = await executor.executeResidentCapability(
+    resident.id, 'house_list_tool_history', { status: 'awaiting_approval' }, principal,
+  );
+  assert.equal(awaiting.data.total, 1);
+  assert.equal(awaiting.data.calls[0].call_id, 'call-approval');
+  const merelyRequested = await executor.executeResidentCapability(
+    resident.id, 'house_list_tool_history', { status: 'requested' }, principal,
+  );
+  assert.equal(merelyRequested.data.total, 0);
+  const definitions = executor.getNativeToolDefinitions(resident.id, [
+    'house_list_tool_history', 'house_read_tool_call', 'house_record_tool_learning',
+  ]);
+  assert.deepEqual(definitions.map(item => item.function.name), [
+    'house_list_tool_history', 'house_read_tool_call', 'house_record_tool_learning',
+  ]);
   assert.equal(storage.getConversationTurn(otherTurn.id).resident_id, '00000000-0000-4000-8000-000000000a02');
 });
 

@@ -75,6 +75,8 @@ export function listResidentToolHistory(storage, residentId, args = {}) {
   }
   if (status === 'awaiting_approval') {
     conditions.push('c.awaiting_approval = 1');
+  } else if (status === 'requested') {
+    conditions.push("c.status = 'requested' AND c.awaiting_approval = 0");
   } else if (status) {
     conditions.push('c.status = :status');
     params[':status'] = status;
@@ -192,57 +194,66 @@ export function recordResidentToolLearning(storage, residentId, args = {}, prove
     throw new Error('A non-terminal, not-executed, or uncertain call may only receive an inconclusive assessment');
   }
   const evidenceId = detail.evidence_id;
-  const existing = storage.db.prepare(
-    `SELECT id, type, content, metadata, status, revision,
-            datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
-       FROM memories m
-      WHERE m.resident_id = :resident_id
-        AND json_extract(m.metadata, '$.source') = 'resident-tool-learning'
-        AND EXISTS (
-          SELECT 1 FROM json_each(m.metadata, '$.source_experience_ids') source
-          WHERE source.value = :evidence_id
-        )
-      ORDER BY m.created_at DESC LIMIT 1`
-  ).get({ ':resident_id': residentId, ':evidence_id': evidenceId });
-  if (existing) {
-    return {
-      saved: false,
-      duplicate: true,
-      memory: { ...existing, metadata: JSON.parse(existing.metadata) },
-      note: 'An assessment for this exact call already exists. Revise or dispute that memory rather than creating a duplicate.',
-    };
-  }
+  const db = storage.db;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare(
+      `SELECT id, type, content, metadata, status, revision,
+              datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
+         FROM memories m
+        WHERE m.resident_id = :resident_id
+          AND json_extract(m.metadata, '$.source') = 'resident-tool-learning'
+          AND EXISTS (
+            SELECT 1 FROM json_each(m.metadata, '$.source_experience_ids') source
+            WHERE source.value = :evidence_id
+          )
+        ORDER BY m.created_at DESC LIMIT 1`
+    ).get({ ':resident_id': residentId, ':evidence_id': evidenceId });
+    if (existing) {
+      db.exec('COMMIT');
+      return {
+        saved: false,
+        duplicate: true,
+        memory: { ...existing, metadata: JSON.parse(existing.metadata) },
+        note: 'An assessment for this exact call already exists. Revise or dispute that memory rather than creating a duplicate.',
+      };
+    }
 
-  const recordedAt = new Date().toISOString();
-  const content = `Tool-learning assessment (${args.assessment}) for ${detail.capability}: ${takeaway}`;
-  const memory = storage.createMemory({
-    id: randomUUID(),
-    resident_id: residentId,
-    type: 'working_note',
-    content,
-    metadata: {
-      source: 'resident-tool-learning',
-      knowledge_kind: 'tool_strategy',
-      epistemic_status: 'resident_assessment',
-      assessment: args.assessment,
-      capability: detail.capability,
-      journal_status: detail.status,
-      turn_id: detail.turn_id,
-      call_id: detail.call_id,
-      context,
-      reason,
-      takeaway,
-      source_experience_ids: [evidenceId],
-      recorded_at: recordedAt,
-      version: 1,
-      ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
-    },
-  });
-  return {
-    saved: true,
-    duplicate: false,
-    memory,
-    evidence_id: evidenceId,
-    note: 'This is a resident-authored assessment linked to a House journal record, not a House-verified judgment of task quality.',
-  };
+    const recordedAt = new Date().toISOString();
+    const content = `Tool-learning assessment (${args.assessment}) for ${detail.capability}: ${takeaway}`;
+    const memory = storage.createMemory({
+      id: randomUUID(),
+      resident_id: residentId,
+      type: 'working_note',
+      content,
+      metadata: {
+        source: 'resident-tool-learning',
+        knowledge_kind: 'tool_strategy',
+        epistemic_status: 'resident_assessment',
+        assessment: args.assessment,
+        capability: detail.capability,
+        journal_status: detail.status,
+        turn_id: detail.turn_id,
+        call_id: detail.call_id,
+        context,
+        reason,
+        takeaway,
+        source_experience_ids: [evidenceId],
+        recorded_at: recordedAt,
+        version: 1,
+        ...(typeof provenance.conversation_id === 'string' ? { conversation_id: provenance.conversation_id } : {}),
+      },
+    });
+    db.exec('COMMIT');
+    return {
+      saved: true,
+      duplicate: false,
+      memory,
+      evidence_id: evidenceId,
+      note: 'This is a resident-authored assessment linked to a House journal record, not a House-verified judgment of task quality.',
+    };
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
 }
