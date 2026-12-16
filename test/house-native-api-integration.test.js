@@ -105,7 +105,10 @@ test('House API persists multi-turn conversations through the native runtime and
   const first = await api.addConversationMessage(conversation.id, {
     role: 'user',
     content: 'My favorite color is green.',
-  }, { idempotency_key: 'native-api-turn-1' });
+  }, {
+    idempotency_key: 'native-api-turn-1',
+    actor: { kind: 'owner', subjectId: 'house-owner' },
+  });
 
   assert.equal(first.success, true);
   assert.equal(first.data.status, 'completed');
@@ -117,7 +120,10 @@ test('House API persists multi-turn conversations through the native runtime and
   const second = await api.addConversationMessage(conversation.id, {
     role: 'user',
     content: 'What did I just tell you?',
-  }, { idempotency_key: 'native-api-turn-2' });
+  }, {
+    idempotency_key: 'native-api-turn-2',
+    actor: { kind: 'owner', subjectId: 'house-owner' },
+  });
 
   assert.equal(second.success, true);
   assert.equal(second.data.status, 'completed');
