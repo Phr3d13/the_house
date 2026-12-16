@@ -11,7 +11,7 @@ import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
-import { lstat, readFile, readdir } from 'fs/promises';
+import { lstat, readFile, readdir, realpath } from 'fs/promises';
 import { Readable } from 'node:stream';
 import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
@@ -2091,15 +2091,42 @@ export class HouseServer {
       { path: resolve(root, 'build', 'lib', 'ollama'), prefix: 'build/lib/ollama' },
       { path: resolve(root, 'lib', 'ollama'), prefix: 'lib/ollama' },
     ];
+    let bundleRealRoot;
+    try {
+      bundleRealRoot = await realpath(root);
+    } catch {
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House inference runtime bundle is unavailable.' },
+      };
+    }
+
     const files = [];
 
     const collect = async (absolutePath, prefix) => {
       let info;
+      let sourcePath = absolutePath;
       try { info = await lstat(absolutePath); } catch { return; }
-      if (info.isSymbolicLink()) return;
+
+      // Runtime packages commonly use SONAME symlinks (for example,
+      // libllama-common.so.1 -> libllama-common.so.1.0.0). Materialize only
+      // file links that resolve inside this bundle. The worker installs these
+      // entries as regular files, so it does not need symlink privileges.
+      if (info.isSymbolicLink()) {
+        try {
+          sourcePath = await realpath(absolutePath);
+          if (sourcePath === bundleRealRoot || !sourcePath.startsWith(bundleRealRoot + sep)) return;
+          info = await lstat(sourcePath);
+        } catch {
+          return;
+        }
+        // Directory symlinks are intentionally not traversed.
+        if (!info.isFile()) return;
+      }
+
       if (info.isFile()) {
         const hash = createHash('sha256');
-        const stream = createReadStream(absolutePath);
+        const stream = createReadStream(sourcePath);
         for await (const chunk of stream) hash.update(chunk);
         files.push({
           path: prefix,
@@ -2115,10 +2142,10 @@ export class HouseServer {
       const entries = await readdir(absolutePath, { withFileTypes: true });
       entries.sort((left, right) => left.name.localeCompare(right.name));
       for (const entry of entries) {
-        if (entry.isSymbolicLink()) continue;
         const childPath = resolve(absolutePath, entry.name);
         const childPrefix = prefix + '/' + entry.name;
-        if (entry.isDirectory()) await collect(childPath, childPrefix);
+        if (entry.isSymbolicLink()) await collect(childPath, childPrefix);
+        else if (entry.isDirectory()) await collect(childPath, childPrefix);
         else if (entry.isFile()) await collect(childPath, childPrefix);
       }
     };
@@ -2173,9 +2200,15 @@ export class HouseServer {
     if (fullPath === root || !fullPath.startsWith(root + sep)) {
       return { statusCode: 404, body: { success: false, error: 'Runtime file path is outside the House runtime bundle.' } };
     }
+    let sourcePath;
     try {
-      const info = await lstat(fullPath);
-      if (!info.isFile() || info.isSymbolicLink() || info.size !== file.size_bytes) {
+      const bundleRealRoot = await realpath(root);
+      sourcePath = await realpath(fullPath);
+      if (sourcePath === bundleRealRoot || !sourcePath.startsWith(bundleRealRoot + sep)) {
+        return { statusCode: 409, body: { success: false, error: 'Runtime file changed after the manifest was created.' } };
+      }
+      const info = await lstat(sourcePath);
+      if (!info.isFile() || info.size !== file.size_bytes) {
         return { statusCode: 409, body: { success: false, error: 'Runtime file changed after the manifest was created.' } };
       }
     } catch {
@@ -2189,7 +2222,7 @@ export class HouseServer {
         'Content-Length': String(file.size_bytes),
         'Cache-Control': 'no-store',
       },
-      stream: Readable.toWeb(createReadStream(fullPath)),
+      stream: Readable.toWeb(createReadStream(sourcePath)),
     };
   }
 
