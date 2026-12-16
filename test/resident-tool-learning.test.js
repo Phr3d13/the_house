@@ -176,10 +176,33 @@ test('non-terminal and uncertain tool calls cannot be labeled helpful or unhelpf
     turn_id: turn.id, call_id: 'call-pending', capability: 'house_web_search',
     arguments: { query: 'example' }, status: 'requested',
   });
-  const assessment = await executor.executeResidentCapability(resident.id, 'house_record_tool_learning', {
-    turn_id: turn.id, call_id: 'call-pending', assessment: 'helpful',
-    context: 'Search a topic.', reason: 'No execution evidence.', takeaway: 'No conclusion is justified yet.',
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'call-uncertain', capability: 'house_web_search',
+    arguments: { query: 'uncertain example' }, status: 'requested',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'call-uncertain', capability: 'house_web_search', status: 'executing',
+  });
+  storage.recordConversationTurnToolCall({
+    turn_id: turn.id, call_id: 'call-uncertain', capability: 'house_web_search',
+    status: 'uncertain', error: 'simulated uncertain outcome',
+  });
+
+  for (const callId of ['call-pending', 'call-uncertain']) {
+    const assessment = await executor.executeResidentCapability(resident.id, 'house_record_tool_learning', {
+      turn_id: turn.id, call_id: callId, assessment: 'helpful',
+      context: 'Search a topic.', reason: 'There is no reliable terminal outcome.',
+      takeaway: 'No conclusion is justified yet.',
+    }, principal);
+    assert.equal(assessment.success, false);
+    assert.match(assessment.error, /only receive an inconclusive assessment/);
+  }
+
+  const inconclusive = await executor.executeResidentCapability(resident.id, 'house_record_tool_learning', {
+    turn_id: turn.id, call_id: 'call-uncertain', assessment: 'inconclusive',
+    context: 'Search a topic.', reason: 'The capability outcome remains uncertain.',
+    takeaway: 'Do not infer whether the lookup helped until its result is reconciled.',
   }, principal);
-  assert.equal(assessment.success, false);
-  assert.match(assessment.error, /only receive an inconclusive assessment/);
+  assert.equal(inconclusive.success, true);
+  assert.equal(inconclusive.data.memory.metadata.assessment, 'inconclusive');
 });

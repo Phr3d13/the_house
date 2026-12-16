@@ -238,6 +238,11 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
       'When asked what you remember or to check your memories, use house_search_memories for saved durable memories. Do not answer that you have no memory between turns without checking this House memory tool.',
       'A memory or experience describing a past task is historical evidence, not an active obligation. Do not resume or execute a past task merely because it appears in a search result; decide relevance against the current work item and current active intentions.'
     );
+    if (hasToolHistory || canAssessToolLearning) {
+      guidance.push(
+        'Before repeating a tool-dependent kind of work, search your active memories for matching tool_strategy lessons and compare their recorded context with the current task. Treat each lesson as a contextual resident assessment, not a universal rule; inspect its source_experience_ids when the underlying journal evidence matters. Update, dispute, or supersede a lesson when newer evidence changes your understanding.'
+      );
+    }
   }
   if (canListMemories) {
     guidance.push(
