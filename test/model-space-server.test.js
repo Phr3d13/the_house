@@ -348,13 +348,15 @@ test('Model Space serves authenticated model manifests and resumable blob ranges
   assert.equal(manifestResponse.status, 200, await manifestResponse.clone().text());
   const plan = await manifestResponse.json();
   assert.equal(plan.model, 'test-model');
+  assert.match(plan.transfer_id, /^[0-9a-f-]{36}$/i);
   assert.equal(plan.manifest_path, 'manifests-v2/ollama.com/library/test-model/latest');
   assert.equal(plan.blobs.length, 2);
   assert.equal(plan.total_bytes, config.length + weights.length);
 
-  const blobResponse = await fetch(prefix + '/blob?digest=' + encodeURIComponent(weightsDigest), {
-    headers: { ...headers, Range: 'bytes=8-' },
-  });
+  const blobResponse = await fetch(prefix + '/blob?digest=' + encodeURIComponent(weightsDigest) +
+    '&transfer_id=' + encodeURIComponent(plan.transfer_id), {
+      headers: { ...headers, Range: 'bytes=8-' },
+    });
   assert.equal(blobResponse.status, 206);
   assert.equal(blobResponse.headers.get('content-range'), `bytes 8-${weights.length - 1}/${weights.length}`);
   assert.deepEqual(
@@ -366,6 +368,10 @@ test('Model Space serves authenticated model manifests and resumable blob ranges
     headers: { Authorization: 'Bearer invalid-worker-credential' },
   });
   assert.equal(rejected.status, 404);
+
+  const ungrantedBlob = await fetch(prefix + '/blob?digest=' + encodeURIComponent(weightsDigest) +
+    '&transfer_id=123e4567-e89b-42d3-a456-426614174000', { headers });
+  assert.equal(ungrantedBlob.status, 404);
 });
 
 test('Model Space falls back to a staged CPU runtime when the preferred GPU package is unavailable', async t => {
