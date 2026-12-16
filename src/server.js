@@ -149,6 +149,28 @@ async function detectRuntimeBundleBackends(root) {
   await inspect(root, 0);
   await inspect(resolve(root, 'build', 'lib', 'ollama'), 0);
   await inspect(resolve(root, 'lib', 'ollama'), 0);
+
+  // Windows' upstream build script installs the CPU helper first, then overlays
+  // CUDA into the same flat runtime tree. Preserve both capabilities when that
+  // combined legacy bundle is staged directly at <platform>-<arch>.
+  if (!rootBackend) {
+    for (const directory of [
+      resolve(root, 'build', 'lib', 'ollama'),
+      resolve(root, 'lib', 'ollama'),
+    ]) {
+      for (const filename of ['llama-server', 'llama-server.exe']) {
+        try {
+          const helper = await lstat(resolve(directory, filename));
+          if (helper.isFile() && !helper.isSymbolicLink()) {
+            backends.add('cpu');
+            break;
+          }
+        } catch {}
+      }
+      if (backends.has('cpu')) break;
+    }
+  }
+
   if (backends.size === 0) backends.add('cpu');
   return backends;
 }
