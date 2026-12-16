@@ -135,6 +135,11 @@ export class ModelSpaceWorkerSession {
       await this.close(new Error('House rejected the worker heartbeat'));
       return;
     }
+    if (result.enabled === false) {
+      await this.send({ type: 'disabled', reason: 'node_disabled' }).catch(() => {});
+      await this.close(new Error('House disabled the worker'));
+      return;
+    }
 
     if (message.type === 'hello') {
       this.workerVersion = workerVersion;
@@ -146,9 +151,6 @@ export class ModelSpaceWorkerSession {
         node_id: this.nodeId,
         heartbeat_interval_seconds: result.heartbeat_interval_seconds,
       });
-    } else if (result.enabled === false) {
-      await this.send({ type: 'disabled', reason: 'node_disabled' }).catch(() => {});
-      await this.close(new Error('House disabled the worker'));
     }
   }
 
