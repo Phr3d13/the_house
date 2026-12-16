@@ -344,6 +344,22 @@ test('Model Space serves authenticated model manifests and resumable blob ranges
   const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture);
   const headers = { Authorization: 'Bearer ' + enrolled.node_token };
   const prefix = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/models/transfer`;
+  server.managedInferenceFetch = async rawUrl => {
+    const pathname = new URL(rawUrl).pathname;
+    const payload = pathname.endsWith('/api/tags')
+      ? { models: [{ name: 'test-model', size: config.length + weights.length, digest: weightsDigest }] }
+      : pathname.endsWith('/api/ps')
+        ? { models: [] }
+        : { capabilities: ['completion'] };
+    return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const catalogResponse = await fetch(prefix + '/catalog', { headers });
+  assert.equal(catalogResponse.status, 200, await catalogResponse.clone().text());
+  const catalog = await catalogResponse.json();
+  assert.equal(catalog.models.length, 1);
+  assert.equal(catalog.models[0].name, 'test-model');
+  assert.equal(catalog.models[0].size_bytes, config.length + weights.length);
+
   const manifestResponse = await fetch(prefix + '/manifest?model=test-model', { headers });
   assert.equal(manifestResponse.status, 200, await manifestResponse.clone().text());
   const plan = await manifestResponse.json();
