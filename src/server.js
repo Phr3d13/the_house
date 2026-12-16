@@ -914,8 +914,11 @@ export class HouseServer {
           req.method === 'GET' && /^\/api\/v1\/model-space\/nodes\/[^/]+\/runtime$/.test(requestPath);
         const isModelSpaceRuntimeFileRequest =
           req.method === 'GET' && /^\/api\/v1\/model-space\/nodes\/[^/]+\/runtime\/file$/.test(requestPath);
+        const isModelSpaceModelTransferRequest =
+          req.method === 'GET' && /^\/api\/v1\/model-space\/nodes\/[^/]+\/models\/transfer\/(catalog|manifest|blob)$/.test(requestPath);
         const isModelSpaceNodeRequest =
-          isModelSpaceConnectionRequest || isModelSpaceRuntimeManifestRequest || isModelSpaceRuntimeFileRequest;
+          isModelSpaceConnectionRequest || isModelSpaceRuntimeManifestRequest ||
+          isModelSpaceRuntimeFileRequest || isModelSpaceModelTransferRequest;
         if (isLoginRequest) {
           const loginStatus = this.loginRateLimiter.getStatus(loginAddress);
           if (!loginStatus.allowed) {
