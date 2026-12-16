@@ -221,13 +221,19 @@ export class ModelSpaceRegistry {
     const db = this.#database();
     const row = db.prepare(`
       SELECT id, name, worker_version, platform, architecture, availability, enabled,
-             token_hash, heartbeat_interval_seconds
+             capabilities, token_hash, heartbeat_interval_seconds
       FROM model_space_nodes WHERE id = :id AND revoked_at IS NULL
     `).get({ ':id': id });
     if (!row || typeof row.token_hash !== 'string') return null;
     const suppliedHash = Buffer.from(sha256(token), 'hex');
     const storedHash = Buffer.from(row.token_hash, 'hex');
     if (suppliedHash.length !== storedHash.length || !timingSafeEqual(suppliedHash, storedHash)) return null;
+    let capabilities = {};
+    try {
+      capabilities = JSON.parse(row.capabilities || '{}');
+    } catch {
+      capabilities = {};
+    }
     return Object.freeze({
       id: row.id,
       name: row.name,
@@ -236,6 +242,7 @@ export class ModelSpaceRegistry {
       architecture: row.architecture,
       availability: row.availability,
       enabled: Number(row.enabled) === 1,
+      capabilities,
       heartbeat_interval_seconds: Number(row.heartbeat_interval_seconds) || DEFAULT_HEARTBEAT_SECONDS,
     });
   }
