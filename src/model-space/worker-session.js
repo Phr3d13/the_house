@@ -141,9 +141,10 @@ export class ModelSpaceWorkerSession {
       return;
     }
 
+    this.workerVersion = workerVersion;
+    this.capabilities = capabilities || this.capabilities || {};
+
     if (message.type === 'hello') {
-      this.workerVersion = workerVersion;
-      this.capabilities = capabilities || {};
       this.ready = true;
       await this.send({
         type: 'hello_ack',
