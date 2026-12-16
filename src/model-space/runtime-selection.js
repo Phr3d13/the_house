@@ -37,6 +37,7 @@ export function getModelSpaceRuntimeBackendPreferences(capabilities = {}) {
  */
 export function selectModelSpaceRuntimeBackend(capabilities = {}, availableBackends = null) {
   const preferences = getModelSpaceRuntimeBackendPreferences(capabilities);
+  const devices = Array.isArray(capabilities?.gpu?.devices) ? capabilities.gpu.devices : [];
   if (availableBackends === null || availableBackends === undefined) {
     const backend = preferences[0];
     const reasons = {
