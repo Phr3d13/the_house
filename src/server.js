@@ -2386,19 +2386,26 @@ export class HouseServer {
   }
 
   async #modelSpaceTransferCatalog() {
-    const inventory = await this.#getManagedInferenceModelInventory();
+    let inventory;
+    try {
+      inventory = await this.#getManagedInferenceModelInventory();
+    } catch (error) {
+      console.warn('[House Model Space] Could not inspect the installed model catalog:', error?.message || error);
+      return {
+        statusCode: 503,
+        body: { success: false, error: 'House could not inspect its installed model catalog.' },
+      };
+    }
     if (!inventory) {
       return {
         statusCode: 503,
         body: { success: false, error: 'House-managed inference is not available for model transfer.' },
       };
     }
-    if (inventory.running_models_error) {
-      return {
-        statusCode: 503,
-        body: { success: false, error: 'House could not verify its installed model inventory.' },
-      };
-    }
+    // /api/ps is useful for loaded-model telemetry but is not required to
+    // enumerate installed tags. OllamaModelDiscovery retains that failure
+    // separately in running_models_error; the tags inventory is authoritative
+    // for this transfer catalog.
     return {
       statusCode: 200,
       body: {
