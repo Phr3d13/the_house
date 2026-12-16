@@ -145,23 +145,29 @@ export async function createModelTransferPlan(modelsDirectory, modelName) {
   }
 
   const blobs = new Map();
-  const addBlob = async descriptor => {
+  const addBlob = async (descriptor, { allowMissingSize = false } = {}) => {
     const digest = normalizeDigest(descriptor?.digest);
-    const sizeBytes = descriptor?.size;
-    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > MAX_BLOB_BYTES) {
+    const expectedSize = descriptor?.size;
+    if (expectedSize === undefined && !allowMissingSize) {
+      throw new Error('Model manifest contains a blob without a declared size.');
+    }
+    if (expectedSize !== undefined &&
+        (!Number.isSafeInteger(expectedSize) || expectedSize < 0 || expectedSize > MAX_BLOB_BYTES)) {
       throw new Error('Model manifest contains an invalid blob size.');
     }
     const existing = blobs.get(digest);
     if (existing) {
-      if (existing.size_bytes !== sizeBytes) throw new Error('Model manifest lists conflicting sizes for the same blob.');
+      if (expectedSize !== undefined && existing.size_bytes !== expectedSize) {
+        throw new Error('Model manifest lists conflicting sizes for the same blob.');
+      }
       return existing;
     }
     if (blobs.size >= MAX_BLOBS) throw new Error('Model manifest contains too many blobs for one transfer.');
     const blob = await resolveModelTransferBlob(modelsRoot, digest);
-    if (blob.size_bytes !== sizeBytes) {
+    if (expectedSize !== undefined && blob.size_bytes !== expectedSize) {
       throw new Error('Model blob size does not match its manifest descriptor: ' + digest);
     }
-    const record = { digest, size_bytes: sizeBytes };
+    const record = { digest, size_bytes: blob.size_bytes };
     blobs.set(digest, record);
     return record;
   };
@@ -190,7 +196,7 @@ export async function createModelTransferPlan(modelsDirectory, modelName) {
         continue;
       }
       if (!child?.digest) continue;
-      const blob = await addBlob(child);
+      const blob = await addBlob(child, { allowMissingSize: true });
       const childPath = await resolveModelTransferBlob(modelsRoot, blob.digest);
       const childBytes = await readFile(childPath.path);
       let childManifest;
