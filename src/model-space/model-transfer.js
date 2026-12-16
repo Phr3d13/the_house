@@ -120,11 +120,10 @@ export async function createModelTransferPlan(modelsDirectory, modelName) {
       manifestPath = candidate.split(sep).join('/');
       break;
     } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        // A malformed or escaping candidate is not a reason to inspect a
-        // different path that could name another file.
-        if (error?.code === 'ELOOP') continue;
-      }
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
+      // A malformed or escaping candidate is not a reason to inspect a
+      // different path that could name another file.
+      throw error;
     }
   }
   if (!manifestFile) {
