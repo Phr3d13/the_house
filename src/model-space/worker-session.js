@@ -125,11 +125,11 @@ export class ModelSpaceWorkerSession {
     const workerVersion = typeof message.worker_version === 'string'
       ? message.worker_version : this.workerVersion;
     const reportedActiveJobs = Number.isSafeInteger(message.active_jobs) && message.active_jobs >= 0
-      ? message.active_jobs : 0;
+      ? message.active_jobs : null;
     if (message.type === 'heartbeat' && reportedActiveJobs === 0) {
       this.awaitingIdleHeartbeat = false;
     }
-    const activeJobs = Math.max(this.activeJobs, reportedActiveJobs);
+    const activeJobs = Math.max(this.activeJobs, reportedActiveJobs ?? 0);
 
     const result = this.registry.heartbeat(this.nodeId, this.nodeToken, {
       worker_version: workerVersion,
