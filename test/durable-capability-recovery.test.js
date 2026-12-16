@@ -390,6 +390,7 @@ test('memory-link mutations reconcile from an exact atomic native-call receipt',
 
   storage.recordConversationTurnToolCall({
     turn_id: call.turn_id, call_id: call.call_id,
+    capability: call.capability,
     status: 'uncertain', error: 'Simulated lost final tool result',
   });
   storage.failConversationTurn(sourceTurn.id, 'Simulated interrupted memory-link turn');
