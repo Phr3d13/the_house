@@ -2055,7 +2055,7 @@ export class HouseServer {
         try {
           const enrolled = this.modelSpaceRegistry.enroll(body || {});
           if (!enrolled) return { statusCode: 401, body: { success: false, error: 'Enrollment key is invalid, expired, already used, or revoked.' } };
-          return { statusCode: 200, body: { success: true, data: enrolled, timestamp: new Date().toISOString() } };
+          return { statusCode: 200, body: enrolled };
         } catch (error) {
           if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
           console.error('[House Model Space] Worker enrollment failed:', error?.message || error);
@@ -2070,7 +2070,7 @@ export class HouseServer {
         try {
           const heartbeat = this.modelSpaceRegistry.heartbeat(workerHeartbeatMatch[1], bearer, body || {});
           if (!heartbeat) return { statusCode: 404, body: { success: false, error: 'Worker node is unavailable or its credential is invalid.' } };
-          return { statusCode: 200, body: { success: true, data: heartbeat, timestamp: new Date().toISOString() } };
+          return { statusCode: 200, body: heartbeat };
         } catch (error) {
           if (error instanceof TypeError) return { statusCode: 400, body: { success: false, error: error.message } };
           console.error('[House Model Space] Worker heartbeat failed:', error?.message || error);

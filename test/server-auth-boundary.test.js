@@ -1169,7 +1169,7 @@ test('Model Space enrollment and heartbeats use single-use keys and node-scoped 
     body: JSON.stringify({ enrollment_key: key.enrollment_key, node }),
   });
   assert.equal(enrollResponse.status, 200);
-  const credentials = (await enrollResponse.json()).data;
+  const credentials = await enrollResponse.json();
   assert.ok(credentials.node_id && credentials.node_token);
   assert.equal(credentials.heartbeat_interval_seconds, 30);
 
@@ -1194,7 +1194,7 @@ test('Model Space enrollment and heartbeats use single-use keys and node-scoped 
     body: JSON.stringify(heartbeatBody),
   });
   assert.equal(heartbeat.status, 200);
-  assert.equal((await heartbeat.json()).data.enabled, true);
+  assert.equal((await heartbeat.json()).enabled, true);
 
   const snapshotResponse = await fetch(`${baseUrl}/api/v1/model-space`, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } });
   assert.equal(snapshotResponse.status, 200);
@@ -1214,7 +1214,7 @@ test('Model Space enrollment and heartbeats use single-use keys and node-scoped 
     body: JSON.stringify(heartbeatBody),
   });
   assert.equal(disabledHeartbeat.status, 200);
-  assert.equal((await disabledHeartbeat.json()).data.enabled, false);
+  assert.equal((await disabledHeartbeat.json()).enabled, false);
 
   const revoked = await fetch(`${baseUrl}/api/v1/model-space/nodes/${credentials.node_id}/revoke`, {
     method: 'POST', headers: ownerHeaders,
