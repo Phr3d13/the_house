@@ -109,6 +109,9 @@ export class ModelSpaceWorkerSession {
     switch (message.type) {
       case 'hello':
       case 'heartbeat':
+        if (message.protocol_version !== 2) {
+          throw new TypeError('Model Space persistent worker protocol version must be 2');
+        }
         await this.#receiveHeartbeat(message);
         return;
       case 'event':
