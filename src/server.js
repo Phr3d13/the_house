@@ -2458,7 +2458,7 @@ export class HouseServer {
         'Cache-Control': 'no-store',
       };
       if (rangeHeader !== undefined) {
-        const match = /^bytes=(\\d+)-$/.exec(String(rangeHeader).trim());
+        const match = /^bytes=(\d+)-$/.exec(String(rangeHeader).trim());
         if (!match) {
           return {
             statusCode: 416,
@@ -2496,7 +2496,7 @@ export class HouseServer {
    * Route request to appropriate handler
    */
   async #routeRequest(method, pathname, query, body, headers = {}, principal = null) {
-    const transferRoute = pathname.match(/^\\/api\\/v1\\/model-space\\/nodes\\/([^/]+)\\/models\\/transfer\\/(catalog|manifest|blob)$/);
+    const transferRoute = pathname.match(/^\/api\/v1\/model-space\/nodes\/([^/]+)\/models\/transfer\/(catalog|manifest|blob)$/);
     if (method === 'GET' && transferRoute) {
       let nodeId;
       try { nodeId = decodeURIComponent(transferRoute[1]); } catch {
