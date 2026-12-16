@@ -75,7 +75,7 @@ function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
     const ownerOnlyIds = [
-        "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus"
@@ -754,6 +754,21 @@ const settingsModal = document.getElementById("houseSettingsModal");
 const editModal = document.getElementById("editResidentModal");
 const houseSettingsBtn = document.getElementById("houseSettingsBtn");
 const modelManagerBtn = document.getElementById("modelManagerBtn");
+const modelSpaceBtn = document.getElementById("modelSpaceBtn");
+const modelSpaceModal = document.getElementById("modelSpaceModal");
+const modelSpaceStatus = document.getElementById("modelSpaceStatus");
+const modelSpaceNodeList = document.getElementById("modelSpaceNodeList");
+const modelSpaceEnrollmentKeyList = document.getElementById("modelSpaceEnrollmentKeyList");
+const modelSpaceEnrollmentKeyForm = document.getElementById("modelSpaceEnrollmentKeyForm");
+const modelSpaceEnrollmentKeyLabel = document.getElementById("modelSpaceEnrollmentKeyLabel");
+const modelSpaceEnrollmentKeyExpiry = document.getElementById("modelSpaceEnrollmentKeyExpiry");
+const modelSpaceEnrollmentSecretPanel = document.getElementById("modelSpaceEnrollmentSecretPanel");
+const modelSpaceEnrollmentSecret = document.getElementById("modelSpaceEnrollmentSecret");
+const modelSpaceEnrollmentSecretExpiry = document.getElementById("modelSpaceEnrollmentSecretExpiry");
+const modelSpaceCopyEnrollmentKeyBtn = document.getElementById("modelSpaceCopyEnrollmentKeyBtn");
+const modelSpaceRefreshBtn = document.getElementById("modelSpaceRefreshBtn");
+let modelSpaceRefreshInFlight = false;
+let modelSpaceEnrollmentSecretValue = "";
 const managedModelManagerModal = document.getElementById("managedModelManagerModal");
 const managedModelManagerStatus = document.getElementById("managedModelManagerStatus");
 const managedModelList = document.getElementById("managedModelList");
@@ -1531,6 +1546,292 @@ function closeManagedModelManager() {
     managedModelSearchController?.abort();
     hideManagedModelSuggestions();
     managedModelManagerModal.classList.add("hidden");
+}
+
+function modelSpaceBytes(value) {
+    const bytes = Number(value);
+    if (!Number.isFinite(bytes) || bytes <= 0) return null;
+    return formatModelBytes(bytes);
+}
+
+function modelSpaceText(value, fallback = "Not reported") {
+    return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+function appendModelSpaceLine(parent, label, value) {
+    const line = document.createElement("div");
+    line.style.cssText = "font-size:.82rem;line-height:1.5;color:var(--house-muted,#aaa);overflow-wrap:anywhere";
+    const heading = document.createElement("strong");
+    heading.style.color = "var(--house-text,#eee)";
+    heading.textContent = label + ": ";
+    const detail = document.createElement("span");
+    detail.textContent = value;
+    line.append(heading, detail);
+    parent.append(line);
+}
+
+function renderModelSpaceNodes(nodes) {
+    if (!modelSpaceNodeList) return;
+    modelSpaceNodeList.replaceChildren();
+    if (!Array.isArray(nodes) || nodes.length === 0) {
+        modelSpaceNodeList.textContent = "No worker machines have been enrolled yet.";
+        return;
+    }
+
+    for (const node of nodes) {
+        const card = document.createElement("section");
+        card.className = "capability-row";
+        card.style.cssText = "display:block;padding:14px;margin:9px 0";
+
+        const header = document.createElement("div");
+        header.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap";
+        const identity = document.createElement("div");
+        identity.style.cssText = "min-width:0;flex:1";
+        const name = document.createElement("strong");
+        name.textContent = modelSpaceText(node.name, "Unnamed worker");
+        name.style.cssText = "display:block;overflow-wrap:anywhere;color:var(--house-text,#eee)";
+        const meta = document.createElement("div");
+        meta.style.cssText = "font-size:.78rem;color:var(--house-muted,#aaa);margin-top:3px";
+        meta.textContent = [node.platform, node.architecture, node.worker_version].filter(Boolean).join(" · ");
+        identity.append(name, meta);
+
+        const status = document.createElement("span");
+        status.className = "capability-status";
+        status.textContent = modelSpaceText(node.status, "unknown").toUpperCase();
+        status.dataset.state = node.status || "unknown";
+        header.append(identity, status);
+        card.append(header);
+
+        const capabilities = node.capabilities && typeof node.capabilities === "object" ? node.capabilities : {};
+        const details = document.createElement("div");
+        details.style.cssText = "display:grid;gap:3px;margin-top:10px";
+        const cpu = capabilities.cpu || {};
+        if (Number.isFinite(Number(cpu.logical_processors)) && Number(cpu.logical_processors) > 0) {
+            appendModelSpaceLine(details, "CPU", Number(cpu.logical_processors).toLocaleString() + " logical processors");
+        }
+        const memory = capabilities.memory || {};
+        const memoryFacts = [
+            modelSpaceBytes(memory.total_bytes) ? "total " + modelSpaceBytes(memory.total_bytes) : null,
+            modelSpaceBytes(memory.available_bytes) ? "available " + modelSpaceBytes(memory.available_bytes) : null,
+            memory.status && memory.status !== "available" ? String(memory.status) : null,
+        ].filter(Boolean);
+        if (memoryFacts.length) appendModelSpaceLine(details, "Memory", memoryFacts.join(" · "));
+
+        const gpu = capabilities.gpu || {};
+        const devices = Array.isArray(gpu.devices) ? gpu.devices : [];
+        if (devices.length) {
+            for (const device of devices.slice(0, 8)) {
+                const facts = [
+                    modelSpaceBytes(device.memory_total_bytes) ? modelSpaceBytes(device.memory_total_bytes) + " VRAM" : null,
+                    Number.isFinite(Number(device.utilization_percent)) ? Number(device.utilization_percent).toFixed(0) + "% utilization" : null,
+                    Number.isFinite(Number(device.temperature_celsius)) ? Number(device.temperature_celsius).toFixed(0) + "°C" : null,
+                ].filter(Boolean);
+                appendModelSpaceLine(details, "GPU", modelSpaceText(device.name, "GPU") + (facts.length ? " · " + facts.join(" · ") : ""));
+            }
+        } else {
+            appendModelSpaceLine(details, "GPU", modelSpaceText(gpu.status, "No GPU telemetry") + (gpu.source ? " · " + gpu.source : ""));
+        }
+
+        const ollama = capabilities.runtimes?.ollama || {};
+        const installed = Array.isArray(ollama.installed_models) ? ollama.installed_models : [];
+        const loaded = Array.isArray(ollama.loaded_models) ? ollama.loaded_models : [];
+        if (ollama.status || installed.length || loaded.length) {
+            appendModelSpaceLine(details, "Ollama", modelSpaceText(ollama.status, "unknown") +
+                (ollama.version ? " · " + ollama.version : "") +
+                (installed.length ? " · " + installed.length + " installed" : ""));
+            if (loaded.length) {
+                appendModelSpaceLine(details, "Loaded models", loaded.slice(0, 8).map(model =>
+                    model.name + (model.size_vram_bytes ? " (" + modelSpaceBytes(model.size_vram_bytes) + " VRAM)" : "")
+                ).join(", "));
+            }
+        }
+        if (node.last_seen_at) {
+            const lastSeen = Date.parse(node.last_seen_at);
+            appendModelSpaceLine(details, "Last heartbeat", Number.isFinite(lastSeen) ? new Date(lastSeen).toLocaleString() : String(node.last_seen_at));
+        } else {
+            appendModelSpaceLine(details, "Last heartbeat", "Not received yet");
+        }
+        card.append(details);
+
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px";
+        if (node.status !== "revoked") {
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.className = "btn btn-secondary";
+            toggle.dataset.modelSpaceAction = node.enabled ? "disable" : "enable";
+            toggle.dataset.nodeId = node.id;
+            toggle.textContent = node.enabled ? "Pause worker" : "Resume worker";
+            actions.append(toggle);
+
+            const revoke = document.createElement("button");
+            revoke.type = "button";
+            revoke.className = "btn btn-secondary";
+            revoke.dataset.modelSpaceAction = "revoke";
+            revoke.dataset.nodeId = node.id;
+            revoke.textContent = "Revoke access";
+            actions.append(revoke);
+        } else {
+            const revoked = document.createElement("span");
+            revoked.style.cssText = "font-size:.8rem;color:var(--house-muted,#aaa)";
+            revoked.textContent = "Credential revoked. This worker must be paired again with a new key.";
+            actions.append(revoked);
+        }
+        card.append(actions);
+        modelSpaceNodeList.append(card);
+    }
+}
+
+function renderModelSpaceEnrollmentKeys(keys) {
+    if (!modelSpaceEnrollmentKeyList) return;
+    modelSpaceEnrollmentKeyList.replaceChildren();
+    if (!Array.isArray(keys) || keys.length === 0) {
+        modelSpaceEnrollmentKeyList.textContent = "No enrollment keys have been issued.";
+        return;
+    }
+    for (const key of keys) {
+        const row = document.createElement("div");
+        row.className = "capability-row";
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px;margin:7px 0";
+        const info = document.createElement("div");
+        info.style.cssText = "min-width:0;flex:1";
+        const label = document.createElement("strong");
+        label.textContent = modelSpaceText(key.label, "Unlabelled key");
+        const meta = document.createElement("div");
+        meta.style.cssText = "font-size:.78rem;color:var(--house-muted,#aaa);overflow-wrap:anywhere";
+        meta.textContent = [
+            "Status: " + modelSpaceText(key.status, "unknown"),
+            key.expires_at ? "Expires " + new Date(key.expires_at).toLocaleString() : null,
+            key.node_id ? "Node " + key.node_id : null,
+        ].filter(Boolean).join(" · ");
+        info.append(label, meta);
+        row.append(info);
+        if (key.status === "active") {
+            const revoke = document.createElement("button");
+            revoke.type = "button";
+            revoke.className = "btn btn-secondary";
+            revoke.textContent = "Revoke key";
+            revoke.dataset.modelSpaceKeyAction = "revoke";
+            revoke.dataset.keyId = key.id;
+            row.append(revoke);
+        }
+        modelSpaceEnrollmentKeyList.append(row);
+    }
+}
+
+async function refreshModelSpace() {
+    if (!modelSpaceStatus || modelSpaceRefreshInFlight) return;
+    modelSpaceRefreshInFlight = true;
+    if (modelSpaceRefreshBtn) modelSpaceRefreshBtn.disabled = true;
+    modelSpaceStatus.textContent = "Loading enrolled machines and pairing keys…";
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/model-space`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Could not load Model Space");
+        const snapshot = result.data || {};
+        const nodes = Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
+        const online = nodes.filter(node => node.status === "online").length;
+        modelSpaceStatus.textContent = `${nodes.length} worker machine${nodes.length === 1 ? "" : "s"} registered · ${online} online · Hardware readings are observations, not reserved capacity.`;
+        renderModelSpaceNodes(nodes);
+        renderModelSpaceEnrollmentKeys(snapshot.enrollment_keys);
+    } catch (error) {
+        modelSpaceStatus.textContent = "Model Space could not be loaded: " + error.message;
+        if (modelSpaceNodeList) modelSpaceNodeList.textContent = "Worker inventory unavailable.";
+    } finally {
+        modelSpaceRefreshInFlight = false;
+        if (modelSpaceRefreshBtn) modelSpaceRefreshBtn.disabled = false;
+    }
+}
+
+async function createModelSpaceEnrollmentKey(event) {
+    event.preventDefault();
+    if (!modelSpaceEnrollmentKeyForm) return;
+    const submit = modelSpaceEnrollmentKeyForm.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    modelSpaceStatus.textContent = "Creating a one-time pairing key…";
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/model-space/enrollment-keys`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                label: modelSpaceEnrollmentKeyLabel?.value.trim() || "",
+                expires_in_seconds: Number(modelSpaceEnrollmentKeyExpiry?.value || 900),
+            }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Could not create an enrollment key");
+        const key = result.data || {};
+        modelSpaceEnrollmentSecretValue = typeof key.enrollment_key === "string" ? key.enrollment_key : "";
+        modelSpaceEnrollmentSecret.textContent = modelSpaceEnrollmentSecretValue;
+        modelSpaceEnrollmentSecretExpiry.textContent = key.expires_at
+            ? "This key expires " + new Date(key.expires_at).toLocaleString() + " and can be used once."
+            : "This key can be used once.";
+        modelSpaceEnrollmentSecretPanel.hidden = !modelSpaceEnrollmentSecretValue;
+        if (modelSpaceEnrollmentKeyLabel) modelSpaceEnrollmentKeyLabel.value = "";
+        modelSpaceStatus.textContent = "Pairing key created. Copy it now; House stores only its hash and will not show it again.";
+        await refreshModelSpace();
+    } catch (error) {
+        modelSpaceStatus.textContent = "Could not create pairing key: " + error.message;
+    } finally {
+        if (submit) submit.disabled = false;
+    }
+}
+
+async function setModelSpaceNodeAction(nodeId, action) {
+    if (!nodeId || !["enable", "disable", "revoke"].includes(action)) return;
+    if (action === "revoke" && !window.confirm("Revoke this worker's credential permanently? It will need a new enrollment key to pair again.")) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/model-space/nodes/${encodeURIComponent(nodeId)}/${action}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Worker update failed");
+        modelSpaceStatus.textContent = action === "revoke" ? "Worker credential revoked." : action === "disable" ? "Worker paused." : "Worker resumed.";
+        await refreshModelSpace();
+    } catch (error) {
+        modelSpaceStatus.textContent = "Worker update failed: " + error.message;
+    }
+}
+
+async function revokeModelSpaceEnrollmentKey(keyId) {
+    if (!keyId || !window.confirm("Revoke this unused enrollment key?")) return;
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/model-space/enrollment-keys/${encodeURIComponent(keyId)}`, {
+            method: "DELETE",
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Could not revoke the enrollment key");
+        modelSpaceStatus.textContent = "Enrollment key revoked.";
+        await refreshModelSpace();
+    } catch (error) {
+        modelSpaceStatus.textContent = "Enrollment-key revocation failed: " + error.message;
+    }
+}
+
+async function copyModelSpaceEnrollmentKey() {
+    if (!modelSpaceEnrollmentSecretValue) return;
+    try {
+        if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser context.");
+        await navigator.clipboard.writeText(modelSpaceEnrollmentSecretValue);
+        modelSpaceStatus.textContent = "Pairing key copied. It will not be shown again after this panel closes.";
+    } catch (error) {
+        modelSpaceStatus.textContent = error.message + " Select the key text and copy it manually.";
+    }
+}
+
+async function openModelSpaceManager() {
+    if (currentAccessRole !== "owner" || !modelSpaceModal) return;
+    modelSpaceModal.classList.remove("hidden");
+    await refreshModelSpace();
+}
+
+function closeModelSpaceManager() {
+    if (modelSpaceModal) modelSpaceModal.classList.add("hidden");
+    modelSpaceEnrollmentSecretValue = "";
+    if (modelSpaceEnrollmentSecret) modelSpaceEnrollmentSecret.textContent = "";
+    if (modelSpaceEnrollmentSecretPanel) modelSpaceEnrollmentSecretPanel.hidden = true;
 }
 
 function setTerminalHudControls(settings = {}) {
@@ -6410,6 +6711,26 @@ async function init() {
     memoryPalaceSearch.addEventListener("keydown", event => { if (event.key === "Enter") void loadMemoryPalace(); });
     memoryPalaceStatusFilter?.addEventListener('change', () => void loadMemoryPalace());
     document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+    modelSpaceBtn?.addEventListener("click", () => openModelSpaceManager().catch(error => {
+        modelSpaceStatus.textContent = "Model Space could not open: " + error.message;
+    }));
+    document.getElementById("closeModelSpaceBtn")?.addEventListener("click", closeModelSpaceManager);
+    modelSpaceModal?.addEventListener("click", event => {
+        if (event.target === modelSpaceModal) closeModelSpaceManager();
+    });
+    modelSpaceRefreshBtn?.addEventListener("click", () => void refreshModelSpace());
+    modelSpaceEnrollmentKeyForm?.addEventListener("submit", event => void createModelSpaceEnrollmentKey(event));
+    modelSpaceCopyEnrollmentKeyBtn?.addEventListener("click", () => void copyModelSpaceEnrollmentKey());
+    modelSpaceNodeList?.addEventListener("click", event => {
+        const button = event.target.closest("button[data-model-space-action]");
+        if (!button || !modelSpaceNodeList.contains(button)) return;
+        void setModelSpaceNodeAction(button.dataset.nodeId, button.dataset.modelSpaceAction);
+    });
+    modelSpaceEnrollmentKeyList?.addEventListener("click", event => {
+        const button = event.target.closest("button[data-model-space-key-action]");
+        if (!button || !modelSpaceEnrollmentKeyList.contains(button)) return;
+        if (button.dataset.modelSpaceKeyAction === "revoke") void revokeModelSpaceEnrollmentKey(button.dataset.keyId);
+    });
     modelManagerBtn?.addEventListener("click", () => openManagedModelManager().catch(error => {
         managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
     }));
