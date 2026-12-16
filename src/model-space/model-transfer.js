@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path';
 
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/;
 const DIGEST_PATTERN = /^sha256:([0-9a-f]{64})$/i;
-const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_MANIFEST_BYTES = 512 * 1024;
 const MAX_BLOB_BYTES = 256 * 1024 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024 * 1024;
 const MAX_BLOBS = 512;
