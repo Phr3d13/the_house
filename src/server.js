@@ -277,6 +277,14 @@ export class HouseServer {
     this.forceExitImpl = options.forceExitImpl || (code => process.exit(code));
     this.exitImpl = options.exitImpl || (code => process.exit(code));
     this.shutdownDrainTimeoutMs = options.shutdownDrainTimeoutMs ?? 30_000;
+    // The Model Space worker uses an intentionally open, long-lived POST body.
+    // Keep ordinary uploads bounded in readRequestBody() rather than applying
+    // Node's whole-request timeout to every connection.
+    this.requestBodyTimeoutMs = options.requestBodyTimeoutMs ?? 120_000;
+    if (!Number.isSafeInteger(this.requestBodyTimeoutMs) ||
+        this.requestBodyTimeoutMs < 1 || this.requestBodyTimeoutMs > 24 * 60 * 60 * 1000) {
+      throw new TypeError('requestBodyTimeoutMs must be an integer between 1 and 86400000');
+    }
 
     // Runtime integration (House-native runtime)
     this.runtimeAdapter = options.runtimeAdapter || null;
@@ -1313,7 +1321,9 @@ export class HouseServer {
         // to write an error response to a dead connection.
         if (res.destroyed || res.writableEnded) return;
         if (error.statusCode >= 400 && error.statusCode < 500) {
-          res.writeHead(error.statusCode, { 'Content-Type': 'application/json' });
+          const headers = { 'Content-Type': 'application/json' };
+          if (error.code === 'request_body_timeout') headers.Connection = 'close';
+          res.writeHead(error.statusCode, headers);
           res.end(JSON.stringify({ success: false, error: error.publicMessage || 'Invalid request' }));
           return;
         }
@@ -1338,10 +1348,12 @@ export class HouseServer {
       this.server = createServer(requestHandler);
     }
 
-    // Bound HTTP resource retention. The body parser separately caps request
-    // payloads at 1 MiB; these server deadlines bound slow header/body sends
-    // and keep-alive idle time for clients that never finish a request.
-    this.server.requestTimeout = 120000;
+    // Model Space is a long-lived, full-duplex POST stream. Node's
+    // requestTimeout is a whole-request deadline, so it would terminate an
+    // otherwise healthy Worker connection after two minutes. Bound ordinary
+    // JSON uploads separately in readRequestBody(); retain the header deadline
+    // and keep-alive policy for normal HTTP traffic.
+    this.server.requestTimeout = 0;
     this.server.headersTimeout = 30000;
     this.server.keepAliveTimeout = 5000;
     this.server.maxHeadersCount = 100;
@@ -2258,12 +2270,28 @@ export class HouseServer {
       const chunks = [];
       let receivedBytes = 0;
       let settled = false;
+      let bodyTimeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        bodyTimeout = null;
+        chunks.length = 0;
+        const error = new Error(`Request body was not completed within ${this.requestBodyTimeoutMs}ms`);
+        error.code = 'request_body_timeout';
+        error.statusCode = 408;
+        error.publicMessage = error.message;
+        reject(error);
+      }, this.requestBodyTimeoutMs);
+      const clearBodyTimeout = () => {
+        if (bodyTimeout) clearTimeout(bodyTimeout);
+        bodyTimeout = null;
+      };
 
       req.on('data', chunk => {
         if (settled) return;
         receivedBytes += chunk.length;
         if (receivedBytes > maxBodyBytes) {
           settled = true;
+          clearBodyTimeout();
           chunks.length = 0;
           const error = new Error(`Request body exceeds the ${Math.ceil(maxBodyBytes / (1024 * 1024))} MiB limit`);
           error.statusCode = 413;
@@ -2278,6 +2306,7 @@ export class HouseServer {
       req.on('end', () => {
         if (settled) return;
         settled = true;
+        clearBodyTimeout();
         try {
           // Decode once after concatenation: decoding each network chunk
           // independently corrupts UTF-8 characters split across chunks.
@@ -2295,6 +2324,7 @@ export class HouseServer {
       req.on('aborted', () => {
         if (settled) return;
         settled = true;
+        clearBodyTimeout();
         chunks.length = 0;
         const error = new Error('Request body was aborted by the client');
         error.code = 'request_body_aborted';
@@ -2306,6 +2336,7 @@ export class HouseServer {
       req.on('error', error => {
         if (settled) return;
         settled = true;
+        clearBodyTimeout();
         chunks.length = 0;
         reject(error);
       });
