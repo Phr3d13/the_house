@@ -1434,6 +1434,20 @@ export class HouseServer {
     // shutdown drain cleanly without waiting for browser reconnect timeouts.
     for (const closeStream of [...this.eventStreams]) closeStream();
 
+    // Worker streams are accepted HTTP requests too. Close them explicitly so
+    // server.close() and the accepted-request drain cannot wait on idle workers.
+    const workersClosed = await attempt(
+      'Model Space worker connection shutdown',
+      () => this.modelSpaceRegistry.closeSessions(new Error('House server is shutting down')),
+    );
+    if (!workersClosed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: Model Space worker connections did not close cleanly.',
+      );
+    }
+
     // Stop accepting new connections immediately, but do not wait for active
     // HTTP handlers yet: those handlers may be waiting on resident turns that
     // shutdown itself must cancel. SSE streams were closed above; idle keep-
@@ -1749,6 +1763,11 @@ export class HouseServer {
   }
 
   async #handleModelSpaceConnection(req, res, nodeId, bearer) {
+    if (this.shuttingDown) {
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
+      res.end(JSON.stringify({ success: false, error: 'House is shutting down.' }));
+      return;
+    }
     if (!nodeId || !bearer) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: 'Worker authentication required' }));
@@ -1796,6 +1815,12 @@ export class HouseServer {
       write,
       closeTransport,
     });
+
+    if (this.shuttingDown) {
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
+      res.end(JSON.stringify({ success: false, error: 'House is shutting down.' }));
+      return;
+    }
 
     if (!this.modelSpaceRegistry.attachSession(nodeId, bearer, session)) {
       res.writeHead(409, { 'Content-Type': 'application/json' });
