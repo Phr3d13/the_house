@@ -51,6 +51,7 @@ import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { ModelSpaceRegistry } from './model-space/registry.js';
 import { ModelSpaceWorkerSession } from './model-space/worker-session.js';
 import { getModelSpaceRuntimeBackendPreferences, selectModelSpaceRuntimeBackend } from './model-space/runtime-selection.js';
+import { validateRuntimeCatalog } from './model-space/runtime-catalog.js';
 import { parseRequestTarget } from './http/request-url.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
@@ -1992,8 +1993,27 @@ export class HouseServer {
           !binaryInfo.isFile() || binaryInfo.isSymbolicLink()) {
         return new Set();
       }
-      const backends = await detectRuntimeBundleBackends(candidateRoot);
-      for (const backend of backends) {
+      const detectedBackends = await detectRuntimeBundleBackends(candidateRoot);
+      let catalog = null;
+      let hasCatalog = false;
+      try {
+        catalog = JSON.parse(await readFile(resolve(candidateRoot, 'house-runtime-catalog.json'), 'utf8'));
+        hasCatalog = true;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return new Set();
+      }
+      const backends = new Set();
+      for (const backend of detectedBackends) {
+        if (hasCatalog) {
+          const compatibility = validateRuntimeCatalog(catalog, {
+            platform,
+            architecture,
+            backend,
+            capabilities: node?.capabilities || {},
+          });
+          if (!compatibility.compatible) continue;
+        }
+        backends.add(backend);
         if (!availableBundles.has(backend)) {
           availableBundles.set(backend, {
             root: candidateRoot,
