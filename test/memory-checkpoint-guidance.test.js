@@ -102,3 +102,19 @@ test('resident record guidance teaches evidence-based tool-history learning only
   assert.match(guidance, /matching tool_strategy lessons/);
   assert.doesNotMatch(buildHouseRecordRetrievalGuidance([]), /tool-call journal/);
 });
+
+
+test('tool history guidance never promises a disabled companion capability', () => {
+  const listOnly = buildHouseRecordRetrievalGuidance(['house_list_tool_history']);
+  assert.match(listOnly, /Use house_list_tool_history/);
+  assert.match(listOnly, /does not include house_read_tool_call/);
+  assert.doesNotMatch(listOnly, /then house_read_tool_call/);
+
+  const readerOnly = buildHouseRecordRetrievalGuidance(['house_read_tool_call']);
+  assert.match(readerOnly, /already have both its turn_id and call_id/);
+  assert.match(readerOnly, /does not include house_list_tool_history/);
+  assert.doesNotMatch(readerOnly, /Use house_list_tool_history/);
+
+  const assessorOnly = buildHouseRecordRetrievalGuidance(['house_record_tool_learning']);
+  assert.match(assessorOnly, /When house_read_tool_call is available/);
+});

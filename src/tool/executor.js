@@ -2157,7 +2157,7 @@ export class ToolExecutor {
           call_id: { type: 'string', minLength: 1, maxLength: 200 },
         }, required: ['turn_id', 'call_id'],
       }],
-      ['house_record_tool_learning', 'Record a deliberate, durable assessment of one exact native tool call in your own history. First inspect the call with house_read_tool_call and compare its actual result with the task context. Store whether it was helpful, partially helpful, unhelpful, or inconclusive, why, and the reusable takeaway. This creates a sourced working-note in your Memory Palace linked to the exact journal record. Keep one active assessment per call; dispute or archive an earlier assessment before recording a replacement. A succeeded tool call is not automatically useful. For requested, executing, awaiting-approval, not-executed, or uncertain calls, only inconclusive is allowed.', {
+      ['house_record_tool_learning', 'Record a deliberate, durable assessment of one exact native tool call in your own history. When house_read_tool_call is available, inspect the exact call and compare its actual result with the task context. Store whether it was helpful, partially helpful, unhelpful, or inconclusive, why, and the reusable takeaway. This creates a sourced working-note in your Memory Palace linked to the exact journal record. Keep one active assessment per call; dispute or archive an earlier assessment before recording a replacement. A succeeded tool call is not automatically useful. For requested, executing, awaiting-approval, not-executed, or uncertain calls, only inconclusive is allowed.', {
         type: 'object', properties: {
           turn_id: { type: 'string', minLength: 1, maxLength: 200 },
           call_id: { type: 'string', minLength: 1, maxLength: 200 },
