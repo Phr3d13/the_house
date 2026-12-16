@@ -39,12 +39,16 @@ export function selectModelSpaceRuntimeBackend(capabilities = {}, availableBacke
   const preferences = getModelSpaceRuntimeBackendPreferences(capabilities);
   if (availableBackends === null || availableBackends === undefined) {
     const backend = preferences[0];
-    return Object.freeze({
-      backend,
-      reason: backend === 'cpu'
-        ? 'No supported GPU backend was reported; selecting the CPU fallback.'
-        : 'Worker hardware reports ' + backend.toUpperCase() + ' availability.',
-    });
+    const reasons = {
+      cuda: 'NVIDIA hardware reports CUDA availability.',
+      rocm: 'AMD hardware reports ROCm availability.',
+      metal: 'Apple hardware reports Metal availability.',
+      vulkan: 'A GPU reports Vulkan availability.',
+      cpu: devices.length
+        ? 'No compatible GPU backend was reported; selecting the CPU fallback.'
+        : 'No supported GPU was reported; selecting the CPU fallback.',
+    };
+    return Object.freeze({ backend, reason: reasons[backend] });
   }
 
   const available = availableBackends instanceof Set
