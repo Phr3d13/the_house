@@ -2110,7 +2110,7 @@ export class HouseServer {
     }
     files.sort((left, right) => left.path.localeCompare(right.path));
     const fingerprint = createHash('sha256')
-      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\\n'))
+      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\n'))
       .digest('hex')
       .slice(0, 24);
     const manifest = Object.freeze({
