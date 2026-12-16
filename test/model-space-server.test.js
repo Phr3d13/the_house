@@ -432,6 +432,42 @@ test('Model Space selects a staged accelerated package when it is available', as
   assert.ok(manifest.files.some(file => file.path === 'build/lib/ollama/cuda_v13/libggml-cuda.so'));
 });
 
+test('Model Space detects CPU and CUDA in a combined flat Windows runtime bundle', async t => {
+  const { server, baseUrl, runtimeRoot } = await createFixture(t);
+  const platformRoot = join(runtimeRoot, 'windows-amd64');
+  const helperRoot = join(platformRoot, 'lib', 'ollama');
+  const cudaRoot = join(helperRoot, 'cuda_v13');
+  await mkdir(cudaRoot, { recursive: true });
+  await writeFile(join(platformRoot, 'ollama.exe'), 'combined Windows runtime');
+  await writeFile(join(helperRoot, 'llama-server.exe'), 'CPU llama-server');
+  await writeFile(join(cudaRoot, 'llama-server.exe'), 'CUDA llama-server');
+
+  const cpuWorker = await enrollWorker(server, baseUrl, 'windows', 'amd64', {
+    computeBackends: ['cpu'],
+  });
+  const cpuResponse = await fetch(
+    baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(cpuWorker.node_id)}/runtime`,
+    { headers: { Authorization: 'Bearer ' + cpuWorker.node_token } },
+  );
+  assert.equal(cpuResponse.status, 200, await cpuResponse.clone().text());
+  const cpuManifest = await cpuResponse.json();
+  assert.equal(cpuManifest.backend, 'cpu');
+  assert.ok(cpuManifest.files.some(file => file.path === 'lib/ollama/llama-server.exe'));
+
+  const cudaWorker = await enrollWorker(server, baseUrl, 'windows', 'amd64', {
+    gpuDevices: [{ vendor: 'nvidia', backends: ['cuda'] }],
+    computeBackends: ['cpu', 'cuda'],
+  });
+  const cudaResponse = await fetch(
+    baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(cudaWorker.node_id)}/runtime`,
+    { headers: { Authorization: 'Bearer ' + cudaWorker.node_token } },
+  );
+  assert.equal(cudaResponse.status, 200, await cudaResponse.clone().text());
+  const cudaManifest = await cudaResponse.json();
+  assert.equal(cudaManifest.backend, 'cuda');
+  assert.ok(cudaManifest.files.some(file => file.path === 'lib/ollama/cuda_v13/llama-server.exe'));
+});
+
 test('House retains a bounded total timeout for ordinary JSON request bodies', async t => {
   const { server, baseUrl } = await createFixture(t, { requestBodyTimeoutMs: 50 });
   assert.equal(server.server.requestTimeout, 0);
