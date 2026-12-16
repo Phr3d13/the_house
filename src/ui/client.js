@@ -382,7 +382,7 @@ async function openAddConversationParticipant() {
         return;
     }
     const existingUserIds = new Set(conversationParticipants
-        .filter(item => item.participant_kind === "user")
+        .filter(item => item.participant_kind === "user" && ["accepted", "pending"].includes(item.status))
         .map(item => item.participant_id));
     const dialog = document.createElement("dialog");
     dialog.style.cssText = "width:min(520px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
