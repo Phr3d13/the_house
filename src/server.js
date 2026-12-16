@@ -1880,7 +1880,8 @@ export class HouseServer {
   }
 
   async #modelSpaceRuntimeManifest(node) {
-    if (node.platform !== process.platform || node.architecture !== process.arch) {
+    const houseArchitecture = houseRuntimeArchitecture();
+    if (node.platform !== process.platform || node.architecture !== houseArchitecture) {
       return {
         statusCode: 409,
         body: {
@@ -1888,7 +1889,7 @@ export class HouseServer {
           error: 'runtime_not_available',
           message: 'House currently exposes its bundled inference runtime only for the House server platform and architecture.',
           house_platform: process.platform,
-          house_architecture: process.arch,
+          house_architecture: houseArchitecture,
           worker_platform: node.platform,
           worker_architecture: node.architecture,
         },
@@ -1954,7 +1955,7 @@ export class HouseServer {
       runtime_id: 'house-ollama-' + String(supervisorStatus.version || 'managed') + '-' + runtimeFingerprint.slice(0, 16),
       engine: 'house-ollama',
       platform: process.platform,
-      architecture: process.arch,
+      architecture: houseArchitecture,
       entrypoint,
       files: Object.freeze(files),
       environment: Object.freeze({
