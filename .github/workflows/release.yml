@@ -1,6 +1,7 @@
 name: The House Release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -28,7 +29,8 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Verify tag matches package version
+      - name: Verify release version
+        id: release
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -38,12 +40,19 @@ jobs:
             exit 1
           fi
 
-          tag_version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            release_tag="v$version"
+          else
+            release_tag="$GITHUB_REF_NAME"
+          fi
+
+          tag_version="${release_tag#v}"
           if [[ "$tag_version" != "$version" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version v${version}."
+            echo "::error::Tag ${release_tag} does not match package version v${version}."
             exit 1
           fi
 
+          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
           echo "Testing The House v${version}."
 
       - name: Install locked dependencies
@@ -56,14 +65,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -Eeuo pipefail
 
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; preserving its description."
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; preserving its description."
           else
-            gh release create "$GITHUB_REF_NAME" \
-              --title "The House $GITHUB_REF_NAME" \
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --title "The House $RELEASE_TAG" \
               --generate-notes
           fi
 
