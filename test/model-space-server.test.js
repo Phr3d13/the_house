@@ -279,8 +279,9 @@ test('Model Space selects a staged accelerated package when it is available', as
   const { server, baseUrl, hostPlatform, hostArchitecture, runtimeRoot } = await createFixture(t);
   const platformRoot = join(runtimeRoot, hostPlatform + '-' + hostArchitecture);
   const cudaRoot = join(platformRoot, 'cuda');
+  const entrypoint = hostPlatform === 'windows' ? 'ollama.exe' : 'ollama';
   await mkdir(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13'), { recursive: true });
-  await writeFile(join(cudaRoot, 'ollama'), 'staged CUDA runtime');
+  await writeFile(join(cudaRoot, entrypoint), 'staged CUDA runtime');
   await writeFile(join(cudaRoot, 'build', 'lib', 'ollama', 'cuda_v13', 'libggml-cuda.so'), 'CUDA backend');
 
   const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
