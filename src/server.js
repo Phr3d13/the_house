@@ -94,7 +94,25 @@ function normalizeWorkerBearer(headers) {
 }
 
 function workerNodeIdFromPath(pathname, suffix) {
-  const match = pathname.match(new RegExp('^/api/v1/model-space/nodes/([^/]+)/' + suffix + '
+  const marker = '/api/v1/model-space/nodes/';
+  const prefix = pathname.indexOf(marker);
+  if (prefix !== 0) return null;
+  const remainder = pathname.slice(marker.length);
+  const suffixMarker = '/' + suffix;
+  if (!remainder.endsWith(suffixMarker)) return null;
+  const encodedId = remainder.slice(0, -suffixMarker.length);
+  if (!encodedId || encodedId.includes('/')) return null;
+  try { return decodeURIComponent(encodedId); } catch { return null; }
+}
+
+function houseRuntimeArchitecture() {
+  if (process.arch === 'x64') return 'amd64';
+  if (process.arch === 'arm64') return 'arm64';
+  if (process.arch === 'ia32') return '386';
+  return process.arch;
+}
+
+function watchUiAssets(onChange) {
   const directories = [
     resolve(SERVER_SOURCE_DIR, '..'),
     SERVER_SOURCE_DIR,
