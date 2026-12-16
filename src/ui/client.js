@@ -346,7 +346,7 @@ function renderConversationToolbar() {
         groupTargetResidentId = targetValue;
     }
     conversationInvitationsButton.hidden = currentAccessRole !== "user";
-    addConversationParticipantButton.hidden = currentAccessRole !== "owner" || !activeConversationId;
+    addConversationParticipantButton.hidden = currentAccessRole !== "user" || !activeConversationId || !conversationParticipants.some(item => item.participant_kind === "user" && item.status === "accepted" && item.participant_id === currentHouseUserId);
     addConversationParticipantButton.disabled = !conversationParticipants.some(item => item.participant_kind === "resident" && item.status === "accepted");
 }
 async function createConversationThread() {
