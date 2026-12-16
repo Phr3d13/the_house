@@ -238,11 +238,13 @@ export function setResidentMemoryStatus(storage, residentId, memoryId, status, r
     db = dbOf(storage);
     existing = getMemory(storage, memoryId, residentId);
     if (!existing) throw new Error('Memory not found');
+    // Preserve the pre-existing idempotent no-op: an unchanged status needs
+    // neither a new revision nor a lifecycle reason.
+    if (existing.status === status) return existing;
     if (!MEMORY_STATUSES.has(status)) throw new TypeError('Unsupported memory status');
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) {
       throw new TypeError('A lifecycle reason of 1-2000 characters is required');
     }
-    if (existing.status === status) return existing;
     if (existing.status === 'superseded' && status !== 'superseded') {
       throw new Error('A superseded memory cannot be restored while its superseding relationship remains in place');
     }
