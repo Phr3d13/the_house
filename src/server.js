@@ -2105,7 +2105,9 @@ export class HouseServer {
           path: prefix,
           size_bytes: info.size,
           sha256: hash.digest('hex'),
-          executable: prefix === entrypoint && platform !== 'windows',
+          // Preserve Unix execute permissions for bundled helper programs such as llama-server.
+          // Windows .exe files do not use this permission bit.
+          executable: platform !== 'windows' && (prefix === entrypoint || (info.mode & 0o111) !== 0),
         });
         return;
       }
@@ -2130,7 +2132,7 @@ export class HouseServer {
     }
     files.sort((left, right) => left.path.localeCompare(right.path));
     const fingerprint = createHash('sha256')
-      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256).join('\n'))
+      .update(files.map(file => file.path + ':' + file.size_bytes + ':' + file.sha256 + ':' + (file.executable ? 'x' : '-')).join('\n'))
       .digest('hex')
       .slice(0, 24);
     const manifest = Object.freeze({
