@@ -38,11 +38,19 @@ test('server HTTP fixtures ignore production bind and TLS environment defaults',
   const saved = {
     host: process.env.HOUSE_HOST,
     tls: process.env.HOUSE_TLS_ENABLED,
+    tlsKeyFile: process.env.HOUSE_TLS_KEY_FILE,
+    tlsCertFile: process.env.HOUSE_TLS_CERT_FILE,
     insecure: process.env.HOUSE_ALLOW_INSECURE_REMOTE,
     cookies: process.env.HOUSE_COOKIE_SECURE,
   };
   process.env.HOUSE_HOST = '0.0.0.0';
   process.env.HOUSE_TLS_ENABLED = 'true';
+  // Operational settings are validated when the server fixture updates its
+  // HUD, even though the fixture explicitly disables TLS on the actual server.
+  // Supply internally consistent placeholder paths so this test does not
+  // depend on the developer having a private server.env file.
+  process.env.HOUSE_TLS_KEY_FILE = '/test-only/house-server.key';
+  process.env.HOUSE_TLS_CERT_FILE = '/test-only/house-server.crt';
   process.env.HOUSE_ALLOW_INSECURE_REMOTE = 'true';
   process.env.HOUSE_COOKIE_SECURE = 'true';
   try {
@@ -55,6 +63,8 @@ test('server HTTP fixtures ignore production bind and TLS environment defaults',
     for (const [key, value] of Object.entries({
       HOUSE_HOST: saved.host,
       HOUSE_TLS_ENABLED: saved.tls,
+      HOUSE_TLS_KEY_FILE: saved.tlsKeyFile,
+      HOUSE_TLS_CERT_FILE: saved.tlsCertFile,
       HOUSE_ALLOW_INSECURE_REMOTE: saved.insecure,
       HOUSE_COOKIE_SECURE: saved.cookies,
     })) {
