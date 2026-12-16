@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -272,6 +272,43 @@ test('Model Space serves host and staged House runtimes using Go platform names'
   );
   assert.equal(unsupportedResponse.status, 409);
   assert.equal((await unsupportedResponse.json()).error, 'runtime_not_available');
+});
+
+test('Model Space materializes in-bundle runtime library symlinks safely', { skip: process.platform === 'win32' }, async t => {
+  const fixture = await createFixture(t);
+  const { server, baseUrl, root } = fixture;
+  const libraryDir = join(root, 'host-runtime', 'lib', 'ollama');
+  const targetBytes = Buffer.from('versioned llama common library');
+  const targetName = 'libllama-common.so.1.0.0';
+  const aliasName = 'libllama-common.so.1';
+  await writeFile(join(libraryDir, targetName), targetBytes);
+  await symlink(targetName, join(libraryDir, aliasName));
+
+  const outsidePath = join(root, 'outside-runtime-library.so');
+  await writeFile(outsidePath, 'must not be included');
+  await symlink(outsidePath, join(libraryDir, 'liboutside.so'));
+
+  const enrolled = await enrollWorker(server, baseUrl, fixture.hostPlatform, fixture.hostArchitecture);
+  const manifestUrl = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`;
+  const manifestResponse = await fetch(manifestUrl, {
+    headers: { Authorization: 'Bearer ' + enrolled.node_token },
+  });
+  assert.equal(manifestResponse.status, 200, await manifestResponse.clone().text());
+  const manifest = await manifestResponse.json();
+
+  const aliasPath = 'lib/ollama/' + aliasName;
+  const aliasRecord = manifest.files.find(file => file.path === aliasPath);
+  assert.ok(aliasRecord, 'manifest must include the SONAME alias as a materialized file');
+  assert.equal(aliasRecord.size_bytes, targetBytes.length);
+  assert.equal(aliasRecord.sha256, createHash('sha256').update(targetBytes).digest('hex'));
+  assert.equal(manifest.files.some(file => file.path === 'lib/ollama/liboutside.so'), false,
+    'manifest must exclude symlinks that escape the runtime bundle');
+
+  const fileResponse = await fetch(manifestUrl + '/file?path=' + encodeURIComponent(aliasPath), {
+    headers: { Authorization: 'Bearer ' + enrolled.node_token },
+  });
+  assert.equal(fileResponse.status, 200, await fileResponse.clone().text());
+  assert.deepEqual(Buffer.from(await fileResponse.arrayBuffer()), targetBytes);
 });
 
 test('Model Space falls back to a staged CPU runtime when the preferred GPU package is unavailable', async t => {
