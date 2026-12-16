@@ -30,3 +30,10 @@ test('Model Space worker controls support pause, resume, and credential revocati
   assert.match(client, /Revoke access/);
   assert.match(client, /Worker credential revoked/);
 });
+
+
+test('Model Space UI displays House-managed worker runtime inventory', () => {
+  assert.match(client, /capabilities\.runtimes\?\.house \|\| capabilities\.runtimes\?\.ollama/);
+  assert.match(client, /appendModelSpaceLine\(details, "House runtime"/);
+  assert.match(client, /model\.vram_bytes \?\? model\.size_vram_bytes/);
+});
