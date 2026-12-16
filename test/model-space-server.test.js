@@ -311,6 +311,63 @@ test('Model Space materializes in-bundle runtime library symlinks safely', { ski
   assert.deepEqual(Buffer.from(await fileResponse.arrayBuffer()), targetBytes);
 });
 
+test('Model Space serves authenticated model manifests and resumable blob ranges', async t => {
+  const fixture = await createFixture(t);
+  const { server, baseUrl, root, hostPlatform, hostArchitecture } = fixture;
+  const modelsDirectory = join(root, 'house-models');
+  const config = Buffer.from('model config');
+  const weights = Buffer.from('verified model weight bytes');
+  const configDigest = 'sha256:' + createHash('sha256').update(config).digest('hex');
+  const weightsDigest = 'sha256:' + createHash('sha256').update(weights).digest('hex');
+  const blobDirectory = join(modelsDirectory, 'blobs');
+  const manifestDirectory = join(modelsDirectory, 'manifests-v2', 'ollama.com', 'library', 'test-model');
+  await mkdir(blobDirectory, { recursive: true });
+  await mkdir(manifestDirectory, { recursive: true });
+  await writeFile(join(blobDirectory, 'sha256-' + configDigest.slice(7)), config);
+  await writeFile(join(blobDirectory, 'sha256-' + weightsDigest.slice(7)), weights);
+  await writeFile(join(manifestDirectory, 'latest'), JSON.stringify({
+    schemaVersion: 2,
+    mediaType: 'application/vnd.docker.distribution.manifest.v2+json',
+    config: { digest: configDigest, size: config.length },
+    layers: [{ digest: weightsDigest, size: weights.length }],
+  }));
+
+  // Expose a deterministic managed model-store path without starting a second daemon.
+  server.runtime.inferenceMode = 'managed';
+  server.runtime.inferenceBaseUrl = 'http://127.0.0.1:11434';
+  server.runtime.inferenceDaemonSupervisor.getStatus = () => ({
+    state: 'running',
+    version: '0.40.22',
+    models_directory: modelsDirectory,
+  });
+
+  const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture);
+  const headers = { Authorization: 'Bearer ' + enrolled.node_token };
+  const prefix = baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/models/transfer`;
+  const manifestResponse = await fetch(prefix + '/manifest?model=test-model', { headers });
+  assert.equal(manifestResponse.status, 200, await manifestResponse.clone().text());
+  const plan = await manifestResponse.json();
+  assert.equal(plan.model, 'test-model');
+  assert.equal(plan.manifest_path, 'manifests-v2/ollama.com/library/test-model/latest');
+  assert.equal(plan.blobs.length, 2);
+  assert.equal(plan.total_bytes, config.length + weights.length);
+
+  const blobResponse = await fetch(prefix + '/blob?digest=' + encodeURIComponent(weightsDigest), {
+    headers: { ...headers, Range: 'bytes=8-' },
+  });
+  assert.equal(blobResponse.status, 206);
+  assert.equal(blobResponse.headers.get('content-range'), `bytes 8-${weights.length - 1}/${weights.length}`);
+  assert.deepEqual(
+    Buffer.from(await blobResponse.arrayBuffer()),
+    weights.subarray(8),
+  );
+
+  const rejected = await fetch(prefix + '/manifest?model=test-model', {
+    headers: { Authorization: 'Bearer invalid-worker-credential' },
+  });
+  assert.equal(rejected.status, 404);
+});
+
 test('Model Space falls back to a staged CPU runtime when the preferred GPU package is unavailable', async t => {
   const { server, baseUrl, hostPlatform, hostArchitecture } = await createFixture(t);
   const enrolled = await enrollWorker(server, baseUrl, hostPlatform, hostArchitecture, {
