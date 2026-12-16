@@ -1157,7 +1157,7 @@ export class DatabaseStorage {
     return this.getConversationParticipants(conversationId);
   }
 
-  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId)
+  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId) {
     const conversation = this.getConversation(conversationId);
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
     const invitee = this.getHouseUser(inviteeUserId);
