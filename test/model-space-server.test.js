@@ -213,6 +213,7 @@ test('Model Space serves host and staged House runtimes using Go platform names'
   assert.equal(hostManifest.platform, hostPlatform);
   assert.equal(hostManifest.architecture, hostArchitecture);
   assert.ok(hostManifest.files.some(file => file.path === (hostPlatform === 'windows' ? 'ollama.exe' : 'ollama')));
+  assert.equal(hostManifest.environment.num_parallel, '1');
 
   const targets = [
     ['linux', 'amd64'], ['linux', 'arm64'],
