@@ -117,7 +117,7 @@ async function enrollWorker(server, baseUrl, platform, architecture, options = {
       node: workerNode(platform, architecture, options),
     }),
   });
-  assert.equal(response.status, 200, await response.text());
+  assert.equal(response.status, 200, await response.clone().text());
   return response.json();
 }
 
@@ -272,7 +272,7 @@ test('Model Space falls back to a staged CPU runtime when the preferred GPU pack
     baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
     { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
   );
-  assert.equal(response.status, 200, await response.text());
+  assert.equal(response.status, 200, await response.clone().text());
   const manifest = await response.json();
   assert.equal(manifest.backend, 'cpu');
   assert.match(manifest.selection_reason, /falling back to CPU/i);
@@ -295,7 +295,7 @@ test('Model Space selects a staged accelerated package when it is available', as
     baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
     { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
   );
-  assert.equal(response.status, 200, await response.text());
+  assert.equal(response.status, 200, await response.clone().text());
   const manifest = await response.json();
   assert.equal(manifest.backend, 'cuda');
   assert.equal(manifest.runtime_id.includes('-cuda-'), true);
@@ -443,7 +443,7 @@ test('Model Space rejects a staged GPU runtime when its catalog driver minimum i
     baseUrl + `/api/v1/model-space/nodes/${encodeURIComponent(enrolled.node_id)}/runtime`,
     { headers: { Authorization: 'Bearer ' + enrolled.node_token } },
   );
-  assert.equal(response.status, 200, await response.text());
+  assert.equal(response.status, 200, await response.clone().text());
   const manifest = await response.json();
   assert.equal(manifest.backend, 'cpu');
   assert.match(manifest.selection_reason, /falling back to CPU/i);
