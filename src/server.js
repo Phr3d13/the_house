@@ -1748,7 +1748,10 @@ export class HouseServer {
 
     this.api.runtime = null;
     this.storage.setServerInstance(null);
-    if (runtimeStopped) this.runtime = null;
+    if (runtimeStopped) {
+      this.runtime = null;
+      this.modelSpaceRuntimeManifest.clear();
+    }
     this.isInitialized = false;
     this.isRunning = false;
     this.shuttingDown = false;
