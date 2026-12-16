@@ -62,6 +62,24 @@ Build each bundle from the House-vendored inference source for its actual target
 
 A flat legacy bundle directly under `<platform>-<architecture>/` is still accepted when it has the target executable. Backend-specific subdirectories take precedence over a flat bundle. New build pipelines should always use the backend-specific layout so House can select each package independently.
 
+### Optional runtime compatibility catalog
+
+A bundle may include `house-runtime-catalog.json` at its root. This file is separate from the runtime's own `house-runtime.json` and lets the server reject a package before provisioning when its declared target or minimum driver requirement does not match the worker. Example:
+
+```json
+{
+  "schema_version": 1,
+  "platform": "linux",
+  "architecture": "amd64",
+  "backends": ["cuda", "cpu"],
+  "minimum_driver_versions": {
+    "cuda": "550.54.14"
+  }
+}
+```
+
+The platform and architecture must match the bundle directory and enrolled worker. Backend names are limited to `cpu`, `cuda`, `rocm`, `vulkan`, and `metal`. Driver versions are numeric dotted versions and are compared component by component. A required driver that is missing, unparseable, or below the minimum makes that backend ineligible; House can then select another staged backend, including CPU. An absent catalog preserves legacy bundle behavior. A present but malformed catalog fails closed for that bundle.
+
 ## Hardware-aware backend selection
 
 The worker reports CPU architecture/model and logical processor count, memory, detected GPU devices and vendors, driver information when available, and compute backends it can actually detect. GPU discovery uses platform-native inventory plus available tools such as `nvidia-smi`, `vulkaninfo`, and `rocminfo`; a missing optional utility does not prevent CPU participation.
