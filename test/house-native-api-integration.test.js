@@ -112,7 +112,8 @@ test('House API persists multi-turn conversations through the native runtime and
 
   assert.equal(first.success, true);
   assert.equal(first.data.status, 'completed');
-  assert.equal(first.data.assistant_message.content, 'I received: My favorite color is green.');
+  assert.equal(first.data.assistant_message.content,
+    'I received: [House verifies the current message is from House owner "House owner".]\\nMy favorite color is green.');
   assert.equal(storage.getConversationTurn(first.data.turn.id).status, 'completed');
   assert.equal(inferenceAdapter.requests[0].deadline_at ?? null, null,
     'ordinary owner turns should not receive an automatic whole-turn deadline');
@@ -127,7 +128,8 @@ test('House API persists multi-turn conversations through the native runtime and
 
   assert.equal(second.success, true);
   assert.equal(second.data.status, 'completed');
-  assert.equal(second.data.assistant_message.content, 'I received: What did I just tell you?');
+  assert.equal(second.data.assistant_message.content,
+    'I received: [House verifies the current message is from House owner "House owner".]\\nWhat did I just tell you?');
 
   // The second independent inference request receives the first completed
   // exchange from House-owned conversation storage, not a provider session.
@@ -136,9 +138,9 @@ test('House API persists multi-turn conversations through the native runtime and
       .filter(message => message.role !== 'system')
       .map(message => [message.role, message.content]),
     [
-      ['user', 'My favorite color is green.'],
-      ['assistant', 'I received: My favorite color is green.'],
-      ['user', 'What did I just tell you?'],
+      ['user', '[House verifies this historical message was written by House owner "House owner".]\\nMy favorite color is green.'],
+      ['assistant', 'I received: [House verifies the current message is from House owner "House owner".]\\nMy favorite color is green.'],
+      ['user', '[House verifies the current message is from House owner "House owner".]\\nWhat did I just tell you?'],
     ],
   );
 
@@ -147,9 +149,9 @@ test('House API persists multi-turn conversations through the native runtime and
     durableMessages.map(message => [message.role, message.content]),
     [
       ['user', 'My favorite color is green.'],
-      ['assistant', 'I received: My favorite color is green.'],
+      ['assistant', 'I received: [House verifies the current message is from House owner "House owner".]\\nMy favorite color is green.'],
       ['user', 'What did I just tell you?'],
-      ['assistant', 'I received: What did I just tell you?'],
+      ['assistant', 'I received: [House verifies the current message is from House owner "House owner".]\\nWhat did I just tell you?'],
     ],
   );
 
