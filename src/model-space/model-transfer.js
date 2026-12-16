@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/;
@@ -101,7 +101,7 @@ export async function resolveModelTransferBlob(modelsDirectory, digestValue) {
   const hex = digest.slice('sha256:'.length);
   const relativePath = join('blobs', 'sha256-' + hex);
   const file = await resolveRegularFile(modelsRoot, relativePath);
-  if (file.info.size > MAX_BLOB_BYTES) throw new Error('Model blob exceeds the transfer size limit.');
+  if (file.info.size < 1 || file.info.size > MAX_BLOB_BYTES) throw new Error('Model blob exceeds the transfer size limit.');
   return {
     path: file.path,
     digest,
@@ -152,7 +152,7 @@ export async function createModelTransferPlan(modelsDirectory, modelName) {
       throw new Error('Model manifest contains a blob without a declared size.');
     }
     if (expectedSize !== undefined &&
-        (!Number.isSafeInteger(expectedSize) || expectedSize < 0 || expectedSize > MAX_BLOB_BYTES)) {
+        (!Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > MAX_BLOB_BYTES)) {
       throw new Error('Model manifest contains an invalid blob size.');
     }
     const existing = blobs.get(digest);
