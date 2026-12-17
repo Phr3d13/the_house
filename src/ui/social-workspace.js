@@ -48,6 +48,7 @@ export class HouseSocialWorkspace {
     this.section = "inbox";
     this.activeConversationId = null;
     this.visible = false;
+    this.refreshTimer = null;
     this.content = null;
     this.status = null;
     this.nav = null;
@@ -64,11 +65,20 @@ export class HouseSocialWorkspace {
     this.root.hidden = false;
     this.renderShell();
     void this.open(this.section);
+    if (!this.refreshTimer) {
+      this.refreshTimer = globalThis.setInterval(() => {
+        if (this.visible && !document.hidden) void this.open(this.section);
+      }, 20_000);
+    }
   }
 
   hide() {
     this.visible = false;
     this.root.hidden = true;
+    if (this.refreshTimer) {
+      globalThis.clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+    }
   }
 
   async api(path, init = {}) {
@@ -312,6 +322,10 @@ export class HouseSocialWorkspace {
             other_actor_kind: item.actor_kind, other_actor_id: item.actor_id, message: message.trim(),
           });
           this.statusText("Message request sent. The recipient must accept before messaging opens.");
+        }));
+        card.append(button("Mute notifications", async () => {
+          await this.api("social/mutes/actors/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "PUT" });
+          await this.open("contacts");
         }));
         card.append(button("Remove contact", async () => {
           await this.api("social/contacts/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "DELETE" });
