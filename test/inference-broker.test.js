@@ -512,6 +512,7 @@ test('broker rechecks provider/model quarantine after an awaited dispatch observ
         attempt.status === 'uncertain'
       ).length;
     },
+    recordInferenceInvocation() {},
   };
   let releaseObserver;
   let notifyObserverStarted;
