@@ -2001,17 +2001,52 @@ export class DatabaseStorage {
       throw new TypeError('Provider recovery resident ID must be non-empty text of at most 256 characters');
     }
     const row=this.db.prepare(`
-      SELECT COUNT(*) AS unresolved_count
-      FROM house_provider_attempts p
-      WHERE p.resident_id=:resident_id
-        AND p.status IN ('dispatching','running','uncertain')
-        AND COALESCE((
-          SELECT r.decision
-          FROM house_provider_recovery_reviews r
-          WHERE r.request_id=p.request_id
-          ORDER BY r.created_at DESC,r.rowid DESC
-          LIMIT 1
-        ),'') <> 'confirmed_provider_idle'
+      SELECT
+        (
+          SELECT COUNT(*)
+          FROM house_provider_attempts p
+          WHERE p.resident_id=:resident_id
+            AND p.status IN ('dispatching','running','uncertain')
+            AND COALESCE((
+              SELECT r.decision
+              FROM house_provider_recovery_reviews r
+              WHERE r.request_id=p.request_id
+              ORDER BY r.created_at DESC,r.rowid DESC
+              LIMIT 1
+            ),'') <> 'confirmed_provider_idle'
+        )
+        +
+        (
+          SELECT COUNT(*)
+          FROM conversation_turns t
+          WHERE t.resident_id=:resident_id
+            AND t.status <> 'completed'
+            AND NOT EXISTS (
+              SELECT 1 FROM house_provider_attempts p
+              WHERE p.turn_id=t.id
+            )
+            AND (
+              lower(COALESCE(t.error,'')) LIKE '%backend cancellation could not be confirmed%'
+              OR lower(COALESCE(t.error,'')) LIKE '%provider outcome remains uncertain%'
+              OR lower(COALESCE(t.error,'')) LIKE '%inference_cancellation_unconfirmed%'
+              OR lower(COALESCE(t.error,'')) LIKE '%runtime outcome is uncertain%'
+              OR lower(COALESCE(t.error,'')) LIKE '%provider outcome could not be confirmed%'
+              OR lower(COALESCE(t.error,'')) LIKE '%cancellation could not be confirmed%'
+              OR COALESCE(t.dispatch_state,'unknown') IN ('dispatching','in_flight')
+              OR (
+                t.status IN ('running','interrupted')
+                AND COALESCE(t.dispatch_state,'unknown')='unknown'
+              )
+            )
+            AND COALESCE((
+              SELECT r.decision
+              FROM house_provider_recovery_reviews r
+              WHERE r.turn_id=t.id AND r.request_id IS NULL
+              ORDER BY r.created_at DESC,r.rowid DESC
+              LIMIT 1
+            ),'') <> 'confirmed_provider_idle'
+        )
+      AS unresolved_count
     `).get({':resident_id':residentId});
     return Number(row?.unresolved_count||0);
   }
