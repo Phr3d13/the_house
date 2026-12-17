@@ -1185,6 +1185,8 @@ export class HouseSocialService {
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
         d.pair_first_kind, d.pair_first_id, d.pair_second_kind, d.pair_second_id,
         (SELECT COUNT(*) FROM conversation_messages m
+          WHERE m.conversation_id = c.id) AS message_count,
+        (SELECT COUNT(*) FROM conversation_messages m
           WHERE m.conversation_id = c.id
             AND (self.last_read_at IS NULL OR datetime(m.created_at) > datetime(self.last_read_at))
             AND NOT (json_extract(m.metadata, '$.sender.kind') = :kind
@@ -1208,7 +1210,9 @@ export class HouseSocialService {
       return [{
         conversation_id: row.conversation_id, summary: row.summary,
         other_actor: { kind: other.kind, id: other.id, display_name: this.#actorDisplayName(other) },
-        created_at: row.created_at, updated_at: row.updated_at, unread_count: Number(row.unread_count) || 0,
+        created_at: row.created_at, updated_at: row.updated_at,
+        message_count: Number(row.message_count) || 0,
+        unread_count: Number(row.unread_count) || 0,
       }];
     });
   }
