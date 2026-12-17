@@ -1417,23 +1417,54 @@ export class HouseAPI {
         for (const patient of residents) {
           if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
           const lifecycle = this.workStack.list(patient.id);
-          if (lifecycle.owner_paused !== true) continue;
-          const pausedAt = typeof lifecycle.owner_paused_at === 'string' && lifecycle.owner_paused_at
-            ? lifecycle.owner_paused_at : null;
-          const sourceId = `owner-pause:${patient.id}:${pausedAt || 'legacy-owner-paused'}`;
-          const queued = await this.workStack.enqueue(residentId, {
-            id: `doctor-page:${sourceId}:${residentId}`,
-            type: 'doctor_page',
-            source_id: sourceId,
-            payload: {
-              page_kind: 'owner_pause_review', severity: 'issue',
-              patient_resident_id: patient.id, patient_name: patient.name || patient.id,
-              pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
-              paused_at: pausedAt,
-              instruction: 'Examine this paused resident using house_doctor. Every owner pause requires review. Report findings and whether owner attention or approval is needed. Do not unpause the resident or perform recovery without the exact owner approval required by House.',
-            },
-          });
-          if (!queued.duplicate) doctorPagesQueued += 1;
+          let incidents = listResidentDoctorIncidents(this.storage, patient.id);
+          // Older installations may have an owner-paused resident from before
+          // incident journaling existed. Create one bounded legacy incident.
+          if (incidents.length === 0 && lifecycle.owner_paused === true) {
+            const pausedAt = typeof lifecycle.owner_paused_at === 'string' && lifecycle.owner_paused_at
+              ? lifecycle.owner_paused_at : new Date().toISOString();
+            const incidentId = `owner-pause:${patient.id}:${pausedAt}`;
+            const incidentRecordId = `doctor-incident:${incidentId}`;
+            if (!this.storage.getAgencyActivity?.(incidentRecordId)) {
+              this.storage.addAgencyActivity?.({
+                id: incidentRecordId,
+                resident_id: patient.id,
+                activity_type: 'note',
+                status: 'open',
+                summary: 'House recorded a legacy owner-pause incident for confidential Doctor review',
+                details: {
+                  doctor_record_type: 'incident',
+                  incident_id: incidentId,
+                  patient_resident_id: patient.id,
+                  patient_name: patient.name || patient.id,
+                  pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+                  paused_at: pausedAt,
+                },
+              });
+            }
+            incidents = listResidentDoctorIncidents(this.storage, patient.id);
+            if (incidents.length === 0) {
+              incidents = [{
+                incident_id: incidentId,
+                patient_resident_id: patient.id,
+                patient_name: patient.name || patient.id,
+                pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+                paused_at: pausedAt,
+                assigned_doctors: new Set(),
+              }];
+            }
+          }
+          for (const incident of incidents) {
+            const assignmentId = `doctor-incident-assignment:${incident.incident_id}:${residentId}`;
+            if (incident.assigned_doctors?.has(assignmentId)) continue;
+            const queued = await queueDoctorIncidentReview({
+              storage: this.storage,
+              workStack: this.workStack,
+              doctor: { id: residentId },
+              incident,
+            });
+            if (!queued.duplicate) doctorPagesQueued += 1;
+          }
         }
       } catch (error) {
         doctorPageError = error.message;
