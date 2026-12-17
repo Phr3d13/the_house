@@ -1386,7 +1386,7 @@ export class AutonomyScheduler {
           request.requester_kind === workItem.payload.requester_kind &&
           request.requester_id === workItem.payload.requester_id);
         if (!requestIsPending) {
-          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'superseded', {
+          await this.workStack.settlePending(resident.id, workItem.id, 'superseded', {
             reason: 'social_request_no_longer_pending',
           });
           continue;
