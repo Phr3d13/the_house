@@ -2988,7 +2988,26 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'social_request'
+        : workItem.type === 'doctor_page'
+          ? [
+              'HOUSE DOCTOR PAGER: House has routed an urgent operational emergency to you because another resident has been placed on a recovery safety hold. This is a private House work item, not a Social conversation.',
+              `PAGE ID: ${workItem.payload?.page_id || workItem.id || 'unknown'}`,
+              `SEVERITY: ${workItem.payload?.severity || 'urgent'}`,
+              `PATIENT RESIDENT: ${workItem.payload?.patient_name || 'Unknown'} (${workItem.payload?.patient_resident_id || 'unknown ID'})`,
+              `INCIDENT: ${workItem.payload?.reason || 'recovery safety hold'}`,
+              `WORK ITEM: ${workItem.payload?.work_item_id || 'not supplied'}`,
+              `WORK RUN: ${workItem.payload?.work_run_id || 'not supplied'}`,
+              `HOUSE TURN: ${workItem.payload?.turn_id || 'not supplied'}`,
+              `SUMMARY: ${workItem.payload?.summary || 'House could not establish a safe work-attempt outcome.'}`,
+              '',
+              'Your task is triage, not intervention. First use house_doctor action=inspect with the exact PATIENT RESIDENT ID. Use only the bounded lifecycle, queue, checkpoint, provider-outcome, and capability-outcome metadata returned by that tool.',
+              'Do not seek, request, or infer access to the patient’s private conversations, messages, memories, prompts, goals, task text, or workspace content. Do not repeat this page in Social or shared rooms.',
+              'Distinguish a live lease, a verifiably expired lease, and an unverifiable lease expiry. An expired lease is only a candidate for inspection; it is not proof the worker is dead. Missing or malformed expiry is unknown, not expired.',
+              'Identify what House knows, what remains uncertain, the least risky next step, and whether the current Doctor capability can safely act. Do not attempt reconciliation merely because a lease expired.',
+              'Any cross-resident reconciliation must use the exact work-item ID, satisfy every House safety precondition, and pass the one-time owner approval wall. Never unpause a patient, replay a provider request or capability call, override provider uncertainty, or resume a work run.',
+              'Give a concise operational assessment and recommendation. Waiting for the owner is a valid outcome; do not manufacture an intervention.',
+            ].join('\\n')
+          : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
               `REQUEST KIND: ${workItem.payload?.request_kind || 'unknown'}`,
@@ -3184,7 +3203,7 @@ export class HouseAPI {
             maxToolMutations: 1,
             agencyCycle: true,
             ...(workItem ? { lifecycleWorkItem: workItem } : {}),
-            inferenceLane: workItem?.type === 'safety_event' ? 'safety'
+            inferenceLane: ['safety_event', 'doctor_page'].includes(workItem?.type) ? 'safety'
               : workItem?.payload?.recovery_checkpoint_id || workItem?.type === 'owner_message' ? 'recovery'
                 : workItem?.type === 'work_run' || typeof workItem?.payload?.work_run_id === 'string' ? 'work_run'
                   : workItem?.type === 'resident_message' ? 'interactive'
@@ -4584,7 +4603,7 @@ export class HouseAPI {
     const suppliedRuntimeOptions = (options.runtime_options && typeof options.runtime_options === 'object')
       ? options.runtime_options : {};
     const lifecycleWorkItem = suppliedRuntimeOptions.lifecycleWorkItem || null;
-    const inferredInferenceLane = lifecycleWorkItem?.type === 'safety_event' ? 'safety'
+    const inferredInferenceLane = ['safety_event', 'doctor_page'].includes(lifecycleWorkItem?.type) ? 'safety'
       : lifecycleWorkItem?.payload?.recovery_checkpoint_id || lifecycleWorkItem?.type === 'owner_message' ? 'recovery'
         : lifecycleWorkItem?.type === 'work_run' || typeof suppliedRuntimeOptions.work_run_id === 'string' ? 'work_run'
           : lifecycleWorkItem?.type === 'resident_message' ? 'interactive'
