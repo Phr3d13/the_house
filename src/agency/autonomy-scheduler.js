@@ -55,6 +55,7 @@ export class AutonomyScheduler {
     this.pendingWakeResidents = new Set();
     this.socialEventUnsubscribe = null;
     this.reconciledRestingResidents = new Set();
+    this.lastServedResidentId = null;
     // Anchor the next equal-priority sweep after the previous sweep's starting resident.
     this.lastAdmissionStartResidentId = null;
     this.stopPromise = null;
@@ -1891,6 +1892,7 @@ export class AutonomyScheduler {
         console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
         this.activeResidents.delete(resident.id);
+        this.lastServedResidentId = resident.id;
       }
     }
   }
