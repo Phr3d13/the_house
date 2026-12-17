@@ -507,6 +507,7 @@ test('queued model retention rechecks quarantine before calling the provider', a
   const firstRetentionGate = new Promise(resolve => { releaseFirstRetention = resolve; });
   const storage = {
     countUnresolvedProviderModelAttempts() { return unresolvedAttempts; },
+    recordInferenceInvocation() {},
   };
   const adapter = {
     providerId: 'fake',
