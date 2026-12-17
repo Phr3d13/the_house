@@ -2407,11 +2407,11 @@ async function updateResidentCapability(residentId, checkbox) {
         const capability = checkbox.dataset.capability;
         if (capability === "house_doctor" && checkbox.checked) {
             if (result.data?.doctor_page_error) {
-                capabilityStatus.textContent = `Doctor appointed, but House could not backfill paused-resident reviews: ${result.data.doctor_page_error}`;
+                capabilityStatus.textContent = `Doctor appointed, but House could not backfill open Doctor incidents: ${result.data.doctor_page_error}`;
             } else if (result.data?.doctor_pages_queued > 0) {
-                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for residents already paused.`;
+                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open owner-pause incidents.`;
             } else {
-                capabilityStatus.textContent = "Doctor appointed. No additional reviews were needed for residents already paused."; 
+                capabilityStatus.textContent = "Doctor appointed. No open owner-pause incidents need review."; 
             }
         } else {
             capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
