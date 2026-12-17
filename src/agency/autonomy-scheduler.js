@@ -620,10 +620,9 @@ export class AutonomyScheduler {
         request.requester_kind !== details.requester.kind ||
         request.requester_id !== details.requester.id) return false;
 
-    // Mutes suppress message-request notifications only. They do not remove
-    // the request from the resident's Social inbox or change its consent state.
-    if (details.requestKind === 'message' &&
-        socialService.isNotificationMuted?.(recipient, event) === true) return false;
+    // Keep muted message requests in durable work as pending. Eligibility
+    // checks suppress their inference notification while muted, and unmuting
+    // makes the same request eligible on a later scheduler tick.
 
     const queued = await this.workStack.enqueue(details.residentId, {
       id: `social-request:${details.requestKind}:${details.requestId}`,
