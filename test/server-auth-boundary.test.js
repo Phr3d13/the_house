@@ -967,7 +967,10 @@ test('human user event streams deliver only authorized conversation updates', as
   const unauthenticated = await fetch(`${baseUrl}/api/v1/events`);
   assert.equal(unauthenticated.status, 401);
   const response = await fetch(`${baseUrl}/api/v1/events`, {
-    headers: { 'X-API-Key': credential.key },
+    headers: {
+      'X-API-Key': credential.key,
+      'Last-Event-ID': String(streamStartCursor),
+    },
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^text\/event-stream/);
@@ -1040,7 +1043,7 @@ test('human user event streams deliver only authorized conversation updates', as
     data: { text: 'DISABLED_USER_PAYLOAD' },
   });
   let afterDisable = '';
-  while (!afterDisable.includes(cursorFrame(streamStartCursor + 4))) {
+  while (!afterDisable.includes(cursorFrame(streamStartCursor + 5))) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     afterDisable += new TextDecoder().decode(chunk.value);
