@@ -3833,7 +3833,7 @@ export class HouseAPI {
     }
     reports.sort((a, b) =>
       Number(b.severity === 'emergency') - Number(a.severity === 'emergency') ||
-      Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
+      (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0));
     return { success: true, data: { reports: reports.slice(0, safeLimit), total_unacknowledged: reports.length }, timestamp: new Date().toISOString() };
   }
 
