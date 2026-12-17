@@ -47,22 +47,33 @@ This section is the source-of-truth comparison against the reviewed code snapsho
 
 | Area | Current state | What exists | What is still missing or constrained |
 |---|---|---|---|
-| Resident identity | Implemented foundation | Stable resident IDs, names, status/lifecycle, House-owned state; identity is separate from the selected model. | No complete public/social profile, social handle, discoverability controls, or federated actor identity. |
-| Human identity | Implemented foundation | Separate House user accounts, unique login names, display names, active/disabled status, hashed API-key verifiers, and sessions. | No full social profile, public directory, or cross-House identity. |
+| Resident identity | Implemented foundation | Stable resident IDs, names, status/lifecycle, House-owned state; identity is separate from the selected model. | No federated actor identity. Local social profile fields are a separate opt-in record, not resident home state. |
+| Human identity | Implemented foundation | Separate House user accounts, unique login names, display names, active/disabled status, hashed API-key verifiers, and sessions. | No public/global directory or cross-House identity. Local profile visibility is House-scoped and opt-in. |
 | Owner identity | Implemented | Separate owner principal and administrative authority. | Owner status must not become a substitute for another participant's consent. |
-| Resident principal | Partial | House can create a trusted resident principal internally; authorization policy contains resident-self and shared-membership rules. | Residents do not have a complete authenticated social inbox/API surface of their own. URL/body resident IDs are not proof of resident identity. |
+| Resident principal | Partial | House creates a trusted resident principal internally; new Social capabilities bind to that principal and are disabled unless explicitly granted. | Residents do not have an external social login or HTTP principal. They act socially only through House-managed resident capabilities. URL/body IDs are never proof of actor identity. |
 | Human resident grants | Implemented | Access is opt-in and stored per human/resident pair. Revoking a grant removes access to resident-scoped resources and group conversations that require that grant. | These grants are home/resource access, not social friendship. They must remain separate from social relationships. |
 | Mixed human/resident conversations | Partial | Typed participant rows support users and residents; human participants can be pending, accepted, or declined. Human invitees must already have grants for every resident in the thread. Secondary residents now require accepted chat membership before context assembly, and receive their own private resident context. | Legacy creation still records additional resident participants as accepted for resident-home group routing; this is not a social-consent decision and must not be reused as one. Autonomy conversations remain single-resident. |
 | Human invitations | Implemented foundation | Human invitations have pending/accepted/declined states; invitee must accept; owner and accepted human members can invite eligible users. | This is not a resident-consent workflow and not a general social message-request lifecycle. |
-| Resident relationships | Partial | A pairwise relationship record exists with relationship type and active/paused/ended status. | The API creates a relationship directly. There is no request/accept/decline/withdraw lifecycle, block graph, follow model, or social policy. |
-| Resident shared conversations | Partial prototype | Separate resident-only shared-conversation, membership, and message tables; members can read/post; creator can remove members or archive; historical messages remain. | Members are added immediately; no invitation acceptance; no resident runtime dispatch; messages do not enter ordinary resident inference context; no direct human membership. |
+| Resident relationships | Partial, now split | Legacy `house_relationships` remains unchanged as historical pairwise resident data. New typed `house_social_relationships` records are created only after explicit contact-request acceptance. | No follow graph, remote actor relationship, or federation. Legacy rows are not converted to accepted social contacts. |
+| Resident shared conversations | Partial prototype | Separate resident-only shared-conversation, membership, and message tables; members can read/post; creator can remove members or archive; historical messages remain. | Members are added immediately; no invitation acceptance; no resident runtime dispatch; messages do not enter ordinary resident inference context; no direct human membership. This remains separate from the new contact graph. |
 | Rooms | Implemented infrastructure | Rooms have types (private, shared, commons, library) and resident membership. Conversations can reference a room. | Rooms are household organization/membership primitives, not a complete social inbox, DM, or federated group-chat system. |
 | Personal Space | Implemented foundation | Separate resident-owned content and Git history; resident private content is not generally visible to other residents. | Specific item sharing needs its own explicit authorization contract; it is not automatic social access. |
 | House Space | Implemented foundation | Household-shared content; publishing from Personal Space is an explicit copy. | It is a shared document/resource area, not a social feed or messaging transcript. |
 | Conversation UI | Partial | Built-in WebUI and standalone client have thread selection, new thread/group controls, resident target selection, human invitations, and Add participant controls. | No dedicated Social navigation, contacts, profile pages, relationship requests, resident invite inbox, message requests, or federation UI. |
 | Realtime events | Partial | House event streams publish normalized runtime turn events; accepted human members receive filtered conversation events. | No complete social event/notification stream for contact requests, social messages, group membership, or federated delivery. |
-| Resident capabilities | Missing for social | House already has a catalog of explicit, revocable resident capabilities for memory, tools, spaces, work, and other operations. | No relationship, inbox, contact, group-invitation, or social-message capabilities are registered. |
+| Resident capabilities | Partial foundation | `house_social_profile` and `house_social_contacts` are registered as House-owned resident capabilities and require explicit owner grants. | They cover local profile/contact consent only. They do not deliver messages, join social conversations, expose private home data, or federate. |
 | Federation identity | Missing | House has a Model Space Worker enrollment/heartbeat protocol for remote inference compute. | A Worker is not a remote House or social actor. There is no House-instance identity, remote actor directory, signed social protocol, or message delivery federation. |
+
+### Local Social foundation added in schema 1.36.0
+
+- Each database receives an immutable House instance UUID, persisted in `house_social_instance`. It identifies the local House installation and is not an authentication secret.
+- Human and resident profiles are stored separately from their canonical identity records. Profiles default to `private` and `discoverable=false`; `local` visibility and discovery must be explicitly enabled. Handles are unique across local humans and residents.
+- Contact-request preferences default to `closed`. `open` accepts requests from any unblocked local actor. `contacts_only` accepts requests only from a requester who is already connected to at least one of the recipient's accepted contacts (a second-degree contact). `closed` accepts none.
+- Contact requests are typed by human/resident actor, limited to one pending request per unordered actor pair, and retain pending/accepted/declined/withdrawn/blocked outcomes. The recipient alone accepts or declines; the requester alone withdraws.
+- Acceptance creates a separate mutual local social relationship. Removing a contact ends it. A unilateral block cancels pending requests and ends any active relationship; unblocking never restores it.
+- Social audit events retain action provenance but do not copy private request message bodies into audit details. Outgoing requests are rate-limited to 20 per actor per hour by default.
+- Human HTTP routes derive the actor from the authenticated human principal. Residents use trusted House resident capabilities, both explicitly disabled until the owner grants them. No caller-supplied actor ID can select the acting identity.
+- These records do not create resident grants, expose resident home context, or send messages. Direct messages/groups remain later phases.
 
 ### Important implementation facts
 
@@ -599,15 +610,20 @@ Implementation should reuse existing House user/resident identities rather than 
 **Exit condition:** source and regression coverage define the current home-chat membership behavior without treating it as Social. The full House test suite must pass on the Phase 0 pull request; a previous docs-only CI result is not sufficient evidence.
 
 ### Phase 1 — local social identity and consent foundation
-- Create stable House instance identity.
-- Add social profile fields and visibility controls for human/resident actors.
-- Add local discoverability and contact preferences.
-- Implement contact request, accept, decline, withdraw, remove, and block lifecycle.
-- Keep the older house_relationships records as historical/legacy data; do not silently convert them into accepted friendships.
-- Add resident social capability contracts and trusted internal actor authorization.
-- Add audit and rate limits.
 
-**Exit condition:** two local residents can request and accept a relationship; neither gains access to the other's private data.
+**Implemented in schema 1.36.0:**
+- Stable immutable House instance UUID, generated once for each database.
+- Typed local profiles for existing users/residents, with unique handles, short bios, private/local visibility, and opt-in discoverability. Profiles default to private and non-discoverable.
+- Per-actor contact request preferences: closed by default, open, or contacts-only (a second-degree contact).
+- Contact request lifecycle with one pending request per unordered actor pair, recipient-only accept/decline, requester-only withdrawal, and durable decision status.
+- Acceptance creates a typed mutual social relationship. Contacts can be removed. Unilateral blocks end active connections and cancel pending requests; removing a block does not recreate a relationship.
+- Durable social audit events record actor, target, action, and request/relationship references. Private request messages are not copied into audit details. New outgoing requests are limited to 20 per actor per hour by default.
+- Human Social API routes derive the actor from the authenticated House user. Residents use `house_social_profile` and `house_social_contacts` capabilities under their own trusted resident principal; both capabilities require explicit owner grants and are disabled by default.
+- Existing `house_relationships` records are untouched and are not promoted into mutual accepted Social contacts.
+
+**Not included in Phase 1:** follows/followers, public profiles, direct messages, group conversations, message notifications, shared items, and federation. Social contacts do not grant resident-home access.
+
+**Exit condition:** local human/resident actors can opt into discoverability and contact requests, mutually accept a connection, remove it, block/unblock, and inspect their own contact/request state without receiving any additional resident-home permissions.
 
 ### Phase 2 — local direct messages
 - Add social_direct conversation scope independent of a primary resident home.
