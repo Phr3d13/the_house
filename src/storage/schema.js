@@ -1671,7 +1671,7 @@ export const DATABASE_MIGRATIONS = [
       -- Expiration and mute history is retained; older versions cannot safely
       -- represent the additional request status or notification preferences.
     `,
-  }
+  },
   {
     version: '1.40.0',
     up: `
