@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.35.0';
+export const SCHEMA_VERSION = '1.36.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1333,5 +1333,131 @@ export const INITIAL_DATA = [
     data: {
       version: '1.35.0',
     },
+  },
+
+
+  {
+    version: '1.36.0',
+    up: `
+      -- House-local social identity is separate from resident homes and
+      -- existing resident-pair relationship records. Polymorphic actor IDs
+      -- are validated by House storage because actors may be users or residents.
+      CREATE TABLE house_social_instance (
+        id TEXT PRIMARY KEY NOT NULL CHECK(id = 'primary'),
+        instance_uuid TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE house_social_profiles (
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        handle TEXT COLLATE NOCASE UNIQUE,
+        bio TEXT NOT NULL DEFAULT '' CHECK(length(bio) <= 500),
+        visibility TEXT NOT NULL DEFAULT 'private' CHECK(visibility IN ('private','local')),
+        discoverable INTEGER NOT NULL DEFAULT 0 CHECK(discoverable IN (0,1)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(actor_kind, actor_id),
+        CHECK(discoverable = 0 OR visibility = 'local')
+      );
+      CREATE INDEX idx_house_social_profiles_discovery
+        ON house_social_profiles(visibility, discoverable, actor_kind);
+
+      CREATE TABLE house_social_contact_preferences (
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        request_policy TEXT NOT NULL DEFAULT 'closed'
+          CHECK(request_policy IN ('open','contacts_only','closed')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(actor_kind, actor_id)
+      );
+
+      CREATE TABLE house_social_contact_requests (
+        id TEXT PRIMARY KEY NOT NULL,
+        requester_kind TEXT NOT NULL CHECK(requester_kind IN ('user','resident')),
+        requester_id TEXT NOT NULL,
+        recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('user','resident')),
+        recipient_id TEXT NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')),
+        pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')),
+        pair_second_id TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '' CHECK(length(message) <= 500),
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','accepted','declined','withdrawn','blocked')),
+        responded_by_kind TEXT CHECK(responded_by_kind IS NULL OR responded_by_kind IN ('user','resident')),
+        responded_by_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        decided_at TEXT,
+        CHECK(requester_kind <> recipient_kind OR requester_id <> recipient_id),
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id)
+      );
+      CREATE INDEX idx_house_social_requests_requester
+        ON house_social_contact_requests(requester_kind, requester_id, status, created_at DESC);
+      CREATE INDEX idx_house_social_requests_recipient
+        ON house_social_contact_requests(recipient_kind, recipient_id, status, created_at DESC);
+      CREATE UNIQUE INDEX idx_house_social_requests_one_pending_pair
+        ON house_social_contact_requests(
+          pair_first_kind, pair_first_id, pair_second_kind, pair_second_id
+        ) WHERE status = 'pending';
+
+      CREATE TABLE house_social_relationships (
+        id TEXT PRIMARY KEY NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')),
+        pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')),
+        pair_second_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','ended')),
+        accepted_from_request_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ended_at TEXT,
+        ended_by_kind TEXT CHECK(ended_by_kind IS NULL OR ended_by_kind IN ('user','resident')),
+        ended_by_id TEXT,
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id)
+      );
+      CREATE UNIQUE INDEX idx_house_social_relationships_one_active_pair
+        ON house_social_relationships(
+          pair_first_kind, pair_first_id, pair_second_kind, pair_second_id
+        ) WHERE status = 'active';
+      CREATE INDEX idx_house_social_relationships_first
+        ON house_social_relationships(pair_first_kind, pair_first_id, status);
+      CREATE INDEX idx_house_social_relationships_second
+        ON house_social_relationships(pair_second_kind, pair_second_id, status);
+
+      CREATE TABLE house_social_blocks (
+        id TEXT PRIMARY KEY NOT NULL,
+        blocker_kind TEXT NOT NULL CHECK(blocker_kind IN ('user','resident')),
+        blocker_id TEXT NOT NULL,
+        blocked_kind TEXT NOT NULL CHECK(blocked_kind IN ('user','resident')),
+        blocked_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(blocker_kind <> blocked_kind OR blocker_id <> blocked_id),
+        UNIQUE(blocker_kind, blocker_id, blocked_kind, blocked_id)
+      );
+      CREATE INDEX idx_house_social_blocks_target
+        ON house_social_blocks(blocked_kind, blocked_id, blocker_kind, blocker_id);
+
+      CREATE TABLE house_social_audit_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target_kind TEXT CHECK(target_kind IS NULL OR target_kind IN ('user','resident')),
+        target_id TEXT,
+        request_id TEXT,
+        relationship_id TEXT,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX idx_house_social_audit_created
+        ON house_social_audit_events(created_at DESC, id DESC);
+      CREATE INDEX idx_house_social_audit_actor
+        ON house_social_audit_events(actor_kind, actor_id, created_at DESC);
+    `,
+    down: `
+      -- Social consent and audit history are intentionally retained on downgrade.
+    `,
   },
 ];
