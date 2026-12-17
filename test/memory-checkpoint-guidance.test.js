@@ -65,7 +65,7 @@ test('catalog-mode closure guidance covers durable records, selective memory, an
   ]);
   assert.match(guidance, /selected slice, not a complete archive/);
   assert.match(guidance, /memories are deliberate durable takeaways; experiences record what happened/);
-  assert.match(guidance, /use the House tool catalog/);
+  assert.match(guidance, /house_tool_catalog/);
   assert.match(guidance, /Before ending a meaningful turn or yielding a work slice/);
   assert.match(guidance, /search existing memories/);
   assert.match(guidance, /source_experience_ids/);
@@ -76,7 +76,7 @@ test('catalog-mode closure guidance covers durable records, selective memory, an
 
 test('catalog-mode closure guidance does not promise unavailable memory capabilities', () => {
   const guidance = buildHouseTurnClosureGuidance([]);
-  assert.match(guidance, /If none is available, say that you could not search/);
+  assert.match(guidance, /Only after discovery returns no matching enabled function may you say you could not search/);
   assert.match(guidance, /no memory-save capability is enabled/);
   assert.doesNotMatch(guidance, /Use house_save_memory only when something merits retention/);
   assert.doesNotMatch(guidance, /Before saving, search existing memories/);
