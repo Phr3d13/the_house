@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const read = path => readFile(new URL("../" + path, import.meta.url), "utf8");
+
+test("built-in WebUI exposes a separate Social workspace without mixing it into resident chat", async () => {
+  const html = await read("index.html");
+  const client = await read("src/ui/client.js");
+  assert.match(html, /id="chatWorkspacePanel"/);
+  assert.match(html, /id="socialWorkspacePanel"/);
+  assert.match(html, /id="socialWorkspaceRoot"/);
+  assert.match(html, /id="socialWorkspaceTab"/);
+  assert.match(client, /new HouseSocialWorkspace/);
+  assert.match(client, /currentAccessRole === "owner" ? "Social oversight" : "Social"/);
+  assert.match(client, /setHumanInteractionEngaged\(false\)/);
+});
+
+test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {
+  const source = await read("src/ui/social-workspace.js");
+  for (const path of [
+    "social/inbox",
+    "social/requests?direction=incoming",
+    "social/message-requests?direction=incoming",
+    "social/contacts",
+    "social/discover?q=",
+    "social/profile",
+    "social/preferences",
+    "social/message-preferences",
+    "social/blocks",
+    "social/mutes",
+    "social/direct/",
+  ]) assert.ok(source.includes(path), "Missing Social endpoint: " + path);
+  assert.match(source, /Accept/);
+  assert.match(source, /Decline/);
+  assert.match(source, /Withdraw/);
+  assert.match(source, /Send message/);
+});
+
+test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
+  const source = await read("src/ui/social-workspace.js");
+  const start = source.indexOf("  async ownerConversations()");
+  const end = source.indexOf("  async ownerAccessLog()", start);
+  const ownerView = source.slice(start, end);
+  assert.ok(ownerView.includes("social/owner/resident-direct?limit=200"));
+  assert.ok(ownerView.includes("/messages?limit=200"));
+  assert.ok(ownerView.includes("does not mark messages read"));
+  assert.ok(ownerView.includes("Recent inspection history"));
+  assert.equal(ownerView.includes("this.post("), false);
+  assert.equal(ownerView.includes("method: \"POST\""), false);
+});
+
+test("Social browser content uses textContent and is served and fingerprinted as a first-party asset", async () => {
+  const [source, server] = await Promise.all([
+    read("src/ui/social-workspace.js"),
+    read("src/server.js"),
+  ]);
+  assert.ok(source.includes("node.textContent = String(text)"));
+  assert.equal(source.includes(".innerHTML"), false);
+  assert.ok(server.includes("ui/social-workspace.js"));
+  assert.ok(server.includes("/src/ui/social-workspace.js"));
+  assert.ok(server.includes('from "./social-workspace.js?v='));
+});
