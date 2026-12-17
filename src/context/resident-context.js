@@ -62,9 +62,6 @@ export function buildHouseResidentContext({
     throw new TypeError('House context assembly requires resident, conversation, and current message IDs');
   }
 
-  const resident = storage.getResident(residentId);
-  if (!resident) throw new Error('Cannot assemble context for a missing House resident');
-  const modelSelection = resolveResidentModelSelectionDetails(resident);
   const conversation = storage.getConversation(conversationId);
   if (!conversation) {
     throw new Error('Cannot assemble context from a missing conversation');
@@ -77,6 +74,9 @@ export function buildHouseResidentContext({
   if (!isPrimaryResident && !isAcceptedSecondaryResident) {
     throw new Error('Cannot assemble context for a resident who is not an accepted conversation participant');
   }
+  const resident = storage.getResident(residentId);
+  if (!resident) throw new Error('Cannot assemble context for a missing House resident');
+  const modelSelection = resolveResidentModelSelectionDetails(resident);
 
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
   const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
