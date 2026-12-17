@@ -272,23 +272,45 @@ export function resolveCheckpointSourceTurn(storage, residentId, checkpoint, ite
   // attempt key first, and accept explicit/legacy turn IDs only when they
   // agree with that key (or no attempt key exists).
   for (const turnId of explicitTurnIds) {
-    const turn = storage.getConversationTurn?.(turnId) || null;
+    let turn;
+    try {
+      turn = storage.getConversationTurn?.(turnId) || null;
+    } catch {
+      // Storage lookup failure is unknown, never evidence that a turn is absent.
+      return null;
+    }
     if (belongsToCheckpoint(turn) &&
         (!attemptKey || turn.idempotency_key === attemptKey)) return turn;
   }
 
   if (typeof attemptKey === 'string' && attemptKey.trim() &&
       typeof storage.getConversationTurnByIdempotencyKey === 'function') {
-    const turn = storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+    let turn;
+    try {
+      turn = storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+    } catch {
+      return null;
+    }
     if (belongsToCheckpoint(turn) && turn.idempotency_key === attemptKey) return turn;
   }
 
-  const sourceTurnCandidates = [...new Set(
+  const sourceEventTurnIds = [...new Set(
     (Array.isArray(checkpoint.source_event_ids) ? checkpoint.source_event_ids : [])
       .filter(value => typeof value === 'string' && value.trim()),
-  )].map(turnId => storage.getConversationTurn?.(turnId) || null)
-    .filter(turn => belongsToCheckpoint(turn) &&
-      (!attemptKey || turn.idempotency_key === attemptKey));
+  )];
+  const sourceTurnCandidates = [];
+  for (const turnId of sourceEventTurnIds) {
+    let candidate;
+    try {
+      candidate = storage.getConversationTurn?.(turnId) || null;
+    } catch {
+      return null;
+    }
+    if (belongsToCheckpoint(candidate) &&
+        (!attemptKey || candidate.idempotency_key === attemptKey)) {
+      sourceTurnCandidates.push(candidate);
+    }
+  }
   return sourceTurnCandidates.length === 1 ? sourceTurnCandidates[0] : null;
 }
 
