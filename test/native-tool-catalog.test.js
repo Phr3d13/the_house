@@ -147,6 +147,7 @@ test('opt-in Doctor role is discoverable only through its owner-granted capabili
   );
   assert.match(definition.function.description, /disabled by default/);
   assert.match(definition.function.description, /does not grant access to patient conversations/);
+  assert.match(definition.function.description, /never from patient Social conversations or shared rooms/);
   assert.equal(getCapabilityExecutionPolicy('house_doctor').effect_class, 'house_mutation');
 });
 
