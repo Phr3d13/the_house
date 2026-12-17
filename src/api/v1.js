@@ -102,23 +102,62 @@ function listResidentDoctorIncidents(storage, residentId) {
     activities.push(...page);
     if (page.length < 500) break;
   }
-  const reviewed = new Set(activities
-    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_reviewed')
-    .map(activity => activity.details?.incident_id)
-    .filter(value => typeof value === 'string' && value.length > 0));
-  // The report is committed before its separate incident-closure marker. If
-  // the marker write is interrupted, the inspection-verified report itself is
-  // still authoritative proof that this incident was examined.
-  for (const activity of activities) {
+  // A report is stored in the Doctor's activity stream, while the incident
+  // belongs to the patient's stream. Read all resident streams so a crash
+  // between report persistence and the patient-side closure marker cannot
+  // cause an already examined incident to be reissued.
+  const residentsResult = typeof storage.listResidents === 'function'
+    ? storage.listResidents({ page: 1, perPage: 1000 }) : null;
+  const residents = Array.isArray(residentsResult)
+    ? [...residentsResult] : [...(residentsResult?.data || [])];
+  const totalPages = Array.isArray(residentsResult) ? 1 :
+    (Number.isSafeInteger(residentsResult?.pagination?.total_pages) && residentsResult.pagination.total_pages >= 1
+      ? residentsResult.pagination.total_pages
+      : (Number.isSafeInteger(residentsResult?.pagination?.total)
+        ? Math.max(1, Math.ceil(residentsResult.pagination.total / 1000)) : 1));
+  for (let page = 2; page <= totalPages; page += 1) {
+    const next = storage.listResidents({ page, perPage: 1000 });
+    const rows = Array.isArray(next) ? next : (next?.data || []);
+    if (!rows.length) break;
+    residents.push(...rows);
+  }
+  const reportRecords = [];
+  for (const doctor of residents) {
+    if (!doctor?.id || doctor.id === residentId) continue;
+    for (let offset = 0; ; offset += 500) {
+      const page = storage.listAgencyActivity(doctor.id, { limit: 500, offset });
+      if (!Array.isArray(page) || page.length === 0) break;
+      reportRecords.push(...page.filter(activity => getDoctorPrivateActivityType(activity) === 'report'));
+      if (page.length < 500) break;
+    }
+  }
+  const verifiedReports = new Map();
+  for (const activity of reportRecords) {
     const details = activity?.details || {};
-    if (getDoctorPrivateActivityType(activity) === 'report' &&
-        details.patient_resident_id === residentId &&
+    if (details.patient_resident_id === residentId &&
         typeof details.incident_id === 'string' && details.incident_id &&
         typeof details.report_id === 'string' && details.report_id &&
         typeof details.inspection_id === 'string' && details.inspection_id &&
         typeof details.inspection_turn_id === 'string' && details.inspection_turn_id &&
         typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash &&
-        typeof details.page_id === 'string' && details.page_id) {
+        typeof details.page_id === 'string' && details.page_id &&
+        details.doctor_resident_id === activity.resident_id) {
+      verifiedReports.set(details.report_id, { ...details, activity_resident_id: activity.resident_id });
+    }
+  }
+  // The report is the primary proof. A patient-side marker is accepted only
+  // when it points back to that exact durable report, Doctor, patient and page.
+  const reviewed = new Set();
+  for (const report of verifiedReports.values()) reviewed.add(report.incident_id);
+  for (const activity of activities) {
+    const details = activity?.details || {};
+    if (getDoctorPrivateActivityType(activity) !== 'incident_reviewed') continue;
+    const report = verifiedReports.get(details.report_id);
+    if (report &&
+        details.patient_resident_id === residentId &&
+        details.incident_id === report.incident_id &&
+        details.doctor_resident_id === report.activity_resident_id &&
+        details.page_id === report.page_id) {
       reviewed.add(details.incident_id);
     }
   }
