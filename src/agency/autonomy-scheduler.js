@@ -55,7 +55,8 @@ export class AutonomyScheduler {
     this.pendingWakeResidents = new Set();
     this.socialEventUnsubscribe = null;
     this.reconciledRestingResidents = new Set();
-    this.lastServedResidentId = null;
+    // Anchor the next equal-priority sweep after the previous sweep's starting resident.
+    this.lastAdmissionStartResidentId = null;
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -936,13 +937,20 @@ export class AutonomyScheduler {
     this.pendingWakeResidents.clear();
     const now = this.now();
     const nowMs = now.getTime();
-    const lastIndex = residents.findIndex(resident => resident?.id === this.lastServedResidentId);
-    const roundRobinResidents = lastIndex >= 0
-      ? [...residents.slice(lastIndex + 1), ...residents.slice(0, lastIndex + 1)]
+    const lastAdmissionStartIndex = residents.findIndex(
+      resident => resident?.id === this.lastAdmissionStartResidentId,
+    );
+    const roundRobinResidents = lastAdmissionStartIndex >= 0
+      ? [...residents.slice(lastAdmissionStartIndex + 1), ...residents.slice(0, lastAdmissionStartIndex + 1)]
       : residents;
+    // Advance from this sweep's starting resident, not its last processed
+    // resident. Because a sweep can visit the entire fleet, advancing from the
+    // last processed row would reset the next sweep to the same first row.
+    this.lastAdmissionStartResidentId = roundRobinResidents[0]?.id ||
+      this.lastAdmissionStartResidentId;
     // Work priority applies across residents as well as within each resident's
-    // queue. Preserve round-robin order for equal priorities so urgent work is
-    // admitted first without sacrificing fairness among peers.
+    // queue. Preserve rotating round-robin order for equal priorities so urgent
+    // work is admitted first without sacrificing fairness among peers.
     const admissionOrder = roundRobinResidents
       .map((resident, index) => ({
         resident,
@@ -1883,7 +1891,6 @@ export class AutonomyScheduler {
         console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
         this.activeResidents.delete(resident.id);
-        this.lastServedResidentId = resident.id;
       }
     }
   }
