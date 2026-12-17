@@ -118,3 +118,39 @@ test('tool history guidance never promises a disabled companion capability', () 
   const assessorOnly = buildHouseRecordRetrievalGuidance(['house_record_tool_learning']);
   assert.match(assessorOnly, /When house_read_tool_call is available/);
 });
+
+test('catalog-mode retrieval guidance requires discovery before reporting memory or experience tools unavailable', () => {
+  const guidance = buildHouseTurnClosureGuidance([
+    'house_search_memories',
+    'house_list_memories',
+    'house_search_experiences',
+  ]);
+
+  assert.match(guidance, /CATALOG-FIRST RETRIEVAL/);
+  assert.match(guidance, /absence from that first list is expected, not evidence that retrieval is unavailable/);
+  assert.match(guidance, /Do not tell the owner that no retrieval tool is loaded or that you cannot check until you have searched house_tool_catalog/);
+  assert.match(guidance, /query="house_search_memories"/);
+  assert.match(guidance, /query="house_list_memories"/);
+  assert.match(guidance, /query="house_search_experiences"/);
+  assert.match(guidance, /full definition on the next inference step/);
+  assert.match(guidance, /invoke the exact returned retrieval function and inspect its actual result/);
+  assert.match(guidance, /the catalog call itself is not a search of the records/);
+});
+
+test('catalog-mode retrieval guidance names only memory and experience capabilities enabled for the resident', () => {
+  const memoryOnly = buildHouseTurnClosureGuidance(['house_search_memories']);
+  assert.match(memoryOnly, /query="house_search_memories"/);
+  assert.doesNotMatch(memoryOnly, /query="house_list_memories"/);
+  assert.doesNotMatch(memoryOnly, /query="house_search_experiences"/);
+
+  const experienceOnly = buildHouseTurnClosureGuidance(['house_search_experiences']);
+  assert.match(experienceOnly, /query="house_search_experiences"/);
+  assert.doesNotMatch(experienceOnly, /query="house_search_memories"/);
+  assert.doesNotMatch(experienceOnly, /query="house_list_memories"/);
+
+  const none = buildHouseTurnClosureGuidance(['house_save_memory']);
+  assert.match(none, /Only after discovery returns no matching enabled function may you say you could not search/);
+  assert.doesNotMatch(none, /query="house_search_memories"/);
+  assert.doesNotMatch(none, /query="house_search_experiences"/);
+});
+
