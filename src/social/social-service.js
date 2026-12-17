@@ -46,7 +46,7 @@ function optionalText(value, field, maxLength) {
  */
 export class HouseSocialService {
   constructor(storage, options = {}) {
-    if (!storage?.db || typeof storage.getHouseUser !== 'function' ||
+    if (!storage || typeof storage.getHouseUser !== 'function' ||
         typeof storage.getResident !== 'function') {
       throw new TypeError('HouseSocialService requires initialized House storage');
     }
