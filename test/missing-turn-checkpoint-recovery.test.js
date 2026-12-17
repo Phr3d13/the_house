@@ -103,16 +103,14 @@ test('owner can close a checkpoint with no originating turn when the exact attem
 
 test('a missing source turn is not treated as proof when the exact attempt lookup is unavailable', async t => {
   const harness = await setup(t, 'unknown');
-  const originalLookup = harness.storage.getConversationTurnByIdempotencyKey.bind(harness.storage);
-  harness.storage.getConversationTurnByIdempotencyKey = () => {
-    throw new Error('Simulated storage lookup outage');
-  };
+  // The adapter has no exact idempotency lookup. A missing turn is
+  // therefore unknown, not proof that the attempt never started.
+  harness.storage.getConversationTurnByIdempotencyKey = undefined;
   const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
   assert.equal(listed.success, true);
   assert.equal(listed.data.items.length, 1);
   assert.equal(listed.data.items[0].source_turn_missing_proven_not_executed, false);
   assert.equal(listed.data.items[0].safe_to_continue, false);
   assert.equal(listed.data.items[0].safe_to_archive, false);
-  harness.storage.getConversationTurnByIdempotencyKey = originalLookup;
 });
 
