@@ -46,12 +46,13 @@ test('owner pause queues a durable private review page for appointed Doctors', a
     ['patient-a', { enabled: true, lifecycle: { mode: 'awake', reason: 'working', owner_paused: false, items: [], desires: [], intentions: [] } }],
     ['doctor-a', { enabled: true, lifecycle: { mode: 'asleep', reason: 'resident_rest', owner_paused: false, items: [], desires: [], intentions: [] } }],
     ['doctor-paused', { enabled: true, lifecycle: { mode: 'awake', reason: 'working', owner_paused: true, items: [], desires: [], intentions: [] } }],
+    ['doctor-inactive', { enabled: true, lifecycle: { mode: 'awake', reason: 'working', owner_paused: false, items: [], desires: [], intentions: [] } }],
   ]);
-  const residents = [{ id: 'patient-a', name: 'Patient', status: 'active' }, { id: 'doctor-a', name: 'Doctor', status: 'active' }, { id: 'doctor-paused', name: 'Paused Doctor', status: 'active' }];
+  const residents = [{ id: 'patient-a', name: 'Patient', status: 'active' }, { id: 'doctor-a', name: 'Doctor', status: 'active' }, { id: 'doctor-paused', name: 'Paused Doctor', status: 'active' }, { id: 'doctor-inactive', name: 'Inactive Doctor', status: 'inactive' }];
   const storage = {
     getResident: id => residents.find(row => row.id === id) || null,
     listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
-    isResidentCapabilityEnabled: (id, capability) => ['doctor-a', 'doctor-paused'].includes(id) && capability === 'house_doctor',
+    isResidentCapabilityEnabled: (id, capability) => ['doctor-a', 'doctor-paused', 'doctor-inactive'].includes(id) && capability === 'house_doctor',
     getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
     updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
   };
@@ -59,7 +60,7 @@ test('owner pause queues a durable private review page for appointed Doctors', a
   api.autonomyScheduler = { activeResidents: new Set(), tick: async () => {} };
   const response = await api.controlResidentLifecycle('patient-a', { action: 'pause', reason: 'owner requested a health check' });
   assert.equal(response.success, true);
-  assert.equal(response.data.doctor_pages_queued, 2);
+  assert.equal(response.data.doctor_pages_queued, 3);
   assert.equal(response.data.doctor_page_error, null);
   const page = api.workStack.list('doctor-a').items[0];
   assert.equal(page.type, 'doctor_page');
@@ -69,6 +70,8 @@ test('owner pause queues a durable private review page for appointed Doctors', a
   assert.match(page.payload.instruction, /Do not unpause/);
   assert.equal(api.workStack.list('doctor-paused').items.length, 1);
   assert.equal(api.workStack.list('doctor-paused').owner_paused, true);
+  assert.equal(api.workStack.list('doctor-inactive').items.length, 1,
+    'an appointed but inactive Doctor keeps the page queued until reactivated');
   assert.equal(api.workStack.list('patient-a').owner_paused, true);
 });
 

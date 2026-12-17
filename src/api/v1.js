@@ -1582,7 +1582,7 @@ export class HouseAPI {
         const pausedAt = pauseResult.state.owner_paused_at || new Date().toISOString();
         const sourceId = 'owner-pause:' + residentId + ':' + pausedAt;
         for (const doctor of residents) {
-          if (!doctor?.id || doctor.id === residentId || (doctor.status && doctor.status !== 'active') ||
+          if (!doctor?.id || doctor.id === residentId ||
               this.storage.isResidentCapabilityEnabled(doctor.id, 'house_doctor') !== true) continue;
           const queued = await this.workStack.enqueue(doctor.id, {
             id: 'doctor-page:' + sourceId + ':' + doctor.id,

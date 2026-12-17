@@ -3538,8 +3538,8 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   let revokeDuringClaim = false;
   const originalClaimNext = stack.claimNext.bind(stack);
-  stack.claimNext = async options => {
-    const item = await originalClaimNext('doctor-grant-check', options);
+  stack.claimNext = async (residentId, options) => {
+    const item = await originalClaimNext(residentId, options);
     if (item && revokeDuringClaim && ['doctor_page', 'doctor_action'].includes(item.type)) {
       capabilityEnabled = false;
       revokeDuringClaim = false;

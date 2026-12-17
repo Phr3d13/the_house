@@ -1163,6 +1163,15 @@ export class AutonomyScheduler {
       // explicit resident-choice rest guard above blocks all background
       // inference, including dreaming. DreamingCoordinator enforces its own
       // interval/threshold for ordinary session rest.
+      const hasBlockedDoctorWorkBeforeDreaming = lifecycle.items.some(item =>
+        ['doctor_page', 'doctor_action'].includes(item.type) &&
+        isRecoverable(item) && !isRunnableWorkItem(item));
+      if (pendingWork.length === 0 && hasBlockedDoctorWorkBeforeDreaming) {
+        // Do not run dreaming or synthesize other work while an appointed
+        // Doctor's page is waiting for its capability/admission gate.
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       const dreamingDeferred = autonomyEnabled && lifecycle.mode === 'asleep' &&
         pendingWork.length === 0 && this.dreamingCoordinator &&
         this.#shouldDeferScheduledDreaming();
