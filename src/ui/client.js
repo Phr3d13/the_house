@@ -2152,7 +2152,8 @@ const capabilityDescriptions = {
     house_list_checkpoints: "View this resident's saved work checkpoints.",
     house_create_checkpoint: "Save a durable work checkpoint.",
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
-    house_manage_interrupted_work: "Review interrupted checkpoints and continue safely from a fresh bounded work item. Uncertain outcomes still require owner review.",
+    house_manage_interrupted_work: "Review interrupted checkpoints and continue from a fresh bounded work item when House can prove it is safe. Uncertain provider or side-effect outcomes still require owner review.",
+    house_maintain_residents: "Inspect non-private lifecycle and queue health across residents. Reconcile only exact stale work attempts when House can prove they are safe; cannot read conversations or memories, unpause residents, or override uncertainty.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
@@ -3577,10 +3578,6 @@ async function reviewResidentRecoveryToolCall(residentId, record, call, decision
 
 async function continueResidentWorkFromCheckpoint(residentId, record) {
     if (recoveryActionInFlight.has(residentId)) return;
-    const ownerNote = window.prompt(
-        "Explain why this interrupted checkpoint is safe to continue. The original turn will not be replayed.",
-    );
-    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
     recoveryActionInFlight.add(residentId);
     renderResidentList();
     try {
@@ -3588,7 +3585,7 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
         const response = await apiFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+            body: JSON.stringify({}),
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -3596,11 +3593,11 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
             throw new Error(blockers || "Checkpoint continuation failed");
         }
         await refreshResidentWorkRecovery(residentId);
-        window.alert(result.data?.run_once_authorized
-            ? "One bounded continuation is authorized. The resident remains owner-paused; unrelated autonomy and queued work will not run."
-            : "The checkpoint was already continued. No additional work was queued.");
+        showSystemMessage(result.data?.run_once_authorized
+            ? "One bounded continuation is authorized. The resident remains paused; unrelated work stays queued."
+            : "This checkpoint already has a continuation. No duplicate work was queued.");
     } catch (error) {
-        window.alert(`Could not continue from checkpoint: ${error.message}`);
+        showSystemMessage(`Could not continue from checkpoint: ${error.message}`);
     } finally {
         recoveryActionInFlight.delete(residentId);
         renderResidentList();
@@ -3609,10 +3606,6 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
 
 async function archiveResidentWorkCheckpoint(residentId, record) {
     if (recoveryActionInFlight.has(residentId) || !record?.checkpoint?.id) return;
-    const ownerNote = window.prompt(
-        "Explain why this checkpoint can be closed without another attempt. The record and its history will be preserved.",
-    );
-    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
     recoveryActionInFlight.add(residentId);
     renderResidentList();
     try {
@@ -3620,7 +3613,7 @@ async function archiveResidentWorkCheckpoint(residentId, record) {
         const response = await apiFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+            body: JSON.stringify({}),
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -3628,9 +3621,9 @@ async function archiveResidentWorkCheckpoint(residentId, record) {
             throw new Error(blockers || "Checkpoint closure failed");
         }
         await refreshResidentWorkRecovery(residentId);
-        window.alert(`Closed ${result.data?.archived_count || 1} checkpoint record(s). The audit history is preserved and no inference was started.`);
+        showSystemMessage(`Closed ${result.data?.archived_count || 1} checkpoint record(s). The audit history is preserved; no inference was started.`);
     } catch (error) {
-        window.alert(`Could not close checkpoint: ${error.message}`);
+        showSystemMessage(`Could not close checkpoint: ${error.message}`);
     } finally {
         recoveryActionInFlight.delete(residentId);
         renderResidentList();
