@@ -3578,7 +3578,7 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
     id: 'doctor-action-grant-check',
     type: 'doctor_action',
     source_id: 'doctor-report:one',
-    payload: { patient_resident_id: 'patient', work_item_id: 'patient-work' },
+    payload: { report_id: 'doctor-report:one', patient_resident_id: 'patient', work_item_id: 'patient-work' },
   });
 
   const dispatched = [];
@@ -3604,6 +3604,20 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
               diagnosis: 'The bounded operational inspection completed.',
               evidence: ['House inspection receipt is durable.'],
               recommendation: 'No additional recovery action is required.',
+            },
+          });
+        } else if (options.work_item.type === 'doctor_action') {
+          activities.push({
+            resident_id: _residentId,
+            details: {
+              doctor_record_type: 'action_result',
+              doctor_resident_id: _residentId,
+              report_id: options.work_item.payload.report_id,
+              action_work_item_id: options.work_item.id,
+              patient_resident_id: options.work_item.payload.patient_resident_id,
+              target_work_item_id: options.work_item.payload.work_item_id,
+              recovery_action: 'requeued',
+              recovery_classification: 'not_executed',
             },
           });
         }
@@ -3791,5 +3805,162 @@ test('Doctor review page survives cancellation and provider uncertainty without 
     'an uncertain provider attempt remains queued without an automatic retry deadline');
   assert.equal(uncertain.lifecycle.reason, 'provider_outcome_uncertain',
     'the existing House uncertainty gate still blocks inference');
+});
+
+test('Doctor follow-up remains open until the exact report, patient, and work item have a durable action outcome', async () => {
+  const clock = fakeClock('2026-12-17T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      mode: 'asleep', phase: 'asleep', reason: 'no_work',
+      owner_paused: false, items: [], desires: [], intentions: [],
+    },
+  };
+  const doctorId = 'doctor-action-proof';
+  const pageId = 'doctor-action-proof-page';
+  const payload = {
+    report_id: 'doctor-action-proof-report',
+    patient_resident_id: 'patient-action-proof',
+    work_item_id: 'patient-action-proof-work',
+  };
+  const activities = [];
+  const storage = {
+    listResidents: () => [{ id: doctorId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_doctor',
+    listAgencyActivity: residentId => activities.filter(activity => activity.resident_id === residentId),
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(doctorId, {
+    id: pageId, type: 'doctor_action', source_id: payload.report_id, payload,
+  });
+  let cycles = 0;
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        cycles += 1;
+        if (cycles === 2) {
+          activities.push({
+            resident_id: doctorId,
+            details: {
+              doctor_record_type: 'action_result',
+              doctor_resident_id: doctorId,
+              report_id: 'different-report',
+              action_work_item_id: pageId,
+              patient_resident_id: payload.patient_resident_id,
+              target_work_item_id: payload.work_item_id,
+              recovery_action: 'requeued',
+            },
+          });
+        } else if (cycles === 3) {
+          activities.push({
+            resident_id: doctorId,
+            details: {
+              doctor_record_type: 'action_result',
+              doctor_resident_id: doctorId,
+              report_id: payload.report_id,
+              action_work_item_id: pageId,
+              patient_resident_id: payload.patient_resident_id,
+              target_work_item_id: payload.work_item_id,
+              recovery_action: 'requeued',
+              recovery_classification: 'not_executed',
+            },
+          });
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let item = stack.list(doctorId).items.find(entry => entry.id === pageId);
+  assert.equal(item.status, 'pending', 'a narrative-only cycle must not consume an action page');
+  assert.equal(Date.parse(item.available_at), clock.now().getTime() + 30_000);
+
+  clock.advance(30_000);
+  await scheduler.tick();
+  item = stack.list(doctorId).items.find(entry => entry.id === pageId);
+  assert.equal(item.status, 'pending', 'an outcome for another report must not close this action page');
+  assert.equal(Date.parse(item.available_at), clock.now().getTime() + 60_000);
+
+  clock.advance(60_000);
+  await scheduler.tick();
+  await scheduler.stop();
+  item = stack.list(doctorId).items.find(entry => entry.id === pageId);
+  assert.equal(cycles, 3);
+  assert.equal(item.status, 'completed', 'only an exact durable action outcome closes the follow-up');
+});
+
+test('an explicit owner denial or expired Doctor action approval resolves the follow-up without mutation', async () => {
+  for (const approvalStatus of ['denied', 'expired']) {
+    const clock = fakeClock('2026-12-17T12:00:00.000Z');
+    let settings = {
+      enabled: true,
+      interval_minutes: 60,
+      timeout_ms: 60000,
+      next_wake_at: null,
+      lifecycle: {
+        mode: 'asleep', phase: 'asleep', reason: 'no_work',
+        owner_paused: false, items: [], desires: [], intentions: [],
+      },
+    };
+    const doctorId = `doctor-action-${approvalStatus}`;
+    const pageId = `doctor-action-${approvalStatus}-page`;
+    const payload = {
+      report_id: `doctor-report-${approvalStatus}`,
+      patient_resident_id: `patient-${approvalStatus}`,
+      work_item_id: `patient-work-${approvalStatus}`,
+    };
+    const activities = [{
+      resident_id: doctorId,
+      status: approvalStatus,
+      details: {
+        doctor_record_type: 'action_approval',
+        doctor_resident_id: doctorId,
+        report_id: payload.report_id,
+        action_work_item_id: pageId,
+        patient_resident_id: payload.patient_resident_id,
+        target_work_item_id: payload.work_item_id,
+      },
+    }];
+    const storage = {
+      listResidents: () => [{ id: doctorId, status: 'active' }],
+      getResidentAutonomySettings: () => structuredClone(settings),
+      updateResidentAutonomySettings: (_id, value) => {
+        settings = structuredClone(value);
+        return structuredClone(settings);
+      },
+      isResidentCapabilityEnabled: (_id, capability) => capability === 'house_doctor',
+      listAgencyActivity: residentId => activities.filter(activity => activity.resident_id === residentId),
+    };
+    const stack = new ResidentWorkStack({ storage, now: clock.now });
+    await stack.enqueue(doctorId, {
+      id: pageId, type: 'doctor_action', source_id: payload.report_id, payload,
+    });
+    const scheduler = new AutonomyScheduler({
+      storage, workStack: stack, now: clock.now,
+      api: { async runAgencyCycle() {
+        return { success: false, error: `Owner approval ${approvalStatus}` };
+      } },
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+    });
+    scheduler.start();
+    await scheduler.tick();
+    await scheduler.stop();
+    const item = stack.list(doctorId).items.find(entry => entry.id === pageId);
+    assert.equal(item.status, 'completed', `${approvalStatus} is a terminal owner decision, not a safe action`);
+  }
 });
 
