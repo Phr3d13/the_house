@@ -71,7 +71,7 @@ test('social migration creates a stable House identity and preserves legacy rela
 });
 
 test('profiles are private by default and discovery shows only opted-in local profiles', async t => {
-  const { social, createUser, createResident } = await createFixture(t);
+  const { storage, social, createUser, createResident } = await createFixture(t);
   const alice = createUser('user-alice', 'alice', 'Alice');
   const resident = createResident('resident-jarvis', 'Jarvis');
 
@@ -341,7 +341,8 @@ test('House Social audit is durable, bounded, and does not copy private message 
   );
 
   const events = social.listAuditEvents();
-  assert.equal(events[0].action, 'contact_request_sent');
+  assert.ok(events.some(event => event.action === 'contact_request_sent'));
+  assert.ok(events.some(event => event.action === 'contact_preferences_updated'));
   assert.equal(JSON.stringify(events).includes('PRIVATE REQUEST MESSAGE'), false);
   assert.ok(events.every(item => item.actor_id && item.action));
   assert.throws(() => social.listAuditEvents({ limit: 501 }), /pagination/i);
