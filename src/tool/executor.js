@@ -670,6 +670,21 @@ export class ToolExecutor {
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
         (capability === 'house_doctor' && args.action === 'reconcile_stale_work');
+      const doctorActionPage = provenance.lifecycle_work_item?.type === 'doctor_action'
+        ? provenance.lifecycle_work_item : null;
+      const doctorActionAuditContext = capability === 'house_doctor' &&
+        args.action === 'reconcile_stale_work' &&
+        doctorActionPage?.status === 'claimed' &&
+        doctorActionPage.payload?.report_id &&
+        doctorActionPage.payload?.patient_resident_id === args.resident_id &&
+        doctorActionPage.payload?.work_item_id === args.work_item_id
+        ? {
+            report_id: doctorActionPage.payload.report_id,
+            action_work_item_id: doctorActionPage.id,
+            patient_resident_id: doctorActionPage.payload.patient_resident_id,
+            target_work_item_id: doctorActionPage.payload.work_item_id,
+          }
+        : null;
       if (requiresOwnerApproval) {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing this protected tool execution.');
@@ -699,6 +714,7 @@ export class ToolExecutor {
              house_manage_interrupted_work: `Queue a NEW continuation from checkpoint ${String(args.checkpoint_id || '').slice(0, 100)}. Review the checkpoint and note carefully. This does not replay the original turn or its tool calls.`,
           }[capability]),
           arguments: args, signal,
+          ...(doctorActionAuditContext ? { audit_context: doctorActionAuditContext } : {}),
         });
         await provenance.onApprovalRequired?.();
         const approval = await approvalPromise;
@@ -1400,12 +1416,25 @@ export class ToolExecutor {
               last_error: recovery.message || 'Doctor reconciliation could not establish a safe outcome.',
             });
           }
+          const actionPage = provenance.lifecycle_work_item?.type === 'doctor_action' &&
+            provenance.lifecycle_work_item.status === 'claimed' &&
+            provenance.lifecycle_work_item.payload?.patient_resident_id === target.id &&
+            provenance.lifecycle_work_item.payload?.work_item_id === item.id
+            ? provenance.lifecycle_work_item : null;
           this.storage.addAgencyActivity?.({
             resident_id: residentId,
             activity_type: 'decision',
             status: recovery.action,
             summary: 'Doctor reconciled another resident work attempt',
             details: {
+              ...(actionPage ? {
+                doctor_record_type: 'action_result',
+                doctor_resident_id: residentId,
+                report_id: actionPage.payload.report_id,
+                action_work_item_id: actionPage.id,
+                patient_resident_id: target.id,
+                target_work_item_id: item.id,
+              } : {}),
               target_resident_id: target.id,
               work_item_id: item.id,
               recovery_action: recovery.action,
