@@ -2906,7 +2906,7 @@ export class HouseAPI {
               'Use the matching capability with action=list_requests, direction=incoming, status=pending. Find the exact REQUEST ID above and read its actual request content and typed requester identity. If it is no longer pending or is absent from the current results, do not recreate or guess it; report that the request was already resolved, withdrawn, or expired.',
               'Do not automatically accept. Consider the actual request and decide whether to accept, decline, or leave it pending for later. If you accept or decline, use the exact request ID and the matching accept_request or decline_request action. Make at most one decision for this request in this bounded work cycle; a successful tool result is required before claiming that the request changed state.',
               'Accepting a contact request creates only a Social contact relationship. It does not grant resident-home access, private conversations, memories, files, goals, or tools. Accepting a message request opens the consented one-to-one Social conversation; it does not require you to send a message immediately. You may wait or decline without explanation if that is your choice.',
-            ].join('\\n')
+            ].join('\n')
           : workItem.type === 'work_run'
             ? [
               'HOUSE LONG-RUNNING WORK RUN: This is one bounded slice of an owner-approved durable objective. The run has its own finite total deadline and continues through separately persisted slices; scheduled resident autonomy does not need to be enabled.',
