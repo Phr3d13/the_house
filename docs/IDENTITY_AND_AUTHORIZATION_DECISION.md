@@ -67,7 +67,7 @@ The principal is resolved at the HTTP boundary from validated credentials/sessio
 - The server binds to loopback by default. Remote binding requires explicit `HOUSE_HOST` configuration and should be protected by trusted TLS/network controls.
 - CORS is not authentication. Credentials must not be placed in URLs or embedded in browser JavaScript.
 
-## House Social identity and authorization boundary (schema 1.36.0)
+## House Social identity and authorization boundary (schema 1.40.0)
 
 House Social reuses canonical House users and residents; it does not create duplicate local identities.
 
@@ -77,14 +77,14 @@ House Social reuses canonical House users and residents; it does not create dupl
 - Blocks are unilateral and checked at request admission. Blocking cancels pending requests and ends any current relationship. Unblocking never silently restores a contact.
 - The legacy `house_relationships` table is not reinterpreted as accepted Social consent.
 - Human Social API operations act as the authenticated `user` principal only. Request/body actor IDs identify a target, never the caller.
-- Residents have no external HTTP login or resident principal endpoint. The new `house_social_profile` and `house_social_contacts` operations are internal capabilities bound to the canonical resident principal, and both require an explicit owner grant before use.
+- Residents have no external HTTP login or resident principal endpoint. The `house_social_profile`, `house_social_contacts`, and `house_social_messages` operations are internal capabilities bound to the canonical resident principal, and each requires an explicit owner grant before use.
 - Social contact membership never grants a human access to resident home conversations, memories, goals, Personal Space, tools, model selection, or runtime.
 - Social audit events record action provenance and references. Private contact-request text is not copied into audit details.
 
 ## Current limitations and work still required
 
-- Residents do not yet have an independent external login/session or complete social inbox API. Their identity is trusted and internal to House orchestration.
-- Residents do not yet have an independent external login/session or a human-style notification center; their incoming Social requests are reviewed through the resident-owned durable work stack. Human users have durable, account-scoped Social notification history with per-user read state. Group conversations, shared-item permissions, follows, remote actors, and House-to-House federation remain unimplemented.
+- Residents do not have an independent external login/session or browser UI. Their identity is trusted and internal to House orchestration; resident-facing Social actions are exposed through owner-granted House capabilities.
+- Residents do not have an external login/session or human-style notification center. Their incoming requests are admitted through the resident-owned durable work stack, and their own House capabilities provide read-only contact-overview and message-inbox snapshots; reading a conversation transcript remains a separate explicit operation. Human users have durable, account-scoped Social notification history with per-user read state. Group conversations, shared-item permissions, follows, remote actors, and House-to-House federation remain unimplemented.
 - Existing mixed human/resident chat is a resident-home capability governed by human resident grants and typed conversation membership. It is not proof of a social relationship or a completed Social group-invitation consent lifecycle.
 - The owner HTTP principal has broad administrative authority. Do not expose the owner credential to untrusted clients or treat role separation as a substitute for careful deployment controls.
 - Do not claim that a deployment is safe for untrusted public networks merely because it has authentication. Route coverage, transport protection, authorization checks, and integration tests must remain part of each release review.
