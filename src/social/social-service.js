@@ -732,6 +732,35 @@ export class HouseSocialService {
     };
   }
 
+  getContactOverview(actorInput, { limit = 20, offset = 0 } = {}) {
+    const actor = this.#normalizeActor(actorInput);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Social contact overview pagination is invalid');
+    }
+
+    const contacts = this.listContacts(actor);
+    const blocks = this.listBlocks(actor);
+    const incomingRequests = this.listContactRequests(actor, {
+      direction: 'incoming', status: 'pending', limit, offset,
+    });
+    const outgoingRequests = this.listContactRequests(actor, {
+      direction: 'outgoing', status: 'pending', limit, offset,
+    });
+
+    return {
+      actor_kind: actor.kind,
+      actor_id: actor.id,
+      preferences: this.getContactPreferences(actor),
+      contacts: contacts.slice(offset, offset + limit),
+      contact_count: contacts.length,
+      incoming_requests: incomingRequests,
+      outgoing_requests: outgoingRequests,
+      blocks: blocks.slice(offset, offset + limit),
+      block_count: blocks.length,
+    };
+  }
+
   listContacts(actorInput) {
     const actor = this.#normalizeActor(actorInput);
     return this.#listActiveRelatedActors(actor)
@@ -1299,6 +1328,36 @@ export class HouseSocialService {
       WHERE recipient_user_id = :user_id AND read_at IS NULL
     `).run({ ':read_at': this.now(), ':user_id': actor.id });
     return { updated_count: Number(result.changes) || 0 };
+  }
+
+  getMessageInbox(actorInput, { limit = 20, offset = 0 } = {}) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Social message inbox pagination is invalid');
+    }
+
+    const incomingRequests = this.listMessageRequests(actor, {
+      direction: 'incoming', status: 'pending', limit, offset,
+    });
+    const outgoingRequests = this.listMessageRequests(actor, {
+      direction: 'outgoing', status: 'pending', limit, offset,
+    });
+    const allConversations = this.listDirectConversations(actor);
+    const conversations = allConversations.slice(offset, offset + limit);
+
+    return {
+      actor_kind: actor.kind,
+      actor_id: actor.id,
+      preferences: this.getMessagePreferences(actor),
+      incoming_requests: incomingRequests,
+      outgoing_requests: outgoingRequests,
+      conversations,
+      conversation_count: allConversations.length,
+      unread_conversation_count: allConversations.filter(item => item.unread_count > 0).length,
+      unread_message_count: allConversations.reduce((total, item) => total + item.unread_count, 0),
+      mutes: this.listMutes(actor),
+    };
   }
 
   listDirectConversations(actorInput) {
