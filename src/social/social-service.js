@@ -962,7 +962,7 @@ export class HouseSocialService {
         d.pair_first_id, d.pair_second_id,
         (SELECT COUNT(*) FROM conversation_messages m
           WHERE m.conversation_id = c.id
-            AND datetime(m.created_at) > COALESCE(datetime(self.last_read_at), datetime(c.created_at))
+            AND (self.last_read_at IS NULL OR datetime(m.created_at) > datetime(self.last_read_at))
             AND (json_extract(m.metadata, '$.sender.id') IS NULL
               OR json_extract(m.metadata, '$.sender.id') <> :actor_id)
         ) AS unread_count

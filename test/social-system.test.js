@@ -387,6 +387,10 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(storage.isHouseUserAuthorizedForConversation(outsider.id, conversation.id), false);
   assert.equal(storage.isHouseUserGrantedResident(alice.id, resident.id), false);
   assert.equal(storage.isHouseUserGrantedResident(bob.id, resident.id), false);
+  const bobInbox = social.listDirectConversations({ kind: 'user', id: bob.id });
+  assert.equal(bobInbox[0].unread_count, 1, 'the request opener is unread for the recipient');
+  const aliceInbox = social.listDirectConversations({ kind: 'user', id: alice.id });
+  assert.equal(aliceInbox[0].unread_count, 0, 'the request opener is not unread for its sender');
   const opener = social.listDirectMessages({ kind: 'user', id: bob.id }, conversation.id);
   assert.equal(opener.length, 1);
   assert.equal(opener[0].content, 'Would you like to chat?');
