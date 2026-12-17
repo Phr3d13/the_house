@@ -593,6 +593,8 @@ export class HouseServer {
       this.api.turnCoordinator = this.turnCoordinator;
       this.api.inferenceScheduler = this.inferenceScheduler;
       this.autonomyScheduler.turnCoordinator = this.turnCoordinator;
+      this.toolExecutor.turnCoordinator = this.turnCoordinator;
+      this.toolExecutor.autonomyScheduler = this.autonomyScheduler;
       this.toolExecutor.setStorage(this.storage);
       this.runtimeModel = this.storage.getHouseSettings().default_model || this.runtimeModel;
       console.log(`House Core server initialized with data directory: ${this.dataDir}`);
