@@ -332,6 +332,7 @@ test('an owner-approved Doctor action that fails the fresh safety check records 
       source_page_id: 'doctor-page:origin',
       patient_resident_id: 'patient-a',
       work_item_id: 'patient-work-1',
+      proposed_action: 'reconcile_stale_work',
     },
   };
   harness.provenance.lifecycle_work_item = actionPage;
@@ -432,6 +433,7 @@ test('a Doctor follow-up cannot substitute a different patient work item', async
       source_page_id: 'doctor-page:origin',
       patient_resident_id: 'patient-a',
       work_item_id: 'patient-work-1',
+      proposed_action: 'reconcile_stale_work',
     },
   };
   harness.activities.set('doctor-report:bound', {
