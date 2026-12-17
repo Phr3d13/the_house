@@ -244,3 +244,74 @@ test('an unassigned pause incident is retained and backfilled after the patient 
     'delivering a historical review never re-pauses the patient');
 });
 
+test('appointing a Doctor does not recreate an incident that already has a verified review', async () => {
+  const settings = new Map([
+    ['patient-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'owner_pause', owner_paused: true,
+      owner_paused_at: '2026-12-17T10:00:00.000Z',
+      owner_pause_reason: 'manual inspection', items: [], desires: [], intentions: [],
+    } }],
+    ['doctor-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'resident_rest', owner_paused: false, items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const residents = [
+    { id: 'patient-a', name: 'Patient A', status: 'active' },
+    { id: 'doctor-a', name: 'Doctor A', status: 'active' },
+  ];
+  const activities = new Map([
+    ['incident-a', {
+      id: 'incident-a', resident_id: 'patient-a',
+      details: {
+        doctor_record_type: 'incident',
+        incident_id: 'owner-pause:patient-a:2026-12-17T10:00:00.000Z',
+        patient_name: 'Patient A', pause_reason: 'manual inspection',
+        paused_at: '2026-12-17T10:00:00.000Z',
+      },
+    }],
+    ['reviewed-a', {
+      id: 'reviewed-a', resident_id: 'patient-a',
+      details: {
+        doctor_record_type: 'incident_reviewed',
+        incident_id: 'owner-pause:patient-a:2026-12-17T10:00:00.000Z',
+        report_id: 'doctor-report-a',
+      },
+    }],
+  ]);
+  const capabilities = new Set();
+  const storage = {
+    getResident: id => residents.find(row => row.id === id) || null,
+    listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
+    setResidentCapabilityEnabled: (id, capability, enabled) => {
+      const key = `${id}:${capability}`;
+      if (enabled) capabilities.add(key); else capabilities.delete(key);
+      return { resident_id: id, capability, enabled };
+    },
+    isResidentCapabilityEnabled: (id, capability) => capabilities.has(`${id}:${capability}`),
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = {
+        id: input.id || `activity:${activities.size + 1}`,
+        ...structuredClone(input),
+        details: structuredClone(input.details || {}),
+        created_at: new Date().toISOString(),
+      };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+  };
+  const api = new HouseAPI(storage);
+  const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(appointed.success, true);
+  assert.equal(appointed.data.doctor_pages_queued, 0);
+  assert.equal(api.workStack.list('doctor-a').items.length, 0);
+  assert.equal(api.workStack.list('patient-a').owner_paused, true);
+});
+
