@@ -311,9 +311,13 @@ function renderDoctorReports() {
     heading.append(title, count);
     container.appendChild(heading);
 
-    for (const report of doctorReports.values()) {
+    const orderedReports = [...doctorReports.values()].sort((a, b) =>
+        Number(b.severity === "emergency") - Number(a.severity === "emergency") ||
+        (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0));
+    for (const report of orderedReports) {
         const card = document.createElement("article");
         card.className = `doctor-report-card ${report.severity === "emergency" ? "is-emergency" : "is-issue"}`;
+        card.setAttribute("role", report.severity === "emergency" ? "alert" : "status");
         card.setAttribute("aria-label", `${report.severity === "emergency" ? "Emergency" : "Issue"} Doctor report for ${report.patient_name || "resident"}`);
 
         const top = document.createElement("div");
@@ -7242,7 +7246,11 @@ async function init() {
     window.setInterval(() => {
         if (document.hidden) return;
         void fetchResidents({ quiet: true });
-        if (currentAccessRole === "owner") void loadDoctorReports();
+        if (currentAccessRole === "owner" && [...doctorReports.values()].some(report =>
+            report.approval_required &&
+            ["queued", "approval_pending", "approval_approved", "in_progress", "unverified", "failed"].includes(report.action_queue_status))) {
+            void loadDoctorReports();
+        }
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
         setHumanInteractionPageActive();
