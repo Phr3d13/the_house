@@ -49,22 +49,34 @@ test('house_save_memory exposes the experience provenance field accepted by its 
   });
 });
 
-test('exact memory capability names can be discovered from the catalog', () => {
+test('exact memory and experience retrieval capability names can be discovered from the catalog', () => {
   const residentId = 'resident-memory-catalog-test';
+  const enabledCapabilities = [
+    'house_list_memories',
+    'house_search_memories',
+    'house_search_experiences',
+    'house_save_memory',
+    'house_update_memory',
+  ];
   const executor = new ToolExecutor({
     storage: {
       getResident: id => ({ id, status: 'active' }),
-      isResidentCapabilityEnabled: (_id, capability) =>
-        ['house_list_memories', 'house_save_memory', 'house_update_memory'].includes(capability),
+      isResidentCapabilityEnabled: (_id, capability) => enabledCapabilities.includes(capability),
     },
   });
 
-  const listed = executor.searchNativeToolDefinitions(
-    residentId,
-    ['house_list_memories', 'house_save_memory', 'house_update_memory'],
-    { query: 'house_list_memories', limit: 1 },
-  );
-  assert.deepEqual(listed.map(item => item.function.name), ['house_list_memories']);
+  for (const capability of [
+    'house_list_memories',
+    'house_search_memories',
+    'house_search_experiences',
+  ]) {
+    const listed = executor.searchNativeToolDefinitions(
+      residentId,
+      enabledCapabilities,
+      { query: capability, limit: 1 },
+    );
+    assert.deepEqual(listed.map(item => item.function.name), [capability]);
+  }
 });
 
 test('catalog search ranks relevant enabled tools and never returns tools outside the permission-filtered input', () => {
