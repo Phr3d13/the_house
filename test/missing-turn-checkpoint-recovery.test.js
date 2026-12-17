@@ -42,18 +42,11 @@ async function setup(t, suffix) {
   );
   assert.equal(settled.success, true);
   await workStack.setOwnerPaused(resident.id, true, 'owner_recovery_test');
-  const checkpoint = storage.createWorkCheckpoint({
-    id: `orphan-checkpoint-record-${suffix}`,
-    resident_id: resident.id,
-    intent: 'Checkpoint whose exact work attempt never created a House turn',
-    next_action: 'Continue with a fresh bounded attempt.',
-    status: 'interrupted',
-    work_item_id: claimed.id,
-    associated_attempt_key: claimed.active_attempt_key,
-    active_attempt_key: claimed.active_attempt_key,
-    origin: 'house_work_stack',
-    created_by: 'house',
-  });
+  const checkpoint = storage.getWorkCheckpoint(settled.item.checkpoint_id);
+  assert.ok(checkpoint, 'failed work settlement should have created its durable checkpoint');
+  assert.equal(checkpoint.work_item_id, claimed.id);
+  assert.equal(checkpoint.associated_attempt_key, claimed.active_attempt_key);
+  assert.equal(checkpoint.status, 'interrupted');
   return { storage, resident, workStack, checkpoint, api: new HouseAPI(storage, { workStack }) };
 }
 
