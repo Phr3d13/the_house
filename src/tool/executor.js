@@ -1975,6 +1975,7 @@ export class ToolExecutor {
           case 'list_requests':
             data = this.socialService.listContactRequests(actor, {
               direction: args.direction || 'incoming',
+              status: args.status || 'pending',
               limit: args.limit ?? 50,
               offset: args.offset ?? 0,
             });
@@ -2546,6 +2547,7 @@ export class ToolExecutor {
           request_id: { type: 'string', minLength: 1, maxLength: 200 },
           message: { type: 'string', maxLength: 500 },
           direction: { type: 'string', enum: ['incoming', 'outgoing'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'] },
           request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
