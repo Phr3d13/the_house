@@ -65,7 +65,7 @@ These are deterministic in-process scheduler/storage tests. They establish the t
 Still open: long-duration mixed-priority starvation bounds, repeated event-signal coalescing during in-flight turns, synchronized rest expiry and mass unpause, restart recovery storms, tick/database cost at 1,000+ residents, and real-provider resource capacity.
 
 
-## Owner recovery flow and opt-in resident caretaker
+## Owner recovery flow and opt-in Doctor role
 
 **Date:** 2026-12-17  
 **Scope:** Reduce owner workflow friction while restoring evidence-bounded recovery; add a generic, opt-in resident maintenance capability.  
@@ -86,9 +86,9 @@ A missing originating turn is no longer an unconditional dead end. House may cla
 
 That classification permits a fresh continuation from the checkpoint or archival of the historical checkpoint. The original turn is never replayed because there is no recorded turn to replay. A lookup outage, missing attempt key, conflicting source identity, live/unknown turn, provider uncertainty, or unresolved capability side effect remains blocked. Continuation still creates a new durable work item and preserves owner pause.
 
-### Generic resident caretaker capability
+### Generic Doctor role capability
 
-Added `house_maintain_residents`, an ordinary House capability which is **disabled by default and requires an explicit owner grant per resident**. It is not bound to Jarvis, a resident ID, a name, or a special role. The owner can grant it to any resident through the existing capability controls.
+Added `house_doctor`, an ordinary House capability which is **disabled by default and requires an explicit owner grant per resident**. It is not bound to Jarvis, a resident ID, a name, or a special role. The owner can grant it to any resident through the existing capability controls.
 
 The initial capability has three actions:
 
@@ -96,10 +96,10 @@ The initial capability has three actions:
 - `inspect`: bounded operational metadata for one other active resident, including work-item IDs/status/priority, checkpoint IDs/status, and provider/capability outcome identifiers.
 - `reconcile_stale_work`: one exact expired ordinary work claim at a time, only if the target is already owner-paused, has no active/queued inference, has exactly one claimed non-work-run item, and the lease expiry is verifiably in the past.
 
-Overview/inspection do not reveal prompts, conversations, messages, workspace content, goals/tasks text, or memories. Reconciliation requires a one-use owner approval for that exact target/work item. House uses the shared durable attempt reconciler: it may requeue only when the exact attempt proves no House turn was created, settle a known terminal turn, or leave the target held when evidence is uncertain. It never replays provider requests or capability calls, unpauses a resident, resumes a work run, or resolves owner-only provider/capability reviews. The action is audited against both the caretaker and target resident.
+Overview/inspection do not reveal prompts, conversations, messages, workspace content, goals/tasks text, or memories. Reconciliation requires a one-use owner approval for that exact target/work item. House uses the shared durable attempt reconciler: it may requeue only when the exact attempt proves no House turn was created, settle a known terminal turn, or leave the target held when evidence is uncertain. It never replays provider requests or capability calls, unpauses a resident, resumes a work run, or resolves owner-only provider/capability reviews. The action is audited against both the Doctor and target resident.
 
 ### Regression coverage
 
-New tests cover exact missing-turn proof, missing lookup availability remaining unknown, continuation and archival without a mandatory owner note, default-off per-resident grants, privacy-limited caretaker inspection, stale-claim reconciliation, the live-lease guard, the owner-approval boundary, and provider uncertainty preservation.
+New tests cover exact missing-turn proof, missing lookup availability remaining unknown, continuation and archival without a mandatory owner note, default-off per-resident grants, privacy-limited Doctor inspection, stale-claim reconciliation, the live-lease guard, the owner-approval boundary, and provider uncertainty preservation.
 
 This is an initial operational assistant, not an autonomous fleet administrator. Broader lifecycle interventions, work-run recovery, reflection recovery, provider attestation, and social/message moderation remain outside its authority.
