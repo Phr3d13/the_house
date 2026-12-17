@@ -124,6 +124,8 @@ test('appointing a Doctor backfills owner-paused residents without paging the Do
     list: id => structuredClone(settings.get(id)?.lifecycle || {}),
     async enqueue(id, item) {
       const state = settings.get(id)?.lifecycle || { items: [] };
+      const existing = state.items.find(entry => entry.id === item.id);
+      if (existing) return { duplicate: true, item: existing };
       state.items.push({ ...structuredClone(item), status: 'pending' });
       settings.set(id, { ...(settings.get(id) || {}), lifecycle: state });
       return { duplicate: false, item };
