@@ -508,7 +508,7 @@ export class HouseSocialService {
       const recentCount = this.#db().prepare(`
         SELECT COUNT(*) AS count FROM house_social_contact_requests
         WHERE requester_kind = :kind AND requester_id = :id
-          AND created_at >= datetime('now', '-1 hour')
+          AND datetime(created_at) >= datetime('now', '-1 hour')
       `).get({ ':kind': requester.kind, ':id': requester.id })?.count || 0;
       if (recentCount >= this.maxRequestsPerHour) {
         throw new Error('Contact request rate limit reached; try again later');
