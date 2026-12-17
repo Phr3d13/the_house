@@ -197,3 +197,90 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   assert.match(liveLease.error, /lease has not expired/);
   assert.equal(stack.list(target.id).items.find(item => item.id === claimed.id).status, 'claimed');
 });
+
+test('resident caretaker never treats provider uncertainty as permission to replay or unpause work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-provider-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const caretaker = storage.createResident({
+    id: 'resident-caretaker-provider-actor',
+    name: 'Coordinator',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const target = storage.createResident({
+    id: 'resident-caretaker-provider-target',
+    name: 'Provider Uncertain Target',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const stack = new ResidentWorkStack({
+    storage,
+    now: () => new Date(Date.now() - 5 * 60_000),
+    leaseMs: 1_000,
+  });
+  const conversation = storage.createConversation({
+    id: 'resident-caretaker-provider-conversation',
+    resident_id: target.id,
+  });
+  await stack.enqueue(target.id, {
+    id: 'provider-uncertain-work-item',
+    type: 'intention',
+    source_id: 'provider-uncertain-work-source',
+    payload: { title: 'Provider uncertain task', conversation_id: conversation.id },
+  });
+  const claimed = await stack.claimNext(target.id);
+  const turn = storage.createConversationTurn({
+    resident_id: target.id,
+    conversation_id: conversation.id,
+    idempotency_key: claimed.active_attempt_key,
+    user_message: { id: 'provider-uncertain-user-message', content: 'A bounded test turn' },
+  });
+  storage.startConversationTurn(turn.turn.id);
+  storage.beginProviderAttempt({
+    request_id: 'provider-uncertain-request',
+    turn_id: turn.turn.id,
+    resident_id: target.id,
+    provider_id: 'ollama',
+    model_id: 'test-model',
+  });
+  storage.markProviderAttemptRunning('provider-uncertain-request');
+  storage.interruptConversationTurnForRecovery(
+    turn.turn.id,
+    'Backend cancellation could not be confirmed.',
+  );
+  await stack.setOwnerPaused(target.id, true, 'owner_test');
+
+  const api = new HouseAPI(storage, { workStack: stack });
+  api.setResidentCapability(caretaker.id, 'house_maintain_residents', { enabled: true });
+  const executor = new ToolExecutor({ storage, workStack: stack });
+  executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
+  executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
+
+  const result = await executor.executeResidentCapability(
+    caretaker.id,
+    'house_maintain_residents',
+    {
+      action: 'reconcile_stale_work',
+      resident_id: target.id,
+      work_item_id: claimed.id,
+    },
+    createResidentPrincipal(caretaker.id),
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.action, 'blocked');
+  assert.match(result.data.message, /provider outcome/i);
+  assert.equal(result.data.original_turn_replayed, false);
+  assert.equal(result.data.tool_calls_replayed, false);
+  assert.equal(result.data.resident_unpaused, false);
+  const after = stack.list(target.id);
+  assert.equal(after.owner_paused, true);
+  assert.equal(after.reason, 'provider_outcome_uncertain');
+  assert.equal(after.items.find(item => item.id === claimed.id).status, 'failed');
+  assert.equal(storage.getConversationTurn(turn.turn.id).status, 'interrupted');
+});
