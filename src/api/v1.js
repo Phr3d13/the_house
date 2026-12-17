@@ -1421,7 +1421,7 @@ export class HouseAPI {
           residents.push(...rows);
         }
         for (const patient of residents) {
-          if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
+          if (!patient?.id || patient.id === residentId) continue;
           const lifecycle = this.workStack.list(patient.id);
           let incidentState = listResidentDoctorIncidents(this.storage, patient.id);
           // Older installations may have an owner-paused resident from before
