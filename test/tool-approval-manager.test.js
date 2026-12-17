@@ -306,3 +306,40 @@ test('session approval is scoped to resident, conversation, and exact tool type'
     assert.equal((await pendingRequest).approved, false);
   }
 });
+
+test('Doctor follow-up approval audit is durably linked to its exact report and action item', async () => {
+  const activities = [];
+  const manager = new ToolApprovalManager({
+    storage: {
+      addAgencyActivity(input) {
+        activities.push(structuredClone(input));
+      },
+    },
+    timeoutMs: 5000,
+  });
+  const request = manager.request({
+    residentId: 'doctor-a',
+    toolName: 'house_doctor',
+    arguments: { action: 'reconcile_stale_work', resident_id: 'patient-a', work_item_id: 'patient-work-a' },
+    audit_context: {
+      report_id: 'doctor-report-a',
+      action_work_item_id: 'doctor-action-a',
+      patient_resident_id: 'patient-a',
+      target_work_item_id: 'patient-work-a',
+    },
+  });
+  const [pending] = manager.listPending();
+  assert.ok(pending);
+  assert.equal(manager.decide(pending.id, { decision: 'deny', reason: 'Keep the patient paused.' }, createOwnerPrincipal()).success, true);
+  const result = await request;
+  assert.equal(result.approved, false);
+  const audit = activities.find(activity => activity.status === 'denied');
+  assert.ok(audit);
+  assert.equal(audit.details.doctor_record_type, 'action_approval');
+  assert.equal(audit.details.doctor_resident_id, 'doctor-a');
+  assert.equal(audit.details.report_id, 'doctor-report-a');
+  assert.equal(audit.details.action_work_item_id, 'doctor-action-a');
+  assert.equal(audit.details.patient_resident_id, 'patient-a');
+  assert.equal(audit.details.target_work_item_id, 'patient-work-a');
+});
+
