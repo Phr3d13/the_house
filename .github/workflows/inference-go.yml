@@ -1,0 +1,70 @@
+name: House inference daemon CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "inference/daemon/**"
+      - ".github/workflows/inference-go.yml"
+  pull_request:
+    paths:
+      - "inference/daemon/**"
+      - ".github/workflows/inference-go.yml"
+  workflow_dispatch:
+    inputs:
+      full_suite:
+        description: "Run every vendored inference daemon Go test (slow)."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: house-inference-go-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  targeted:
+    name: Run cancellation and backend-idle regression tests
+    if: github.event_name != 'workflow_dispatch' || inputs.full_suite != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: inference/daemon/go.mod
+          cache-dependency-path: inference/daemon/go.sum
+
+      - name: Run targeted cancellation regression tests
+        working-directory: inference/daemon
+        run: |
+          go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle)$'
+          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence)$'
+
+  full-suite:
+    name: Run full vendored inference daemon Go test suite
+    if: github.event_name == 'workflow_dispatch' && inputs.full_suite == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: inference/daemon/go.mod
+          cache-dependency-path: inference/daemon/go.sum
+
+      - name: Run the full inference daemon test suite
+        working-directory: inference/daemon
+        run: go test ./...
