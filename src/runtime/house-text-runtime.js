@@ -1608,22 +1608,19 @@ export class HouseTextResidentRuntime {
                 }, {
                   lane: inferenceLane,
                   ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
-                  onDispatch: async () => {
+                  onDispatch: () => {
                     if (inferenceInvocations === 0 && taskIndex === 0) {
-                      active.dispatched = true;
                       executionContext.markDispatched();
+                      active.dispatched = true;
                     }
                     if (typeof request.event_reporter === 'function') {
-                      // Progress is observational. A disconnected UI/event
-                      // consumer must not turn an otherwise valid vision pass
-                      // into an inference failure.
-                      try {
-                        await reportEvent('turn.progress', {
-                          status: 'model_processing', phase: 'vision_analysis',
-                          invocation: inferenceInvocations + 1,
-                          image: taskIndex + 1, image_count: imageTasks.length,
-                        });
-                      } catch { /* best-effort progress notification */ }
+                      // Progress is observational and must not delay the final
+                      // provider-lane safety check or House's dispatch boundary.
+                      void reportEvent('turn.progress', {
+                        status: 'model_processing', phase: 'vision_analysis',
+                        invocation: inferenceInvocations + 1,
+                        image: taskIndex + 1, image_count: imageTasks.length,
+                      }).catch(() => { /* best-effort progress notification */ });
                     }
                   },
                   onEvent: async event => {
@@ -1809,21 +1806,19 @@ export class HouseTextResidentRuntime {
               }
             }
           },
-          onDispatch: async () => {
+          onDispatch: () => {
             if (inferenceInvocations === 0) {
-              active.dispatched = true;
               executionContext.markDispatched();
+              active.dispatched = true;
             }
             if (typeof request.event_reporter === 'function') {
-              try {
-                await reportEvent('turn.progress', {
-                  status: 'model_processing',
-                  phase: 'inference',
-                  invocation: inferenceInvocations + 1,
-                });
-              } catch (error) {
+              void reportEvent('turn.progress', {
+                status: 'model_processing',
+                phase: 'inference',
+                invocation: inferenceInvocations + 1,
+              }).catch(error => {
                 console.warn('[House runtime] Could not publish inference dispatch progress:', error.message);
-              }
+              });
             }
           },
           onEvent: async event => {

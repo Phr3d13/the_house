@@ -288,6 +288,88 @@ test('durable provider attempts can be reconciled by a paused owner without rewr
 });
 
 
+test('resident deletion preserves unresolved provider evidence until the exact request is confirmed idle', async t => {
+  const harness = await createHarness(t);
+  const { storage, resident, conversation, workStack, api } = harness;
+  const created = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-delete-guard-turn',
+    user_message: { id: 'provider-delete-guard-user', content: 'Provider may still be active.' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.beginProviderAttempt({
+    request_id: 'provider-delete-guard-request',
+    turn_id: created.turn.id,
+    resident_id: resident.id,
+    provider_id: 'ollama',
+    model_id: 'qwen3:4b',
+  });
+  storage.markProviderAttemptRunning('provider-delete-guard-request');
+  storage.finishProviderAttempt({
+    request_id: 'provider-delete-guard-request',
+    status: 'uncertain',
+    error_code: 'inference_cancellation_unconfirmed',
+  });
+  storage.interruptConversationTurnForRecovery(
+    created.turn.id,
+    'backend cancellation could not be confirmed',
+  );
+  await workStack.setOwnerPaused(resident.id, true, 'provider_outcome_uncertain');
+
+  const rejected = await api.deleteResident(resident.id);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.error, /provider request outcome/i);
+  assert.ok(storage.getResident(resident.id), 'the resident identity must remain available for recovery');
+  assert.equal(
+    storage.countUnresolvedProviderModelAttempts({ provider_id: 'ollama', model_id: 'qwen3:4b' }),
+    1,
+  );
+  assert.equal(storage.deleteResident(resident.id), false,
+    'the storage boundary must refuse to cascade away uncertain provider evidence');
+
+  storage.recordProviderRecoveryReview({
+    resident_id: resident.id,
+    turn_id: created.turn.id,
+    request_id: 'provider-delete-guard-request',
+    decision: 'confirmed_provider_idle',
+    evidence_note: 'Verified the exact provider request is no longer active.',
+  });
+
+  const legacyTurn = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'provider-delete-guard-legacy-turn',
+    user_message: { id: 'provider-delete-guard-legacy-user', content: 'Legacy provider execution may still be active.' },
+  });
+  storage.startConversationTurn(legacyTurn.turn.id);
+  storage.markConversationTurnUncertain(
+    legacyTurn.turn.id,
+    'backend cancellation could not be confirmed',
+  );
+  storage.interruptConversationTurnForRecovery(
+    legacyTurn.turn.id,
+    'backend cancellation could not be confirmed',
+  );
+  assert.equal(storage.deleteResident(resident.id), false,
+    'storage must preserve legacy untracked provider uncertainty too');
+  const legacyDeleteRejected = await api.deleteResident(resident.id);
+  assert.equal(legacyDeleteRejected.success, false);
+  assert.match(legacyDeleteRejected.error, /legacy provider outcome/i);
+
+  storage.recordProviderRecoveryReview({
+    resident_id: resident.id,
+    turn_id: legacyTurn.turn.id,
+    request_id: null,
+    decision: 'confirmed_provider_idle',
+    evidence_note: 'Verified the legacy provider execution is no longer active.',
+  });
+
+  const deleted = await api.deleteResident(resident.id);
+  assert.equal(deleted.success, true);
+  assert.equal(storage.getResident(resident.id), null);
+});
+
 test('provider recovery can settle one exact request without clearing other requests on the same turn', async t => {
   const harness = await createHarness(t);
   const { storage, resident, conversation, workStack, api } = harness;

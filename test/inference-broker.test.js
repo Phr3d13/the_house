@@ -359,6 +359,278 @@ test('broker reports dispatched cancellation as uncertain when backend does not 
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('broker quarantines only the uncertain provider/model lane until exact owner idle review', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const attempts = new Map();
+  const reviews = new Map();
+  const invocationRows = [];
+  let starts = 0;
+  const storage = {
+    beginProviderAttempt(row) {
+      attempts.set(row.request_id, { ...row, status: 'dispatching' });
+    },
+    markProviderAttemptRunning(requestId) {
+      const row = attempts.get(requestId);
+      if (row) row.status = 'running';
+    },
+    finishProviderAttempt(row) {
+      const attempt = attempts.get(row.request_id);
+      if (!attempt) throw new Error('missing provider attempt');
+      attempt.status = row.status;
+      attempt.error_code = row.error_code;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(attempt =>
+        attempt.provider_id === provider_id &&
+        attempt.model_id === model_id &&
+        attempt.status === 'uncertain' &&
+        reviews.get(attempt.request_id) !== 'confirmed_provider_idle'
+      ).length;
+    },
+    recordInferenceInvocation(row) {
+      invocationRows.push(row);
+    },
+  };
+  const residencyManager = new ModelResidencyManager();
+  let modelRetentionCalls = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async retainModel() {
+      modelRetentionCalls++;
+      return { retained: true };
+    },
+    async startInference(req) {
+      starts++;
+      if (req.request_id === 'uncertain-lane-request') {
+        return {
+          events: (async function* () { await new Promise(() => {}); })(),
+          async cancel() { return false; },
+          async close() { return true; },
+        };
+      }
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler, adapters: [adapter], storage, residencyManager, idleTimeoutMs: 20,
+  });
+
+  await assert.rejects(
+    broker.execute(request({ request_id: 'uncertain-lane-request' })),
+    error => error.code === 'inference_cancellation_unconfirmed',
+  );
+  assert.equal(attempts.get('uncertain-lane-request')?.status, 'uncertain');
+  assert.equal(
+    residencyManager.isModelActive('fake/fake-model'),
+    true,
+    'uncertain backend execution remains active in House residency accounting',
+  );
+
+  const deferredLease = await broker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'another-resident',
+    reason: 'Must not mutate a model whose prior provider request is uncertain',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(deferredLease.granted, false);
+  assert.equal(deferredLease.reason, 'provider_outcome_uncertain');
+  assert.equal(modelRetentionCalls, 0, 'an uncertain model must not receive keep-alive/load/unload requests or a warm lease');
+
+  // Simulate a House process restart: in-memory active state is gone, but the
+  // durable provider attempt still prevents a keep-alive or unload operation.
+  const restartedBroker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    residencyManager: new ModelResidencyManager(),
+  });
+  const restartLease = await restartedBroker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'resident-after-restart',
+    reason: 'Provider activity remains uncertain after House restart',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(restartLease.granted, false);
+  assert.equal(restartLease.reason, 'provider_outcome_uncertain');
+  assert.equal(modelRetentionCalls, 0, 'durable quarantine must also block provider lifecycle operations after restart');
+
+  await assert.rejects(
+    broker.execute(request({ request_id: 'blocked-same-lane' })),
+    error => error.code === 'inference_provider_model_quarantined',
+  );
+  assert.equal(starts, 1, 'a quarantined lane must not reach the provider');
+  assert.equal(
+    invocationRows.find(row => row.request_id === 'blocked-same-lane')?.status,
+    'not_dispatched',
+  );
+
+  reviews.set('uncertain-lane-request', 'confirmed_provider_idle');
+  const warmAfterReview = await broker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'resident-after-review',
+    reason: 'Warm the model after exact idle confirmation',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(warmAfterReview.granted, true);
+  assert.equal(warmAfterReview.retention, 'provider_confirmed');
+  assert.equal(modelRetentionCalls, 1,
+    'the owner review should release the retained active marker and permit warm residency without another inference');
+
+  const otherModel = await broker.execute(request({
+    request_id: 'other-model-remains-available',
+    model: { provider_id: 'fake', model_id: 'other-model' },
+  }));
+  assert.equal(otherModel.status, 'completed');
+  assert.equal(starts, 2, 'a different model lane remains eligible');
+
+  const resumed = await broker.execute(request({ request_id: 'same-lane-after-review' }));
+  assert.equal(resumed.status, 'completed');
+  assert.equal(starts, 3, 'the exact provider/model lane reopens after owner confirmation');
+  assert.equal(scheduler.getStats().active, 0);
+  assert.equal(residencyManager.isModelActive('fake/fake-model'), false,
+    'the retained residency marker clears after exact idle confirmation and a new terminal request');
+});
+
+test('queued model retention rechecks quarantine before calling the provider', async () => {
+  let unresolvedAttempts = 0;
+  let retentionCalls = 0;
+  let releaseFirstRetention;
+  let notifyFirstRetentionStarted;
+  const firstRetentionStarted = new Promise(resolve => { notifyFirstRetentionStarted = resolve; });
+  const firstRetentionGate = new Promise(resolve => { releaseFirstRetention = resolve; });
+  const storage = {
+    countUnresolvedProviderModelAttempts() { return unresolvedAttempts; },
+    recordInferenceInvocation() {},
+  };
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      throw new Error('Inference is not part of the retention-queue test');
+    },
+    async retainModel() {
+      retentionCalls++;
+      if (retentionCalls === 1) {
+        notifyFirstRetentionStarted();
+        await firstRetentionGate;
+      }
+      return { retained: true };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    residencyManager: new ModelResidencyManager(),
+  });
+
+  const first = broker.setResidentAwake({
+    residentId: 'resident-a', modelKey: 'fake/model-a',
+  });
+  await firstRetentionStarted;
+  const queued = broker.setResidentAwake({
+    residentId: 'resident-b', modelKey: 'fake/model-a',
+  });
+
+  // The second retain passed its initial safety check but is waiting behind
+  // the first provider operation. A new uncertainty must stop it at execution.
+  unresolvedAttempts = 1;
+  releaseFirstRetention();
+  const [firstResult, queuedResult] = await Promise.all([first, queued]);
+
+  assert.equal(firstResult.retained, true);
+  assert.equal(queuedResult.retained, false);
+  assert.equal(retentionCalls, 1, 'the queued provider retain must be suppressed by the recheck');
+});
+
+test('broker rechecks provider/model quarantine after an awaited dispatch observer', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const attempts = new Map();
+  let starts = 0;
+  const storage = {
+    beginProviderAttempt(row) {
+      attempts.set(row.request_id, { ...row, status: 'dispatching' });
+    },
+    markProviderAttemptRunning(requestId) {
+      const row = attempts.get(requestId);
+      if (row) row.status = 'running';
+    },
+    finishProviderAttempt(row) {
+      const attempt = attempts.get(row.request_id);
+      if (!attempt) throw new Error('missing provider attempt');
+      attempt.status = row.status;
+      attempt.error_code = row.error_code;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(attempt =>
+        attempt.provider_id === provider_id &&
+        attempt.model_id === model_id &&
+        attempt.status === 'uncertain'
+      ).length;
+    },
+    recordInferenceInvocation() {},
+  };
+  let releaseObserver;
+  let notifyObserverStarted;
+  const observerStarted = new Promise(resolve => { notifyObserverStarted = resolve; });
+  const observerGate = new Promise(resolve => { releaseObserver = resolve; });
+  let notifyFirstStarted;
+  const firstStarted = new Promise(resolve => { notifyFirstStarted = resolve; });
+
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      starts++;
+      if (req.request_id === 'first-uncertain-request') {
+        notifyFirstStarted();
+        return {
+          events: (async function* () { await new Promise(() => {}); })(),
+          async cancel() { return false; },
+          async close() { return true; },
+        };
+      }
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler, adapters: [adapter], storage, idleTimeoutMs: 30,
+  });
+
+  const first = broker.execute(request({ request_id: 'first-uncertain-request' }));
+  await firstStarted;
+  const racing = broker.execute(request({ request_id: 'waiting-at-dispatch-observer' }), {
+    onDispatch: async () => {
+      notifyObserverStarted();
+      await observerGate;
+    },
+  });
+  await observerStarted;
+
+  await assert.rejects(first, error =>
+    error.code === 'inference_cancellation_unconfirmed');
+  releaseObserver();
+  await assert.rejects(racing, error =>
+    error.code === 'inference_provider_model_quarantined');
+
+  assert.equal(starts, 1, 'the waiting request must be stopped before provider dispatch');
+  assert.equal(attempts.get('waiting-at-dispatch-observer')?.status, 'not_dispatched');
+  assert.equal(scheduler.getStats().active, 0);
+});
+
 test('broker borrows coordinator admission without acquiring a second scheduler permit', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });

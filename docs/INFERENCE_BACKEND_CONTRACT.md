@@ -45,13 +45,15 @@ Lifecycle telemetry is separate from resident-visible inference events. It must 
 
 ## Deadlines
 
-Ordinary House conversation turns receive an absolute deadline from `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`, defaulting to 1800000 ms (30 minutes). The supported range is 1–86400000 ms (24 hours), so a two-hour default can be configured with `HOUSE_CONVERSATION_TURN_TIMEOUT_MS=7200000`. The deadline begins when House accepts the turn and is carried through per-resident FIFO admission and runtime execution. Explicit per-turn `timeout` or `deadline_at` values remain authoritative. Autonomy may continue to supply its own timeout.
+Ordinary House conversation turns receive an absolute deadline from `HOUSE_CONVERSATION_TURN_TIMEOUT_MS`, which defaults to `0` (disabled). An owner may configure a positive value from 1 second to 24 hours; for example, `HOUSE_CONVERSATION_TURN_TIMEOUT_MS=7200000` sets a two-hour turn deadline. The deadline begins when House accepts the turn and is carried through per-resident FIFO admission and runtime execution. Explicit per-turn `timeout` or `deadline_at` values remain authoritative. Autonomy continues to supply its own bounded timeout.
 
 The broker's `HOUSE_INFERENCE_IDLE_TIMEOUT_MS` is a separate inactivity guard (default 1800000 ms / 30 minutes). It measures silence between inference stream events, not total turn duration. The default 30-minute inactivity window is independent of the overall turn deadline. It can be configured separately when needed, for example `HOUSE_INFERENCE_IDLE_TIMEOUT_MS=7200000` for a two-hour inactivity window. Increasing it also means a genuinely stalled stream can take longer to be detected.
 
 ## Provider cancellation and ownership
 
 Closing an HTTP connection is not proof that a provider stopped executing. The current Ollama adapter waits for local transport closure and returns `false` from `cancel()`, because the Ollama API used here does not provide a backend cancellation acknowledgement. House must preserve that uncertainty and must not release or retry work on the assumption that the provider definitely stopped.
+
+When cancellation is unconfirmed, House durably quarantines the affected provider/model lane across residents and restarts. New inference requests and model load/retain/unload operations for that lane are not dispatched until the latest owner review for every unresolved request confirms that exact provider request is idle. House also preserves the model's active-residency marker while the outcome is unknown, so rest and resource-pressure reconciliation cannot unload a model that may still be executing. Resident deletion is blocked while provider attempts or legacy provider uncertainty remain unresolved, preventing a cascade from erasing the durable quarantine evidence. Other provider/model lanes remain eligible. This is deliberately narrower than a global provider shutdown, but it does not claim that the underlying backend has stopped.
 
 A future House-controlled inference backend should implement this same contract while adding execution inspection and explicit backend acknowledgements: queued/loading/generating/terminal state, provider-side request identity, cancellation confirmation, and resource-release confirmation. That lets House replace Ollama without changing turn coordination, persistence, or resident identity.
 

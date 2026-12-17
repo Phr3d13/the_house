@@ -880,6 +880,8 @@ Determine and measure:
 
 Record queue wait, model-load wait, time to first content, generation duration, total permit/slot occupancy, token throughput, and terminal settlement separately. A resident waiting for model load must not be reported as actively generating; a locally closed stream must not be treated as proof that backend generation stopped.
 
+An unconfirmed cancellation must also quarantine the exact provider/model lane across residents and House restarts. New inference requests and model load/retain/unload operations for that lane are blocked until each unresolved request has an exact owner review confirming provider idleness. House retains an active-residency marker while the outcome is unknown so rest or resource-pressure reconciliation cannot unload a possibly active model. Different provider/model lanes remain eligible; this is not a blanket House-wide pause.
+
 Review the existing purpose-lane scheduler and model-residency manager as one system. Determine whether the current lane and keep-alive behavior remains fair under mixed workloads, and whether model residency is creating more contention than it removes.
 
 ### 15.4 Validate layered admission and overload policy
@@ -915,7 +917,7 @@ Exercise crash and failure boundaries across:
 
 Verify that House resumes only from exact durable evidence. Completed work must not repeat; uncertain provider or tool effects remain quarantined; a safe continuation is a new bounded attempt linked to its checkpoint, never a replay of an old model turn or already-applied side effect.
 
-Stress several simultaneous failures and prove recovery is scoped. One resident's uncertain provider attempt should not freeze the entire fleet if other provider lanes and work are demonstrably safe. Conversely, global storage corruption, loss of database ownership, or shared-provider uncertainty must not be misrepresented as a resident-local issue.
+Stress several simultaneous failures and prove recovery is scoped. One resident's uncertain provider attempt should not freeze the entire fleet if other provider lanes and work are demonstrably safe. A request that is uncertain must prevent new dispatches to its exact provider/model lane until request-scoped idle confirmation; another model lane must remain available when its isolation is independently safe. Conversely, global storage corruption, loss of database ownership, or shared-provider uncertainty must not be misrepresented as a resident-local issue.
 
 Verify that owner pause survives resource recovery, retry, events, and process restart. Owner stop must drain/cancel only what House can prove it owns and must report uncertainty when backend cancellation is not confirmed. Routine software failures should be self-reconciled; owner escalation is reserved for physical, external-authority, irreversible-consent, or resident-continuity risks that House cannot safely contain.
 

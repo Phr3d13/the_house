@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.39.0';
+export const SCHEMA_VERSION = '1.41.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1707,6 +1707,18 @@ export const DATABASE_MIGRATIONS = [
     down: `
       DROP TABLE IF EXISTS house_social_notifications;
     `,
+  },
+  {
+    version: '1.41.0',
+    up: `
+      -- Broker admission must find unresolved cancellations for one
+      -- provider/model lane without a bounded in-memory history scan.
+      CREATE INDEX idx_house_provider_attempts_lane_status
+        ON house_provider_attempts(provider_id, model_id, status, started_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
+    `,
   }
 ];
 
@@ -1714,7 +1726,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.40.0',
+      version: '1.41.0',
     },
   },
 ];
