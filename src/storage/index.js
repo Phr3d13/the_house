@@ -1143,7 +1143,11 @@ export class DatabaseStorage {
     if (!['owner', 'member'].includes(role)) throw new TypeError('Conversation participant role must be owner or member');
     if (participantKind === 'user' && !this.getHouseUser(participantId)) throw new Error('House user not found');
     if (participantKind === 'resident' && !this.getResident(participantId)) throw new Error('Resident not found');
-    if (!this.getConversation(conversationId)) throw new Error('Conversation not found');
+    const conversation = this.getConversation(conversationId);
+    if (!conversation) throw new Error('Conversation not found');
+    if (conversation.kind === 'autonomy') {
+      throw new Error('Internal autonomy conversations cannot have additional participants');
+    }
     this.db.prepare(`
       INSERT INTO house_conversation_participants
         (conversation_id, participant_kind, participant_id, role)
@@ -1268,6 +1272,13 @@ export class DatabaseStorage {
 
   isConversationParticipant(conversationId, participantKind, participantId) {
     if (!['user', 'resident'].includes(participantKind)) return false;
+    const conversation = this.getConversation(conversationId);
+    if (!conversation) return false;
+    // Internal autonomy threads are always private to their primary resident,
+    // even if a stale or manually-created participant row exists.
+    if (conversation.kind === 'autonomy') {
+      return participantKind === 'resident' && conversation.resident_id === participantId;
+    }
     const explicit = this.db.prepare(`
       SELECT 1 FROM house_conversation_participants
       WHERE conversation_id = :conversation_id
@@ -1277,11 +1288,7 @@ export class DatabaseStorage {
       ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
     });
     if (explicit) return true;
-    if (participantKind === 'resident') {
-      const conversation = this.getConversation(conversationId);
-      return Boolean(conversation && conversation.resident_id === participantId);
-    }
-    return false;
+    return participantKind === 'resident' && conversation.resident_id === participantId;
   }
 
   getConversationParticipants(conversationId) {
