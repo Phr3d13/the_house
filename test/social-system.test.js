@@ -557,6 +557,13 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(storage.isHouseUserAuthorizedForConversation(outsider.id, conversation.id), false);
   assert.equal(storage.isHouseUserGrantedResident(alice.id, resident.id), false);
   assert.equal(storage.isHouseUserGrantedResident(bob.id, resident.id), false);
+  storage.createConversationMessage({
+    id: 'dm-flow-private-tool-record',
+    conversation_id: conversation.id,
+    role: 'tool',
+    content: 'PRIVATE_TOOL_EXECUTION_OUTPUT',
+    metadata: { source: 'native_tool' },
+  });
   const bobInbox = social.listDirectConversations({ kind: 'user', id: bob.id });
   assert.equal(bobInbox[0].unread_count, 1, 'the request opener is unread for the recipient');
   assert.equal(bobInbox[0].message_count, 1, 'the inbox exposes an authoritative count for bounded transcript paging');
@@ -566,6 +573,8 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(opener.length, 1);
   assert.equal(opener[0].content, 'Would you like to chat?');
   assert.equal(opener[0].metadata.sender.id, alice.id);
+  assert.equal(JSON.stringify(opener).includes('PRIVATE_TOOL_EXECUTION_OUTPUT'), false,
+    'Social participants cannot read private resident tool execution records');
   const reply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
   assert.equal(reply.duplicate, false);
   assert.equal(reply.message.id, 'dm-reply-1');
@@ -574,6 +583,7 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(duplicateReply.message.id, 'dm-reply-1');
   const aliceMessages = social.listDirectMessages({ kind: 'user', id: alice.id }, conversation.id);
   assert.equal(aliceMessages.length, 2);
+  assert.equal(JSON.stringify(aliceMessages).includes('PRIVATE_TOOL_EXECUTION_OUTPUT'), false);
   assert.equal(aliceMessages[1].id, 'dm-reply-1');
   assert.equal(aliceMessages[1].content, 'Absolutely.');
   assert.equal(aliceMessages[1].metadata.sender.id, bob.id);
