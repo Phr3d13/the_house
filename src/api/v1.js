@@ -3552,7 +3552,7 @@ export class HouseAPI {
 
   listAgencyActivity(residentId, query = {}, principal = null) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    const privateDoctorActivity = new Set(['doctor_report', 'doctor_report_dispatch', 'doctor_report_acknowledged']);
+    const privateDoctorActivity = new Set(['doctor_inspection', 'doctor_report', 'doctor_report_dispatch', 'doctor_report_acknowledged']);
     const visibleActivities = this.storage.listAgencyActivity(residentId, query).filter(activity =>
       principal?.kind === 'owner' || !privateDoctorActivity.has(activity.activity_type));
     const activities = visibleActivities.map(activity => {
