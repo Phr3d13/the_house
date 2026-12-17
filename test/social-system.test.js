@@ -399,8 +399,11 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(opener[0].content, 'Would you like to chat?');
   assert.equal(opener[0].metadata.sender.id, alice.id);
   const reply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
-  assert.equal(reply.id, 'dm-reply-1');
-  assert.equal(social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1').id, 'dm-reply-1');
+  assert.equal(reply.duplicate, false);
+  assert.equal(reply.message.id, 'dm-reply-1');
+  const duplicateReply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
+  assert.equal(duplicateReply.duplicate, true);
+  assert.equal(duplicateReply.message.id, 'dm-reply-1');
   assert.equal(social.listDirectMessages({ kind: 'user', id: alice.id }, conversation.id).length, 2);
   assert.throws(() => social.sendDirectMessage({ kind: 'user', id: outsider.id }, conversation.id, 'Intrusion', 'dm-intrusion'), /Direct conversation not found/);
   assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
