@@ -1865,6 +1865,21 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
   assert.equal(userActivity.status, 200);
   assert.doesNotMatch(JSON.stringify(await userActivity.json()), /Private Doctor report|A bounded test diagnosis|Test evidence|CONFIDENTIAL_INSPECTION_RECEIPT/);
 
+  const ungrantedUser = server.storage.createHouseUser({
+    login_name: 'doctor-report-ungranted-user',
+    display_name: 'Doctor Report Ungranted User',
+  });
+  const ungrantedCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: ungrantedUser.id,
+    key_hash: ungrantedCredential.key_hash,
+    key_prefix: ungrantedCredential.key_prefix,
+  });
+  const ungrantedActivity = await fetch(`${baseUrl}/api/v1/residents/${doctor.id}/activity`, {
+    headers: { 'X-API-Key': ungrantedCredential.key },
+  });
+  assert.equal(ungrantedActivity.status, 404, 'resident activity remains scoped to explicit resident grants');
+
   const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
   assert.equal(ownerList.status, 200);
   const ownerReports = await ownerList.json();
