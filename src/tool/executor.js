@@ -289,8 +289,10 @@ export class ToolExecutor {
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
-    this.socialService = options.socialService ||
-      (this.storage ? new HouseSocialService(this.storage) : null);
+    this.socialService = options.socialService || (
+      typeof this.storage?.getHouseUser === 'function' && typeof this.storage?.getResident === 'function'
+        ? new HouseSocialService(this.storage) : null
+    );
     this.approvalManager = options.approvalManager || null;
     this.diagnostics = options.diagnostics || null;
     this.workspace = options.workspace || null;
@@ -320,7 +322,9 @@ export class ToolExecutor {
 
   setStorage(storage) {
     this.storage = storage || null;
-    this.socialService = this.storage ? new HouseSocialService(this.storage) : null;
+    this.socialService = typeof this.storage?.getHouseUser === 'function' &&
+      typeof this.storage?.getResident === 'function'
+      ? new HouseSocialService(this.storage) : null;
   }
 
   setResidencyBroker(broker) {
