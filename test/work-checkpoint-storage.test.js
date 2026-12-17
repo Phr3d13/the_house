@@ -681,6 +681,8 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP INDEX IF EXISTS idx_house_social_message_requests_recipient;
     DROP INDEX IF EXISTS idx_house_social_message_requests_one_pending_pair;
     DROP TABLE IF EXISTS house_social_message_requests;
+    DROP INDEX IF EXISTS idx_house_social_mutes_actor;
+    DROP TABLE IF EXISTS house_social_mutes;
     DROP TABLE IF EXISTS house_social_message_preferences;
     DROP INDEX IF EXISTS idx_house_social_audit_created;
     DROP INDEX IF EXISTS idx_house_social_audit_actor;
@@ -1146,6 +1148,8 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_social_message_requests_recipient;
     DROP INDEX IF EXISTS idx_house_social_message_requests_one_pending_pair;
     DROP TABLE IF EXISTS house_social_message_requests;
+    DROP INDEX IF EXISTS idx_house_social_mutes_actor;
+    DROP TABLE IF EXISTS house_social_mutes;
     DROP TABLE IF EXISTS house_social_message_preferences;
     DROP INDEX IF EXISTS idx_house_social_audit_created;
     DROP INDEX IF EXISTS idx_house_social_audit_actor;
