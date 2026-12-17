@@ -213,6 +213,7 @@ test('an unassigned pause incident is retained and backfilled after the patient 
     listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
       [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
     addAgencyActivity(input) {
+      if (input.details?.doctor_record_type === 'incident') throw new Error('simulated incident journal write failure');
       const row = { id: input.id || `activity:${activities.size + 1}`, ...structuredClone(input),
         details: structuredClone(input.details || {}), created_at: new Date().toISOString() };
       activities.set(row.id, row);
@@ -225,9 +226,9 @@ test('an unassigned pause incident is retained and backfilled after the patient 
   const paused = await api.controlResidentLifecycle('patient-a', { action: 'pause', reason: 'review this interruption' });
   assert.equal(paused.success, true);
   assert.equal(paused.data.doctor_pages_queued, 0);
-  assert.equal(paused.data.doctor_page_error, null);
-  const incident = [...activities.values()].find(row => row.details?.doctor_record_type === 'incident');
-  assert.ok(incident, 'House journals the incident even without an appointed Doctor');
+  assert.match(paused.data.doctor_page_error, /simulated incident journal write failure/);
+  const incident = [...activities.values()].find(row => row.details?.doctor_record_type === 'incident_delivery_failure');
+  assert.ok(incident, 'House retains a confidential recoverable incident journal when the primary incident write fails');
 
   const resumed = await api.controlResidentLifecycle('patient-a', { action: 'resume' });
   assert.equal(resumed.success, true);
