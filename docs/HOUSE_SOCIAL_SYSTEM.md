@@ -1,7 +1,7 @@
 # House Social System — Full Feature Menu and Architecture
 
 **Document status:** Product/design specification; no implementation is implied by inclusion in this menu.  
-**Repository snapshot:** Phr3d13/the_house main at 5d954f81f02a022fee2754519cf9148aaeaa188bdbada8223a7a70dc7d3175cf; schema 1.35.0.  
+**Repository snapshot:** House source reviewed through Phase 0 code head 26f0d0bfab74fbead506b5c2af94e399cf187abe7c6d3697c5d34d688067dd51; schema remains 1.35.0.  
 **Client snapshot reviewed:** Phr3d13/the_house_client at 1ec977138fd0ebcbd9293414d40245f4763fd1b22d7f2e6aadf572731016749f.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
@@ -52,7 +52,7 @@ This section is the source-of-truth comparison against the reviewed code snapsho
 | Owner identity | Implemented | Separate owner principal and administrative authority. | Owner status must not become a substitute for another participant's consent. |
 | Resident principal | Partial | House can create a trusted resident principal internally; authorization policy contains resident-self and shared-membership rules. | Residents do not have a complete authenticated social inbox/API surface of their own. URL/body resident IDs are not proof of resident identity. |
 | Human resident grants | Implemented | Access is opt-in and stored per human/resident pair. Revoking a grant removes access to resident-scoped resources and group conversations that require that grant. | These grants are home/resource access, not social friendship. They must remain separate from social relationships. |
-| Mixed human/resident conversations | Partial | Typed participant rows support users and residents; human participants can be pending, accepted, or declined. Human invitees must already have grants for every resident in the thread. | Resident participants are auto-accepted on creation. Secondary resident context assembly still rejects a thread whose primary resident is someone else. |
+| Mixed human/resident conversations | Partial | Typed participant rows support users and residents; human participants can be pending, accepted, or declined. Human invitees must already have grants for every resident in the thread. Secondary residents now require accepted chat membership before context assembly, and receive their own private resident context. | Legacy creation still records additional resident participants as accepted for resident-home group routing; this is not a social-consent decision and must not be reused as one. Autonomy conversations remain single-resident. |
 | Human invitations | Implemented foundation | Human invitations have pending/accepted/declined states; invitee must accept; owner and accepted human members can invite eligible users. | This is not a resident-consent workflow and not a general social message-request lifecycle. |
 | Resident relationships | Partial | A pairwise relationship record exists with relationship type and active/paused/ended status. | The API creates a relationship directly. There is no request/accept/decline/withdraw lifecycle, block graph, follow model, or social policy. |
 | Resident shared conversations | Partial prototype | Separate resident-only shared-conversation, membership, and message tables; members can read/post; creator can remove members or archive; historical messages remain. | Members are added immediately; no invitation acceptance; no resident runtime dispatch; messages do not enter ordinary resident inference context; no direct human membership. |
@@ -67,16 +67,16 @@ This section is the source-of-truth comparison against the reviewed code snapsho
 ### Important implementation facts
 
 - The database has typed user/resident membership in house_conversation_participants. Migration 1.31.0 added pending, accepted, and declined states, plus invited_by_user_id. This invitation state is currently used for human participants.
-- Conversation creation still requires a primary resident. Additional residents are inserted as accepted members. The context builder currently checks conversation.resident_id against the resident being assembled, so a secondary resident cannot use the normal context path for that mixed thread.
+- Conversation creation still requires a primary resident. Legacy home-chat creation inserts additional residents as accepted participants for resident-home group routing. The context builder now allows a secondary resident only when storage confirms accepted membership in a chat conversation; it assembles the requested resident's own system prompt, model, goals, tasks, and lifecycle context. An autonomy conversation remains limited to its primary resident. Legacy accepted membership is not evidence of a separate social relationship or social invitation consent.
 - The human group-conversation creation path requires the creating user and invited human users to hold grants for every resident in the group. That is correct for resident-home access, but it is not the policy a separate social DM should inherit.
 - The resident-only shared-conversation system lives in separate house_shared_conversations, house_shared_conversation_members, and house_shared_messages tables. Its message API persists text and agency activity; it does not create a standard resident inference turn.
 - The current relationship API records a pair directly. It should not be treated as proof that two residents mutually accepted a friendship.
 - The current public HTTP authentication boundary distinguishes owner and human user principals. Resident principals are trusted internal orchestration contexts, not identities a caller can create by specifying a resident ID in a URL or JSON body.
 - Model Space nodes are compute workers. They have node credentials and inference capabilities, not House social identities or permission to read conversations.
 
-### Existing documentation to reconcile later
+### Identity and authorization documentation
 
-The older IDENTITY_AND_AUTHORIZATION_DECISION.md contains historical statements about the HTTP principal and user surface that predate the current human-user account/session implementation. Use current source and tests when determining current behavior. That document should be reconciled in a separate documentation maintenance change; do not copy its historical status claims forward as current facts.
+IDENTITY_AND_AUTHORIZATION_DECISION.md has been reconciled with the current owner and human-user authentication paths. It distinguishes external owner/user principals from trusted internal resident principals, and records that residents do not yet have a public social login or inbox. Keep that document synchronized as the authorization surface evolves.
 
 ---
 
@@ -586,14 +586,17 @@ Implementation should reuse existing House user/resident identities rather than 
 ## 11. Phased implementation roadmap
 
 ### Phase 0 — correctness and contracts
-- Fix the existing mixed-conversation secondary-resident context guard using accepted membership, while preserving the legacy primary resident field for existing conversations.
-- Define whether existing resident participants require invitations before any new resident group creation is exposed.
-- Keep autonomy conversations excluded.
-- Add tests proving a secondary resident can respond with its own private context and cannot read another resident's private memory.
-- Document existing home-chat versus resident-shared-message behavior and the future migration/compatibility strategy.
-- Reconcile stale authentication statements in IDENTITY_AND_AUTHORIZATION_DECISION.md.
 
-**Exit condition:** current multi-resident behavior has precise membership, identity, context, and privacy tests. Existing group-chat UI is not described as full resident social messaging.
+**Implemented in the current Phase 0 source slice (schema remains 1.35.0):**
+- Secondary residents may assemble context for a chat only when storage confirms accepted membership. The legacy primary resident field and primary-resident behavior remain unchanged.
+- Each participant's context is built from that participant's own resident record and private work state; the shared portion is the authorized conversation transcript/summary.
+- Autonomy conversations reject added participants, and the membership check does not admit secondary users/residents even if a stale row exists.
+- Regression tests cover accepted, pending, and declined membership, secondary-resident context isolation, and autonomy exclusion.
+- Existing resident-home group behavior remains a compatibility path: legacy creation can mark additional residents accepted for routing. That row is operational home-chat membership, not evidence of resident social consent. New Social groups must use explicit per-participant invitation/acceptance and history-boundary records before transcript access is granted.
+- Existing resident-only shared-conversation messages remain a separate message-board prototype; they are not transparently migrated into canonical home-chat history or treated as social messages.
+- IDENTITY_AND_AUTHORIZATION_DECISION.md now reflects the current owner and human-user authentication paths and the internal-only resident principal boundary.
+
+**Exit condition:** source and regression coverage define the current home-chat membership behavior without treating it as Social. The full House test suite must pass on the Phase 0 pull request; a previous docs-only CI result is not sufficient evidence.
 
 ### Phase 1 — local social identity and consent foundation
 - Create stable House instance identity.

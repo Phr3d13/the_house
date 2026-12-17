@@ -184,7 +184,7 @@ test('House context rejects a conversation belonging to another resident', () =>
     residentId: 'resident-a',
     conversationId: 'conversation-a',
     currentMessageId: 'current',
-  }), /not owned by this resident/);
+  }), /not an accepted conversation participant/);
 });
 
 test('House context enforces history and content-size limits', () => {
@@ -675,6 +675,13 @@ test('an accepted secondary resident receives its own private context and the sh
 
 test('a secondary resident cannot assemble context without accepted conversation membership', () => {
   const storage = makeStorage({
+    getResident: id => id === 'resident-a' ? {
+      id: 'resident-a', name: 'Resident A', system_prompt: 'Be thoughtful.',
+      state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
+    } : id === 'resident-b' ? {
+      id: 'resident-b', name: 'Resident B', system_prompt: 'Resident B private prompt.',
+      state: { configuration: { model: 'ollama/gemma3:4b' } },
+    } : null,
     getConversation: () => ({
       id: 'conversation-a',
       resident_id: 'resident-a',
@@ -693,6 +700,13 @@ test('a secondary resident cannot assemble context without accepted conversation
 
 test('a secondary resident cannot enter an autonomy conversation even with a membership row', () => {
   const storage = makeStorage({
+    getResident: id => id === 'resident-a' ? {
+      id: 'resident-a', name: 'Resident A', system_prompt: 'Be thoughtful.',
+      state: { configuration: { model: 'ollama/qwen3-coder-next:latest' } },
+    } : id === 'resident-b' ? {
+      id: 'resident-b', name: 'Resident B', system_prompt: 'Resident B private prompt.',
+      state: { configuration: { model: 'ollama/gemma3:4b' } },
+    } : null,
     getConversation: () => ({
       id: 'conversation-a',
       resident_id: 'resident-a',
