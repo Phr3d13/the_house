@@ -47,6 +47,8 @@ export class HouseSocialWorkspace {
     this.role = null;
     this.section = "inbox";
     this.activeConversationId = null;
+    this.messageOffsets = new Map();
+    this.ownerMessageOffsets = new Map();
     this.visible = false;
     this.refreshTimer = null;
     this.content = null;
@@ -220,7 +222,13 @@ export class HouseSocialWorkspace {
       await this.api("social/mutes/conversations/" + encodeURIComponent(conversation.conversation_id), { method: muted ? "DELETE" : "PUT" });
       await this.open("inbox");
     }));
-    const messages = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages?limit=100");
+    const total = Number(conversation.message_count) || 0;
+    const offset = this.messageOffsets.has(conversation.conversation_id)
+      ? this.messageOffsets.get(conversation.conversation_id)
+      : Math.max(0, total - 100);
+    this.messageOffsets.set(conversation.conversation_id, offset);
+    const messages = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) +
+      "/messages?limit=100&offset=" + offset);
     const transcript = el("div", "", "house-social-transcript");
     if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
     for (const message of messages) {
@@ -231,6 +239,19 @@ export class HouseSocialWorkspace {
       bubble.append(el("p", message.content || ""));
       bubble.append(el("time", dateText(message.created_at)));
       transcript.append(bubble);
+    }
+    if (total > 100) {
+      const page = el("div", "", "house-social-inline-actions");
+      page.append(el("small", "Showing " + (offset + 1) + "–" + Math.min(offset + messages.length, total) + " of " + total + " messages."));
+      if (offset > 0) page.append(button("Older messages", async () => {
+        this.messageOffsets.set(conversation.conversation_id, Math.max(0, offset - 100));
+        await this.open("inbox");
+      }));
+      if (offset + 100 < total) page.append(button("Newer messages", async () => {
+        this.messageOffsets.set(conversation.conversation_id, Math.min(total - 100, offset + 100));
+        await this.open("inbox");
+      }));
+      transcript.before(page);
     }
     const form = el("form", "", "house-social-compose");
     const input = el("textarea");
@@ -252,6 +273,7 @@ export class HouseSocialWorkspace {
           method: "POST", body: JSON.stringify({ content: text, id: idempotencyId() }),
         });
         const delivery = result?.delivery_status;
+        this.messageOffsets.delete(conversation.conversation_id);
         this.statusText(delivery === "queued"
           ? "House accepted the message and queued the resident's turn."
           : "Message sent.");
@@ -461,10 +483,8 @@ export class HouseSocialWorkspace {
   }
 
   async ownerConversations() {
-    const [items, history] = await Promise.all([
-      this.api("social/owner/resident-direct?limit=200"),
-      this.api("social/owner/resident-direct/access-log?limit=100"),
-    ]);
+    const items = await this.api("social/owner/resident-direct?limit=200");
+    let history = await this.api("social/owner/resident-direct/access-log?limit=100");
     const layout = el("div", "", "house-social-owner-layout");
     const list = el("div");
     list.append(this.heading("Resident-to-resident conversations",
@@ -475,15 +495,23 @@ export class HouseSocialWorkspace {
         (item.message_count || 0) + " messages · Updated " + dateText(item.updated_at));
       card.classList.toggle("is-selected", item.conversation_id === this.activeConversationId);
       card.append(button("Inspect transcript", async () => {
-        this.activeConversationId = item.conversation_id; await this.open("oversight");
+        this.activeConversationId = item.conversation_id;
+        this.ownerMessageOffsets.delete(item.conversation_id);
+        await this.open("oversight");
       }, "primary"));
       return card;
     }));
     const detail = el("div", "", "house-social-owner-transcript");
     const selected = items.find(item => item.conversation_id === this.activeConversationId);
     if (selected) {
+      const total = Number(selected.message_count) || 0;
+      const offset = this.ownerMessageOffsets.has(selected.conversation_id)
+        ? this.ownerMessageOffsets.get(selected.conversation_id)
+        : Math.max(0, total - 200);
+      this.ownerMessageOffsets.set(selected.conversation_id, offset);
       const messages = await this.api("social/owner/resident-direct/" +
-        encodeURIComponent(selected.conversation_id) + "/messages?limit=200");
+        encodeURIComponent(selected.conversation_id) + "/messages?limit=200&offset=" + offset);
+      history = await this.api("social/owner/resident-direct/access-log?limit=100");
       detail.append(this.heading("Read-only transcript", (selected.participants || []).map(row => row.display_name).join(" ↔ ")));
       detail.append(el("p", "This inspection does not mark messages read, notify residents, add you as a participant, or allow replies.", "house-social-note"));
       const transcript = el("div", "", "house-social-transcript");
@@ -494,6 +522,19 @@ export class HouseSocialWorkspace {
         bubble.append(el("p", message.content || ""));
         bubble.append(el("time", dateText(message.created_at)));
         transcript.append(bubble);
+      }
+      if (total > 200) {
+        const page = el("div", "", "house-social-inline-actions");
+        page.append(el("small", "Showing " + (offset + 1) + "–" + Math.min(offset + messages.length, total) + " of " + total + " messages."));
+        if (offset > 0) page.append(button("Older messages", async () => {
+          this.ownerMessageOffsets.set(selected.conversation_id, Math.max(0, offset - 200));
+          await this.open("oversight");
+        }));
+        if (offset + 200 < total) page.append(button("Newer messages", async () => {
+          this.ownerMessageOffsets.set(selected.conversation_id, Math.min(total - 200, offset + 200));
+          await this.open("oversight");
+        }));
+        transcript.before(page);
       }
       detail.append(transcript);
     } else detail.append(this.heading("Select a resident conversation"));
