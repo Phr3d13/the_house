@@ -36,6 +36,7 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.match(source, /Withdraw/);
   assert.match(source, /Send message/);
   assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
+  assert.ok(source.includes("resident turn ended as " + delivery), "failed recipient turns are not reported as sent");
 });
 
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
