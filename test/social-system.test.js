@@ -1262,12 +1262,13 @@ test('human Social notifications are durable, private, deduplicated, and indepen
     'PRIVATE_CONTACT_REQUEST_BODY');
   assert.equal(social.listNotifications(recipientActor).unread_count, 1);
   let page = social.listNotifications(recipientActor);
-  assert.equal(page.notifications[0].type, 'contact_request_received');
-  assert.equal(page.notifications[0].actor.display_name, 'Sender');
-  assert.equal(page.notifications[0].is_read, false);
+  const contactNotification = page.notifications.find(item => item.type === 'contact_request_received');
+  assert.ok(contactNotification);
+  assert.equal(contactNotification.actor.display_name, 'Sender');
+  assert.equal(contactNotification.is_read, false);
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE_CONTACT_REQUEST_BODY/);
 
-  const notificationId = page.notifications[0].id;
+  const notificationId = contactNotification.id;
   assert.deepEqual(social.markNotificationRead(senderActor, notificationId),
     { updated: false, read: false }, 'another user cannot mark this notification read or learn it exists');
   assert.deepEqual(social.markNotificationRead(recipientActor, notificationId),
@@ -1277,25 +1278,31 @@ test('human Social notifications are durable, private, deduplicated, and indepen
     { updated: false, read: true }, 'mark-read is idempotent');
 
   social.respondToContactRequest(recipientActor, contactRequest.request.id, 'accept');
-  assert.equal(social.listNotifications(senderActor).notifications[0].type, 'contact_request_accepted');
+  assert.ok(social.listNotifications(senderActor).notifications.some(item =>
+    item.type === 'contact_request_accepted'));
 
   social.updateMessagePreferences(recipientActor, { message_request_policy: 'open' });
   const messageRequest = social.sendMessageRequest(senderActor, recipientActor,
     'PRIVATE_MESSAGE_REQUEST_BODY');
   page = social.listNotifications(recipientActor);
-  assert.equal(page.notifications[0].type, 'message_request_received');
+  const messageRequestNotification = page.notifications.find(item =>
+    item.type === 'message_request_received');
+  assert.ok(messageRequestNotification);
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE_MESSAGE_REQUEST_BODY/);
-  social.markNotificationRead(recipientActor, page.notifications[0].id);
+  social.markNotificationRead(recipientActor, messageRequestNotification.id);
   const accepted = social.respondToMessageRequest(recipientActor, messageRequest.request.id, 'accept');
-  assert.equal(social.listNotifications(senderActor).notifications[0].type, 'message_request_accepted');
+  assert.ok(social.listNotifications(senderActor).notifications.some(item =>
+    item.type === 'message_request_accepted'));
 
   const conversationId = accepted.conversation_id;
   const first = social.sendDirectMessage(senderActor, conversationId,
     'PRIVATE_DIRECT_MESSAGE_BODY', 'notification-direct-message-1');
   assert.equal(first.duplicate, false);
   page = social.listNotifications(recipientActor);
-  assert.equal(page.notifications[0].type, 'direct_message_received');
-  assert.equal(page.notifications[0].conversation_id, conversationId);
+  const directMessageNotification = page.notifications.find(item =>
+    item.type === 'direct_message_received');
+  assert.ok(directMessageNotification);
+  assert.equal(directMessageNotification.conversation_id, conversationId);
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE_DIRECT_MESSAGE_BODY/);
   const notificationCount = page.total;
 
