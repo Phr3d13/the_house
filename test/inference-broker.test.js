@@ -461,6 +461,16 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(restartLease.reason, 'provider_outcome_uncertain');
   assert.equal(modelRetentionCalls, 0, 'durable quarantine must also block provider lifecycle operations after restart');
 
+  await assert.rejects(
+    broker.execute(request({ request_id: 'blocked-same-lane' })),
+    error => error.code === 'inference_provider_model_quarantined',
+  );
+  assert.equal(starts, 1, 'a quarantined lane must not reach the provider');
+  assert.equal(
+    invocationRows.find(row => row.request_id === 'blocked-same-lane')?.status,
+    'not_dispatched',
+  );
+
   reviews.set('uncertain-lane-request', 'confirmed_provider_idle');
   const warmAfterReview = await broker.requestResidencyLease({
     modelKey: 'fake/fake-model',
@@ -472,16 +482,6 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(warmAfterReview.retention, 'provider_confirmed');
   assert.equal(modelRetentionCalls, 1,
     'the owner review should release the retained active marker and permit warm residency without another inference');
-
-  await assert.rejects(
-    broker.execute(request({ request_id: 'blocked-same-lane' })),
-    error => error.code === 'inference_provider_model_quarantined',
-  );
-  assert.equal(starts, 1, 'a quarantined lane must not reach the provider');
-  assert.equal(
-    invocationRows.find(row => row.request_id === 'blocked-same-lane')?.status,
-    'not_dispatched',
-  );
 
   const otherModel = await broker.execute(request({
     request_id: 'other-model-remains-available',
