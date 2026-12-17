@@ -16,7 +16,7 @@ function createHarness({ patientLifecycle = null } = {}) {
     type: 'doctor_page',
     status: 'claimed',
     source_id: 'owner-pause:patient-a:one',
-    payload: { page_kind: 'owner_pause_review', patient_resident_id: 'patient-a' },
+    payload: { page_kind: 'owner_pause_review', incident_id: 'owner-pause:patient-a:one', patient_resident_id: 'patient-a' },
   };
   const patientState = patientLifecycle || {
     owner_paused: true,
@@ -121,6 +121,11 @@ test('Doctor report is tied to the exact claimed private page and creates an own
   assert.equal(report.details.inspection_id, inspectionId);
   assert.equal(report.details.inspection_turn_id, 'doctor-turn-1');
   assert.ok([...harness.activities.values()].some(row => row.details?.doctor_record_type === 'inspection'));
+  const incidentReview = [...harness.activities.values()].find(row =>
+    row.resident_id === 'patient-a' && row.details?.doctor_record_type === 'incident_reviewed');
+  assert.ok(incidentReview, 'the exact patient incident is durably marked reviewed');
+  assert.equal(incidentReview.details.incident_id, 'owner-pause:patient-a:one');
+  assert.equal(incidentReview.details.report_id, report.id);
   assert.equal(harness.activities.size > 0, true);
   assert.equal(harness.events.length, 1);
   assert.equal(harness.events[0].scope, 'owner');
