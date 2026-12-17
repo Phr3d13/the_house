@@ -320,6 +320,20 @@ export class HouseInferenceBroker {
       this.residencyManager.releaseLease(result.lease.id, request.residentId);
       return Object.freeze({ granted: false, renewed: false, reason: 'provider_retention_unsupported' });
     }
+    // Resolve durable quarantine before treating a retained active marker as
+    // an ordinary in-flight inference. Owner confirmation can clear the marker
+    // and allow this lease to establish warm residency without another prompt.
+    try {
+      this.#assertProviderModelLaneAvailable(adapter.providerId, modelParts.join('/'));
+    } catch (error) {
+      this.residencyManager.releaseLease(result.lease.id, request.residentId);
+      return Object.freeze({
+        granted: false,
+        renewed: false,
+        reason: error?.code === 'inference_provider_model_quarantined'
+          ? 'provider_outcome_uncertain' : 'provider_lane_state_unavailable',
+      });
+    }
     // A resident requests its lease from inside its own inference. Defer the
     // provider keep-alive refresh until that inference has ended; do not issue
     // a competing provider request or disturb active generation.
