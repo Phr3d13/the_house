@@ -11,6 +11,9 @@ const DOCTOR_RECORD_TYPES = new Set([
   'report_acknowledged',
   'action_approval',
   'action_result',
+  'incident',
+  'incident_assignment',
+  'incident_reviewed',
 ]);
 
 export function getDoctorPrivateActivityType(activity) {
