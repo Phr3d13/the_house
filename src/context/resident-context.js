@@ -304,6 +304,10 @@ export function buildHouseResidentContext({
     payload: workPayload,
     owner_interaction: ownerInteraction,
   } : null;
+  // This policy is ambient House context for every resident. Doctor is a
+  // public appointment label, not a permission to inspect patient transcripts
+  // or memories; only accepted Social participants see their direct messages.
+  const socialConfidentialityPolicy = 'House Doctor appointments are owner-assigned and visibly labelled in House Social. Treat Doctor-patient disclosures and operational observations as confidential; do not repeat them to other residents or shared rooms. Direct Social conversations are participant-only. The Doctor role grants no access to other residents private conversations, messages, memories, prompts, workspaces, goals, or tasks. House owner retains separate, audited, read-only platform oversight. This is an in-House confidentiality policy, not legal doctor-patient privilege.';
   const workRunContext = workRun ? Object.freeze({
     id: boundedText(workRun.id, 200),
     title: boundedText(workRun.title, 240),
@@ -333,6 +337,7 @@ export function buildHouseResidentContext({
     work_run: JSON.stringify(workRunContext).length,
     active_intentions: JSON.stringify(activeIntentions).length,
     recent_checkpoints: JSON.stringify(recentCheckpoints).length,
+    social_confidentiality_policy: socialConfidentialityPolicy.length,
   });
   const contextMeasurement = Object.freeze({
     unit: 'characters',
@@ -359,6 +364,7 @@ export function buildHouseResidentContext({
     conversation_history: freezeRows(history),
     current_speaker: currentSender ? Object.freeze(currentSender) : null,
     conversation_focus: conversationFocus,
+    social_confidentiality_policy: socialConfidentialityPolicy,
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
     lifecycle_work: lifecycleWork,
