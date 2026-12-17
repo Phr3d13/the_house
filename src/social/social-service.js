@@ -262,7 +262,10 @@ export class HouseSocialService {
     if (actor.kind === 'user') {
       return this.storage.getHouseUser(actor.id)?.display_name || 'House user';
     }
-    return this.storage.getResident(actor.id)?.name || 'House resident';
+    const name = this.storage.getResident(actor.id)?.name || 'House resident';
+    return this.storage.isResidentCapabilityEnabled?.(actor.id, 'house_doctor') === true
+      ? `${name} · Doctor`
+      : name;
   }
 
   #pairParams(left, right) {
@@ -349,6 +352,13 @@ export class HouseSocialService {
       actor_kind: actor.kind,
       actor_id: actor.id,
       display_name: this.#actorDisplayName(actor),
+      role_label: actor.kind === 'resident' &&
+        this.storage.isResidentCapabilityEnabled?.(actor.id, 'house_doctor') === true
+        ? 'Doctor' : null,
+      ...(actor.kind === 'resident' &&
+        this.storage.isResidentCapabilityEnabled?.(actor.id, 'house_doctor') === true ? {
+          role_confidentiality: 'Direct Doctor-patient Social conversations are participant-only. The Doctor role grants no access to other residents private records.',
+        } : {}),
       handle: profile?.handle ?? null,
       bio: profile?.bio ?? '',
       visibility: profile?.visibility ?? 'private',

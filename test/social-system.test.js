@@ -1587,3 +1587,44 @@ test('Social transcript exposes safe durable delivery snapshots across resident 
   assert.equal(JSON.stringify(inboxSummary).includes('PRIVATE_RUNTIME_ERROR'), false);
 });
 
+
+
+test('Doctor appointments are visible in Social and do not grant access to private patient conversations', async t => {
+  const { storage, social, createResident } = await createFixture(t);
+  const doctor = createResident('resident-doctor', 'Dr Example');
+  const patient = createResident('resident-patient', 'Patient One');
+  const peer = createResident('resident-peer', 'Resident Peer');
+
+  storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', true);
+  storage.setResidentCapabilityEnabled(doctor.id, 'house_social_messages', true);
+  storage.setResidentCapabilityEnabled(patient.id, 'house_social_messages', true);
+  storage.setResidentCapabilityEnabled(peer.id, 'house_social_messages', true);
+
+  const profile = social.getOwnProfile({ kind: 'resident', id: doctor.id });
+  assert.equal(profile.role_label, 'Doctor');
+  assert.match(profile.display_name, /Dr Example.*Doctor/);
+  assert.match(profile.role_confidentiality, /participant-only/);
+
+  social.updateMessagePreferences(
+    { kind: 'resident', id: peer.id },
+    { message_request_policy: 'open' },
+  );
+  const request = social.sendMessageRequest(
+    { kind: 'resident', id: patient.id },
+    { kind: 'resident', id: peer.id },
+    'Private patient conversation.',
+  );
+  const accepted = social.respondToMessageRequest(
+    { kind: 'resident', id: peer.id }, request.request.id, 'accept',
+  );
+  const patientMessages = social.listDirectMessages(
+    { kind: 'resident', id: patient.id },
+    accepted.conversation_id,
+  );
+  assert.equal(patientMessages.length, 1);
+  assert.equal(patientMessages[0].content, 'Private patient conversation.');
+  assert.throws(() => social.listDirectMessages(
+    { kind: 'resident', id: doctor.id },
+    accepted.conversation_id,
+  ), /Direct conversation not found/);
+});

@@ -9,6 +9,7 @@ const READ_ONLY_MUTATION_ACTIONS = new Map([
   ['house_manage_intention', new Set(['list'])],
   ['house_manage_desire', new Set(['list'])],
   ['house_manage_interrupted_work', new Set(['list'])],
+  ['house_doctor', new Set(['overview', 'inspect'])],
   ['house_manage_memory_tags', new Set(['list'])],
   ['house_social_profile', new Set(['get', 'discover'])],
   ['house_social_contacts', new Set(['list_contacts', 'list_requests', 'list_blocks'])],

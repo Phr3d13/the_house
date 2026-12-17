@@ -127,6 +127,30 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
 });
 
 
+test('opt-in Doctor role is discoverable only through its owner-granted capability definition', () => {
+  const residentId = 'resident-Doctor-schema-test';
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: id => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_id, capability) => capability === 'house_doctor',
+    },
+  });
+  const definition = executor.getNativeToolDefinitions(
+    residentId,
+    ['house_doctor'],
+  ).find(item => item.function.name === 'house_doctor');
+
+  assert.ok(definition);
+  assert.deepEqual(
+    definition.function.parameters.properties.action.enum,
+    ['overview', 'inspect', 'reconcile_stale_work'],
+  );
+  assert.match(definition.function.description, /disabled by default/);
+  assert.match(definition.function.description, /does not grant access to patient conversations/);
+  assert.match(definition.function.description, /never from patient Social conversations or shared rooms/);
+  assert.equal(getCapabilityExecutionPolicy('house_doctor').effect_class, 'house_mutation');
+});
+
 test('catalog discovery is classified as a repeatable read for interrupted-turn recovery', () => {
   assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.effect_class, 'read_only');
   assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.retry_requires_owner_review, false);

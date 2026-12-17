@@ -2138,6 +2138,9 @@ for (const control of Object.values(terminalHudControls)) {
     control?.addEventListener("change", updateTerminalHudPreview);
 }
 
+const capabilityDisplayNames = {
+    house_doctor: "Doctor (confidential role)",
+};
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
     house_system_info: "Read basic House system information.",
@@ -2152,7 +2155,8 @@ const capabilityDescriptions = {
     house_list_checkpoints: "View this resident's saved work checkpoints.",
     house_create_checkpoint: "Save a durable work checkpoint.",
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
-    house_manage_interrupted_work: "Review interrupted checkpoints and continue safely from a fresh bounded work item. Uncertain outcomes still require owner review.",
+    house_manage_interrupted_work: "Review interrupted checkpoints and continue from a fresh bounded work item when House can prove it is safe. Uncertain provider or side-effect outcomes still require owner review.",
+    house_doctor: "Appoint this resident as a confidential House Doctor. The Doctor can inspect other residents' operational health and queues only from the Doctor's private House work context, never from patient Social conversations or shared rooms. The Doctor cannot read private conversations, messages, memories, prompts, workspaces, goals, or tasks. One-use owner approval is required for any reconciliation. The role does not grant legal privilege or authority to unpause residents.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
@@ -2179,7 +2183,8 @@ async function loadResidentCapabilities(residentId) {
         label.htmlFor = checkbox.id;
         const name = document.createElement("span");
         name.className = "capability-name";
-        name.textContent = capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+        name.textContent = capabilityDisplayNames[capability.capability] ||
+            capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
         const description = document.createElement("span");
         description.className = "capability-description";
         description.textContent = capabilityDescriptions[capability.capability] || "House-provided resident capability.";
@@ -2188,7 +2193,7 @@ async function loadResidentCapabilities(residentId) {
         capabilityList.appendChild(row);
         checkbox.addEventListener("change", () => updateResidentCapability(residentId, checkbox));
     }
-    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
+    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabling Doctor appoints this resident to the confidential House Doctor role; the appointment can be revoked here. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
 }
 
 async function updateResidentCapability(residentId, checkbox) {
@@ -3577,10 +3582,6 @@ async function reviewResidentRecoveryToolCall(residentId, record, call, decision
 
 async function continueResidentWorkFromCheckpoint(residentId, record) {
     if (recoveryActionInFlight.has(residentId)) return;
-    const ownerNote = window.prompt(
-        "Explain why this interrupted checkpoint is safe to continue. The original turn will not be replayed.",
-    );
-    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
     recoveryActionInFlight.add(residentId);
     renderResidentList();
     try {
@@ -3588,7 +3589,7 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
         const response = await apiFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+            body: JSON.stringify({}),
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -3596,11 +3597,11 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
             throw new Error(blockers || "Checkpoint continuation failed");
         }
         await refreshResidentWorkRecovery(residentId);
-        window.alert(result.data?.run_once_authorized
-            ? "One bounded continuation is authorized. The resident remains owner-paused; unrelated autonomy and queued work will not run."
-            : "The checkpoint was already continued. No additional work was queued.");
+        showSystemMessage(result.data?.run_once_authorized
+            ? "One bounded continuation is authorized. The resident remains paused; unrelated work stays queued. The original turn and tool calls are never replayed."
+            : "This checkpoint already has a continuation. No duplicate work was queued.");
     } catch (error) {
-        window.alert(`Could not continue from checkpoint: ${error.message}`);
+        showSystemMessage(`Could not continue from checkpoint: ${error.message}`);
     } finally {
         recoveryActionInFlight.delete(residentId);
         renderResidentList();
@@ -3609,10 +3610,6 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
 
 async function archiveResidentWorkCheckpoint(residentId, record) {
     if (recoveryActionInFlight.has(residentId) || !record?.checkpoint?.id) return;
-    const ownerNote = window.prompt(
-        "Explain why this checkpoint can be closed without another attempt. The record and its history will be preserved.",
-    );
-    if (typeof ownerNote !== "string" || !ownerNote.trim()) return;
     recoveryActionInFlight.add(residentId);
     renderResidentList();
     try {
@@ -3620,7 +3617,7 @@ async function archiveResidentWorkCheckpoint(residentId, record) {
         const response = await apiFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ owner_note: ownerNote.trim() }),
+            body: JSON.stringify({}),
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -3628,9 +3625,9 @@ async function archiveResidentWorkCheckpoint(residentId, record) {
             throw new Error(blockers || "Checkpoint closure failed");
         }
         await refreshResidentWorkRecovery(residentId);
-        window.alert(`Closed ${result.data?.archived_count || 1} checkpoint record(s). The audit history is preserved and no inference was started.`);
+        showSystemMessage(`Closed ${result.data?.archived_count || 1} checkpoint record(s). The audit history is preserved; no inference was started.`);
     } catch (error) {
-        window.alert(`Could not close checkpoint: ${error.message}`);
+        showSystemMessage(`Could not close checkpoint: ${error.message}`);
     } finally {
         recoveryActionInFlight.delete(residentId);
         renderResidentList();

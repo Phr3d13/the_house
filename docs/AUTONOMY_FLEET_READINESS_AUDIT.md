@@ -63,3 +63,43 @@ The PR Actions run passed **1,169 tests, 0 failures**.
 These are deterministic in-process scheduler/storage tests. They establish the tie-break behavior, serialized burst dispatch, and per-resident queue overflow policy; they do not establish p50/p95/p99 wait times, database/CPU scaling, or a supported maximum fleet size. The 128-resident test is synthetic and uses a fake runtime, not a live provider or hardware profile.
 
 Still open: long-duration mixed-priority starvation bounds, repeated event-signal coalescing during in-flight turns, synchronized rest expiry and mass unpause, restart recovery storms, tick/database cost at 1,000+ residents, and real-provider resource capacity.
+
+
+## Owner recovery flow and opt-in Doctor role
+
+**Date:** 2026-12-17  
+**Scope:** Reduce owner workflow friction while restoring evidence-bounded recovery; appoint a generic, opt-in Doctor role for resident maintenance.  
+**Status:** Implemented on a feature branch; pending full GitHub Actions verification.
+
+### Owner-facing recovery changes
+
+The ordinary checkpoint continue/close controls no longer interrupt the owner with a mandatory free-text justification prompt. House writes a clear default audit note when no optional note is supplied. The owner still acts explicitly on a checkpoint; the workflow does not auto-continue or auto-close work.
+
+A missing originating turn is no longer an unconditional dead end. House may classify the missing turn as **proven not executed** only when all of the following hold:
+
+- The checkpoint/work item retains an exact attempt key.
+- The storage adapter successfully performs the exact resident-plus-attempt idempotency lookup.
+- No turn exists for that exact attempt.
+- No referenced source-turn ID resolves to an existing turn.
+- The work item/checkpoint identity still matches the current recoverable attempt.
+- The resident is owner-paused and there is no active scheduler/inference work, active lease, provider uncertainty, or unresolved mutating capability outcome.
+
+That classification permits a fresh continuation from the checkpoint or archival of the historical checkpoint. The original turn is never replayed because there is no recorded turn to replay. A lookup outage, missing attempt key, conflicting source identity, live/unknown turn, provider uncertainty, or unresolved capability side effect remains blocked. Continuation still creates a new durable work item and preserves owner pause.
+
+### Generic Doctor role capability
+
+Added `house_doctor`, an ordinary House capability which is **disabled by default and requires an explicit owner grant per resident**. Enabling it appoints that resident as Doctor; the mechanism is generic and is not bound to Jarvis, a resident ID, or a name. The owner can appoint or revoke any resident through the existing capability controls.
+
+The initial capability has three actions:
+
+- `overview`: paginated fleet status, lifecycle, queue counts, interrupted-checkpoint counts, and unresolved recovery counts.
+- `inspect`: bounded operational metadata for one other active resident, including work-item IDs/status/priority, checkpoint IDs/status, and provider/capability outcome identifiers.
+- `reconcile_stale_work`: one exact expired ordinary work claim at a time, only if the target is already owner-paused, has no active/queued inference, has exactly one claimed non-work-run item, and the lease expiry is verifiably in the past.
+
+Overview/inspection do not reveal prompts, conversations, messages, workspace content, goals/tasks text, or memories. The Doctor maintenance capability fails closed unless invoked from the Doctor resident's own private House work context; it rejects patient Social conversations, any room, and any conversation with other accepted participants. The Doctor appointment is shown in Social identities, and every resident context receives the same confidentiality policy: Doctor-patient disclosures are not to be repeated to other residents or shared rooms, and the Doctor role does not grant access to private transcripts. Direct Social conversations remain participant-only; House owner retains its separate, audited, read-only platform oversight. This is an in-House behavioral confidentiality contract, not legal doctor-patient privilege. Reconciliation requires a one-use owner approval for that exact target/work item. House uses the shared durable attempt reconciler: it may requeue only when the exact attempt proves no House turn was created, settle a known terminal turn, or leave the target held when evidence is uncertain. It never replays provider requests or capability calls, unpauses a resident, resumes a work run, or resolves owner-only provider/capability reviews. The action is audited against both the Doctor and target resident.
+
+### Regression coverage
+
+New tests cover exact missing-turn proof, missing lookup availability remaining unknown, continuation and archival without a mandatory owner note, default-off per-resident grants, privacy-limited Doctor inspection, the private-context/patient-Social/shared-room guards, stale-claim reconciliation, the live-lease guard, the owner-approval boundary, and provider uncertainty preservation.
+
+This is an initial operational assistant, not an autonomous fleet administrator. Broader lifecycle interventions, work-run recovery, reflection recovery, provider attestation, and social/message moderation remain outside its authority.

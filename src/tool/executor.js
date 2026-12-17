@@ -9,6 +9,7 @@ import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
+import { recoverClaimedWorkItemAttempt } from './recovery-coordinator.js';
 import { inspectResidentRecoveryOperation, listResidentRecoveryOperations, listResidentUnresolvedProviderOutcomes, refreshResidentRecoveryHold } from './recovery-investigation.js';
 import {
   isCheckpointCurrentWorkAttempt,
@@ -298,6 +299,8 @@ export class ToolExecutor {
     this.workspace = options.workspace || null;
     this.spaces = options.spaces || null;
     this.workStack = options.workStack || null;
+    this.turnCoordinator = options.turnCoordinator || null;
+    this.autonomyScheduler = options.autonomyScheduler || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
     this.providerRecoveryInspector = options.providerRecoveryInspector || null;
     this.providerRecoveryResolver = options.providerRecoveryResolver || null;
@@ -528,6 +531,45 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_doctor') {
+      const conversationId = provenance.conversation_id;
+      const conversation = typeof conversationId === 'string' && conversationId.trim()
+        ? this.storage.getConversation?.(conversationId) : null;
+      if (!conversation || conversation.resident_id !== resident.id ||
+          conversation.kind === 'social_direct' || conversation.room_id) {
+        return {
+          success: false,
+          error: 'Doctor maintenance is available only from the Doctor resident’s private House work context, not patient Social conversations or shared rooms.',
+          not_executed: true,
+        };
+      }
+      if (typeof this.storage.getConversationParticipants !== 'function') {
+        return {
+          success: false,
+          error: 'House cannot verify private conversation membership for Doctor maintenance; no action was taken.',
+          not_executed: true,
+        };
+      }
+      let participants;
+      try {
+        participants = this.storage.getConversationParticipants(conversationId);
+      } catch {
+        return {
+          success: false,
+          error: 'House could not verify conversation membership for Doctor maintenance; no action was taken.',
+          not_executed: true,
+        };
+      }
+      if (!Array.isArray(participants) || participants.some(participant =>
+        participant?.status === 'accepted' &&
+        !(participant.participant_kind === 'resident' && participant.participant_id === resident.id))) {
+        return {
+          success: false,
+          error: 'Doctor maintenance cannot run in a conversation with other accepted participants.',
+          not_executed: true,
+        };
+      }
+    }
     if (capability === 'house_start_work_run' && provenance.agency_cycle === true) {
       return {
         success: false,
@@ -547,6 +589,7 @@ export class ToolExecutor {
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
+      (capability === 'house_doctor' && ['overview', 'inspect'].includes(args.action)) ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
       (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
       (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
@@ -586,7 +629,8 @@ export class ToolExecutor {
         );
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
-        (capability === 'house_manage_interrupted_work' && args.action === 'resume');
+        (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
+        (capability === 'house_doctor' && args.action === 'reconcile_stale_work');
       if (requiresOwnerApproval) {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing this protected tool execution.');
@@ -599,7 +643,8 @@ export class ToolExecutor {
           // Recovery decisions are owner attestations about one exact
           // provider/capability operation. Do not inherit or create a
           // conversation-scoped session grant for these tools.
-          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability)
+          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability) ||
+             (capability === 'house_doctor' && args.action === 'reconcile_stale_work')
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
@@ -611,7 +656,8 @@ export class ToolExecutor {
             house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
             house_resolve_recovery_operation: `Record an owner-approved recovery decision for turn ${String(args.turn_id || '').slice(0, 80)}, call ${String(args.call_id || '').slice(0, 80)}. Requested decision: ${String(args.decision || '')}. Evidence supplied: ${String(args.evidence_note || '').slice(0, 700)}. This writes a formal owner review and may release the capability safety hold; it does not unpause the resident or authorize replay.`,
             house_resolve_provider_outcome: `Record provider recovery for House turn ${String(args.turn_id || '').slice(0, 80)}, provider request ${String(args.request_id || 'legacy untracked dispatch').slice(0, 120)} (${String(providerRecoveryPreflight?.target?.provider_id || 'legacy provider')}/${String(providerRecoveryPreflight?.target?.model_id || 'unknown model')}). Proposed decision: ${String(args.decision || '')}. Evidence: ${String(args.evidence_note || '').slice(0, 600)}. IMPORTANT: approving confirmed_provider_idle means YOU independently attest that the provider is no longer processing this request. Lease expiry, no response, and model reasoning are not proof. This does not resolve capability calls, unpause the resident, or authorize replay.`,
-            house_manage_interrupted_work: `Queue a NEW continuation from checkpoint ${String(args.checkpoint_id || '').slice(0, 100)}. Review the checkpoint and note carefully. This does not replay the original turn or its tool calls.`,
+            house_doctor: `Reconcile the exact expired work claim ${String(args.work_item_id || '').slice(0, 100)} for patient ${String(args.resident_id || '').slice(0, 100)}. House will check the durable attempt journal; only a provably safe settlement or requeue is allowed. This never resumes or unpauses the patient, replays provider/tool calls, or overrides uncertainty.`,
+             house_manage_interrupted_work: `Queue a NEW continuation from checkpoint ${String(args.checkpoint_id || '').slice(0, 100)}. Review the checkpoint and note carefully. This does not replay the original turn or its tool calls.`,
           }[capability]),
           arguments: args, signal,
         });
@@ -886,6 +932,233 @@ export class ToolExecutor {
           capability: data.memory?.metadata?.capability || null,
           assessment: data.memory?.metadata?.assessment || null,
         });
+      } else if (capability === 'house_doctor') {
+        const action = args.action;
+        if (!['overview', 'inspect', 'reconcile_stale_work'].includes(action)) {
+          throw markNotExecuted(new Error('Doctor action must be overview, inspect, or reconcile_stale_work'));
+        }
+        if (action !== 'overview') {
+          if (typeof args.resident_id !== 'string' || !args.resident_id.trim()) {
+            throw markNotExecuted(new Error('resident_id is required for inspect and reconcile actions'));
+          }
+          if (args.resident_id === residentId) {
+            throw markNotExecuted(new Error('This Doctor capability is for maintaining other residents, not the calling resident'));
+          }
+        }
+        const readLifecycle = targetId =>
+          this.workStack?.list?.(targetId) ||
+          this.storage.getResidentAutonomySettings?.(targetId)?.lifecycle || {};
+        const buildSnapshot = target => {
+          const lifecycle = readLifecycle(target.id);
+          const items = Array.isArray(lifecycle.items) ? lifecycle.items : [];
+          const now = Date.now();
+          const staleClaims = items.filter(item => {
+            if (item.status !== 'claimed') return false;
+            const expiresAt = Date.parse(item.lease_expires_at || '');
+            return Number.isFinite(expiresAt) && expiresAt <= now;
+          });
+          const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
+          const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
+          const checkpoints = this.storage.listWorkCheckpoints?.(target.id, {
+            status: 'interrupted', limit: 500, offset: 0, exclude_recovered: true, exclude_work_runs: true,
+          }) || [];
+          const recovery = listResidentRecoveryOperations(this.storage, target.id, { limit: 1 });
+          return {
+            resident_id: target.id,
+            name: target.name,
+            status: target.status,
+            owner_paused: lifecycle.owner_paused === true,
+            mode: lifecycle.mode || 'unknown',
+            safety_hold: ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)
+              ? lifecycle.reason : null,
+            last_status: this.storage.getResidentAutonomySettings?.(target.id)?.last_status || null,
+            active_turns: Number(turnStats.active) || 0,
+            queued_turns: Number(turnStats.queued) || 0,
+            scheduler_active: schedulerActive,
+            work_queue: {
+              pending: items.filter(item => item.status === 'pending').length,
+              claimed: items.filter(item => item.status === 'claimed').length,
+              stale_claims: staleClaims.length,
+              failed: items.filter(item => item.status === 'failed').length,
+              completed: items.filter(item => item.status === 'completed').length,
+            },
+            interrupted_checkpoint_count: checkpoints.length,
+            unresolved_provider_outcomes: recovery.provider_outcome_count,
+            unresolved_capability_outcomes: recovery.capability_outcome_count,
+          };
+        };
+        const getTarget = targetId => {
+          const target = this.storage.getResident(targetId);
+          if (!target || target.status !== 'active') {
+            throw markNotExecuted(new Error('The target must be an active House resident'));
+          }
+          return target;
+        };
+        if (action === 'overview') {
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
+          const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1_000_000)) : 0;
+          const page = Math.floor(offset / limit) + 1;
+          const residentsPage = this.storage.listResidents({ page, perPage: limit, status: 'active' });
+          const residents = (Array.isArray(residentsPage) ? residentsPage : residentsPage?.data || [])
+            .map(buildSnapshot);
+          const total = residentsPage?.pagination?.total ?? residents.length;
+          const pageStart = offset % limit;
+          const pageResidents = pageStart ? residents.slice(pageStart) : residents;
+          const nextOffset = offset + pageResidents.length < total ? offset + pageResidents.length : null;
+          data = {
+            residents: pageResidents,
+            total,
+            offset,
+            next_offset: nextOffset,
+            scope: 'active residents only; lifecycle and queue metadata only; no conversations, messages, prompts, or memories',
+          };
+        } else if (action === 'inspect') {
+          const target = getTarget(args.resident_id);
+          const lifecycle = readLifecycle(target.id);
+          const items = Array.isArray(lifecycle.items) ? lifecycle.items : [];
+          const recovery = listResidentRecoveryOperations(this.storage, target.id, { limit: 100 });
+          const checkpoints = this.storage.listWorkCheckpoints?.(target.id, {
+            status: 'interrupted', limit: 100, offset: 0, exclude_recovered: true, exclude_work_runs: true,
+          }) || [];
+          data = {
+            summary: buildSnapshot(target),
+            work_items: items.map(item => {
+              const expiresAt = Date.parse(item.lease_expires_at || '');
+              return {
+                id: item.id,
+                type: item.type,
+                status: item.status,
+                priority: item.priority,
+                attempts: item.attempts,
+                lease_expires_at: item.lease_expires_at || null,
+                stale_claim: item.status === 'claimed' &&
+                  (!Number.isFinite(expiresAt) || expiresAt <= Date.now()),
+                work_run: item.type === 'work_run' || Boolean(item.payload?.work_run_id),
+              };
+            }).slice(0, 100),
+            interrupted_checkpoints: checkpoints.map(checkpoint => ({
+              checkpoint_id: checkpoint.id,
+              status: checkpoint.status,
+              work_item_id: checkpoint.work_item_id,
+              work_run_id: checkpoint.work_run_id || null,
+              source_turn_id: checkpoint.source_turn_id || null,
+              updated_at: checkpoint.updated_at || checkpoint.created_at || null,
+            })),
+            unresolved_provider_outcomes: recovery.provider_outcomes.map(outcome => ({
+              turn_id: outcome.turn_id,
+              request_id: outcome.request_id,
+              status: outcome.status,
+              provider_id: outcome.provider_id,
+              model_id: outcome.model_id,
+              legacy_untracked_dispatch: outcome.legacy_untracked_dispatch === true,
+            })),
+            unresolved_capability_outcomes: recovery.capability_outcomes.map(outcome => ({
+              turn_id: outcome.turn_id,
+              call_id: outcome.call_id,
+              capability: outcome.capability,
+              status: outcome.status,
+              effect_class: outcome.effect_class,
+            })),
+            truncated: {
+              work_items: items.length > 100,
+              interrupted_checkpoints: checkpoints.length >= 100,
+              recovery: recovery.truncated,
+            },
+            privacy: 'No private conversation, message, prompt, workspace, or memory content is returned.',
+          };
+        } else {
+          const target = getTarget(args.resident_id);
+          const workItemId = args.work_item_id;
+          if (typeof workItemId !== 'string' || !workItemId.trim()) {
+            throw markNotExecuted(new Error('work_item_id is required for reconcile_stale_work'));
+          }
+          if (!this.workStack || typeof this.workStack.list !== 'function') {
+            throw markNotExecuted(new Error('House resident work maintenance is unavailable'));
+          }
+          const lifecycle = this.workStack.list(target.id);
+          if (lifecycle.owner_paused !== true) {
+            throw markNotExecuted(new Error('The target resident must already be owner-paused'));
+          }
+          const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
+          const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
+          if (schedulerActive || (Number(turnStats.active) || 0) > 0 || (Number(turnStats.queued) || 0) > 0) {
+            throw markNotExecuted(new Error('The target still has active or queued House inference; no maintenance action was taken'));
+          }
+          const claimedItems = (lifecycle.items || []).filter(item => item.status === 'claimed');
+          if (claimedItems.length !== 1 || claimedItems[0].id !== workItemId) {
+            throw markNotExecuted(new Error('Reconciliation requires the exact sole claimed work item; inspect the target and retry only after other claims settle'));
+          }
+          const item = claimedItems[0];
+          if (item.type === 'work_run' || item.payload?.work_run_id) {
+            throw markNotExecuted(new Error('Long-running work slices use dedicated work-run recovery and are not changed by this Doctor action'));
+          }
+          const expiresAt = Date.parse(item.lease_expires_at || '');
+          if (!Number.isFinite(expiresAt)) {
+            throw markNotExecuted(new Error('The selected work lease has no verifiable expiry; no maintenance action was taken'));
+          }
+          if (expiresAt > Date.now()) {
+            throw markNotExecuted(new Error('The selected work lease has not expired; no maintenance action was taken'));
+          }
+          const recovery = await recoverClaimedWorkItemAttempt({
+            storage: this.storage,
+            workStack: this.workStack,
+            residentId: target.id,
+            item,
+            turnCoordinator: this.turnCoordinator,
+            expectedConversationId: item.payload?.conversation_id || null,
+          });
+          if (recovery.action === 'blocked') {
+            const reason = recovery.reason || 'provider_outcome_uncertain';
+            await this.workStack.setMode(target.id, 'asleep', reason, { allowPending: true });
+            const settings = this.storage.getResidentAutonomySettings?.(target.id) || {};
+            this.storage.updateResidentAutonomySettings?.(target.id, {
+              ...settings,
+              next_wake_at: null,
+              last_status: 'blocked_uncertain',
+              last_error: recovery.message || 'Doctor reconciliation could not establish a safe outcome.',
+            });
+          }
+          this.storage.addAgencyActivity?.({
+            resident_id: residentId,
+            activity_type: 'decision',
+            status: recovery.action,
+            summary: 'Doctor reconciled another resident work attempt',
+            details: {
+              target_resident_id: target.id,
+              work_item_id: item.id,
+              recovery_action: recovery.action,
+              recovery_classification: recovery.classification,
+              reason: recovery.reason || null,
+            },
+          });
+          this.storage.addAgencyActivity?.({
+            resident_id: target.id,
+            activity_type: 'decision',
+            status: recovery.action,
+            summary: 'A Doctor checked a stale resident work attempt',
+            details: {
+              Doctor_resident_id: residentId,
+              work_item_id: item.id,
+              recovery_action: recovery.action,
+              recovery_classification: recovery.classification,
+              turn_id: recovery.turn?.id || null,
+            },
+          });
+          data = {
+            target_resident_id: target.id,
+            work_item_id: item.id,
+            action: recovery.action,
+            classification: recovery.classification,
+            outcome: recovery.outcome || null,
+            turn_id: recovery.turn?.id || null,
+            turn_status: recovery.turn?.status || null,
+            owner_paused: this.workStack.list(target.id).owner_paused === true,
+            message: recovery.message || null,
+            original_turn_replayed: false,
+            tool_calls_replayed: false,
+            resident_unpaused: false,
+          };
+        }
       } else if (capability === 'house_list_recovery_operations') {
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 50;
         data = listResidentRecoveryOperations(this.storage, residentId, { limit });
@@ -1752,7 +2025,7 @@ export class ToolExecutor {
                 exposed ? 'available' :
                   discoverable ? 'discoverable' : 'not_exposed_to_this_turn',
               request_via: discoverable && !exposed ? HOUSE_TOOL_CATALOG_NAME : registeredCapability,
-              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability),
+              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability) || registeredCapability === 'house_doctor',
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: false,
                 image_handling: 'Text files only. For PNG, JPEG, or WebP files, use house_workspace_read_image.',
@@ -2359,6 +2632,17 @@ export class ToolExecutor {
           reason: { type: 'string', minLength: 1, maxLength: 2000, description: 'Why did the returned evidence help, partly help, fail to help, or remain inconclusive?' },
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
+      }],
+      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['overview', 'inspect', 'reconcile_stale_work'] },
+          resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect and reconcile_stale_work; omit for overview.' },
+          work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed work item ID from inspect; required for reconcile_stale_work.' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Overview page size; defaults to 25.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Overview offset; use next_offset from the previous page.' },
+        },
+        required: ['action'],
       }],
       ['house_list_recovery_operations', 'Read-only inventory of your entire resident-wide unresolved recovery backlog. Returns every bounded capability outcome with its exact (turn_id, call_id) pair and every provider outcome with its exact (turn_id, request_id) pair; legacy provider dispatches explicitly have no request_id. These ID types are not interchangeable. Use this first to discover exact targets, then inspect each target before proposing a resolution. Check the truncation flags before treating the list as complete.', {
         type: 'object', properties: {

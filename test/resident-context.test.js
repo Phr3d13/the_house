@@ -63,6 +63,8 @@ test('House context includes conversation and resident-owned work context withou
     currentMessageId: 'current',
   });
   assert.equal(context.version, 1);
+  assert.match(context.social_confidentiality_policy, /Doctor-patient disclosures.*confidential/);
+  assert.match(context.social_confidentiality_policy, /not legal doctor-patient privilege/);
   assert.equal(context.resident.system_prompt, 'Be thoughtful.');
   assert.equal(context.resident.model, 'ollama/qwen3-coder-next:latest');
   assert.equal(context.resident.model_source, 'state.configuration.model');
@@ -722,3 +724,31 @@ test('a secondary resident cannot enter an autonomy conversation even with a mem
     currentMessageId: 'current',
   }), /not an accepted conversation participant/);
 });
+
+test('verified Doctor participants are visibly identified without exposing their private records', () => {
+  const storage = makeStorage({
+    getConversationMessage: id => id === 'current' ? {
+      id,
+      conversation_id: 'conversation-a',
+      role: 'user',
+      metadata: { sender: { kind: 'resident', id: 'resident-doctor' } },
+    } : null,
+    getResident: id => id === 'resident-a'
+      ? { id, name: 'Resident A', system_prompt: 'Be thoughtful.', state: {} }
+      : id === 'resident-doctor' ? { id, name: 'Dr Example' } : null,
+    isConversationParticipant: (conversationId, kind, id) =>
+      conversationId === 'conversation-a' && kind === 'resident' && id === 'resident-doctor',
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === 'resident-doctor' && capability === 'house_doctor',
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(context.current_speaker.role_label, 'Doctor');
+  assert.match(context.current_speaker.display_name, /Dr Example.*Doctor/);
+  assert.equal(JSON.stringify(context).includes('Private prompt for Dr Example'), false);
+});
+

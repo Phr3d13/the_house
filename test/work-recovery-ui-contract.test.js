@@ -16,7 +16,11 @@ test('server client exposes interrupted checkpoint review and guarded continuati
   assert.match(client, /confirmed_not_applied/);
   assert.match(client, /unable_to_determine/);
   assert.match(client, /deferred/);
-  assert.match(client, /original turn will not be replayed/);
+  assert.match(client, /original turn and tool calls are never replayed/i);
+  const checkpointControlsStart = client.indexOf('async function continueResidentWorkFromCheckpoint');
+  const checkpointControlsEnd = client.indexOf('async function controlResidentLifecycle', checkpointControlsStart);
+  assert.ok(checkpointControlsStart >= 0 && checkpointControlsEnd > checkpointControlsStart);
+  assert.doesNotMatch(client.slice(checkpointControlsStart, checkpointControlsEnd), /window\.prompt/);
 });
 
 test('work recovery routes use the shared actionable-checkpoint selector for both UIs', async () => {
