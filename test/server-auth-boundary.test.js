@@ -1779,3 +1779,59 @@ test('Social notification APIs are restricted to the owning human user and keep 
   assert.equal(readAll.status, 200);
   assert.deepEqual((await readAll.json()).data, { updated_count: 1 });
 });
+
+
+test('Doctor report inbox and acknowledgement are owner-only', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const doctor = server.storage.createResident({
+    id: 'doctor-report-owner-boundary', name: 'Doctor Report Doctor',
+    system_prompt: 'Test resident', state: { status: 'active' },
+  });
+  server.storage.createResident({
+    id: 'doctor-report-patient-boundary', name: 'Doctor Report Patient',
+    system_prompt: 'Test resident', state: { status: 'active' },
+  });
+  const reportId = 'doctor-report-owner-boundary-item';
+  server.storage.addAgencyActivity({
+    id: reportId, resident_id: doctor.id, activity_type: 'doctor_report',
+    status: 'issue', summary: 'Private Doctor report',
+    details: {
+      report_id: reportId, doctor_name: 'Doctor Report Doctor',
+      patient_resident_id: 'doctor-report-patient-boundary',
+      patient_name: 'Doctor Report Patient', severity: 'issue',
+      confidence: 'high', diagnosis: 'A bounded test diagnosis',
+      evidence: ['Test evidence'], recommendation: 'Review the resident',
+      owner_action_required: false, approval_required: false,
+    },
+  });
+  const user = server.storage.createHouseUser({
+    login_name: 'doctor-report-boundary-user',
+    display_name: 'Doctor Report Boundary User',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id, key_hash: credential.key_hash, key_prefix: credential.key_prefix,
+  });
+  const userHeaders = { 'X-API-Key': credential.key };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const userList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: userHeaders });
+  assert.equal(userList.status, 403);
+  const userAcknowledge = await fetch(`${baseUrl}/api/v1/doctor-reports/${reportId}/acknowledge`, {
+    method: 'POST', headers: userHeaders,
+  });
+  assert.equal(userAcknowledge.status, 403);
+
+  const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
+  assert.equal(ownerList.status, 200);
+  const ownerReports = await ownerList.json();
+  assert.equal(ownerReports.data.reports.length, 1);
+  assert.equal(ownerReports.data.reports[0].report_id, reportId);
+  const ownerAcknowledge = await fetch(`${baseUrl}/api/v1/doctor-reports/${reportId}/acknowledge`, {
+    method: 'POST', headers: ownerHeaders,
+  });
+  assert.equal(ownerAcknowledge.status, 200);
+  assert.equal((await ownerAcknowledge.json()).data.acknowledged, true);
+  const empty = await (await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders })).json();
+  assert.equal(empty.data.reports.length, 0);
+});

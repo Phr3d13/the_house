@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+
+function createHarness({ patientLifecycle = null } = {}) {
+  const residents = new Map([
+    ['doctor-a', { id: 'doctor-a', name: 'Dr. House', status: 'active' }],
+    ['patient-a', { id: 'patient-a', name: 'Patient A', status: 'active' }],
+  ]);
+  const activities = new Map();
+  const events = [];
+  const queued = [];
+  const doctorPage = {
+    id: 'doctor-page:owner-pause:patient-a:one:doctor-a',
+    type: 'doctor_page',
+    status: 'claimed',
+    source_id: 'owner-pause:patient-a:one',
+    payload: { page_kind: 'owner_pause_review', patient_resident_id: 'patient-a' },
+  };
+  const patientState = patientLifecycle || {
+    owner_paused: true,
+    items: [{
+      id: 'patient-work-1',
+      type: 'intention',
+      status: 'claimed',
+      lease_expires_at: new Date(Date.now() - 60_000).toISOString(),
+    }],
+  };
+  const storage = {
+    getResident: id => residents.get(id) || null,
+    isResidentCapabilityEnabled: () => true,
+    getConversation: id => id === 'doctor-private' ? {
+      id, resident_id: 'doctor-a', kind: 'chat', room_id: null,
+    } : null,
+    getConversationParticipants: () => [],
+    addAgencyActivity(input) {
+      const row = {
+        id: input.id || `activity-${activities.size + 1}`,
+        ...structuredClone(input),
+        details: structuredClone(input.details || {}),
+        created_at: new Date().toISOString(),
+      };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+  };
+  const workStack = {
+    list: id => id === 'patient-a'
+      ? structuredClone(patientState)
+      : { mode: 'awake', owner_paused: false, items: [] },
+    async enqueue(id, item) {
+      queued.push({ resident_id: id, ...structuredClone(item) });
+      return { duplicate: false, item };
+    },
+  };
+  const eventBus = { async publish(event) { events.push(structuredClone(event)); return { delivered: 1 }; } };
+  const executor = new ToolExecutor({
+    storage, workStack, eventBus,
+    turnCoordinator: { getResidentStats: () => ({ active: 0, queued: 0 }) },
+    autonomyScheduler: { getStats: () => ({ active_residents: [] }) },
+    approvalManager: { async request() { throw new Error('reporting must not request repair approval'); } },
+  });
+  const provenance = {
+    conversation_id: 'doctor-private',
+    turn_id: 'doctor-turn-1',
+    lifecycle_work_item: doctorPage,
+  };
+  return { executor, storage, activities, events, queued, provenance, doctorPage };
+}
+
+const reportArgs = overrides => ({
+  action: 'report',
+  resident_id: 'patient-a',
+  page_id: 'doctor-page:owner-pause:patient-a:one:doctor-a',
+  severity: 'issue',
+  confidence: 'high',
+  diagnosis: 'The resident is paused and has one old ordinary work claim.',
+  evidence: ['The patient is owner-paused.', 'The ordinary work lease expired.'],
+  recommendation: 'Keep the resident paused until the exact attempt is reconciled.',
+  owner_action_required: false,
+  approval_required: false,
+  proposed_action: 'none',
+  ...overrides,
+});
+
+test('Doctor report is tied to the exact claimed private page and creates an owner-only durable event', async () => {
+  const harness = createHarness();
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor', reportArgs({ severity: 'emergency' }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.severity, 'emergency');
+  assert.equal(result.data.patient_resident_id, 'patient-a');
+  assert.equal(result.data.patient_unpaused, false);
+  assert.equal(result.data.owner_event_published, true);
+  const report = [...harness.activities.values()].find(row => row.activity_type === 'doctor_report');
+  assert.ok(report);
+  assert.equal(report.resident_id, 'doctor-a');
+  assert.equal(harness.activities.size > 0, true);
+  assert.equal(harness.events.length, 1);
+  assert.equal(harness.events[0].scope, 'owner');
+  assert.equal(harness.events[0].type, 'doctor.page.created');
+  assert.equal(harness.events[0].resident_id, 'doctor-a');
+  assert.equal(harness.events[0].data.report_id, report.id);
+});
+
+test('Doctor cannot submit a report for an arbitrary patient or a different page', async () => {
+  const harness = createHarness();
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ resident_id: 'some-other-resident' }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.equal([...harness.activities.values()].some(row => row.activity_type === 'doctor_report'), false);
+  assert.equal(harness.events.length, 0);
+});
+
+test('a Doctor reconciliation proposal queues one separate exact action item but does not execute it', async () => {
+  const harness = createHarness();
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({
+      owner_action_required: true,
+      owner_action: 'Approve reconciliation of patient-work-1 after reviewing the evidence.',
+      approval_required: true,
+      proposed_action: 'reconcile_stale_work',
+      work_item_id: 'patient-work-1',
+    }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.action_queue_status, 'queued');
+  assert.equal(harness.queued.length, 1);
+  assert.equal(harness.queued[0].type, 'doctor_action');
+  assert.equal(harness.queued[0].payload.patient_resident_id, 'patient-a');
+  assert.equal(harness.queued[0].payload.work_item_id, 'patient-work-1');
+  assert.equal(harness.queued[0].payload.report_id, result.data.report_id);
+  assert.equal(harness.events[0].data.action_queue_status, 'queued');
+});
