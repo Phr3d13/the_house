@@ -31,7 +31,7 @@ import { buildResidentExperienceTimeline } from '../agency/experience-timeline.j
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
-import { inspectTurnRecoveryAttempts } from '../tool/recovery-coordinator.js';
+import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
 import {
   createAgencyActionLimitRejection,
@@ -2100,6 +2100,37 @@ export class HouseAPI {
       this.storage, residentId, checkpoint, item,
     );
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
+    const attemptKey = checkpoint.associated_attempt_key ||
+      checkpoint.active_attempt_key || item?.active_attempt_key || item?.last_attempt_key || null;
+    let exactAttemptTurn = null;
+    let exactAttemptLookupAvailable = false;
+    if (!turn && attemptKey &&
+        typeof this.storage.getConversationTurnByIdempotencyKey === 'function') {
+      try {
+        exactAttemptLookupAvailable = true;
+        exactAttemptTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, attemptKey) || null;
+      } catch {
+        exactAttemptLookupAvailable = false;
+      }
+    }
+    const explicitSourceIds = [
+      checkpoint.source_turn_id,
+      item?.result?.turn_id,
+      item?.payload?.turn_id,
+      ...(Array.isArray(checkpoint.source_event_ids) ? checkpoint.source_event_ids : []),
+    ].filter((value, index, values) =>
+      typeof value === 'string' && value.trim() && values.indexOf(value) === index);
+    const existingExplicitSourceTurn = explicitSourceIds.some(id => {
+      try { return Boolean(this.storage.getConversationTurn?.(id)); }
+      catch { return true; }
+    });
+    const missingTurnProvenNotExecuted = !turn && !exactAttemptTurn &&
+      !existingExplicitSourceTurn &&
+      classifyWorkAttemptTurnLookup({
+        attemptKey,
+        lookupAvailable: exactAttemptLookupAvailable,
+        turn: exactAttemptTurn,
+      }) === RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
     const calls = turn && typeof this.storage.listConversationTurnToolCalls === 'function'
       ? this.storage.listConversationTurnToolCalls(turn.id) : [];
     const reviewedCalls = calls.map(call => {
@@ -2187,7 +2218,9 @@ export class HouseAPI {
     }
     if (itemClaimed) blockers.push('The original work item still has an active lease; wait for it to settle.');
     if (!checkpointInterrupted) blockers.push('Only interrupted checkpoints can be continued from this recovery workflow.');
-    if (!turn || !turnTerminal) blockers.push('The originating House turn is missing or has not reached a terminal state.');
+    if (!turnTerminal && !missingTurnProvenNotExecuted) blockers.push(turn
+      ? 'The originating House turn is still active; House will not start a second attempt.'
+      : 'The originating House turn is missing and its exact attempt could not be proven never-created.');
     if (unresolvedCalls.length) blockers.push('One or more capability calls still require owner reconciliation.');
     if (!item) blockers.push('The originating work item is no longer available in the durable work stack.');
     if (item && !['failed', 'cancelled', 'pending'].includes(item.status)) {
@@ -2196,6 +2229,7 @@ export class HouseAPI {
     return {
       checkpoint,
       work_item: item,
+      source_turn_missing_proven_not_executed: missingTurnProvenNotExecuted,
       turn: turn ? {
         id: turn.id,
         conversation_id: turn.conversation_id,
@@ -2265,8 +2299,10 @@ export class HouseAPI {
         archiveBlockers.push('A work item still holds an active lease.');
       }
       if (record.checkpoint?.work_run_id) archiveBlockers.push('Long-running work checkpoints must be closed through their work-run controls.');
-      if (!record.turn || !['completed', 'failed', 'cancelled', 'interrupted'].includes(record.turn.status)) {
-        archiveBlockers.push('The originating House turn has not settled.');
+      if (!record.turn && record.source_turn_missing_proven_not_executed !== true) {
+        archiveBlockers.push('The originating House turn is missing and its exact attempt could not be proven never-created.');
+      } else if (record.turn && !['completed', 'failed', 'cancelled', 'interrupted'].includes(record.turn.status)) {
+        archiveBlockers.push('The originating House turn is still active.');
       }
       if (record.provider_outcome_uncertain === true || record.provider_recovery) {
         archiveBlockers.push('The originating provider outcome still needs reconciliation.');
@@ -2645,9 +2681,11 @@ export class HouseAPI {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     }
-    if (typeof body.owner_note !== 'string' || !body.owner_note.trim() || body.owner_note.length > 2000) {
-      return { success: false, error: 'A non-empty owner review note of at most 2000 characters is required', timestamp: new Date().toISOString() };
+    if (body.owner_note !== undefined && (typeof body.owner_note !== 'string' || body.owner_note.length > 2000)) {
+      return { success: false, error: 'Owner review note must be text no longer than 2000 characters', timestamp: new Date().toISOString() };
     }
+    const ownerNote = typeof body.owner_note === 'string' && body.owner_note.trim()
+      ? body.owner_note.trim() : 'Owner continued this checkpoint from the recovery panel.';
     const checkpoint = this.storage.getWorkCheckpoint(checkpointId);
     if (!checkpoint || checkpoint.resident_id !== residentId) {
       return { success: false, error: 'Interrupted checkpoint not found for this resident', timestamp: new Date().toISOString() };
@@ -2747,10 +2785,10 @@ export class HouseAPI {
           next_action: checkpoint.next_action || 'Review the interrupted checkpoint and determine the next safe step.',
           recovery_checkpoint_id: checkpoint.id,
           recovery_from_work_item_id: original.id,
-          recovery_from_turn_id: assessment.turn.id,
+          recovery_from_turn_id: assessment.turn?.id || null,
           recovery_from_attempt_key: checkpoint.associated_attempt_key ||
             checkpoint.active_attempt_key || original.active_attempt_key || original.last_attempt_key || null,
-          recovery_owner_note: body.owner_note.trim(),
+          recovery_owner_note: ownerNote,
           recovery_tool_outcomes: toolOutcomes,
         },
       },
@@ -2773,7 +2811,7 @@ export class HouseAPI {
         details: {
           checkpoint_id: checkpoint.id,
           previous_work_item_id: original.id,
-          previous_turn_id: assessment.turn.id,
+          previous_turn_id: assessment.turn?.id || null,
           new_work_item_id: enqueued.item.id,
           original_turn_replayed: false,
         },
@@ -2800,9 +2838,11 @@ export class HouseAPI {
       success: false, code, error, ...extra, timestamp: new Date().toISOString(),
     });
     if (!this.storage.getResident(residentId)) return failure('RESIDENT_NOT_FOUND', 'Resident not found');
-    if (typeof body.owner_note !== 'string' || !body.owner_note.trim() || body.owner_note.length > 2000) {
-      return failure('WORK_CHECKPOINT_ARCHIVE_NOTE_REQUIRED', 'A non-empty owner review note of at most 2000 characters is required.');
+    if (body.owner_note !== undefined && (typeof body.owner_note !== 'string' || body.owner_note.length > 2000)) {
+      return failure('WORK_CHECKPOINT_ARCHIVE_NOTE_INVALID', 'Owner review note must be text no longer than 2000 characters.');
     }
+    const ownerNote = typeof body.owner_note === 'string' && body.owner_note.trim()
+      ? body.owner_note.trim() : 'Owner closed this checkpoint from the recovery panel after review.';
     const recovery = this.listResidentWorkRecovery(residentId);
     const record = recovery.data?.items?.find(item => item.checkpoint?.id === checkpointId);
     if (!record) return failure('WORK_CHECKPOINT_NOT_FOUND', 'An actionable interrupted checkpoint was not found.');
@@ -2822,7 +2862,7 @@ export class HouseAPI {
            (sourceTurnId && (candidate.source_turn_id === sourceTurnId ||
              candidate.source_event_ids?.includes(sourceTurnId))))));
     const archivedAt = new Date().toISOString();
-    const auditLine = `Owner closed this interrupted checkpoint after review at ${archivedAt}: ${body.owner_note.trim()}`;
+    const auditLine = `Owner closed this interrupted checkpoint after review at ${archivedAt}: ${ownerNote}`;
     const archived = [];
     for (const candidate of siblings) {
       if (!['active', 'interrupted'].includes(candidate.status) || candidate.recovery_continuation_id) continue;
@@ -2847,7 +2887,7 @@ export class HouseAPI {
         checkpoint_id: checkpoint.id,
         archived_checkpoint_ids: archived,
         source_turn_id: record.turn?.id || null,
-        owner_note: body.owner_note.trim(),
+        owner_note: ownerNote,
         original_turn_replayed: false,
       },
     });
