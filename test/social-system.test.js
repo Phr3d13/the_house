@@ -10,6 +10,8 @@ import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { buildHouseResidentContext } from '../src/context/resident-context.js';
+import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 
 async function createFixture(t, options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'house-social-'));
@@ -881,4 +883,283 @@ test('resident direct-message context verifies participant identity without impo
   assert.equal(JSON.stringify(context).includes(sender.system_prompt), false);
   assert.equal(context.resident.system_prompt, recipient.system_prompt,
     'the recipient receives its own private system context');
+});
+
+
+async function waitForSocialCondition(predicate, message) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail(message);
+}
+
+function enableSocialAutonomy(storage, residentId) {
+  const current = storage.getResidentAutonomySettings(residentId) || {};
+  return storage.updateResidentAutonomySettings(residentId, {
+    ...current,
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: new Date().toISOString(),
+  });
+}
+
+function createSocialRequestScheduler({ storage, social, eventBus, stack, calls, turnCoordinator = null }) {
+  const api = new HouseAPI(storage, { eventBus, socialService: social });
+  api.runAgencyCycle = async (residentId, body, options) => {
+    calls.push({ residentId, body, options });
+    return { success: true, data: { status: 'completed' } };
+  };
+  let cancellationRequests = 0;
+  api.cancelAgencyCycle = async () => {
+    cancellationRequests += 1;
+    return { success: true, data: { cancelled: true } };
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api,
+    eventBus,
+    workStack: stack,
+    turnCoordinator,
+    intervalMs: 60_000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  return { api, scheduler, get cancellationRequests() { return cancellationRequests; } };
+}
+
+test('live resident Social requests queue metadata-only work without interrupting resident rest', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const resident = createResident('social-notification-rest-resident', 'Resting resident');
+  const contactRequester = createUser('social-notification-contact-sender');
+  const messageRequester = createUser('social-notification-message-sender');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_contacts', true);
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const eventBus = new HouseEventBus({ storage });
+  const social = new HouseSocialService(storage, { eventBus });
+  const actor = { kind: 'resident', id: resident.id };
+  social.updateContactPreferences(actor, { request_policy: 'open' });
+  social.updateMessagePreferences(actor, { message_request_policy: 'open' });
+  enableSocialAutonomy(storage, resident.id);
+
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode(resident.id, 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  const calls = [];
+  const { scheduler } = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls,
+  });
+  scheduler.start();
+  await waitForSocialCondition(
+    () => !scheduler.tickPromise,
+    'The scheduler startup sweep should settle before requests are sent',
+  );
+
+  const contactMessage = 'CONTACT_REQUEST_PRIVATE_TEXT';
+  const directMessage = 'MESSAGE_REQUEST_PRIVATE_TEXT';
+  const contact = social.sendContactRequest(
+    { kind: 'user', id: contactRequester.id }, actor, contactMessage,
+  );
+  const message = social.sendMessageRequest(
+    { kind: 'user', id: messageRequester.id }, actor, directMessage,
+  );
+  assert.equal(contact.created, true);
+  assert.equal(message.created, true);
+
+  await waitForSocialCondition(
+    () => stack.list(resident.id).items.filter(item => item.type === 'social_request').length === 2,
+    'Both incoming request events should become durable resident work',
+  );
+  const lifecycle = stack.list(resident.id);
+  const notifications = lifecycle.items.filter(item => item.type === 'social_request');
+  assert.equal(calls.length, 0, 'resident-choice rest must not be interrupted');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.deepEqual(
+    notifications.map(item => item.payload.request_kind).sort(),
+    ['contact', 'message'],
+  );
+  assert.ok(notifications.every(item => item.status === 'pending'));
+  assert.ok(notifications.every(item =>
+    item.payload.request_id && item.payload.event_id &&
+    item.payload.requester_kind === 'user' && item.payload.requester_id));
+  const notificationJson = JSON.stringify(notifications);
+  assert.equal(notificationJson.includes(contactMessage), false);
+  assert.equal(notificationJson.includes(directMessage), false);
+  assert.equal(social.listDirectConversations(actor).length, 0,
+    'a pending request must not create an accepted direct conversation');
+  assert.equal(
+    storage.db.prepare("SELECT COUNT(*) AS count FROM conversations WHERE kind = 'social_direct'").get().count,
+    0,
+    'notification work must not fabricate a conversation or transcript message',
+  );
+  await scheduler.stop();
+});
+
+test('scheduler startup reconciles pending resident requests and preserves muted requests in the inbox', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const resident = createResident('social-notification-replay-resident', 'Replay resident');
+  const contactRequester = createUser('social-notification-replay-contact');
+  const mutedRequester = createUser('social-notification-replay-muted');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_contacts', true);
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+
+  // Deliberately create requests without a live subscriber to simulate a House
+  // restart between the committed Social transaction and live event fan-out.
+  const social = new HouseSocialService(storage);
+  const actor = { kind: 'resident', id: resident.id };
+  social.updateContactPreferences(actor, { request_policy: 'open' });
+  social.updateMessagePreferences(actor, { message_request_policy: 'open' });
+  social.muteActor(actor, { kind: 'user', id: mutedRequester.id });
+  const contact = social.sendContactRequest(
+    { kind: 'user', id: contactRequester.id }, actor, 'STARTUP_CONTACT_PRIVATE_TEXT',
+  );
+  const message = social.sendMessageRequest(
+    { kind: 'user', id: mutedRequester.id }, actor, 'MUTED_MESSAGE_PRIVATE_TEXT',
+  );
+  assert.equal(contact.created, true);
+  assert.equal(message.created, true);
+  enableSocialAutonomy(storage, resident.id);
+
+  const eventBus = new HouseEventBus({ storage });
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode(resident.id, 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  const calls = [];
+  const { scheduler } = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls,
+  });
+  scheduler.start();
+  await waitForSocialCondition(
+    () => stack.list(resident.id).items.some(item =>
+      item.type === 'social_request' && item.payload.request_id === contact.request.id),
+    'Startup reconciliation should recover the unmuted contact request',
+  );
+
+  const notifications = stack.list(resident.id).items.filter(item => item.type === 'social_request');
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].payload.request_kind, 'contact');
+  assert.equal(notifications[0].payload.request_id, contact.request.id);
+  assert.ok(!notifications.some(item => item.payload.request_id === message.request.id),
+    'a muted message request must not generate resident notification work');
+  assert.ok(social.listMessageRequests(actor, { direction: 'incoming', status: 'pending' })
+    .some(request => request.id === message.request.id),
+  'muting must not hide or resolve the underlying Social inbox request');
+  assert.equal(JSON.stringify(notifications).includes('STARTUP_CONTACT_PRIVATE_TEXT'), false);
+  assert.equal(JSON.stringify(notifications).includes('MUTED_MESSAGE_PRIVATE_TEXT'), false);
+  assert.equal(calls.length, 0, 'resident-choice rest remains authoritative during replay');
+  await scheduler.stop();
+});
+
+test('Social request work waits for an active resident turn lane and runs after the lane is idle', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const resident = createResident('social-notification-active-lane-resident', 'Busy resident');
+  const requester = createUser('social-notification-active-lane-sender');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const eventBus = new HouseEventBus({ storage });
+  const social = new HouseSocialService(storage, { eventBus });
+  const actor = { kind: 'resident', id: resident.id };
+  social.updateMessagePreferences(actor, { message_request_policy: 'open' });
+  enableSocialAutonomy(storage, resident.id);
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode(resident.id, 'awake', 'test_awake');
+  let activeTurns = 1;
+  const turnCoordinator = {
+    getResidentStats: () => ({ active: activeTurns, queued: 0, turn_ids: ['already-running'] }),
+  };
+  const calls = [];
+  const harness = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls, turnCoordinator,
+  });
+  harness.scheduler.start();
+  await waitForSocialCondition(
+    () => !harness.scheduler.tickPromise,
+    'The scheduler startup sweep should settle before the request is sent',
+  );
+
+  const privateText = 'ACTIVE_LANE_REQUEST_PRIVATE_TEXT';
+  const sent = social.sendMessageRequest(
+    { kind: 'user', id: requester.id }, actor, privateText,
+  );
+  assert.equal(sent.created, true);
+  await waitForSocialCondition(
+    () => stack.list(resident.id).items.some(item =>
+      item.type === 'social_request' && item.payload.request_id === sent.request.id),
+    'The incoming request should be queued while the prior turn is active',
+  );
+  await waitForSocialCondition(
+    () => !harness.scheduler.tickPromise,
+    'The active-lane admission attempt should settle without dispatch',
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(harness.cancellationRequests, 0,
+    'Social notification admission must never cancel or interrupt the active turn');
+  assert.equal(stack.list(resident.id).items.find(item =>
+    item.type === 'social_request' && item.payload.request_id === sent.request.id).status, 'pending');
+
+  activeTurns = 0;
+  await harness.scheduler.tick();
+  await waitForSocialCondition(() => calls.length === 1,
+    'The queued Social request should be admitted after the resident turn lane becomes idle');
+  const workItem = calls[0].options.work_item;
+  assert.equal(workItem.type, 'social_request');
+  assert.equal(workItem.payload.request_kind, 'message');
+  assert.equal(workItem.payload.request_id, sent.request.id);
+  assert.equal(JSON.stringify(workItem).includes(privateText), false);
+  assert.equal(harness.cancellationRequests, 0);
+  assert.equal(social.listDirectConversations(actor).length, 0,
+    'notifying a resident does not accept the message request');
+  await harness.scheduler.stop();
+});
+
+test('Social request capability revocation at the claim boundary returns notification work to pending', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const resident = createResident('social-notification-revocation-resident', 'Revocation resident');
+  const requester = createUser('social-notification-revocation-sender');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const social = new HouseSocialService(storage);
+  const actor = { kind: 'resident', id: resident.id };
+  social.updateMessagePreferences(actor, { message_request_policy: 'open' });
+  const sent = social.sendMessageRequest(
+    { kind: 'user', id: requester.id }, actor, 'CAPABILITY_REVOCATION_PRIVATE_TEXT',
+  );
+  assert.equal(sent.created, true);
+  enableSocialAutonomy(storage, resident.id);
+  const eventBus = new HouseEventBus({ storage });
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode(resident.id, 'awake', 'test_awake');
+  const originalClaimNext = stack.claimNext.bind(stack);
+  let revokedAtClaim = false;
+  stack.claimNext = async (...args) => {
+    const item = await originalClaimNext(...args);
+    if (item?.type === 'social_request' && !revokedAtClaim) {
+      revokedAtClaim = true;
+      storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', false);
+    }
+    return item;
+  };
+  const calls = [];
+  const { scheduler } = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls,
+  });
+  scheduler.start();
+  await waitForSocialCondition(
+    () => revokedAtClaim &&
+      stack.list(resident.id).items.some(item =>
+        item.type === 'social_request' && item.payload.request_id === sent.request.id &&
+        item.status === 'pending'),
+    'A revoked Social capability must return the claimed notification to pending',
+  );
+  assert.equal(calls.length, 0,
+    'House must recheck the explicit capability grant after claiming and before starting inference');
+
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  await scheduler.tick();
+  await waitForSocialCondition(() => calls.length === 1,
+    'A later capability regrant should make the preserved request eligible again');
+  assert.equal(calls[0].options.work_item.payload.request_id, sent.request.id);
+  await scheduler.stop();
 });
