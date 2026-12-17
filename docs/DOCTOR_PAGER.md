@@ -59,6 +59,8 @@ A report may queue a separate Doctor follow-up only when House's preflight sees 
 
 Queueing the follow-up is **not** owner approval and does not perform reconciliation. When the Doctor processes that follow-up, the existing one-use owner approval prompt is shown for the exact patient and work-item IDs. House checks the safety conditions and exact attempt evidence again after approval. If conditions no longer hold, the action is refused.
 
+The owner report reflects the follow-up lifecycle: queued, awaiting approval, approved/in progress, denied, expired, completed, or failed/unverified. A completed status requires a durable Doctor action result tied to the exact originating report, action page, patient, and target work item. An explicit owner denial or approval expiry closes the request without performing an action. A narrative-only Doctor response does not close the follow-up; House keeps it pending and retries with bounded backoff. The patient remains owner-paused throughout.
+
 A missing/invalid lease expiry is unverifiable, not expired. A future lease remains live. An expired lease is only a candidate for inspection; it does not prove the worker is dead. Provider uncertainty, capability uncertainty, active/queued inference, multiple claimed items, and long-running work remain outside this Doctor repair path.
 
 The Doctor cannot unpause a patient, replay provider requests or tool calls, bypass owner pause, clear owner-only uncertainty, or gain broader resident-content access.
