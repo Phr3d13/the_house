@@ -3052,10 +3052,13 @@ export class HouseServer {
           return { statusCode: result.success ? 200 : 404, body: result };
         }
         const createInviteMatch = path.match(/^conversations\/([^/]+)\/invitations$/);
-        if (createInviteMatch && method === 'POST' && principal?.kind === 'user') {
-          const result = this.api.inviteUserToConversation(
-            principal.subjectId, createInviteMatch[1], body?.user_id,
-          );
+        if (createInviteMatch && method === 'POST' &&
+            (principal?.kind === 'user' || principal?.kind === 'owner')) {
+          const result = principal.kind === 'user'
+            ? this.api.inviteUserToConversation(
+              principal.subjectId, createInviteMatch[1], body?.user_id,
+            )
+            : this.api.inviteOwnerToConversation(createInviteMatch[1], body?.user_id);
           return { statusCode: result.success ? 201 : 403, body: result };
         }
       }

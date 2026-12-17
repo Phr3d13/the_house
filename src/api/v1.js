@@ -3656,6 +3656,24 @@ export class HouseAPI {
     }
   }
 
+  inviteOwnerToConversation(conversationId, inviteeUserId) {
+    const timestamp = new Date().toISOString();
+    if (typeof inviteeUserId !== 'string' || !inviteeUserId) {
+      return ApiResponseSchema.parse({ success: false, error: 'A user ID is required', timestamp });
+    }
+    try {
+      // This method is called only from the owner-authenticated HTTP route.
+      // The invitee must still be active and already granted access to every
+      // resident participating in the conversation.
+      const result = this.storage.inviteHouseUserToConversation(
+        conversationId, null, inviteeUserId, { owner: true },
+      );
+      return ApiResponseSchema.parse({ success: true, data: result, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not invite user', timestamp });
+    }
+  }
+
   listUserConversationInvitations(userId) {
     return ApiResponseSchema.parse({
       success: true, data: this.storage.listPendingConversationInvitations(userId),

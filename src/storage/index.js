@@ -1157,7 +1157,7 @@ export class DatabaseStorage {
     return this.getConversationParticipants(conversationId);
   }
 
-  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId) {
+  inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId, { owner = false } = {}) {
     // getConversation() intentionally omits "kind" for ordinary chat records
     // to preserve the historical public response shape. Resolve the persisted
     // kind directly here so valid chat conversations remain inviteable while
@@ -1168,7 +1168,10 @@ export class DatabaseStorage {
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
     const invitee = this.getHouseUser(inviteeUserId);
     if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
-    if (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId)) {
+    // A validated House owner may invite a user even though the owner is not
+    // represented as a human conversation participant. Normal user invites
+    // still require accepted membership in the conversation.
+    if (!owner && (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId))) {
       throw new Error('Inviter is not an active member of this conversation');
     }
     const residentIds = this.db.prepare(`

@@ -622,6 +622,67 @@ test('agency cancellation route is owner-authenticated and rejects nonexistent c
 });
 
 
+test('owner can invite an eligible House user into a chat conversation', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'owner-invite-resident',
+    name: 'Owner Invite Resident',
+    system_prompt: 'Test resident',
+    state: { status: 'active' },
+  });
+  const eligibleUser = server.storage.createHouseUser({
+    login_name: 'eligible-invitee',
+    display_name: 'Eligible Invitee',
+  });
+  server.storage.grantHouseUserResidentAccess(eligibleUser.id, resident.id);
+  const conversation = server.storage.createConversation({
+    id: 'owner-invite-conversation',
+    resident_id: resident.id,
+    summary: 'Owner-created conversation',
+  });
+  const endpoint = `${baseUrl}/api/v1/conversations/${conversation.id}/invitations`;
+
+  const unauthenticated = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: eligibleUser.id }),
+  });
+  assert.equal(unauthenticated.status, 401);
+
+  const invited = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ user_id: eligibleUser.id }),
+  });
+  assert.equal(invited.status, 201);
+  const result = await invited.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.invited, true);
+  const pending = server.storage.listPendingConversationInvitations(eligibleUser.id);
+  assert.equal(pending[0]?.conversation_id, conversation.id);
+  assert.equal(pending[0]?.invited_by_name, 'House owner');
+
+  const ungrantedUser = server.storage.createHouseUser({
+    login_name: 'ungranted-invitee',
+    display_name: 'Un-granted Invitee',
+  });
+  const rejected = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ user_id: ungrantedUser.id }),
+  });
+  assert.equal(rejected.status, 403);
+  const rejection = await rejected.json();
+  assert.equal(rejection.success, false);
+  assert.match(rejection.error, /grants for every resident/i);
+});
+
 test('every sensitive HTTP API namespace requires owner authentication', async (t) => {
   const { baseUrl } = await startIsolatedServer(t);
   const protectedRoutes = [
