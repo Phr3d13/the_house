@@ -84,9 +84,64 @@ export class HouseInferenceBroker {
     // shared by residents assigned to the same model without suppressing later
     // checks if a provider loads that model outside House.
     this.knownUnloadedModels = new Map();
+    // Only used to fail closed if durable uncertainty could not be persisted.
+    this.uncertainProviderModelLanes = new Map();
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
     if (resourceGovernor) this.setResourceGovernor(resourceGovernor);
+  }
+
+  #assertProviderModelLaneAvailable(providerId, modelId) {
+    const laneKey = `${providerId}/${modelId}`;
+    const localHold = this.uncertainProviderModelLanes.get(laneKey);
+    const quarantine = () => {
+      const error = new Error(
+        'This provider/model lane is isolated because a previous inference outcome is uncertain. ' +
+        'Resolve that exact provider request before dispatching another request on this lane.',
+      );
+      error.code = 'inference_provider_model_quarantined';
+      error.retryable = false;
+      throw error;
+    };
+
+    // If writing the uncertainty record itself failed, the current process
+    // must not forget the safety hold merely because the durable query is empty.
+    if (localHold?.persistenceFailed) quarantine();
+
+    const countUnresolved = this.storage?.countUnresolvedProviderModelAttempts;
+    if (typeof countUnresolved !== 'function') {
+      if (localHold) quarantine();
+      return;
+    }
+
+    let unresolvedCount;
+    try {
+      unresolvedCount = countUnresolved.call(this.storage, {
+        provider_id: providerId,
+        model_id: modelId,
+      });
+    } catch (cause) {
+      const error = new Error(
+        'House could not verify provider/model lane safety. No inference was dispatched.',
+        { cause },
+      );
+      error.code = 'inference_provider_lane_state_unavailable';
+      error.retryable = false;
+      throw error;
+    }
+    if (!Number.isSafeInteger(unresolvedCount) || unresolvedCount < 0) {
+      const error = new Error(
+        'House received an invalid provider/model lane safety result. No inference was dispatched.',
+      );
+      error.code = 'inference_provider_lane_state_unavailable';
+      error.retryable = false;
+      throw error;
+    }
+    if (unresolvedCount > 0) quarantine();
+
+    // The exact outstanding request has now received an owner-confirmed idle
+    // review (or no durable hold exists), so discard the transient fast-fail.
+    this.uncertainProviderModelLanes.delete(laneKey);
   }
 
   setResourceGovernor(governor) {
@@ -621,6 +676,10 @@ export class HouseInferenceBroker {
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
+      this.#assertProviderModelLaneAvailable(
+        normalized.model.provider_id,
+        normalized.model.model_id,
+      );
       let acquiredFromScheduler = false;
       if (admissionLease) {
         release = assertHouseInferenceAdmissionLease(admissionLease).claim();
@@ -649,6 +708,12 @@ export class HouseInferenceBroker {
       // unload the model between admission and provider start.
       await this.#awaitResidencyUpdate(modelKey);
       if (controller.signal.aborted) throw this.#abortError(controller.signal, false);
+      // Another request may have become uncertain while this one waited for
+      // admission or model-residency work. Re-check immediately pre-dispatch.
+      this.#assertProviderModelLaneAvailable(
+        normalized.model.provider_id,
+        normalized.model.model_id,
+      );
       this.#syncResourceMode();
       const dispatchKeepAlive = resolveProviderKeepAlive(
         this.residencyManager, modelKey, initial.options.keep_alive,
@@ -745,8 +810,17 @@ export class HouseInferenceBroker {
         events: Object.freeze(emitted),
       });
     } catch (error) {
-      invocationStatus = error?.code === 'inference_cancellation_unconfirmed' || error?.cancellationConfirmed === false
-        ? 'uncertain' : !dispatched ? 'not_dispatched' : 'failed';
+      const providerLaneAdmissionFailure = [
+        'inference_provider_model_quarantined',
+        'inference_provider_lane_state_unavailable',
+      ].includes(error?.code);
+      invocationStatus = providerLaneAdmissionFailure
+        ? 'not_dispatched'
+        : error?.code === 'inference_cancellation_unconfirmed' || error?.cancellationConfirmed === false
+          ? 'uncertain' : !dispatched ? 'not_dispatched' : 'failed';
+      if (invocationStatus === 'uncertain') {
+        this.uncertainProviderModelLanes.set(modelKey, { persistenceFailed: true });
+      }
       errorCode = typeof error?.code === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(error.code)
         ? error.code : null;
       reportLifecycle('request.failed', {
@@ -754,6 +828,7 @@ export class HouseInferenceBroker {
         error_code: error?.code || null,
         aborted: controller.signal.aborted,
         dispatched,
+        provider_lane_admission_blocked: providerLaneAdmissionFailure,
       });
       houseDebug.error('inference', 'request_failed', error, { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt, emitted_event_count: emitted.length, provider_diagnostics: error?.diagnostics ? { done_reason: error.diagnostics.done_reason, prompt_eval_count: error.diagnostics.prompt_eval_count, eval_count: error.diagnostics.eval_count, total_duration: error.diagnostics.total_duration, load_duration: error.diagnostics.load_duration, prompt_eval_duration: error.diagnostics.prompt_eval_duration, eval_duration: error.diagnostics.eval_duration, saw_thinking: error.diagnostics.saw_thinking, saw_content: error.diagnostics.saw_content, saw_tool_call: error.diagnostics.saw_tool_call } : null });
       if (controller.signal.aborted && !dispatched) {
@@ -826,7 +901,13 @@ export class HouseInferenceBroker {
               request_id:normalized.request_id,status:invocationStatus,error_code:errorCode,
               wall_duration_ms:Math.max(0,Date.now()-debugStartedAt),finished_at:finishedAt,
             });
+            if (invocationStatus === 'uncertain') {
+              this.uncertainProviderModelLanes.delete(modelKey);
+            }
           }catch(storageError){
+            if (invocationStatus === 'uncertain') {
+              this.uncertainProviderModelLanes.set(modelKey, { persistenceFailed: true });
+            }
             houseDebug.error('inference','provider_attempt_persistence_failed',storageError,{
               request_id:normalized.request_id,turn_id:normalized.turn_id,resident_id:normalized.resident_id,
             });
