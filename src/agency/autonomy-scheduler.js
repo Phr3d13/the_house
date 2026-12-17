@@ -36,8 +36,9 @@ function listAllAgencyActivity(storage, residentId) {
       const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
       if (!Array.isArray(page)) return null;
       if (page.length === 0) break;
-      if (page[0]?.id && page[0].id === previousFirstId) break;
-      previousFirstId = page[0]?.id || null;
+      const firstKey = page[0]?.id || JSON.stringify(page[0]);
+      if (firstKey && firstKey === previousFirstId) break;
+      previousFirstId = firstKey || null;
       activities.push(...page);
       if (page.length < 500) break;
     }
