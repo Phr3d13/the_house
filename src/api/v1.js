@@ -194,6 +194,60 @@ function listResidentDoctorIncidents(storage, residentId) {
     // journal as a recoverable fallback when the first write never committed.
     if (!existing || recordType === 'incident') incidentById.set(candidate.incident_id, candidate);
   }
+  // Reconstruct pause transitions written by House versions before the
+  // confidential Doctor incident journal existed. Owner lifecycle decisions
+  // are durable audit records; replaying pause/stop/resume (rather than treating
+  // every pause command as a new event) preserves the transition semantics.
+  const ownerControlEvents = activities
+    .filter(activity => activity?.activity_type === 'decision' &&
+      activity.details?.actor === 'house-owner' &&
+      ['pause', 'stop', 'resume'].includes(activity.details?.action) &&
+      typeof activity.created_at === 'string' &&
+      Number.isFinite(Date.parse(activity.created_at)))
+    .sort((left, right) => Date.parse(left.created_at) - Date.parse(right.created_at) ||
+      String(left.id || '').localeCompare(String(right.id || '')));
+  const legacyTransitions = [];
+  let ownerPausedInHistory = false;
+  for (const activity of ownerControlEvents) {
+    const action = activity.details.action;
+    if (action === 'resume') {
+      ownerPausedInHistory = false;
+      continue;
+    }
+    if (ownerPausedInHistory) continue;
+    ownerPausedInHistory = true;
+    const sourceActivityId = typeof activity.id === 'string' && activity.id
+      ? activity.id : activity.created_at;
+    legacyTransitions.push({
+      incident_id: `owner-pause:${residentId}:legacy:${sourceActivityId}`,
+      patient_resident_id: residentId,
+      patient_name: activity.details.patient_name || storage.getResident?.(residentId)?.name || residentId,
+      pause_reason: activity.details.reason || 'owner_pause',
+      paused_at: activity.created_at,
+      source_activity_id: activity.id || null,
+    });
+  }
+  // Newer House versions write both an incident journal record and the
+  // ordinary owner-control audit entry. Match those one-to-one by reason and
+  // nearby timestamps so the compatibility pass never creates a second page.
+  const journalIncidents = [...incidentById.values()];
+  const matchedJournalIds = new Set();
+  for (const legacy of legacyTransitions) {
+    const legacyTime = Date.parse(legacy.paused_at);
+    const match = journalIncidents
+      .filter(incident => !matchedJournalIds.has(incident.incident_id) &&
+        (incident.pause_reason || 'owner_pause') === legacy.pause_reason &&
+        Number.isFinite(Date.parse(incident.paused_at)) &&
+        Math.abs(Date.parse(incident.paused_at) - legacyTime) <= 5 * 60_000)
+      .sort((left, right) =>
+        Math.abs(Date.parse(left.paused_at) - legacyTime) -
+        Math.abs(Date.parse(right.paused_at) - legacyTime))[0];
+    if (match) {
+      matchedJournalIds.add(match.incident_id);
+      continue;
+    }
+    incidentById.set(legacy.incident_id, legacy);
+  }
   const incidents = [...incidentById.values()];
   return {
     has_incident_records: incidents.length > 0,
