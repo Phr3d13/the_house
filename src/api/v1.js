@@ -106,6 +106,22 @@ function listResidentDoctorIncidents(storage, residentId) {
     .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_reviewed')
     .map(activity => activity.details?.incident_id)
     .filter(value => typeof value === 'string' && value.length > 0));
+  // The report is committed before its separate incident-closure marker. If
+  // the marker write is interrupted, the inspection-verified report itself is
+  // still authoritative proof that this incident was examined.
+  for (const activity of activities) {
+    const details = activity?.details || {};
+    if (getDoctorPrivateActivityType(activity) === 'report' &&
+        details.patient_resident_id === residentId &&
+        typeof details.incident_id === 'string' && details.incident_id &&
+        typeof details.report_id === 'string' && details.report_id &&
+        typeof details.inspection_id === 'string' && details.inspection_id &&
+        typeof details.inspection_turn_id === 'string' && details.inspection_turn_id &&
+        typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash &&
+        typeof details.page_id === 'string' && details.page_id) {
+      reviewed.add(details.incident_id);
+    }
+  }
   const assigned = new Set(activities
     .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_assignment')
     .map(activity => activity.details?.assignment_id)
