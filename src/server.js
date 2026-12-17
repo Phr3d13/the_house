@@ -3776,7 +3776,7 @@ export class HouseServer {
         let match = path.match(/^residents\/([^/]+)\/capabilities$/);
         if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
         match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
-        if (match && method === 'PATCH') return { statusCode: 200, body: this.api.setResidentCapability(match[1], match[2], body || {}) };
+        if (match && method === 'PATCH') return { statusCode: 200, body: await this.api.setResidentCapability(match[1], match[2], body || {}) };
       }
 
       // Owner-only inference usage telemetry. This returns numeric measurements

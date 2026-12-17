@@ -91,3 +91,53 @@ test('repeating an existing owner pause does not create another Doctor incident'
   await api.controlResidentLifecycle('patient-a', { action: 'pause', reason: 'maintenance' });
   assert.equal(api.workStack.list('doctor-a').items.filter(item => item.type === 'doctor_page').length, 1);
 });
+
+
+test('appointing a Doctor backfills owner-paused residents without paging the Doctor itself', async () => {
+  const settings = new Map([
+    ['patient-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'owner_pause', owner_paused: true,
+      owner_paused_at: '2026-12-17T10:00:00.000Z',
+      owner_pause_reason: 'manual inspection', items: [], desires: [], intentions: [],
+    } }],
+    ['patient-b', { enabled: true, lifecycle: {
+      mode: 'awake', reason: 'working', owner_paused: false,
+      items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const residents = [
+    { id: 'patient-a', name: 'Paused Patient', status: 'active' },
+    { id: 'patient-b', name: 'Working Patient', status: 'active' },
+    { id: 'doctor-a', name: 'Doctor', status: 'active' },
+  ];
+  const storage = {
+    getResident: id => residents.find(row => row.id === id) || null,
+    listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
+    setResidentCapabilityEnabled: (id, capability, enabled) => ({ resident_id: id, capability, enabled }),
+    isResidentCapabilityEnabled: () => true,
+    addAgencyActivity: () => null,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
+  };
+  const api = new HouseAPI(storage);
+  api.workStack = {
+    list: id => structuredClone(settings.get(id)?.lifecycle || {}),
+    async enqueue(id, item) {
+      const state = settings.get(id)?.lifecycle || { items: [] };
+      state.items.push({ ...structuredClone(item), status: 'pending' });
+      settings.set(id, { ...(settings.get(id) || {}), lifecycle: state });
+      return { duplicate: false, item };
+    },
+  };
+  const first = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(first.success, true);
+  assert.equal(first.data.doctor_pages_queued, 1);
+  assert.equal(first.data.doctor_page_error, null);
+  const page = api.workStack.list('doctor-a').items[0];
+  assert.equal(page.type, 'doctor_page');
+  assert.equal(page.payload.patient_resident_id, 'patient-a');
+  assert.equal(page.payload.pause_reason, 'manual inspection');
+  const second = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(second.data.doctor_pages_queued, 0);
+  assert.equal(api.workStack.list('doctor-a').items.length, 1);
+});

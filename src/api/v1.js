@@ -1300,7 +1300,7 @@ export class HouseAPI {
     };
   }
 
-  setResidentCapability(residentId, capability, body = {}) {
+  async setResidentCapability(residentId, capability, body = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return { success: false, error: 'Capability control payload must be an object', timestamp: new Date().toISOString() };
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (!isResidentCapability(capability)) return { success: false, error: 'Unknown resident capability', timestamp: new Date().toISOString() };
@@ -1311,7 +1311,61 @@ export class HouseAPI {
       summary: `Owner ${body.enabled ? 'enabled' : 'revoked'} resident capability: ${capability}`,
       details: { capability, enabled: body.enabled, actor: 'house-owner' },
     });
-    return { success: true, data, timestamp: new Date().toISOString() };
+
+    // Appointing a Doctor after a patient was paused must not lose that review.
+    // The deterministic incident/page IDs match the owner-pause creation path,
+    // so enabling a second time never creates duplicate reviews.
+    let doctorPagesQueued = 0;
+    let doctorPageError = null;
+    if (capability === 'house_doctor' && body.enabled === true) {
+      try {
+        if (!this.workStack?.enqueue || typeof this.storage.listResidents !== 'function' ||
+            typeof this.storage.isResidentCapabilityEnabled !== 'function') {
+          throw new Error('House cannot backfill paused-resident Doctor reviews');
+        }
+        const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+        const residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+        const totalPages = Array.isArray(first) ? 1 :
+          (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+            ? first.pagination.total_pages
+            : (Number.isSafeInteger(first?.pagination?.total)
+              ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+        for (let page = 2; page <= totalPages; page += 1) {
+          const next = this.storage.listResidents({ page, perPage: 1000 });
+          const rows = Array.isArray(next) ? next : (next?.data || []);
+          if (!rows.length) break;
+          residents.push(...rows);
+        }
+        for (const patient of residents) {
+          if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
+          const lifecycle = this.workStack.list(patient.id);
+          if (lifecycle.owner_paused !== true) continue;
+          const pausedAt = lifecycle.owner_paused_at || new Date().toISOString();
+          const sourceId = `owner-pause:${patient.id}:${pausedAt}`;
+          const queued = await this.workStack.enqueue(residentId, {
+            id: `doctor-page:${sourceId}:${residentId}`,
+            type: 'doctor_page',
+            source_id: sourceId,
+            payload: {
+              page_kind: 'owner_pause_review', severity: 'issue',
+              patient_resident_id: patient.id, patient_name: patient.name || patient.id,
+              pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+              paused_at: pausedAt,
+              instruction: 'Examine this paused resident using house_doctor. Every owner pause requires review. Report findings and whether owner attention or approval is needed. Do not unpause the resident or perform recovery without the exact owner approval required by House.',
+            },
+          });
+          if (!queued.duplicate) doctorPagesQueued += 1;
+        }
+      } catch (error) {
+        doctorPageError = error.message;
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId, activity_type: 'error',
+          summary: 'House could not backfill Doctor review pages for previously paused residents',
+          details: { reason: doctorPageError, actor: 'house-pager' },
+        });
+      }
+    }
+    return { success: true, data: { ...data, doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError }, timestamp: new Date().toISOString() };
   }
 
   getResidentVisualIdentity(residentId) {
