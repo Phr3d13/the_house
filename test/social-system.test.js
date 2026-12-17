@@ -865,6 +865,11 @@ test('resident Social tool sends a durable turn to the counterpart with only the
   assert.equal(restoredDelivery.delivery_status, 'completed',
     'a transcript loaded after reconnect reflects the persisted terminal recipient-turn status');
   assert.ok(restoredDelivery.delivery_updated_at);
+  const inboxSummary = social.listDirectConversations({ kind: 'user', id: human.id })
+    .find(item => item.conversation_id === humanAccepted.conversation_id);
+  assert.equal(inboxSummary.last_delivery_status, 'completed',
+    'the inbox card can show the latest resident delivery result without opening the transcript');
+  assert.ok(inboxSummary.last_delivery_updated_at);
 });
 
 test('resident direct-message context verifies participant identity without importing the other resident private context', async t => {
@@ -1575,5 +1580,10 @@ test('Social transcript exposes safe durable delivery snapshots across resident 
   assert.equal(Object.hasOwn(uncertain, 'delivery_turn_id'), false);
   assert.equal(Object.hasOwn(uncertain, 'delivery_turn_error'), false);
   assert.equal(Object.hasOwn(uncertain, 'turn_id'), false);
+  const inboxSummary = social.listDirectConversations({ kind: 'user', id: human.id })
+    .find(item => item.conversation_id === accepted.conversation_id);
+  assert.equal(inboxSummary.last_delivery_status, 'uncertain');
+  assert.ok(inboxSummary.last_delivery_updated_at);
+  assert.equal(JSON.stringify(inboxSummary).includes('PRIVATE_RUNTIME_ERROR'), false);
 });
 
