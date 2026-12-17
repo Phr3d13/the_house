@@ -487,6 +487,54 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
     'the retained residency marker clears after exact idle confirmation and a new terminal request');
 });
 
+test('queued model retention rechecks quarantine before calling the provider', async () => {
+  let unresolvedAttempts = 0;
+  let retentionCalls = 0;
+  let releaseFirstRetention;
+  let notifyFirstRetentionStarted;
+  const firstRetentionStarted = new Promise(resolve => { notifyFirstRetentionStarted = resolve; });
+  const firstRetentionGate = new Promise(resolve => { releaseFirstRetention = resolve; });
+  const storage = {
+    countUnresolvedProviderModelAttempts() { return unresolvedAttempts; },
+  };
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async retainModel() {
+      retentionCalls++;
+      if (retentionCalls === 1) {
+        notifyFirstRetentionStarted();
+        await firstRetentionGate;
+      }
+      return { retained: true };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    residencyManager: new ModelResidencyManager(),
+  });
+
+  const first = broker.setResidentAwake({
+    residentId: 'resident-a', modelKey: 'fake/model-a',
+  });
+  await firstRetentionStarted;
+  const queued = broker.setResidentAwake({
+    residentId: 'resident-b', modelKey: 'fake/model-a',
+  });
+
+  // The second retain passed its initial safety check but is waiting behind
+  // the first provider operation. A new uncertainty must stop it at execution.
+  unresolvedAttempts = 1;
+  releaseFirstRetention();
+  const [firstResult, queuedResult] = await Promise.all([first, queued]);
+
+  assert.equal(firstResult.retained, true);
+  assert.equal(queuedResult.retained, false);
+  assert.equal(retentionCalls, 1, 'the queued provider retain must be suppressed by the recheck');
+});
+
 test('broker rechecks provider/model quarantine after an awaited dispatch observer', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
   const attempts = new Map();
