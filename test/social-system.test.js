@@ -1459,8 +1459,8 @@ test('resident Social overviews support discover, contact consent, and message i
   assert.ok(humanConversation);
   assert.equal(humanConversation.other_actor.kind, 'user');
   assert.equal(humanConversation.other_actor.id, human.id);
-  assert.equal(humanConversation.unread_count, 1,
-    'reading the overview does not mark the private conversation as read');
+  assert.equal(humanConversation.unread_count, 2,
+    'the request introduction and later message both remain unread after an overview read');
   const otherCannotSeeHumanConversation = await invoke(otherExecutor, other, otherPrincipal,
     'house_social_messages', { action: 'get_inbox' });
   assert.equal(otherCannotSeeHumanConversation.data.conversations.some(conversation =>
