@@ -901,7 +901,7 @@ function enableSocialAutonomy(storage, residentId) {
     enabled: true,
     interval_minutes: 60,
     timeout_ms: 60000,
-    next_wake_at: new Date().toISOString(),
+    next_wake_at: new Date(Date.now() + 60 * 60_000).toISOString(),
   });
 }
 
@@ -1034,23 +1034,32 @@ test('scheduler startup reconciles pending resident requests and preserves muted
   });
   scheduler.start();
   await waitForSocialCondition(
-    () => stack.list(resident.id).items.some(item =>
-      item.type === 'social_request' && item.payload.request_id === contact.request.id),
-    'Startup reconciliation should recover the unmuted contact request',
+    () => calls.length === 1 && !scheduler.tickPromise,
+    'Startup reconciliation should recover and admit the unmuted contact request',
   );
 
   const notifications = stack.list(resident.id).items.filter(item => item.type === 'social_request');
-  assert.equal(notifications.length, 1);
-  assert.equal(notifications[0].payload.request_kind, 'contact');
-  assert.equal(notifications[0].payload.request_id, contact.request.id);
-  assert.ok(!notifications.some(item => item.payload.request_id === message.request.id),
-    'a muted message request must not generate resident notification work');
+  assert.equal(notifications.length, 2,
+    'both requests remain represented in the durable work stack, including the muted one');
+  assert.ok(notifications.some(item =>
+    item.payload.request_kind === 'contact' && item.payload.request_id === contact.request.id));
+  const mutedWork = notifications.find(item => item.payload.request_id === message.request.id);
+  assert.ok(mutedWork);
+  assert.equal(mutedWork.status, 'pending',
+    'mute suppresses notification admission, not the durable request or its work record');
+  assert.equal(calls[0].options.work_item.payload.request_id, contact.request.id,
+    'only the unmuted contact request should reach a resident review turn');
   assert.ok(social.listMessageRequests(actor, { direction: 'incoming', status: 'pending' })
     .some(request => request.id === message.request.id),
   'muting must not hide or resolve the underlying Social inbox request');
   assert.equal(JSON.stringify(notifications).includes('STARTUP_CONTACT_PRIVATE_TEXT'), false);
   assert.equal(JSON.stringify(notifications).includes('MUTED_MESSAGE_PRIVATE_TEXT'), false);
-  assert.equal(calls.length, 0, 'resident-choice rest remains authoritative during replay');
+
+  social.unmuteActor(actor, { kind: 'user', id: mutedRequester.id });
+  await scheduler.tick();
+  await waitForSocialCondition(() => calls.length === 2,
+    'Unmuting should make the still-pending message request eligible on a later tick');
+  assert.equal(calls[1].options.work_item.payload.request_id, message.request.id);
   await scheduler.stop();
 });
 
