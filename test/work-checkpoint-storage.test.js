@@ -1169,6 +1169,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP TABLE IF EXISTS house_social_contact_preferences;
     DROP INDEX IF EXISTS idx_house_social_profiles_discovery;
     DROP TABLE IF EXISTS house_social_profiles;
+    DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
     DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
