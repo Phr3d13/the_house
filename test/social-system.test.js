@@ -1313,8 +1313,10 @@ test('human Social notifications are durable, private, deduplicated, and indepen
     'the muted sender does not create another notification');
   assert.equal(social.listDirectMessages(recipientActor, conversationId).length, 3,
     'muting suppresses notification only; the message remains in the transcript');
+  assert.equal(social.listNotifications(recipientActor).unread_count, 0,
+    'opening the conversation marks its existing direct-message notifications read');
 
-  assert.deepEqual(social.markAllNotificationsRead(recipientActor), { updated_count: 1 });
+  assert.deepEqual(social.markAllNotificationsRead(recipientActor), { updated_count: 0 });
   assert.equal(social.listNotifications(recipientActor).unread_count, 0);
 
 });
