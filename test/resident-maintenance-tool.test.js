@@ -77,10 +77,16 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
     false,
   );
 
+  const approvalRequests = [];
   const executor = new ToolExecutor({
     storage,
     workStack: stack,
-    approvalManager: { request: async () => ({ approved: true }) },
+    approvalManager: {
+      request: async request => {
+        approvalRequests.push(request);
+        return { approved: true };
+      },
+    },
   });
   executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
@@ -114,6 +120,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
     principal,
   );
   assert.equal(inspection.success, true);
+  assert.equal(approvalRequests.length, 0, 'Doctor overview and inspection are read-only');
   assert.equal(inspection.data.summary.owner_paused, true);
   assert.equal(inspection.data.work_items[0].id, claimed.id);
   const inspectionText = JSON.stringify(inspection.data);
@@ -139,6 +146,9 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
     principal,
   );
   assert.equal(reconciled.success, true);
+  assert.equal(approvalRequests.length, 1, 'cross-resident reconciliation requires one-use owner approval');
+  assert.equal(approvalRequests[0].sessionId, null, 'approval must not inherit a reusable conversation grant');
+  assert.match(approvalRequests[0].description, /exact expired work claim/);
   assert.equal(reconciled.data.action, 'requeued');
   assert.equal(reconciled.data.original_turn_replayed, false);
   assert.equal(reconciled.data.tool_calls_replayed, false);
