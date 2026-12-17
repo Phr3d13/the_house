@@ -2822,7 +2822,8 @@ export class HouseAPI {
       data: {
         checkpoint_id: checkpoint.id,
         previous_work_item_id: original.id,
-        previous_turn_id: assessment.turn.id,
+        previous_turn_id: assessment.turn?.id || null,
+        source_turn_missing_proven_not_executed: assessment.source_turn_missing_proven_not_executed === true,
         work_item: enqueued.item || null,
         duplicate: enqueued.duplicate,
         original_turn_replayed: false,
