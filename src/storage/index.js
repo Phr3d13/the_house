@@ -805,6 +805,11 @@ export class DatabaseStorage {
     const existing = this.getResident(id);
     if (!existing) return false;
 
+    // Do not cascade away the only durable evidence of a provider operation
+    // that may still be executing. The owner must confirm the exact request is
+    // idle before a resident and its recovery history can be deleted.
+    if (this.countUnresolvedProviderAttemptsForResident(id) > 0) return false;
+
     this.db.prepare('DELETE FROM residents WHERE id = :id').run({ ':id': id });
     return true;
   }
@@ -1984,6 +1989,31 @@ export class DatabaseStorage {
     const boundedLimit=Number.isInteger(limit)?Math.max(1,Math.min(limit,2000)):500;
     return this.db.prepare(`SELECT * FROM house_provider_attempts ${conditions.length?`WHERE ${conditions.join(' AND ')}`:''} ORDER BY started_at ASC,rowid ASC LIMIT :limit`)
       .all({...params,':limit':boundedLimit});
+  }
+
+  /**
+   * Count unresolved provider executions owned by one resident. Unlike the
+   * lane query, deletion must also block ordinary dispatching/running attempts;
+   * deleting a resident cascades their provider evidence and must never erase it.
+   */
+  countUnresolvedProviderAttemptsForResident(residentId) {
+    if (typeof residentId !== 'string' || !residentId.trim() || residentId.length > 256) {
+      throw new TypeError('Provider recovery resident ID must be non-empty text of at most 256 characters');
+    }
+    const row=this.db.prepare(`
+      SELECT COUNT(*) AS unresolved_count
+      FROM house_provider_attempts p
+      WHERE p.resident_id=:resident_id
+        AND p.status IN ('dispatching','running','uncertain')
+        AND COALESCE((
+          SELECT r.decision
+          FROM house_provider_recovery_reviews r
+          WHERE r.request_id=p.request_id
+          ORDER BY r.created_at DESC,r.rowid DESC
+          LIMIT 1
+        ),'') <> 'confirmed_provider_idle'
+    `).get({':resident_id':residentId});
+    return Number(row?.unresolved_count||0);
   }
 
   /**
