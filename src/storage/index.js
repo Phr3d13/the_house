@@ -252,6 +252,13 @@ export class DatabaseStorage {
       this.db.exec(`CREATE TABLE IF NOT EXISTS house_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
       await this.#runMigrations();
 
+      // Every database receives one immutable House social instance identity.
+      // It is created once, under the database's exclusive instance lease.
+      this.db.prepare(`
+        INSERT OR IGNORE INTO house_social_instance (id, instance_uuid)
+        VALUES ('primary', :instance_uuid)
+      `).run({ ':instance_uuid': randomUUID() });
+
       const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
       if (!existingVersion || !existingVersion.version) this.#insertInitialData();
 
@@ -447,6 +454,15 @@ export class DatabaseStorage {
   #insertInitialData() {
     this.db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)')
       .run({ ':version': SCHEMA_VERSION });
+  }
+
+  // ==================== House Social Identity ====================
+
+  getHouseSocialInstance() {
+    return this.db.prepare(`
+      SELECT instance_uuid, datetime(created_at) AS created_at
+      FROM house_social_instance WHERE id = 'primary'
+    `).get() || null;
   }
 
   // ==================== House Configuration ====================
