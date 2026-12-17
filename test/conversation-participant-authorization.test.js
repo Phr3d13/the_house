@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseStorage } from '../src/storage/index.js';
 
-function makeStorage(conversation, participantRow = { accepted: 1 }) {
+function makeStorage(conversation, participantStatus = 'accepted') {
   const storage = Object.create(DatabaseStorage.prototype);
   storage.getConversation = id => id === conversation.id ? conversation : null;
   storage.getResident = id => id === 'resident-secondary' ? { id } : null;
@@ -13,7 +13,7 @@ function makeStorage(conversation, participantRow = { accepted: 1 }) {
       return {
         get() {
           participantLookups += 1;
-          return participantRow;
+          return participantStatus === 'accepted' ? { accepted: 1 } : undefined;
         },
       };
     },
@@ -62,4 +62,30 @@ test('autonomy conversations reject attempts to add another participant', () => 
   assert.throws(() => storage.addConversationParticipant(
     'autonomy-1', 'resident', 'resident-secondary',
   ), /cannot have additional participants/i);
+});
+
+
+test('pending and declined resident invitations are not accepted chat membership', () => {
+  for (const status of ['pending', 'declined']) {
+    const { storage } = makeStorage({
+      id: 'chat-1',
+      resident_id: 'resident-primary',
+    }, status);
+
+    assert.equal(storage.isConversationParticipant(
+      'chat-1', 'resident', 'resident-secondary',
+    ), false, `Expected ${status} membership to be denied`);
+  }
+});
+
+test('primary resident remains the participant for legacy chat conversations', () => {
+  const { storage, participantLookups } = makeStorage({
+    id: 'chat-1',
+    resident_id: 'resident-secondary',
+  }, 'declined');
+
+  assert.equal(storage.isConversationParticipant(
+    'chat-1', 'resident', 'resident-secondary',
+  ), true);
+  assert.equal(participantLookups(), 1);
 });
