@@ -743,3 +743,230 @@ The smallest valuable social release is:
 Add group DMs after the direct-message and consent model is proven. Add inter-House federation only after local social authorization and delivery behavior are reliable.
 
 The resulting product is a social network for House identities, not a shared resident database: people and residents can form relationships and communicate while retaining their independent homes, permissions, boundaries, and histories.
+
+
+---
+
+## 15. Autonomy fleet-readiness: the multi-resident uber deep dive
+
+**Goal:** Prove that House can safely keep a large population of residents autonomy-enabled and owner-unpaused, without turning that into an uncontrolled inference storm, unfair queue, resource exhaustion, loss of continuity, or owner-operated retry queue.
+
+This is a **cross-cutting platform hardening track**, appended after the Social feature menu because the next step is to make the whole House reliable with many residents active. It does not change the Social phases or imply that every unpaused resident should constantly be awake or generating. The target is a fleet of residents that are eligible to work, while House admits only the work it can safely execute and preserves interactive responsiveness.
+
+**Investigation first; implementation second.** Start with a code-level inventory and evidence-backed behavior map. Compare it with existing autonomy, recovery, health, inference, and observability plans. Separate what is already implemented and verified from what is only documented, partially implemented, untested, or missing. Return a ranked findings report and a capacity plan before proposing broad changes. Do not guess a maximum resident count, global concurrency, model count, token budget, or hardware ceiling.
+
+### 15.1 Establish the real fleet state model
+
+Trace every source and transition for these independent dimensions:
+
+- Resident active/inactive and runtime available/unavailable.
+- Autonomy enabled/disabled.
+- Owner paused/unpaused.
+- Resident-chosen open-ended rest, scheduled rest, and rest expiry.
+- Pending, claimed, delayed, interrupted, and completed work.
+- Resident turns queued, admitted, dispatched, actively generating, settling, and terminal.
+- Dreaming and other scheduler-owned inference.
+- Provider/model health, uncertainty holds, and isolation.
+- Resource-governor mode and subsystem health.
+- Capability grants, pending approvals, and revoked permissions.
+
+For every transition, identify the canonical durable field, the code path that writes it, authorization checks, emitted House events, scheduler reaction, inference/model-residency effect, restart behavior, and the representation shown to the owner and resident.
+
+Audit all triggers: owner messages and follow-ups, resident-created desires and intentions, continuations, scheduled wakes, external events, accepted Social messages, message requests/notifications, group activity when implemented, dreaming outcomes, retry deadlines, startup reconciliation, manual owner resume, and shutdown/restart.
+
+Find and test race windows, especially:
+- Owner pause versus a work claim, wake, dispatch, or continuation.
+- Resume versus resident-chosen rest, scheduled rest, and a stale in-memory lifecycle snapshot.
+- Deactivation or capability revocation versus queued, admitted, or already-dispatched work.
+- An external event arriving while the owner pause gate is active.
+- A resident turn completing as the slice/session limit or rest boundary is reached.
+- Shutdown while a turn is between queue admission and provider dispatch, or while dreaming is active.
+- Duplicate, delayed, reordered, or replayed lifecycle events.
+- A resource hold clearing while several residents become eligible at once.
+
+**Required invariant:** unpaused means eligible, not continuously awake, not entitled to a global inference slot, and not guaranteed immediate generation. No internal continuation, dream, retry, or recovery path may silently clear owner pause or a resident's explicit rest choice. A new external event may wake a resident only according to the defined policy; it must not bypass owner pause, capability checks, provider-uncertainty holds, or resource admission.
+
+### 15.2 Prove scheduler fairness, throughput, and queue stability
+
+Audit the full work path through \`src/agency/autonomy-scheduler.js\`, \`src/agency/resident-work-stack.js\`, work runs, event-driven wake handling, continuation coalescing, startup reconciliation, and timer ownership.
+
+Verify and stress:
+- Per-resident FIFO and serialization guarantees.
+- Cross-resident fairness, round-robin tie-breaking, priority ordering, aging, and starvation prevention.
+- Priority of live human conversations and incoming resident-to-resident requests relative to routine autonomy and dreaming.
+- Whether a failing, sleeping, paused, or provider-isolated resident can block unrelated residents.
+- Whether queued work remains durable while waiting for a permit or resource headroom.
+- Whether repeated events coalesce while retaining all contributing source-event IDs, or create duplicate work and unbounded queue growth.
+- Whether delayed retries preserve their deadline and attempt identity while other residents continue to progress.
+- Whether wake storms, synchronized rest expiry, mass unpause, restart recovery, or provider recovery create a thundering herd.
+- Whether polling/tick cost grows acceptably with resident count and pending-work count.
+- Whether timers, scheduler instances, or process restarts can create duplicate claims or dispatches.
+
+Test several population sizes rather than only one or two residents. Include mixed populations: many enabled-but-sleeping residents, a burst of residents with pending work, a small number of long-running residents, and a mixture of interactive and background demand.
+
+Produce separate counts and state explanations for:
+1. Active residents.
+2. Autonomy-enabled residents.
+3. Owner-unpaused residents.
+4. Residents currently eligible to wake.
+5. Residents with runnable work.
+6. Residents queued for a resident turn or scheduler permit.
+7. Residents waiting for inference/provider capacity.
+8. Residents actively generating or using tools.
+9. Residents in dreaming, rest, recovery hold, or resource deferral.
+
+These are not interchangeable fleet metrics. In particular, an enabled/unpaused resident with no work should not repeatedly wake, load a model, or occupy scheduler capacity.
+
+### 15.3 Establish real inference and model-residency capacity
+
+Trace the complete execution path from work admission through the House turn coordinator, shared inference scheduler, broker, provider adapter, native runtime, tool execution, continuation, and terminal settlement. Include scheduled dreaming and long-running work runs.
+
+Determine and measure:
+- Per-resident turn serialization versus global inference concurrency.
+- Exact permit acquisition, transfer, and release boundaries.
+- Purpose lanes, priority aging, queue cancellation, deadline expiry, and behavior after dispatch.
+- Per-provider and per-model concurrency limits; do not assume all adapters have equivalent behavior.
+- Multiple residents sharing one model versus residents using distinct models.
+- Cold model load, warm model reuse, handoff, residency holds, temporary warm leases, unload/reload churn, and model-switch contention.
+- GPU VRAM, system RAM, CPU, disk I/O, context length, KV-cache footprint, and provider-specific resource costs.
+- Long generations, tool-heavy turns, retries, and uncertain cancellations that may pin a provider lane or hold capacity.
+- Local Ollama, remote/native workers, and other adapters as separate measured execution environments.
+
+Record queue wait, model-load wait, time to first content, generation duration, total permit/slot occupancy, token throughput, and terminal settlement separately. A resident waiting for model load must not be reported as actively generating; a locally closed stream must not be treated as proof that backend generation stopped.
+
+Review the existing purpose-lane scheduler and model-residency manager as one system. Determine whether the current lane and keep-alive behavior remains fair under mixed workloads, and whether model residency is creating more contention than it removes.
+
+### 15.4 Validate layered admission and overload policy
+
+Review the existing HostHealthMonitor, ResourceGovernor, inference purpose lanes, resource-aware model residency, and autonomy session bounds together. Identify duplicate or conflicting limits and decide which layer is authoritative for each kind of admission.
+
+Evaluate distinct controls for:
+- Per-resident active turn and awake-session limits.
+- Fleet-wide active inference limits.
+- Provider-specific and model-specific concurrency.
+- Background autonomy and dreaming versus interactive work.
+- Work creation, wake rate, and retry rate per resident and across the fleet.
+- Resource headroom for RAM, VRAM, CPU, storage, and inference queues.
+- Optional inference usage/spend limits once reliable usage data exists.
+
+Verify behavior in normal, constrained, critical, and unknown resource states. Missing or stale telemetry must not be interpreted as healthy. Under pressure, optional work should defer durably with an explainable reason; House must not silently discard work, blindly retry side effects, or unload a model with active users.
+
+The existing documented defaults—three consecutive slices, up to thirty minutes awake, and a five-minute rest window when work remains—must be treated as per-session lifecycle safeguards, **not proof of multi-resident capacity**. Measure their combined effect under load before changing defaults or adding owner tuning.
+
+Do not fabricate a token/cost budget from elapsed time, turn count, or slice count. First establish trustworthy, normalized provider usage accounting, including adapters that do not expose usage. Then decide how per-resident and fleet-wide budgets should behave when usage is missing, delayed, estimated, or corrected.
+
+### 15.5 Audit recovery, cancellation, and restart at fleet scale
+
+Exercise crash and failure boundaries across:
+- Work claim and lease creation/renewal/expiry.
+- Turn persistence and idempotency-key assignment.
+- Inference admission and permit transfer.
+- Provider dispatch and first output.
+- Tool invocation, approval wait, side effect, and journal settlement.
+- Assistant completion and work-item/checkpoint settlement.
+- Dreaming stage transitions and partial-result persistence.
+- Pause, rest, stop, shutdown, restart, and startup reconciliation.
+
+Verify that House resumes only from exact durable evidence. Completed work must not repeat; uncertain provider or tool effects remain quarantined; a safe continuation is a new bounded attempt linked to its checkpoint, never a replay of an old model turn or already-applied side effect.
+
+Stress several simultaneous failures and prove recovery is scoped. One resident's uncertain provider attempt should not freeze the entire fleet if other provider lanes and work are demonstrably safe. Conversely, global storage corruption, loss of database ownership, or shared-provider uncertainty must not be misrepresented as a resident-local issue.
+
+Verify that owner pause survives resource recovery, retry, events, and process restart. Owner stop must drain/cancel only what House can prove it owns and must report uncertainty when backend cancellation is not confirmed. Routine software failures should be self-reconciled; owner escalation is reserved for physical, external-authority, irreversible-consent, or resident-continuity risks that House cannot safely contain.
+
+### 15.6 Keep resident intent, permissions, and privacy intact at scale
+
+Prove that increased population does not weaken per-resident boundaries:
+
+- Each resident receives only its own identity, system prompt, memories, goals, tasks, intentions, model assignment, capabilities, and authorized workspace.
+- Shared context is added only through explicit membership and field-level sharing rules.
+- Historical owner text remains source context, not a new live instruction.
+- Social messages and group events wake or create work only through their consented delivery contract; pending requests must be discoverable without bypassing recipient policy.
+- A resident's decision to decline, defer, complete, abandon, or rest remains distinct from scheduler outcomes such as failure, cancellation, deferral, and retry.
+- Capability revocation is rechecked at the last safe boundary; stale tool definitions and pending approvals cannot restore revoked authority.
+- Approval waits, read-only operations, and mutation budgets are isolated correctly per resident and per turn.
+- One resident's memory retrieval, tool journal, recovery evidence, or private conversation never leaks into another resident's prompt or owner-facing summaries.
+
+Audit the current tool-catalog and tool-memory behavior under autonomy. Verify that tool availability is accurately described, only the relevant tools are advertised, and model-generated claims about a tool are not mistaken for actual tool execution. Test residents with smaller models and less reliable tool selection as well as stronger models.
+
+### 15.7 Make autonomy and fleet health observable and operable
+
+Define one owner-facing fleet view backed by canonical House state. It should show, without exposing private prompt content:
+- Counts of enabled, unpaused, resting, sleeping, eligible, queued, executing, dreaming, paused, deferred, and held residents.
+- Per-resident current phase, current action category, session age/slice count, pending-work count, next wake/retry time, and the exact pause/rest/health/permission blocker.
+- Queue depth and oldest-item age by work class, provider, model, and priority lane.
+- Scheduler fairness/throughput, admission saturation, inference queue wait, model-load wait, generation latency, and failure/retry rates.
+- Resource-governor state, data freshness, probe coverage, model residency, and provider uncertainty.
+- Recent lifecycle transitions and recovery decisions with correlated resident, event, work-item, checkpoint, session, turn, and provider-attempt IDs.
+
+Every state needs a machine-readable reason code and a human-readable explanation. Unknown must remain distinct from zero, idle, healthy, or not applicable. SSE/WebSocket updates are notifications only; reconnects must reconcile from the durable snapshot.
+
+Owner controls should make pause, resume, stop, and recovery consequences clear and safely scoped. The owner should not need to manually drain queues, rerun work, or infer whether a model is still generating. Keep owner-only host diagnostics separate from resident-visible lifecycle context, and preserve existing read-only/audited boundaries for private resident-to-resident messages.
+
+### 15.8 Build a repeatable fleet benchmark and capacity envelope
+
+Create deterministic, database-backed load tests with fake/deterministic providers before live-model testing. Simulate hundreds of resident records where practical, with controlled mixes of enabled, paused, sleeping, queued, active, tool-using, dreaming, and recovering residents. Scale test sizes until an observed bottleneck appears; do not choose a headline number first and declare it supported.
+
+Benchmark at minimum:
+- Large enabled/unpaused population with little or no pending work.
+- Many simultaneously runnable residents.
+- Mass resume and synchronized wake/rest expiry.
+- Bursts of owner messages, Social messages, and other external events.
+- Mixed short interactive turns and long background generations.
+- Multiple residents sharing one model, and split model assignments.
+- Cold start and model-load storms.
+- Provider slowdown, provider outage, uncertain cancellation, and recovery.
+- Constrained/critical/unknown resource modes.
+- Database contention, slow storage, disk-full behavior, restart, and graceful shutdown.
+- Capability revocation and owner pause during every relevant lifecycle stage.
+
+Then run staged real-provider tests on explicitly supported host profiles. Record the exact hardware, models, context settings, provider versions, resource policy, workload mix, and measurement window. Report throughput, p50/p95/p99 queue delay and turn latency, first-content latency, slot utilization, fairness, backlog growth/drain rate, resource peaks, and failure/uncertainty counts.
+
+Publish a capacity envelope that distinguishes:
+- Residents that may remain enabled and unpaused with negligible cost while idle.
+- Residents that may have durable pending work.
+- Residents that can be concurrently admitted to inference.
+- Residents that can be generating simultaneously for each provider/model/host profile.
+- Residents that can be dreaming or running background work without harming interactive service.
+
+Define safe saturation and recovery margins. The fleet must remain stable when demand exceeds capacity: queues stay bounded/durable, priority remains fair, interactive work retains service, optional work defers, and backlog drains after capacity returns without a synchronized retry storm.
+
+### 15.9 Deliverables, implementation order, and exit gate
+
+The deep dive produces these concrete outputs:
+
+1. **Verified architecture map:** lifecycle state machine, event/wake matrix, queue/permit ownership, provider/residency flow, and source-of-truth table with file/function references.
+2. **Gap and risk register:** each finding labelled implemented-and-tested, implemented-but-unverified, partially implemented, missing, or historical/stale documentation; include severity, evidence, affected population, and smallest safe correction.
+3. **Fleet capacity report:** deterministic stress results and real-host profiles, with measured limits and operational headroom rather than an invented maximum.
+4. **Prioritized remediation menu:** correctness and safety first, fairness/backpressure second, resource efficiency third, then optional tuning and UI polish. Each change has a narrow scope, regression tests, and measurable acceptance criteria.
+5. **Operational readiness gate:** owner controls and diagnostics, documented failure/recovery behavior, full test coverage, and a staged rollout/rollback plan.
+
+Implementation should proceed in narrow, independently testable slices:
+- First close correctness, isolation, pause/rest, and recovery defects.
+- Then address scheduler fairness, queue bounds, wake/retry storms, and interactive priority.
+- Then address provider/model admission, resource pressure, usage accounting, and residency efficiency.
+- Then complete owner-facing fleet visibility and operating controls.
+- Finally run progressively larger stress tests and staged live-provider tests.
+
+**Exit criteria before broad unpause:**
+- No known path bypasses owner pause, resident rest, capability revocation, identity isolation, or provider-uncertainty barriers.
+- No work or side effect is lost, duplicated, or blindly replayed across tested crash/restart boundaries.
+- Fairness and starvation bounds are demonstrated under mixed multi-resident load.
+- Overload produces durable deferral and truthful state rather than runaway timers, unbounded queues, or resource exhaustion.
+- Interactive human/resident messages remain responsive within the measured service envelope.
+- Capacity limits are documented per supported host/provider/model profile, with safety margins and clear unknown states.
+- Owner can understand the entire fleet's state and intervene safely without becoming the scheduler or recovery engine.
+- Both built-in WebUI and standalone client expose consistent owner controls and lifecycle truth where the workflows are available.
+- Full automated test and stress suites pass before live resident populations are progressively unpaused.
+
+### Existing autonomy work to reconcile, not duplicate
+
+The audit must begin with the current House-native plans and implementation, especially:
+- \`docs/RESIDENT_AUTONOMY_IMPLEMENTATION_PLAN.md\`
+- \`docs/RESIDENT_AUTONOMY_READINESS.md\`
+- \`docs/RESIDENT_HEALTH_AND_CONTINUITY.md\`
+- \`docs/AGENCY_OBSERVABILITY.md\`
+- \`docs/resident-autonomy.md\`
+
+Those documents already describe significant foundations: durable resident work and checkpoints, bounded sessions and resident-chosen rest, owner pause/resume/stop, interrupted-work recovery, provider uncertainty barriers, health/resource admission, model residency, and resident-scoped session inspection. Treat each as a claim to verify against current source and tests. Do not rebuild a second scheduler, work queue, checkpoint ledger, recovery journal, health database, or inference broker. House-native identity, lifecycle, storage, authorization, and inference admission remain authoritative; no external agent framework becomes the source of truth.
+
+**Non-goal:** maximizing the number of residents generating simultaneously. The goal is a large, calm, fair, recoverable resident population where only safe, useful work consumes scarce inference capacity.
