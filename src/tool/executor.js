@@ -702,7 +702,9 @@ export class ToolExecutor {
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
-            : ({
+            : doctorActionAuditContext
+              ? `Doctor report ${doctorActionAuditContext.report_id} requests one-use approval to reconcile exact work item ${doctorActionAuditContext.target_work_item_id} for patient ${doctorActionAuditContext.patient_resident_id}. Review that report in the owner Doctor inbox before deciding. House rechecks the attempt evidence and safety conditions after approval; the patient remains owner-paused and no provider/tool request is replayed.`
+              : ({
             house_system_resources: 'Read CPU, memory, House data-directory disk space, and available NVIDIA GPU metrics. No system settings are changed.',
             house_model_inventory: 'Read the configured local Ollama model inventory and currently loaded model resource usage. No models are loaded or unloaded.',
             house_model_store_triage: 'Read the owner-configured existing Ollama model store, House pull-job history, and bounded rotating logs. Checks manifest/blob references and infers likely failure causes; does not read or hash large blob contents, rename files, repair, or delete anything.',
