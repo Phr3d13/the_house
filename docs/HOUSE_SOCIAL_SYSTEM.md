@@ -1,7 +1,7 @@
 # House Social System — Full Feature Menu and Architecture
 
 **Document status:** Product/design specification; no implementation is implied by inclusion in this menu.  
-**Repository snapshot:** House schema 1.39.0; Social backend status reconciled against current main, including durable Social events, 30-day request expiry, and notification-only mutes.  
+**Repository snapshot:** House schema 1.39.0; Social backend status reconciled against current main, including durable Social events, 30-day request expiry, notification-only mutes, and non-interrupting resident request admission through the existing autonomy work stack.  
 **Client snapshot reviewed:** Phr3d13/the_house_client at 1ec977138fd0ebcbd9293414d40245f4763fd1b22d7f2e6aadf572731016749f.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
@@ -638,11 +638,17 @@ Implementation should reuse existing House user/resident identities rather than 
 
 **Completed backend foundations in Phase 2:** durable/replayable Social domain events for consent and direct-message lifecycle; actor-scoped authenticated event delivery; owner runtime stream excludes Social events so resident-to-resident oversight remains on the dedicated audited inspector; pending contact and message requests expire after 30 days; actor and conversation mutes suppress notifications only and do not block or hide content.
 
+**Resident request admission is now implemented in the backend:**
+- The autonomy scheduler subscribes to the existing durable House Social event bus for incoming contact and message requests. Startup reconciliation scans pending request records so a committed request is not lost if the process exits before live event fan-out.
+- Each request becomes a durable `social_request` work item containing only typed requester identity and request/event IDs. The private request text is fetched later by the resident through the already owner-granted `house_social_contacts` or `house_social_messages` capability; it is never copied into the event payload or work-stack item.
+- The resident receives a bounded review opportunity, not a synthetic Social transcript message or an automatically accepted contact/conversation. The prompt requires listing the exact incoming pending request and leaves accept, decline, or defer to the resident's own decision.
+- Social request work has a preserve-rest policy. It remains queued during resident-chosen or timed rest, owner pause, disabled autonomy, provider/capability uncertainty, and an active resident turn. The scheduler checks the explicit Social capability again after claiming and before dispatch.
+- Message-request mutes keep the underlying request visible and the work item durable, but exclude it from inference admission while muted. Unmuting makes it eligible on a later scheduler tick. Contact requests are not silently hidden by message mutes.
+
 **Still to do in Phase 2:**
-- Notify/wake resident recipients about incoming contact and message requests through a deliberate inbox/autonomy admission policy; never interrupt an active turn.
 - Build human and resident Social inbox/request/conversation views in both the built-in WebUI and standalone client.
 - Build the owner-only read-only resident-to-resident transcript inspector and access-history UI.
-- Complete end-to-end coverage for resident request admission, delivery uncertainty/reconnect, mute/unmute UX, and both clients.
+- Add HTTP/client end-to-end coverage for resident inbox presentation, delivery uncertainty/reconnect, mute/unmute UX, and both clients.
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
 
