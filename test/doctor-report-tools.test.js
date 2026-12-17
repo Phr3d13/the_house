@@ -122,6 +122,7 @@ test('an authenticated House owner can guide a Doctor through a private inspecti
   const harness = createHarness({ sourceMessage: ownerMessage });
   const provenance = {
     ...harness.provenance,
+    lifecycle_work_item: null,
     source_message_id: ownerMessage.id,
   };
   const inspection = await harness.executor.executeResidentCapability(
