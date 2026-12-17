@@ -1325,17 +1325,6 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS model_space_nodes;
     `,
   },
-];
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.35.0',
-    },
-  },
-
-
   {
     version: '1.36.0',
     up: `
@@ -1459,5 +1448,14 @@ export const INITIAL_DATA = [
     down: `
       -- Social consent and audit history are intentionally retained on downgrade.
     `,
+  },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.36.0',
+    },
   },
 ];
