@@ -23,7 +23,7 @@ A page is queued when House observes a transition from not owner-paused to owner
 
 A repeated pause command does not create another page. Resuming a resident does not create a page. House does not undo a pause if Doctor paging fails; the owner receives an explicit error from the lifecycle action and House records the failure for operations review.
 
-Pages are durable work items in each Doctor's own private House work stack. They are not Social messages and do not copy patient conversation content. A page remains pending if the Doctor is resting or paused.
+Pages are durable work items in each Doctor's own private House work stack. They are not Social messages and do not copy patient conversation content. A page can interrupt ordinary resident-chosen rest. It remains pending while the Doctor is owner-paused, its autonomy is disabled, or an inference safety hold blocks execution.
 
 If no Doctor is appointed when a resident is paused, House leaves the patient paused. The owner UI reports that no Doctor is appointed; appointing one later backfills the review.
 

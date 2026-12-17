@@ -890,6 +890,17 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
     source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
     data: {},
   });
+  await server.eventBus.publish({
+    schema_version: 1,
+    event_id: 'sse-http-doctor-report:1',
+    turn_id: 'sse-http-doctor-report',
+    resident_id: 'sse-http-doctor',
+    type: 'doctor.page.created',
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'house', adapter_id: 'doctor' },
+    scope: 'owner',
+    data: { diagnosis: 'OWNER_ONLY_DOCTOR_DIAGNOSIS' },
+  });
 
   let received = '';
   while (!received.includes('event: turn.started')) {
@@ -898,6 +909,13 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
     received += new TextDecoder().decode(chunk.value);
   }
   assert.match(received, /sse-http-turn:1/);
+  while (!received.includes('event: doctor.page.created')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += new TextDecoder().decode(chunk.value);
+  }
+  assert.match(received, /OWNER_ONLY_DOCTOR_DIAGNOSIS/,
+    'the authenticated owner stream must receive the Doctor report payload');
 
   await server.stop();
   assert.equal(server.eventBus.subscriberCount, 0);
@@ -990,9 +1008,17 @@ test('human user event streams deliver only authorized conversation updates', as
     type: 'tool.call.status',
     data: { arguments: { path: '/SECRET/TOOL/ARG' } },
   });
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-doctor-report:1',
+    turn_id: 'user-sse-doctor-report',
+    type: 'doctor.page.created',
+    scope: 'owner',
+    data: { diagnosis: 'USER_MUST_NOT_SEE_DOCTOR_DIAGNOSIS' },
+  });
 
   let received = '';
-  while (!received.includes(cursorFrame(streamStartCursor + 3))) {
+  while (!received.includes(cursorFrame(streamStartCursor + 4))) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     received += new TextDecoder().decode(chunk.value);
@@ -1001,7 +1027,8 @@ test('human user event streams deliver only authorized conversation updates', as
   assert.match(received, /AUTHORIZED_DELTA/);
   assert.ok(received.includes(cursorFrame(streamStartCursor + 2)));
   assert.ok(received.includes(cursorFrame(streamStartCursor + 3)));
-  assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
+  assert.ok(received.includes(cursorFrame(streamStartCursor + 4)));
+  assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status|USER_MUST_NOT_SEE_DOCTOR_DIAGNOSIS|event: doctor\.page\.created/);
   server.storage.setHouseUserStatus(user.id, 'disabled');
   await server.eventBus.publish({
     ...eventBase,
