@@ -7230,16 +7230,22 @@ async function init() {
         }, 15_000);
     }
     void checkClientVersion();
-    // Lifecycle state is separate from conversation activity and is not yet
-    // published as a resident-specific event, so refresh the sidebar quietly.
+    // Lifecycle and Doctor follow-up state are durable House records; refresh
+    // them while the owner workspace is visible so approvals and outcomes do not
+    // remain stale after the live event that created the original report.
     window.setInterval(() => {
-        if (!document.hidden) void fetchResidents({ quiet: true });
+        if (document.hidden) return;
+        void fetchResidents({ quiet: true });
+        if (currentAccessRole === "owner") void loadDoctorReports();
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
         setHumanInteractionPageActive();
         if (!document.hidden) {
             syncConversationState();
-            if (currentAccessRole === "owner") void refreshHostResourceStatus();
+            if (currentAccessRole === "owner") {
+                void refreshHostResourceStatus();
+                void loadDoctorReports();
+            }
             maybeReloadForClientUpdate();
         }
     });
