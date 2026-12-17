@@ -1217,7 +1217,7 @@ export class HouseServer {
               /^social\/requests\/[^/]+\/(accept|decline|withdraw)$/.test(path) && req.method === 'POST' ||
               /^social\/contacts\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
               path === 'social/blocks' && req.method === 'GET' ||
-              /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method)
+              /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
               path === 'social/message-preferences' && ['GET', 'PATCH'].includes(req.method) ||
               path === 'social/message-requests' && ['GET', 'POST'].includes(req.method) ||
               (path.startsWith('social/message-requests/') && req.method === 'POST' && path.split('/').length === 4) ||
@@ -4064,6 +4064,9 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
         if (match && method === 'POST') {
+          if (this.storage.getConversation(match[1])?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           const result = await this.api.recordConversationTurnToolCallReview(
             match[1], match[2], match[3], body,
           );
