@@ -9,8 +9,8 @@ import { ToolExecutor } from '../src/tool/executor.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
-test('owner can grant a generic resident caretaker that exposes metadata and reconciles only a proven stale claim', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-'));
+test('owner can grant a generic Doctor role that exposes metadata and reconciles only a proven stale claim', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-Doctor-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
   t.after(async () => {
@@ -18,10 +18,10 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
     await rm(directory, { recursive: true, force: true });
   });
 
-  const caretaker = storage.createResident({
-    id: 'resident-caretaker-test',
+  const Doctor = storage.createResident({
+    id: 'resident-Doctor-test',
     name: 'Care Coordinator',
-    system_prompt: 'The caretaker has its own identity and prompt.',
+    system_prompt: 'The Doctor has its own identity and prompt.',
     state: {},
   });
   const target = storage.createResident({
@@ -65,15 +65,15 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
   });
 
   const api = new HouseAPI(storage, { workStack: stack });
-  const capabilityState = api.listResidentCapabilities(caretaker.id);
+  const capabilityState = api.listResidentCapabilities(Doctor.id);
   assert.equal(capabilityState.success, true);
   assert.equal(
-    capabilityState.data.find(item => item.capability === 'house_maintain_residents').enabled,
+    capabilityState.data.find(item => item.capability === 'house_doctor').enabled,
     false,
     'cross-resident maintenance must be disabled by default',
   );
   assert.equal(
-    storage.isResidentCapabilityEnabled(caretaker.id, 'house_maintain_residents'),
+    storage.isResidentCapabilityEnabled(Doctor.id, 'house_doctor'),
     false,
   );
 
@@ -84,20 +84,20 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
   });
   executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
-  const principal = createResidentPrincipal(caretaker.id);
+  const principal = createResidentPrincipal(Doctor.id);
 
   const denied = await executor.executeResidentCapability(
-    caretaker.id, 'house_maintain_residents', { action: 'overview' }, principal,
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal,
   );
   assert.equal(denied.success, false);
   assert.match(denied.error, /disabled|revoked/i);
 
-  const grant = api.setResidentCapability(caretaker.id, 'house_maintain_residents', { enabled: true });
+  const grant = api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
   assert.equal(grant.success, true);
   assert.equal(grant.data.enabled, true);
 
   const overview = await executor.executeResidentCapability(
-    caretaker.id, 'house_maintain_residents', { action: 'overview' }, principal,
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal,
   );
   assert.equal(overview.success, true);
   assert.equal(overview.data.total, 2);
@@ -109,7 +109,7 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
   );
 
   const inspection = await executor.executeResidentCapability(
-    caretaker.id, 'house_maintain_residents',
+    Doctor.id, 'house_doctor',
     { action: 'inspect', resident_id: target.id },
     principal,
   );
@@ -125,12 +125,12 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
     'PRIVATE CHECKPOINT NEXT ACTION',
   ]) {
     assert.equal(inspectionText.includes(privateContent), false,
-      `caretaker inspection must not expose ${privateContent}`);
+      `Doctor inspection must not expose ${privateContent}`);
   }
 
   const reconciled = await executor.executeResidentCapability(
-    caretaker.id,
-    'house_maintain_residents',
+    Doctor.id,
+    'house_doctor',
     {
       action: 'reconcile_stale_work',
       resident_id: target.id,
@@ -148,8 +148,8 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
   assert.equal(after.items.find(item => item.id === claimed.id).status, 'pending');
 });
 
-test('resident caretaker cannot inspect its own resident or reconcile a live lease', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-guards-'));
+test('Doctor role cannot inspect its own resident or reconcile a live lease', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-Doctor-guards-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
   t.after(async () => {
@@ -158,13 +158,13 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   });
 
   const actor = storage.createResident({
-    id: 'resident-caretaker-guard',
+    id: 'resident-Doctor-guard',
     name: 'Coordinator',
     system_prompt: 'Test',
     state: {},
   });
   const target = storage.createResident({
-    id: 'resident-caretaker-live-target',
+    id: 'resident-Doctor-live-target',
     name: 'Live Target',
     system_prompt: 'Test',
     state: {},
@@ -178,7 +178,7 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   const claimed = await stack.claimNext(target.id);
   await stack.setOwnerPaused(target.id, true, 'owner_test');
   const api = new HouseAPI(storage, { workStack: stack });
-  api.setResidentCapability(actor.id, 'house_maintain_residents', { enabled: true });
+  api.setResidentCapability(actor.id, 'house_doctor', { enabled: true });
   const executor = new ToolExecutor({
     storage,
     workStack: stack,
@@ -189,7 +189,7 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   const principal = createResidentPrincipal(actor.id);
 
   const selfInspect = await executor.executeResidentCapability(
-    actor.id, 'house_maintain_residents',
+    actor.id, 'house_doctor',
     { action: 'inspect', resident_id: actor.id },
     principal,
   );
@@ -197,7 +197,7 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   assert.match(selfInspect.error, /other residents/);
 
   const liveLease = await executor.executeResidentCapability(
-    actor.id, 'house_maintain_residents',
+    actor.id, 'house_doctor',
     { action: 'reconcile_stale_work', resident_id: target.id, work_item_id: claimed.id },
     principal,
   );
@@ -206,8 +206,8 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   assert.equal(stack.list(target.id).items.find(item => item.id === claimed.id).status, 'claimed');
 });
 
-test('resident caretaker never treats provider uncertainty as permission to replay or unpause work', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-provider-'));
+test('Doctor role never treats provider uncertainty as permission to replay or unpause work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-Doctor-provider-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
   await storage.initialize();
   t.after(async () => {
@@ -215,14 +215,14 @@ test('resident caretaker never treats provider uncertainty as permission to repl
     await rm(directory, { recursive: true, force: true });
   });
 
-  const caretaker = storage.createResident({
-    id: 'resident-caretaker-provider-actor',
+  const Doctor = storage.createResident({
+    id: 'resident-Doctor-provider-actor',
     name: 'Coordinator',
     system_prompt: 'Test',
     state: {},
   });
   const target = storage.createResident({
-    id: 'resident-caretaker-provider-target',
+    id: 'resident-Doctor-provider-target',
     name: 'Provider Uncertain Target',
     system_prompt: 'Test',
     state: {},
@@ -233,7 +233,7 @@ test('resident caretaker never treats provider uncertainty as permission to repl
     leaseMs: 1_000,
   });
   const conversation = storage.createConversation({
-    id: 'resident-caretaker-provider-conversation',
+    id: 'resident-Doctor-provider-conversation',
     resident_id: target.id,
   });
   await stack.enqueue(target.id, {
@@ -265,7 +265,7 @@ test('resident caretaker never treats provider uncertainty as permission to repl
   await stack.setOwnerPaused(target.id, true, 'owner_test');
 
   const api = new HouseAPI(storage, { workStack: stack });
-  api.setResidentCapability(caretaker.id, 'house_maintain_residents', { enabled: true });
+  api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
   const executor = new ToolExecutor({
     storage,
     workStack: stack,
@@ -275,14 +275,14 @@ test('resident caretaker never treats provider uncertainty as permission to repl
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
 
   const result = await executor.executeResidentCapability(
-    caretaker.id,
-    'house_maintain_residents',
+    Doctor.id,
+    'house_doctor',
     {
       action: 'reconcile_stale_work',
       resident_id: target.id,
       work_item_id: claimed.id,
     },
-    createResidentPrincipal(caretaker.id),
+    createResidentPrincipal(Doctor.id),
   );
   assert.equal(result.success, true);
   assert.equal(result.data.action, 'blocked');
