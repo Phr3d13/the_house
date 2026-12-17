@@ -83,3 +83,76 @@ test('Doctor report acknowledgement is idempotent and refuses non-report activit
   assert.ok(activities.has('doctor-report-ack:report-1'),
     'acknowledgement uses an exact deterministic record rather than scanning a capped activity window');
 });
+
+test('owner Doctor inbox reflects verified follow-up completion and explicit approval decisions', () => {
+  const doctor = { id: 'doctor-a', name: 'Doctor A', status: 'active' };
+  const patient = { id: 'patient-a', name: 'Patient A', status: 'active' };
+  const rows = [{
+    id: 'report-completed', resident_id: 'doctor-a', activity_type: 'note',
+    details: {
+      doctor_record_type: 'report', report_id: 'report-completed',
+      patient_resident_id: 'patient-a', severity: 'issue', confidence: 'high',
+      diagnosis: 'A stale ordinary claim was inspected.',
+      evidence: ['The exact claim was inspected.'], recommendation: 'Reconcile the exact claim.',
+      approval_required: true, proposed_action: 'reconcile_stale_work',
+    },
+  }, {
+    id: 'dispatch-completed', resident_id: 'doctor-a', activity_type: 'note',
+    details: {
+      doctor_record_type: 'report_dispatch', report_id: 'report-completed',
+      action_queue_status: 'queued', action_queue_item_id: 'action-completed',
+    },
+  }, {
+    id: 'approval-completed', resident_id: 'doctor-a', activity_type: 'tool_approval',
+    status: 'approved',
+    details: {
+      doctor_record_type: 'action_approval', doctor_resident_id: 'doctor-a',
+      report_id: 'report-completed', action_work_item_id: 'action-completed',
+      patient_resident_id: 'patient-a', target_work_item_id: 'patient-work-a',
+    },
+  }, {
+    id: 'result-completed', resident_id: 'doctor-a', activity_type: 'decision',
+    details: {
+      doctor_record_type: 'action_result', doctor_resident_id: 'doctor-a',
+      report_id: 'report-completed', action_work_item_id: 'action-completed',
+      patient_resident_id: 'patient-a', target_work_item_id: 'patient-work-a',
+      recovery_action: 'requeued', recovery_classification: 'not_executed',
+    },
+  }, {
+    id: 'report-denied', resident_id: 'doctor-a', activity_type: 'note',
+    details: {
+      doctor_record_type: 'report', report_id: 'report-denied',
+      patient_resident_id: 'patient-a', severity: 'issue', confidence: 'medium',
+      diagnosis: 'A second stale claim was inspected.',
+      evidence: ['A separate approval decision was requested.'], recommendation: 'Keep paused.',
+      approval_required: true, proposed_action: 'reconcile_stale_work',
+    },
+  }, {
+    id: 'dispatch-denied', resident_id: 'doctor-a', activity_type: 'note',
+    details: {
+      doctor_record_type: 'report_dispatch', report_id: 'report-denied',
+      action_queue_status: 'queued', action_queue_item_id: 'action-denied',
+    },
+  }, {
+    id: 'approval-denied', resident_id: 'doctor-a', activity_type: 'tool_approval',
+    status: 'denied',
+    details: {
+      doctor_record_type: 'action_approval', doctor_resident_id: 'doctor-a',
+      report_id: 'report-denied', action_work_item_id: 'action-denied',
+      patient_resident_id: 'patient-a', target_work_item_id: 'patient-work-b',
+      reason: 'Keep the resident paused.',
+    },
+  }];
+  const storage = {
+    listResidents: () => ({ data: [doctor, patient], pagination: { total: 2, total_pages: 1 } }),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      (id === 'doctor-a' ? rows : []).slice(offset, offset + limit),
+  };
+  const response = new HouseAPI(storage).listDoctorReports({ limit: 25 });
+  const reports = new Map(response.data.reports.map(report => [report.report_id, report]));
+  assert.equal(reports.get('report-completed').action_queue_status, 'completed');
+  assert.equal(reports.get('report-completed').action_queue_result.recovery_action, 'requeued');
+  assert.equal(reports.get('report-denied').action_queue_status, 'denied');
+  assert.equal(reports.get('report-denied').action_queue_reason, 'Keep the resident paused.');
+});
+
