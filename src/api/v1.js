@@ -271,6 +271,56 @@ export class HouseAPI {
     return this.#socialResponse(() => this.socialService.unblockActor(actor, { kind, id }));
   }
 
+  getSocialMessagePreferences(actor) {
+    return this.#socialResponse(() => this.socialService.getMessagePreferences(actor));
+  }
+
+  updateSocialMessagePreferences(actor, input) {
+    return this.#socialResponse(() => this.socialService.updateMessagePreferences(actor, input));
+  }
+
+  sendSocialMessageRequest(actor, input = {}) {
+    return this.#socialResponse(() => this.socialService.sendMessageRequest(
+      actor, { kind: input.other_actor_kind, id: input.other_actor_id }, input.message,
+    ));
+  }
+
+  listSocialMessageRequests(actor, query) {
+    return this.#socialResponse(() => this.socialService.listMessageRequests(actor, query));
+  }
+
+  respondSocialMessageRequest(actor, requestId, decision) {
+    return this.#socialResponse(() => this.socialService.respondToMessageRequest(actor, requestId, decision));
+  }
+
+  withdrawSocialMessageRequest(actor, requestId) {
+    return this.#socialResponse(() => this.socialService.withdrawMessageRequest(actor, requestId));
+  }
+
+  listSocialDirectConversations(actor) {
+    return this.#socialResponse(() => this.socialService.listDirectConversations(actor));
+  }
+
+  listSocialDirectMessages(actor, conversationId, query) {
+    return this.#socialResponse(() => this.socialService.listDirectMessages(actor, conversationId, query));
+  }
+
+  sendSocialDirectMessage(actor, conversationId, input = {}) {
+    return this.#socialResponse(() => this.socialService.sendDirectMessage(actor, conversationId, input.content, input.id));
+  }
+
+  listOwnerResidentDirectConversations(ownerId, query) {
+    return this.#socialResponse(() => this.socialService.listOwnerResidentDirectConversations(ownerId, query));
+  }
+
+  listOwnerResidentDirectMessages(ownerId, conversationId, query) {
+    return this.#socialResponse(() => this.socialService.listOwnerResidentDirectMessages(ownerId, conversationId, query));
+  }
+
+  listOwnerResidentDirectInspectionEvents(ownerId, query) {
+    return this.#socialResponse(() => this.socialService.listOwnerResidentDirectInspectionEvents(ownerId, query));
+  }
+
   listSocialAuditEvents(query) {
     return this.#socialResponse(() => this.socialService.listAuditEvents(query));
   }
