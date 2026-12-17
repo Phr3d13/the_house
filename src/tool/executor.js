@@ -589,7 +589,7 @@ export class ToolExecutor {
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
-      (capability === 'house_doctor' && ['overview', 'inspect'].includes(args.action)) ||
+      (capability === 'house_doctor' && ['overview', 'inspect', 'list_pages'].includes(args.action)) ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
       (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
       (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
@@ -937,7 +937,7 @@ export class ToolExecutor {
         if (!['overview', 'inspect', 'reconcile_stale_work'].includes(action)) {
           throw markNotExecuted(new Error('Doctor action must be overview, inspect, or reconcile_stale_work'));
         }
-        if (action !== 'overview') {
+        if (['inspect', 'reconcile_stale_work'].includes(action)) {
           if (typeof args.resident_id !== 'string' || !args.resident_id.trim()) {
             throw markNotExecuted(new Error('resident_id is required for inspect and reconcile actions'));
           }
@@ -994,7 +994,38 @@ export class ToolExecutor {
           }
           return target;
         };
-        if (action === 'overview') {
+        if (action === 'list_pages') {
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
+          const lifecycle = readLifecycle(residentId);
+          const pages = (Array.isArray(lifecycle.items) ? lifecycle.items : [])
+            .filter(item => item.type === 'doctor_page')
+            .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+            .slice(0, limit)
+            .map(item => ({
+              work_item_id: item.id,
+              status: item.status,
+              attempts: item.attempts,
+              created_at: item.created_at || null,
+              updated_at: item.updated_at || null,
+              available_at: item.available_at || null,
+              page_id: item.payload?.page_id || null,
+              severity: item.payload?.severity || 'urgent',
+              page_type: item.payload?.page_type || null,
+              patient_resident_id: item.payload?.patient_resident_id || null,
+              patient_name: item.payload?.patient_name || 'Unknown resident',
+              reason: item.payload?.reason || null,
+              work_item_id_reported: item.payload?.work_item_id || null,
+              work_run_id: item.payload?.work_run_id || null,
+              turn_id: item.payload?.turn_id || null,
+              summary: item.payload?.summary || null,
+            }));
+          data = {
+            pages,
+            total: (Array.isArray(lifecycle.items) ? lifecycle.items : [])
+              .filter(item => item.type === 'doctor_page').length,
+            note: 'Pager records contain operational metadata only. A claimed page has been admitted to a private Doctor work turn; pending pages await admission.',
+          };
+        } else if (action === 'overview') {
           const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
           const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1_000_000)) : 0;
           const page = Math.floor(offset / limit) + 1;
@@ -1031,8 +1062,9 @@ export class ToolExecutor {
                 priority: item.priority,
                 attempts: item.attempts,
                 lease_expires_at: item.lease_expires_at || null,
-                stale_claim: item.status === 'claimed' &&
-                  (!Number.isFinite(expiresAt) || expiresAt <= Date.now()),
+                      stale_claim: item.status === 'claimed' &&
+                  Number.isFinite(expiresAt) && expiresAt <= Date.now(),
+                lease_expiry_unverifiable: item.status === 'claimed' && !Number.isFinite(expiresAt),
                 work_run: item.type === 'work_run' || Boolean(item.payload?.work_run_id),
               };
             }).slice(0, 100),
@@ -2633,11 +2665,11 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
+      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=list_pages to review your durable pager queue, action=overview for fleet lifecycle, queue, and recovery counts, and action=inspect for bounded operational metadata. A page is created only when House places another resident on a recovery safety hold after failing to establish a safe work-attempt outcome; an expired lease candidate alone does not page. House delivers pages as high-priority private House work items even when general autonomy is disabled, but does not override your own owner-pause or provider-uncertainty gates. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'inspect', 'reconcile_stale_work'] },
-          resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect and reconcile_stale_work; omit for overview.' },
+          action: { type: 'string', enum: ['overview', 'inspect', 'list_pages', 'reconcile_stale_work'] },
+          resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect and reconcile_stale_work; omit for overview and list_pages.' },
           work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed work item ID from inspect; required for reconcile_stale_work.' },
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Overview page size; defaults to 25.' },
           offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Overview offset; use next_offset from the previous page.' },
