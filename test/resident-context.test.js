@@ -614,3 +614,97 @@ test('resident context ignores forged or malformed sender metadata', () => {
   });
   assert.equal(context.current_speaker, null);
 });
+
+
+test('an accepted secondary resident receives its own private context and the shared chat transcript', () => {
+  const primaryResident = {
+    id: 'resident-a',
+    name: 'Resident A',
+    system_prompt: 'PRIMARY PRIVATE SYSTEM PROMPT',
+    state: { configuration: { model: 'ollama/qwen3:4b' } },
+  };
+  const secondaryResident = {
+    id: 'resident-b',
+    name: 'Resident B',
+    system_prompt: 'SECONDARY PRIVATE SYSTEM PROMPT',
+    state: { configuration: { model: 'ollama/gemma3:4b' } },
+  };
+  const storage = makeStorage({
+    getResident: id => id === primaryResident.id ? primaryResident
+      : id === secondaryResident.id ? secondaryResident : null,
+    getConversation: id => id === 'conversation-a'
+      ? { id, resident_id: primaryResident.id, summary: 'Shared group summary.' }
+      : null,
+    isConversationParticipant: (conversationId, kind, participantId) =>
+      conversationId === 'conversation-a' && kind === 'resident' && participantId === secondaryResident.id,
+    listGoals: () => [
+      { resident_id: 'resident-b', status: 'active', title: 'B private goal', description: 'Only B should see this.' },
+      { resident_id: 'resident-a', status: 'active', title: 'A private goal', description: 'Only A should see this.' },
+    ],
+    listTasks: () => [
+      { resident_id: 'resident-b', status: 'in_progress', title: 'B private task', description: 'Only B should see this.' },
+      { resident_id: 'resident-a', status: 'pending', title: 'A private task', description: 'Only A should see this.' },
+    ],
+    listMemories: () => [
+      { resident_id: 'resident-a', content: 'A PRIVATE MEMORY SENTINEL' },
+      { resident_id: 'resident-b', content: 'B PRIVATE MEMORY SENTINEL' },
+    ],
+  });
+
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-b',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+
+  assert.equal(context.resident.id, 'resident-b');
+  assert.equal(context.resident.system_prompt, 'SECONDARY PRIVATE SYSTEM PROMPT');
+  assert.equal(context.resident.model, 'ollama/gemma3:4b');
+  assert.equal(context.conversation.summary, 'Shared group summary.');
+  assert.deepEqual(context.goals.map(goal => goal.title), ['B private goal']);
+  assert.deepEqual(context.tasks.map(task => task.title), ['B private task']);
+
+  const serialized = JSON.stringify(context);
+  assert.equal(serialized.includes('PRIMARY PRIVATE SYSTEM PROMPT'), false);
+  assert.equal(serialized.includes('A private goal'), false);
+  assert.equal(serialized.includes('A private task'), false);
+  assert.equal(serialized.includes('PRIVATE MEMORY SENTINEL'), false);
+  assert.equal(Object.hasOwn(context, 'memories'), false);
+});
+
+test('a secondary resident cannot assemble context without accepted conversation membership', () => {
+  const storage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a',
+      resident_id: 'resident-a',
+      summary: 'Shared group summary.',
+    }),
+    isConversationParticipant: () => false,
+  });
+
+  assert.throws(() => buildHouseResidentContext({
+    storage,
+    residentId: 'resident-b',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  }), /not an accepted conversation participant/);
+});
+
+test('a secondary resident cannot enter an autonomy conversation even with a membership row', () => {
+  const storage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a',
+      resident_id: 'resident-a',
+      kind: 'autonomy',
+    }),
+    isConversationParticipant: () => true,
+  });
+
+  assert.throws(() => buildHouseResidentContext({
+    storage,
+    residentId: 'resident-b',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  }), /not an accepted conversation participant/);
+});
