@@ -1609,31 +1609,41 @@ export class AutonomyScheduler {
           result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
             outcomeUncertain ? 'failed' :
               result?.success ? (result.data?.status || 'completed') : 'failed';
-        const doctorReportMissing = workItem.type === 'doctor_page' &&
-          cycleStatus === 'completed' &&
-          !hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
-        if (doctorReportMissing) cycleStatus = 'failed';
-        const cycleError = doctorReportMissing
-          ? 'Doctor work cycle ended without a durable, evidence-verified report for this exact page and patient.'
+        const doctorPageReportVerified = workItem.type === 'doctor_page' &&
+          hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
+        const doctorPageNeedsReview = workItem.type === 'doctor_page' && !doctorPageReportVerified;
+        if (doctorPageReportVerified) {
+          // A durable, provenance-checked report is the completion proof even
+          // if the conversational turn was interrupted after the report commit.
+          cycleStatus = 'completed';
+        } else if (doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)) {
+          // Cancellation, a narrative-only response, or a known failure must
+          // never consume a mandatory review page.
+          cycleStatus = 'failed';
+        }
+        const cycleError = doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+          ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
           : result?.data?.error || result?.error ||
             (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
-        // Missing a report is safe to retry: inspection is read-only, and a
-        // durable report (if the tool actually committed it) is detected above.
-        // Keep the page open with bounded exponential backoff instead of silently
-        // treating a narrative-only cycle as a completed examination.
-        const retryScheduled = doctorReportMissing || (cycleStatus === 'failed' &&
-          result?.data?.safe_to_retry === true &&
-          workItem.attempts < 3);
-        const retryDelayMs = doctorReportMissing
+        // A page without a verified report stays pending. Known failures retry
+        // with bounded backoff; an uncertain provider outcome leaves it queued
+        // without dispatch until House clears the existing safety hold.
+        const retryScheduled = doctorPageNeedsReview
+          ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
+          : cycleStatus === 'failed' &&
+            result?.data?.safe_to_retry === true &&
+            workItem.attempts < 3;
+        const retryDelayMs = doctorPageNeedsReview
           ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
           : Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)));
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
-          cycleStatus === 'completed' ? 'completed' :
-            cycleStatus === 'cancelled' ? 'cancelled' :
-              ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
+          doctorPageNeedsReview ? 'pending' :
+            cycleStatus === 'completed' ? 'completed' :
+              cycleStatus === 'cancelled' ? 'cancelled' :
+                ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
           {
             turn_id: result?.data?.turn?.id || null,
             status: cycleStatus,
