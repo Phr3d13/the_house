@@ -1252,6 +1252,34 @@ export class ToolExecutor {
           if (existing && (getDoctorPrivateActivityType(existing) !== 'report' || existing.resident_id !== residentId)) {
             throw markNotExecuted(new Error('The Doctor report identity is already used by another activity'));
           }
+          if (existing) {
+            const saved = existing.details || {};
+            const sameEvidence = Array.isArray(saved.evidence) &&
+              saved.evidence.length === args.evidence.length &&
+              saved.evidence.every((entry, index) => entry === args.evidence[index].trim());
+            const sameSubmission =
+              saved.report_id === reportId &&
+              saved.doctor_resident_id === residentId &&
+              saved.patient_resident_id === target.id &&
+              saved.page_id === page.id &&
+              saved.incident_id === (page.payload?.incident_id || page.source_id || page.id) &&
+              saved.inspection_id === args.inspection_id &&
+              saved.inspection_turn_id === inspectionReceipt.details.turn_id &&
+              saved.inspection_snapshot_hash === inspectionReceipt.details.snapshot_hash &&
+              saved.severity === args.severity &&
+              saved.confidence === args.confidence &&
+              saved.diagnosis === args.diagnosis.trim() &&
+              sameEvidence &&
+              saved.recommendation === args.recommendation.trim() &&
+              saved.owner_action_required === args.owner_action_required &&
+              saved.owner_action === (args.owner_action_required ? args.owner_action.trim() : null) &&
+              saved.approval_required === args.approval_required &&
+              saved.proposed_action === (args.proposed_action || 'none') &&
+              saved.work_item_id === (args.approval_required ? args.work_item_id : null);
+            if (!sameSubmission) {
+              throw markNotExecuted(new Error('A Doctor report already exists for this page with different findings or provenance; the saved report is authoritative and cannot be replaced.'));
+            }
+          }
           const createdAt = existing?.created_at || new Date().toISOString();
           const doctorName = resident.name || 'House Doctor';
           const reportDetails = {
@@ -1278,7 +1306,7 @@ export class ToolExecutor {
             created_at: createdAt,
           };
           if (!existing) {
-            this.storage.addAgencyActivity({
+            const savedReport = this.storage.addAgencyActivity({
               id: reportId,
               resident_id: residentId,
               activity_type: 'note',
@@ -1286,6 +1314,14 @@ export class ToolExecutor {
               summary: `Doctor report for ${reportDetails.patient_name}: ${args.diagnosis.trim().slice(0, 180)}`,
               details: { ...reportDetails, doctor_record_type: 'report' },
             });
+            const persistedReport = this.storage.getAgencyActivity(reportId);
+            if (!savedReport || !persistedReport ||
+                getDoctorPrivateActivityType(persistedReport) !== 'report' ||
+                persistedReport.resident_id !== residentId ||
+                persistedReport.details?.inspection_id !== args.inspection_id ||
+                persistedReport.details?.page_id !== page.id) {
+              throw new Error('House could not verify durable persistence of the Doctor report');
+            }
           }
           const incidentId = typeof page.payload?.incident_id === 'string' && page.payload.incident_id
             ? page.payload.incident_id
