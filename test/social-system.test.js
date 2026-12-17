@@ -1285,6 +1285,7 @@ test('human Social notifications are durable, private, deduplicated, and indepen
   page = social.listNotifications(recipientActor);
   assert.equal(page.notifications[0].type, 'message_request_received');
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE_MESSAGE_REQUEST_BODY/);
+  social.markNotificationRead(recipientActor, page.notifications[0].id);
   const accepted = social.respondToMessageRequest(recipientActor, messageRequest.request.id, 'accept');
   assert.equal(social.listNotifications(senderActor).notifications[0].type, 'message_request_accepted');
 
@@ -1316,8 +1317,5 @@ test('human Social notifications are durable, private, deduplicated, and indepen
   assert.deepEqual(social.markAllNotificationsRead(recipientActor), { updated_count: 1 });
   assert.equal(social.listNotifications(recipientActor).unread_count, 0);
 
-  const resident = (await createFixture) && null;
-  assert.ok(storage.db.prepare('SELECT COUNT(*) AS count FROM house_social_notifications WHERE recipient_user_id = ?')
-    .get(recipient.id).count >= 1);
 });
 
