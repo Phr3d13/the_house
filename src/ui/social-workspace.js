@@ -12,7 +12,21 @@ const el = (tag, text = "", className = "") => {
 const button = (text, action, kind = "secondary") => {
   const node = el("button", text, "house-social-button house-social-button-" + kind);
   node.type = "button";
-  node.addEventListener("click", () => void action());
+  node.addEventListener("click", async () => {
+    node.disabled = true;
+    try {
+      await action();
+    } catch (error) {
+      const shell = node.closest(".house-social-shell");
+      const status = shell?.querySelector(".house-social-status");
+      if (status) {
+        status.textContent = error?.message || "Social action failed.";
+        status.dataset.state = "error";
+      }
+    } finally {
+      if (node.isConnected) node.disabled = false;
+    }
+  });
   return node;
 };
 const dateText = value => {
@@ -410,9 +424,9 @@ export class HouseSocialWorkspace {
     this.content.replaceChildren(
       this.heading("Blocked actors", "Blocking ends an active contact relationship and prevents new requests."),
       this.rows(blocks, "No blocked actors.", item => {
-        const card = this.card((item.target_kind === "resident" ? "Resident" : "Human") + " · " + item.target_id);
+        const card = this.card((item.actor_kind === "resident" ? "Resident" : "Human") + " · " + (item.display_name || item.actor_id));
         card.append(button("Unblock", async () => {
-          await this.api("social/blocks/" + item.target_kind + "/" + encodeURIComponent(item.target_id), { method: "DELETE" });
+          await this.api("social/blocks/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "DELETE" });
           await this.open("safety");
         }));
         return card;
