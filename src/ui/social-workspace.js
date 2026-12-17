@@ -46,6 +46,7 @@ export class HouseSocialWorkspace {
     this.request = request;
     this.tabElement = tabElement;
     this.role = null;
+    this.roleGeneration = 0;
     this.section = "inbox";
     this.activeConversationId = null;
     this.messageOffsets = new Map();
@@ -60,6 +61,7 @@ export class HouseSocialWorkspace {
   }
 
   setRole(role) {
+    this.roleGeneration += 1;
     this.role = ["owner", "user"].includes(role) ? role : null;
     if (this.role !== "user") this.unreadNotificationCount = 0;
     this.updateTabLabel();
@@ -76,8 +78,10 @@ export class HouseSocialWorkspace {
 
   async refreshNotificationSummary() {
     if (this.role !== "user") return null;
+    const generation = this.roleGeneration;
     try {
       const summary = await this.api("social/notifications?limit=1");
+      if (generation !== this.roleGeneration || this.role !== "user") return null;
       this.unreadNotificationCount = Number(summary.unread_count) || 0;
       this.updateTabLabel();
       if (this.nav) this.renderNav();
