@@ -670,7 +670,17 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0');
+        -- Rewind House Social too: migration replay is based on the latest
+    -- recorded schema version, so retaining 1.36 would skip the older
+    -- work-run/checkpoint migrations being exercised above.
+    DROP TABLE IF EXISTS house_social_audit_events;
+    DROP TABLE IF EXISTS house_social_blocks;
+    DROP TABLE IF EXISTS house_social_relationships;
+    DROP TABLE IF EXISTS house_social_contact_requests;
+    DROP TABLE IF EXISTS house_social_contact_preferences;
+    DROP TABLE IF EXISTS house_social_profiles;
+    DROP TABLE IF EXISTS house_social_instance;
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
@@ -1092,7 +1102,17 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP TABLE IF EXISTS model_space_nodes;
     DROP INDEX IF EXISTS idx_house_memory_link_effect_receipts_resident;
     DROP TABLE IF EXISTS house_memory_link_effect_receipts;
-    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0');
+        -- Rewind House Social too: migration replay is based on the latest
+    -- recorded schema version, so retaining 1.36 would skip the older
+    -- work-run/checkpoint migrations being exercised above.
+    DROP TABLE IF EXISTS house_social_audit_events;
+    DROP TABLE IF EXISTS house_social_blocks;
+    DROP TABLE IF EXISTS house_social_relationships;
+    DROP TABLE IF EXISTS house_social_contact_requests;
+    DROP TABLE IF EXISTS house_social_contact_preferences;
+    DROP TABLE IF EXISTS house_social_profiles;
+    DROP TABLE IF EXISTS house_social_instance;
+    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
