@@ -30,7 +30,7 @@ const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
   'house_manage_intention',
   'house_manage_desire',
   'house_manage_interrupted_work',
-  'house_maintain_residents',
+  'house_doctor',
 ]);
 
 function readRecord(value) {
@@ -58,7 +58,7 @@ export function isCapabilityReadOnlyInvocation(call) {
   if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
   const action = readRecord(call.arguments).action;
   return (READ_ONLY_LIST_ACTION_CAPABILITIES.has(call.capability) && action === 'list') ||
-    (call.capability === 'house_maintain_residents' && ['overview', 'inspect'].includes(action));
+    (call.capability === 'house_doctor' && ['overview', 'inspect'].includes(action));
 }
 
 function getResidentLifecycle(storage, residentId) {
