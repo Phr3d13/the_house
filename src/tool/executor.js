@@ -577,20 +577,31 @@ export class ToolExecutor {
         sourceMessage.metadata?.sender?.kind === 'owner' &&
         typeof sourceMessage.metadata?.sender?.id === 'string' &&
         sourceMessage.metadata.sender.id.trim().length > 0;
-      const acceptedParticipants = participants.filter(participant => participant?.status === 'accepted');
-      const acceptedResidents = acceptedParticipants.filter(participant =>
-        participant.participant_kind === 'resident');
-      const acceptedUsers = acceptedParticipants.filter(participant =>
-        participant.participant_kind === 'user');
-      const onlyDoctorResident = acceptedResidents.length === 1 &&
-        acceptedResidents[0].participant_id === resident.id;
-      const onlyOwnerUser = acceptedUsers.length <= 1 &&
-        acceptedUsers.every(participant => participant.role === 'owner');
-      const ownerGuidedPrivateChat = ownerSender && conversation.kind !== 'autonomy' &&
-        conversation.room_id == null && onlyDoctorResident && onlyOwnerUser;
-      const ordinaryPrivateWorkContext = conversation.kind === 'autonomy' &&
-        acceptedParticipants.length === 0;
-      if (!ownerGuidedPrivateChat && !ordinaryPrivateWorkContext) {
+      const residentParticipants = participants.filter(participant =>
+        participant?.participant_kind === 'resident');
+      const userParticipants = participants.filter(participant =>
+        participant?.participant_kind === 'user');
+      // A chat conversation is private to its primary resident by default.
+      // Reject every extra/pending participant rather than checking accepted
+      // members only: a pending invite would otherwise turn this context into
+      // a group conversation as soon as it was accepted.
+      const onlyDoctorResident = residentParticipants.length === 1 &&
+        residentParticipants[0].participant_id === resident.id &&
+        residentParticipants[0].status === 'accepted';
+      const onlyOwnerUser = ownerSender && userParticipants.length <= 1 &&
+        userParticipants.every(participant =>
+          participant.status === 'accepted' &&
+          participant.role === 'owner' &&
+          participant.participant_id === sourceMessage.metadata.sender.id);
+      const noOtherParticipants = participants.length === residentParticipants.length + userParticipants.length;
+      const privateChat = conversation.kind !== 'autonomy' && conversation.room_id == null;
+      const ownerGuidedPrivateChat = ownerSender && privateChat && noOtherParticipants &&
+        onlyDoctorResident && onlyOwnerUser;
+      const ordinaryPrivateChat = !ownerSender && privateChat && noOtherParticipants &&
+        onlyDoctorResident && userParticipants.length === 0;
+      const ordinaryAutonomyContext = !ownerSender && conversation.kind === 'autonomy' &&
+        participants.length === 0;
+      if (!ownerGuidedPrivateChat && !ordinaryPrivateChat && !ordinaryAutonomyContext) {
         return {
           success: false,
           error: 'Doctor maintenance requires the Doctor’s private House work context or an authenticated House-owner message in a private one-to-one conversation. Other human/resident participants, Social conversations, and shared rooms are not allowed.',
