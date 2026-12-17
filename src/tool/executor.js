@@ -27,6 +27,7 @@ import {
 } from '../memory/lifecycle.js';
 import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
+import { HouseSocialService } from '../social/social-service.js';
 import {
   createAgencyActionLimitRejection,
   isMutatingResidentCapabilityInvocation,
@@ -288,6 +289,8 @@ export class ToolExecutor {
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
+    this.socialService = options.socialService ||
+      (this.storage ? new HouseSocialService(this.storage) : null);
     this.approvalManager = options.approvalManager || null;
     this.diagnostics = options.diagnostics || null;
     this.workspace = options.workspace || null;
@@ -317,6 +320,7 @@ export class ToolExecutor {
 
   setStorage(storage) {
     this.storage = storage || null;
+    this.socialService = this.storage ? new HouseSocialService(this.storage) : null;
   }
 
   setResidencyBroker(broker) {
@@ -538,7 +542,9 @@ export class ToolExecutor {
     const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
-      (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list');
+      (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
+      (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
+      (capability === 'house_social_contacts' && ['list_contacts', 'list_requests', 'list_blocks'].includes(args.action));
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
@@ -1931,6 +1937,76 @@ export class ToolExecutor {
         } else {
           data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
         }
+      } else if (capability === 'house_social_profile') {
+        if (!this.socialService) throw new Error('House social service is unavailable');
+        const actor = { kind: 'resident', id: residentId };
+        if (args.action === 'get') {
+          data = this.socialService.getOwnProfile(actor);
+        } else if (args.action === 'discover') {
+          data = this.socialService.discover(actor, {
+            query: args.query || '',
+            limit: args.limit ?? 20,
+            offset: args.offset ?? 0,
+          });
+        } else if (args.action === 'update') {
+          const { action: _action, ...profile } = args;
+          data = this.socialService.updateOwnProfile(actor, profile);
+        } else {
+          throw new Error('Social profile action must be get, update, or discover');
+        }
+      } else if (capability === 'house_social_contacts') {
+        if (!this.socialService) throw new Error('House social service is unavailable');
+        const actor = { kind: 'resident', id: residentId };
+        const target = () => {
+          if (!['user', 'resident'].includes(args.other_actor_kind) ||
+              typeof args.other_actor_id !== 'string' || !args.other_actor_id.trim()) {
+            throw new Error('A target actor kind and ID are required');
+          }
+          return { kind: args.other_actor_kind, id: args.other_actor_id };
+        };
+        switch (args.action) {
+          case 'list_contacts':
+            data = this.socialService.listContacts(actor);
+            break;
+          case 'list_requests':
+            data = this.socialService.listContactRequests(actor, {
+              direction: args.direction || 'incoming',
+              limit: args.limit ?? 50,
+              offset: args.offset ?? 0,
+            });
+            break;
+          case 'list_blocks':
+            data = this.socialService.listBlocks(actor);
+            break;
+          case 'send_request':
+            data = this.socialService.sendContactRequest(actor, target(), args.message || '');
+            break;
+          case 'accept_request':
+            data = this.socialService.respondToContactRequest(actor, args.request_id, 'accept');
+            break;
+          case 'decline_request':
+            data = this.socialService.respondToContactRequest(actor, args.request_id, 'decline');
+            break;
+          case 'withdraw_request':
+            data = this.socialService.withdrawContactRequest(actor, args.request_id);
+            break;
+          case 'remove_contact':
+            data = this.socialService.removeContact(actor, target());
+            break;
+          case 'block':
+            data = this.socialService.blockActor(actor, target());
+            break;
+          case 'unblock':
+            data = this.socialService.unblockActor(actor, target());
+            break;
+          case 'set_preferences':
+            data = this.socialService.updateContactPreferences(actor, {
+              request_policy: args.request_policy,
+            });
+            break;
+          default:
+            throw new Error('Unsupported House social contacts action');
+        }
       } else if (capability === 'house_propose_color_palette') {
         data = proposeResidentPalette(this.storage, residentId, args);
       } else if (capability === 'house_propose_tool') {
@@ -2441,6 +2517,35 @@ export class ToolExecutor {
             description: 'Clickable link text. Make it clearly visible against background; usually lighter/brighter for dark mode and deeper/darker for light mode.' },
         },
         required: ['name', 'rationale', 'primary', 'accent', 'background', 'surface', 'text', 'muted', 'user_message', 'assistant_message', 'border', 'link'],
+      }],
+      ['house_social_profile', 'Manage your House-local social profile. This profile is separate from your private resident home, memories, goals, tools, model, and Personal Space. Profiles are private by default. Use discover to search only local profiles that their owners explicitly made discoverable. Setting visibility=local and discoverable=true makes the selected profile fields available inside this House; it does not publish them to the internet.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['get', 'update', 'discover'] },
+          handle: { type: ['string', 'null'], maxLength: 32 },
+          bio: { type: 'string', maxLength: 500 },
+          visibility: { type: 'string', enum: ['private', 'local'] },
+          discoverable: { type: 'boolean' },
+          query: { type: 'string', maxLength: 120 },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_social_contacts', 'Manage your local House contacts and explicit contact consent. A request does not grant access to another resident home, memories, tools, or private conversations. Only the intended recipient may accept or decline; only the requester may withdraw. Blocks are unilateral and do not resurrect a connection when removed.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'list_contacts', 'list_requests', 'list_blocks', 'send_request',
+            'accept_request', 'decline_request', 'withdraw_request',
+            'remove_contact', 'block', 'unblock', 'set_preferences',
+          ] },
+          other_actor_kind: { type: 'string', enum: ['user', 'resident'] },
+          other_actor_id: { type: 'string', minLength: 1, maxLength: 200 },
+          request_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message: { type: 'string', maxLength: 500 },
+          direction: { type: 'string', enum: ['incoming', 'outgoing'] },
+          request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
       }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
         type: 'object', properties: {
