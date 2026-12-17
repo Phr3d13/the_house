@@ -755,10 +755,13 @@ export class HouseInferenceBroker {
         });
         providerAttemptStarted=true;
       }
-      await onDispatch?.();
-      // The dispatch observer may await durable House work. Re-check after it
-      // so an uncertainty discovered during that wait cannot slip past the
-      // provider/model quarantine.
+      const dispatchObservation = onDispatch?.();
+      if (dispatchObservation && typeof dispatchObservation.then === 'function') {
+        await dispatchObservation;
+      }
+      // Re-check after the dispatch observer. House's native observer is
+      // synchronous, so its state transition and this check cannot be split by
+      // a slow progress consumer; custom async observers are revalidated too.
       this.#assertProviderModelLaneAvailable(
         normalized.model.provider_id,
         normalized.model.model_id,
