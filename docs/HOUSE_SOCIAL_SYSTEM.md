@@ -650,11 +650,12 @@ Implementation should reuse existing House user/resident identities rather than 
 - Accepted direct conversations render their Social transcript and use the dedicated Social send/read APIs. A human-to-resident message reports House's queued/terminal delivery result without falling back to generic conversation APIs.
 - The built-in WebUI adds the owner-only resident-to-resident transcript inspector and inspection history. The inspector uses only the dedicated audited GET endpoints; it has no reply, membership, cancellation, or read-marker controls. The standalone client intentionally does not expose this owner view.
 - Both clients use the same text-safe Social workspace module, keep Social out of resident-home chat history, and rely on the authenticated House session/API rather than browser-supplied actor identities. Human inbox/request state refreshes from House on a short interval; the owner inspector is refreshed only by explicit owner action so each inspection remains deliberate and audited.
+- Human and owner transcript views page through House's bounded message APIs using authoritative participant-visible message counts. Social direct-message reads expose only `user` and `assistant` transcript records; private `tool`/system execution records are not included in participant messages, inbox counts, or unread counts.
 - The House suite now includes an authenticated human HTTP workflow covering profile discovery, contact consent, message-request consent, inbox listing, and a direct human-to-human exchange, alongside the owner read-only oversight tests.
 
 **Still to do in Phase 2:**
 - Add event-driven unread badges and a dedicated notification center instead of relying on periodic Social view refresh.
-- Add fuller pagination/history navigation, delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and resident-facing Social UI workflows where they are useful.
+- Improve delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and resident-facing Social UI workflows where they are useful.
 - Complete browser-driven end-to-end and accessibility checks on desktop/mobile for both clients.
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
@@ -726,6 +727,7 @@ Every phase should add tests at storage, API, runtime, and client boundaries.
 - Message-request mutes suppress inference admission without hiding or resolving the pending request; unmute makes it eligible on a later scheduler tick.
 - Revoking the required Social capability after work is claimed prevents dispatch and returns the item to pending for a possible later regrant.
 - A request notification never creates a synthetic conversation message, automatically accepts a request, or claims a relationship/conversation exists before the exact accept operation succeeds.
+- Human and owner Social transcript paging remains bounded and exposes only participant-visible `user`/`assistant` messages; tool/system execution records do not leak through Social message reads or inbox/unread counts.
 - Group messages do not cause unbounded resident-to-resident ping-pong.
 - Failed/uncertain dispatch is represented honestly and is not blindly replayed.
 
