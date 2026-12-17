@@ -1,5 +1,5 @@
 const SECTIONS = [
-  ["inbox", "Inbox"], ["requests", "Requests"], ["contacts", "Contacts"],
+  ["inbox", "Inbox"], ["notifications", "Notifications"], ["requests", "Requests"], ["contacts", "Contacts"],
   ["discover", "Discover"], ["profile", "Profile & preferences"], ["safety", "Blocks & mutes"],
 ];
 
@@ -39,11 +39,12 @@ const idempotencyId = () => globalThis.crypto?.randomUUID?.() ||
   ("social-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
 
 export class HouseSocialWorkspace {
-  constructor({ root, apiBaseUrl = "/api/v1", request, role = null } = {}) {
+  constructor({ root, apiBaseUrl = "/api/v1", request, role = null, tabElement = null } = {}) {
     if (!root || typeof request !== "function") throw new TypeError("Social workspace requires a root and authenticated request function");
     this.root = root;
     this.apiBaseUrl = apiBaseUrl.replace(/\/$/, "");
     this.request = request;
+    this.tabElement = tabElement;
     this.role = null;
     this.section = "inbox";
     this.activeConversationId = null;
@@ -51,7 +52,7 @@ export class HouseSocialWorkspace {
     this.ownerMessageOffsets = new Map();
     this.selfProfile = null;
     this.visible = false;
-    this.refreshTimer = null;
+    this.unreadNotificationCount = 0;
     this.content = null;
     this.status = null;
     this.nav = null;
@@ -60,28 +61,68 @@ export class HouseSocialWorkspace {
 
   setRole(role) {
     this.role = ["owner", "user"].includes(role) ? role : null;
+    if (this.role !== "user") this.unreadNotificationCount = 0;
+    this.updateTabLabel();
+    if (this.role === "user") void this.refreshNotificationSummary();
     if (this.visible) void this.open(this.section);
+  }
+
+  updateTabLabel() {
+    if (!this.tabElement) return;
+    const label = this.role === "owner" ? "Social oversight" : "Social";
+    this.tabElement.textContent = this.role === "user" && this.unreadNotificationCount > 0
+      ? label + " (" + this.unreadNotificationCount + ")" : label;
+  }
+
+  async refreshNotificationSummary() {
+    if (this.role !== "user") return null;
+    try {
+      const summary = await this.api("social/notifications?limit=1");
+      this.unreadNotificationCount = Number(summary.unread_count) || 0;
+      this.updateTabLabel();
+      if (this.nav) this.renderNav();
+      return summary;
+    } catch {
+      return null;
+    }
+  }
+
+  handleSocialEvent(type) {
+    if (this.role !== "user") return;
+    void this.refreshNotificationSummary().then(() => {
+      if (!this.visible) return;
+      const requestEvent = type === "social.contact_request.created" ||
+        type === "social.contact_request.accepted" ||
+        type === "social.contact_request.declined" ||
+        type === "social.message_request.created" ||
+        type === "social.message_request.accepted" ||
+        type === "social.message_request.declined";
+      if (this.section === "notifications" ||
+          (requestEvent && this.section === "requests") ||
+          (type === "social.direct_message.created" && this.section === "inbox")) {
+        void this.open(this.section);
+      }
+    });
+  }
+
+  handleReplayReset() {
+    if (this.role !== "user") return;
+    void this.refreshNotificationSummary().then(() => {
+      if (this.visible) void this.open(this.section);
+    });
   }
 
   show() {
     this.visible = true;
     this.root.hidden = false;
     this.renderShell();
+    void this.refreshNotificationSummary();
     void this.open(this.section);
-    if (!this.refreshTimer) {
-      this.refreshTimer = globalThis.setInterval(() => {
-        if (this.role === "user" && this.visible && !document.hidden) void this.open(this.section);
-      }, 20_000);
-    }
   }
 
   hide() {
     this.visible = false;
     this.root.hidden = true;
-    if (this.refreshTimer) {
-      globalThis.clearInterval(this.refreshTimer);
-      this.refreshTimer = null;
-    }
   }
 
   async api(path, init = {}) {
@@ -111,7 +152,10 @@ export class HouseSocialWorkspace {
     title.append(el("p", this.role === "owner"
       ? "Read-only resident-to-resident transcripts. Every inspection is audited."
       : "Your local contacts, consent requests, and direct conversations."));
-    const refresh = button("Refresh", () => this.open(this.section));
+    const refresh = button("Refresh", async () => {
+      await this.refreshNotificationSummary();
+      await this.open(this.section);
+    });
     heading.append(title, refresh);
     this.status = el("p", "", "house-social-status");
     this.status.setAttribute("role", "status");
@@ -133,7 +177,9 @@ export class HouseSocialWorkspace {
       ? [["oversight", "Resident conversations"], ["access-log", "Inspection history"]]
       : SECTIONS;
     for (const [id, label] of sections) {
-      const item = button(label, () => this.open(id), "nav");
+      const shownLabel = id === "notifications" && this.unreadNotificationCount > 0
+        ? label + " (" + this.unreadNotificationCount + ")" : label;
+      const item = button(shownLabel, () => this.open(id), "nav");
       item.classList.toggle("is-active", this.section === id);
       item.setAttribute("aria-current", this.section === id ? "page" : "false");
       this.nav.append(item);
@@ -182,7 +228,7 @@ export class HouseSocialWorkspace {
         else await this.ownerConversations();
       } else {
         const methods = {
-          inbox: this.inbox, requests: this.requests, contacts: this.contacts,
+          inbox: this.inbox, notifications: this.notifications, requests: this.requests, contacts: this.contacts,
           discover: this.discover, profile: this.profile, safety: this.safety,
         };
         await methods[this.section].call(this);
@@ -294,6 +340,69 @@ export class HouseSocialWorkspace {
       }
     });
     container.replaceChildren(title, transcript, form);
+  }
+
+  async notifications() {
+    const page = await this.api("social/notifications?limit=50&offset=0");
+    this.unreadNotificationCount = Number(page.unread_count) || 0;
+    this.updateTabLabel();
+    this.renderNav();
+
+    const titles = {
+      contact_request_received: " sent you a contact request",
+      message_request_received: " sent you a message request",
+      contact_request_accepted: " accepted your contact request",
+      contact_request_declined: " declined your contact request",
+      message_request_accepted: " accepted your message request",
+      message_request_declined: " declined your message request",
+      direct_message_received: " sent you a message",
+    };
+    const heading = this.heading("Notifications",
+      "Social activity for your account. Message and request text is never copied into notification previews.");
+    const actions = el("div", "", "house-social-inline-actions");
+    if (this.unreadNotificationCount > 0) {
+      actions.append(button("Mark all read", async () => {
+        await this.post("social/notifications/read-all");
+        await this.refreshNotificationSummary();
+        await this.open("notifications");
+      }));
+    }
+    const rows = this.rows(page.notifications || [],
+      "No Social notifications yet.", notification => {
+        const card = this.card(
+          (notification.actor?.display_name || "A House participant") +
+            (titles[notification.type] || " updated your Social activity"),
+          (notification.is_read ? "Read · " : "Unread · ") + dateText(notification.created_at),
+        );
+        if (!notification.is_read) {
+          card.append(button("Mark read", async () => {
+            await this.post("social/notifications/" + encodeURIComponent(notification.id) + "/read");
+            await this.refreshNotificationSummary();
+            await this.open("notifications");
+          }));
+        }
+        card.append(button("Open", async () => {
+          await this.post("social/notifications/" + encodeURIComponent(notification.id) + "/read");
+          const destination = {
+            contact_request_received: "requests",
+            message_request_received: "requests",
+            contact_request_accepted: "contacts",
+            contact_request_declined: "requests",
+            message_request_accepted: "inbox",
+            message_request_declined: "requests",
+            direct_message_received: "inbox",
+          }[notification.type] || "requests";
+          if (destination === "inbox" && notification.conversation_id) {
+            this.activeConversationId = notification.conversation_id;
+          }
+          await this.refreshNotificationSummary();
+          await this.open(destination);
+        }, "primary"));
+        return card;
+      });
+    this.content.replaceChildren(heading, actions, rows);
+    this.statusText((page.total || 0) + " notifications · " +
+      this.unreadNotificationCount + " unread.");
   }
 
   async requests() {
