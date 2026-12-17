@@ -1228,6 +1228,18 @@ export class HouseTextResidentRuntime {
     const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
       const timeoutError = new Error(`House turn exceeded its ${turnTimeoutMs}ms execution deadline`);
       timeoutError.code = 'house_turn_timeout';
+      houseDebug.error('runtime', 'turn_deadline_exceeded', timeoutError, {
+        turn_id: turnId,
+        resident_id: residentId,
+        timeout_ms: turnTimeoutMs,
+        elapsed_ms: Math.max(0, Date.now() - timeoutStartedAt),
+        inference_in_flight: active.inferenceInFlight,
+        inference_dispatched: active.dispatched,
+        inference_invocations: inferenceInvocations,
+        capability_in_flight: active.capabilityInFlight,
+        capability_outcome_uncertain: active.capabilityOutcomeUncertain,
+        backend_cancellation_confirmed: active.backendCancellationConfirmed,
+      });
       turnController.abort(timeoutError);
     }, turnTimeoutMs) : null;
     // Keep a generous runaway-loop safeguard for substantial multi-hour work.
