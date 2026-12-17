@@ -3612,14 +3612,32 @@ export class HouseAPI {
         if (page.length < 500) break;
       }
       const dispatches = new Map();
+      const actionResults = new Map();
+      const actionApprovals = new Map();
       const acknowledged = new Set();
       for (const activity of activities) {
         const details = activity.details || {};
-        if (getDoctorPrivateActivityType(activity) === 'report_dispatch' && details.report_id) {
+        const recordType = getDoctorPrivateActivityType(activity);
+        if (recordType === 'report_dispatch' && details.report_id) {
           dispatches.set(details.report_id, details);
-        } else if (getDoctorPrivateActivityType(activity) === 'report_acknowledged' && details.report_id) {
+        } else if (recordType === 'action_result' && details.report_id) {
+          actionResults.set(details.report_id, details);
+        } else if (recordType === 'action_approval' && details.report_id && details.action_work_item_id) {
+          const existing = actionApprovals.get(details.action_work_item_id);
+          if (!existing || Date.parse(activity.created_at || '') > Date.parse(existing.created_at || '')) {
+            actionApprovals.set(details.action_work_item_id, {
+              ...details, approval_status: activity.status || 'unknown', created_at: activity.created_at || null,
+            });
+          }
+        } else if (recordType === 'report_acknowledged' && details.report_id) {
           acknowledged.add(details.report_id);
         }
+      }
+      let doctorWorkItems = [];
+      try {
+        doctorWorkItems = this.workStack?.list?.(doctor.id)?.items || [];
+      } catch {
+        // The durable report remains readable even when lifecycle detail is unavailable.
       }
       for (const activity of activities) {
         if (getDoctorPrivateActivityType(activity) !== 'report') continue;
@@ -3627,6 +3645,21 @@ export class HouseAPI {
         const reportId = details.report_id || activity.id;
         if (acknowledged.has(reportId)) continue;
         const dispatch = dispatches.get(reportId) || {};
+        const actionResult = actionResults.get(reportId) || null;
+        const actionApproval = dispatch.action_queue_item_id
+          ? actionApprovals.get(dispatch.action_queue_item_id) || null : null;
+        const actionWorkItem = dispatch.action_queue_item_id
+          ? doctorWorkItems.find(item => item.id === dispatch.action_queue_item_id) || null : null;
+        let actionQueueStatus = dispatch.action_queue_status ||
+          (details.approval_required ? 'requested' : 'not_requested');
+        if (actionResult) actionQueueStatus = 'completed';
+        else if (actionApproval?.approval_status === 'denied') actionQueueStatus = 'denied';
+        else if (actionApproval?.approval_status === 'expired') actionQueueStatus = 'approval_expired';
+        else if (actionApproval?.approval_status === 'pending') actionQueueStatus = 'approval_pending';
+        else if (actionApproval?.approval_status === 'approved') actionQueueStatus = 'approval_approved';
+        else if (actionWorkItem?.status === 'failed') actionQueueStatus = 'failed';
+        else if (actionWorkItem?.status === 'claimed') actionQueueStatus = 'in_progress';
+        else if (actionWorkItem?.status === 'completed') actionQueueStatus = 'unverified';
         reports.push({
           report_id: reportId,
           created_at: details.created_at || activity.created_at || null,
@@ -3648,9 +3681,17 @@ export class HouseAPI {
           approval_required: details.approval_required === true,
           proposed_action: details.proposed_action || 'none',
           work_item_id: details.work_item_id || null,
-          action_queue_status: dispatch.action_queue_status || (details.approval_required ? 'requested' : 'not_requested'),
-          action_queue_reason: dispatch.action_queue_reason || null,
+          action_queue_status: actionQueueStatus,
+          action_queue_reason: actionResult?.reason || actionApproval?.reason ||
+            actionWorkItem?.result?.error || dispatch.action_queue_reason || null,
           action_queue_item_id: dispatch.action_queue_item_id || null,
+          action_queue_approval_status: actionApproval?.approval_status || null,
+          action_queue_result: actionResult ? {
+            recovery_action: actionResult.recovery_action || null,
+            recovery_classification: actionResult.recovery_classification || null,
+            target_work_item_id: actionResult.target_work_item_id || null,
+            reason: actionResult.reason || null,
+          } : null,
         });
       }
     }
