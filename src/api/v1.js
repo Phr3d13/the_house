@@ -3021,6 +3021,7 @@ export class HouseAPI {
     const cycleSource = workItem ? 'house-resident-work-cycle'
       : ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle';
     const workContext = workItem ? JSON.stringify({
+      id: workItem.id,
       type: workItem.type,
       source_id: workItem.source_id,
       payload: workItem.payload,
@@ -3037,7 +3038,31 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'social_request'
+        : workItem.type === 'doctor_page'
+          ? [
+              'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of a resident who the owner has paused. A pause is a request for examination, not proof of an emergency.',
+              `PAGE ID: ${workItem.id || 'unknown'}`,
+              `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
+              `PATIENT NAME: ${workItem.payload?.patient_name || 'unknown'}`,
+              `OWNER PAUSE REASON: ${workItem.payload?.pause_reason || 'not provided'}`,
+              `PAUSED AT: ${workItem.payload?.paused_at || 'not recorded'}`,
+              'Use house_doctor action=inspect for this exact patient. You are authorized only to inspect bounded operational metadata. Do not seek or read the patient’s conversations, messages, memories, prompts, workspace files, goals, tasks, or private Social content.',
+              'Classify as issue by default. Use emergency only when the available operational evidence supports a credible, imminent serious threat to resident identity, memory/data integrity, safety, or continuity. A pause by itself, a missing signal, a lease expiry, or uncertainty is not an emergency. State unknown rather than inventing evidence.',
+              'Prepare a concise diagnosis, evidence list, confidence (low/medium/high), recommended action, whether the owner must act, and whether one exact owner approval is required. Explain why the evidence supports your confidence and recommendation.',
+              'Submit the report with house_doctor action=report, the exact PAGE ID above, and exact patient resident ID. Include severity, confidence, diagnosis, evidence, recommendation, owner_action_required, approval_required, and owner_action when needed.',
+              'Do not attempt reconciliation during this review slice. If inspection proves that the only safe next step is reconciliation of one exact expired ordinary work claim, request approval in the report using proposed_action=reconcile_stale_work and the exact work_item_id. House will verify the preconditions again and schedule a separate slice; the existing one-use owner approval wall remains mandatory.',
+              'Never request reconciliation for a work run, unverified/missing expiry, live lease, active/queued inference, provider uncertainty, multiple claims, or anything whose exact attempt outcome is not independently verifiable. Never unpause the patient, replay a provider request, replay a tool call, or bypass any safety hold.',
+            ].join('\\n')
+          : workItem.type === 'doctor_action'
+            ? [
+                'HOUSE DOCTOR ACTION: Continue one exact, separately approved recovery proposal from your prior Doctor report.',
+                `REPORT ID: ${workItem.payload?.report_id || 'unknown'}`,
+                `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
+                `EXACT WORK ITEM ID: ${workItem.payload?.work_item_id || 'unknown'}`,
+                'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
+                'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
+              ].join('\\n')
+          : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
               `REQUEST KIND: ${workItem.payload?.request_kind || 'unknown'}`,
