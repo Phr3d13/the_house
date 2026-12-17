@@ -91,6 +91,80 @@ function projectHouseTurnTiming(turn, nowMs = Date.now()) {
   };
 }
 
+function listResidentDoctorIncidents(storage, residentId) {
+  if (typeof storage?.listAgencyActivity !== 'function') return [];
+  const activities = [];
+  for (let offset = 0; ; offset += 500) {
+    const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
+    if (!Array.isArray(page) || page.length === 0) break;
+    activities.push(...page);
+    if (page.length < 500) break;
+  }
+  const reviewed = new Set(activities
+    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_reviewed')
+    .map(activity => activity.details?.incident_id)
+    .filter(value => typeof value === 'string' && value.length > 0));
+  const assigned = new Set(activities
+    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_assignment')
+    .map(activity => activity.details?.assignment_id)
+    .filter(value => typeof value === 'string' && value.length > 0));
+  const incidents = activities
+    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident' &&
+      typeof activity.details?.incident_id === 'string' && activity.details.incident_id)
+    .map(activity => ({
+      incident_id: activity.details.incident_id,
+      patient_resident_id: residentId,
+      patient_name: activity.details.patient_name || residentId,
+      pause_reason: activity.details.pause_reason || 'owner_pause',
+      paused_at: activity.details.paused_at || activity.created_at || null,
+      source_activity_id: activity.id || null,
+    }));
+  return incidents
+    .filter(incident => !reviewed.has(incident.incident_id))
+    .map(incident => ({
+      ...incident,
+      assigned_doctors: assigned,
+    }));
+}
+
+async function queueDoctorIncidentReview({ storage, workStack, doctor, incident }) {
+  const assignmentId = `doctor-incident-assignment:${incident.incident_id}:${doctor.id}`;
+  const existingAssignment = storage?.getAgencyActivity?.(assignmentId);
+  if (existingAssignment) return { duplicate: true, assigned: true, item: null };
+  const pageId = `doctor-page:${incident.incident_id}:${doctor.id}`;
+  const queued = await workStack.enqueue(doctor.id, {
+    id: pageId,
+    type: 'doctor_page',
+    source_id: incident.incident_id,
+    payload: {
+      page_kind: 'owner_pause_review',
+      incident_id: incident.incident_id,
+      severity: 'issue',
+      patient_resident_id: incident.patient_resident_id,
+      patient_name: incident.patient_name,
+      pause_reason: incident.pause_reason,
+      paused_at: incident.paused_at,
+      instruction: 'Review the operational state associated with this exact owner-pause incident. The resident may still be paused or may since have resumed; establish the current state from House evidence. Report the historical pause and current findings accurately. Do not unpause the resident or perform recovery without the exact owner approval required by House.',
+    },
+  });
+  storage?.addAgencyActivity?.({
+    id: assignmentId,
+    resident_id: incident.patient_resident_id,
+    activity_type: 'note',
+    status: 'queued',
+    summary: 'House assigned a private Doctor review for an owner-pause incident',
+    details: {
+      doctor_record_type: 'incident_assignment',
+      incident_id: incident.incident_id,
+      assignment_id: assignmentId,
+      patient_resident_id: incident.patient_resident_id,
+      doctor_resident_id: doctor.id,
+      doctor_page_id: pageId,
+    },
+  });
+  return { ...queued, assigned: true };
+}
+
 function getToolCallDisplayTarget(capability, args = {}) {
   const scope = args.scope === 'house' ? 'House Space' : 'Personal Space';
   const itemId = summarizeToolTarget(args.item_id, 72);
@@ -1558,11 +1632,36 @@ export class HouseAPI {
     const pauseResult = await this.workStack.setOwnerPaused(residentId, paused, reason);
     let doctorPagesQueued = 0;
     let doctorPageError = null;
-    // Every transition into owner-paused state receives a private Doctor review page.
-    // This is durable Doctor work; it does not bypass the Doctor's own admission gates.
+    // Persist the incident even when no Doctor is appointed yet. Appointment
+    // later can deliver the review even if this resident has since resumed.
     if (paused && lifecycleBeforeControl.owner_paused !== true) {
+      const pausedAt = pauseResult.state.owner_paused_at || new Date().toISOString();
+      const incidentId = `owner-pause:${residentId}:${pausedAt}`;
+      const incidentRecordId = `doctor-incident:${incidentId}`;
+      const patient = this.storage.getResident(residentId);
+      const incident = {
+        incident_id: incidentId,
+        patient_resident_id: residentId,
+        patient_name: typeof patient?.name === 'string' ? patient.name : residentId,
+        pause_reason: reason,
+        paused_at: pausedAt,
+      };
       try {
-        if (typeof this.storage.listResidents !== 'function' || typeof this.storage.isResidentCapabilityEnabled !== 'function') {
+        if (typeof this.storage.addAgencyActivity !== 'function') {
+          throw new Error('House cannot persist the Doctor review incident');
+        }
+        if (!this.storage.getAgencyActivity?.(incidentRecordId)) {
+          this.storage.addAgencyActivity({
+            id: incidentRecordId,
+            resident_id: residentId,
+            activity_type: 'note',
+            status: 'open',
+            summary: 'House recorded an owner-pause incident for confidential Doctor review',
+            details: { doctor_record_type: 'incident', ...incident },
+          });
+        }
+        if (typeof this.storage.listResidents !== 'function' ||
+            typeof this.storage.isResidentCapabilityEnabled !== 'function') {
           throw new Error('House cannot enumerate appointed Doctors');
         }
         const first = this.storage.listResidents({ page: 1, perPage: 1000 });
@@ -1577,32 +1676,23 @@ export class HouseAPI {
           if (!rows.length) break;
           residents.push(...rows);
         }
-        const patient = this.storage.getResident(residentId);
-        const patientName = typeof patient?.name === 'string' ? patient.name : residentId;
-        const pausedAt = pauseResult.state.owner_paused_at || new Date().toISOString();
-        const sourceId = 'owner-pause:' + residentId + ':' + pausedAt;
         for (const doctor of residents) {
           if (!doctor?.id || doctor.id === residentId ||
               this.storage.isResidentCapabilityEnabled(doctor.id, 'house_doctor') !== true) continue;
-          const queued = await this.workStack.enqueue(doctor.id, {
-            id: 'doctor-page:' + sourceId + ':' + doctor.id,
-            type: 'doctor_page',
-            source_id: sourceId,
-            payload: {
-              page_kind: 'owner_pause_review', severity: 'issue',
-              patient_resident_id: residentId, patient_name: patientName,
-              pause_reason: reason, paused_at: pausedAt,
-              instruction: 'Examine this paused resident using house_doctor. Every owner pause requires review. Report findings and whether owner attention or approval is needed. Do not unpause the resident or perform recovery without the exact owner approval required by House.'
-            }
+          const queued = await queueDoctorIncidentReview({
+            storage: this.storage, workStack: this.workStack, doctor, incident,
           });
           if (!queued.duplicate) doctorPagesQueued += 1;
         }
       } catch (error) {
-        // Paging failure must never undo or misreport the owner's pause.
+        // The owner pause itself remains authoritative; the incident is kept
+        // open if it was persisted, and the owner receives the paging failure.
         doctorPageError = error.message;
-        this.storage.addAgencyActivity?.({ resident_id: residentId, activity_type: 'error',
-          summary: 'House could not queue the Doctor review page for an owner pause',
-          details: { reason: doctorPageError, actor: 'house-pager' } });
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId, activity_type: 'error',
+          summary: 'House could not complete Doctor incident delivery for an owner pause',
+          details: { reason: doctorPageError, incident_id: incident.incident_id, actor: 'house-pager' },
+        });
       }
     }
     const settings = this.storage.getResidentAutonomySettings(residentId) || {};
