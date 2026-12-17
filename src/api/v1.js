@@ -2522,8 +2522,16 @@ export class HouseAPI {
     let explicitSourceLookupsAvailable = explicitSourceIds.length === 0 ||
       typeof this.storage.getConversationTurn === 'function';
     const existingExplicitSourceTurn = explicitSourceIds.some(id => {
-      try { return Boolean(this.storage.getConversationTurn?.(id)); }
-      catch {
+      try {
+        const candidate = this.storage.getConversationTurn?.(id) || null;
+        // Continuation checkpoints retain prior-turn lineage in source_event_ids.
+        // Only a turn for this exact attempt can prove that the current attempt
+        // crossed House's durable turn-creation boundary.
+        return Boolean(candidate &&
+          candidate.resident_id === residentId &&
+          (!checkpoint.conversation_id || candidate.conversation_id === checkpoint.conversation_id) &&
+          (!attemptKey || candidate.idempotency_key === attemptKey));
+      } catch {
         explicitSourceLookupsAvailable = false;
         return true;
       }

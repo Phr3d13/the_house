@@ -511,3 +511,84 @@ test('appointing a Doctor does not recreate an incident that already has a verif
   assert.equal(api.workStack.list('patient-a').owner_paused, true);
 });
 
+test('owner recovery distinguishes prior-attempt turn lineage from a missing current continuation turn', () => {
+  const residentId = 'resident-recovery-lineage';
+  const currentAttemptKey = 'lifecycle:' + 'a'.repeat(64);
+  const previousAttemptKey = 'lifecycle:' + 'b'.repeat(64);
+  const previousTurn = {
+    id: 'previous-attempt-turn',
+    resident_id: residentId,
+    conversation_id: 'resident-private-chat',
+    idempotency_key: previousAttemptKey,
+    status: 'interrupted',
+  };
+  const workItemId = 'owner-recovery:parent-checkpoint';
+  const checkpoint = {
+    id: 'child-checkpoint',
+    resident_id: residentId,
+    work_item_id: workItemId,
+    conversation_id: 'resident-private-chat',
+    status: 'interrupted',
+    intent: 'Owner-reviewed continuation: resume_awake_lifecycle',
+    next_action: 'resume_awake_lifecycle',
+    active_attempt_key: currentAttemptKey,
+    associated_attempt_key: currentAttemptKey,
+    source_turn_id: null,
+    source_event_ids: [workItemId, 'parent-checkpoint', previousTurn.id],
+    completed_steps: [],
+  };
+  const workItem = {
+    id: workItemId,
+    type: 'continuation',
+    status: 'failed',
+    source_id: workItemId,
+    attempts: 1,
+    active_attempt_key: null,
+    last_attempt_key: currentAttemptKey,
+    available_at: null,
+    result: { error: 'House restarted before the current turn was created.' },
+    payload: {
+      recovery_checkpoint_id: 'parent-checkpoint',
+      recovery_from_work_item_id: 'resume-awake:original',
+      recovery_from_attempt_key: previousAttemptKey,
+      recovery_from_turn_id: previousTurn.id,
+    },
+  };
+  const settings = new Map([[residentId, {
+    enabled: true,
+    lifecycle: {
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'owner_paused',
+      owner_paused: true,
+      items: [workItem],
+      desires: [],
+      intentions: [],
+      recovered_checkpoint_ids: [],
+    },
+  }]]);
+  const storage = {
+    getResident: id => id === residentId ? { id, status: 'active' } : null,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+    listWorkCheckpoints: (_id, query = {}) =>
+      query.status === 'interrupted' ? [structuredClone(checkpoint)] : [],
+    updateWorkCheckpoint: () => null,
+    getConversationTurnByIdempotencyKey: (_id, key) =>
+      key === currentAttemptKey ? null : null,
+    getConversationTurn: id => id === previousTurn.id ? structuredClone(previousTurn) : null,
+  };
+
+  const recovery = new HouseAPI(storage).listResidentWorkRecovery(residentId);
+  assert.equal(recovery.success, true);
+  assert.equal(recovery.data.items.length, 1);
+  const record = recovery.data.items[0];
+  assert.equal(record.source_turn_missing_proven_not_executed, true,
+    'a previous attempt turn carried as continuation lineage is not the current attempt');
+  assert.equal(record.safe_to_continue, true,
+    'the owner-approved continuation must become available when the exact current attempt has no House turn');
+  assert.equal(record.blockers.length, 0);
+});
