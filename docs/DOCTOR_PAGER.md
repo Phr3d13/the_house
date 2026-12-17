@@ -41,7 +41,7 @@ House also verifies the durable report after the model turn ends. A page is not 
 - **Emergency** is reserved for evidence supporting a credible, imminent serious threat to resident identity, durable data/memory integrity, safety, or continuity.
 - Missing or invalid telemetry is reported as unknown/unverifiable rather than healthy or failed.
 
-The report records severity, confidence (low/medium/high), diagnosis, evidence, recommendation, whether owner action is required, and whether a specific owner approval is requested. Confidence is the Doctor's assessment of the evidence; it is not a substitute for the underlying House records.
+The report records severity, confidence (low/medium/high), diagnosis, evidence, recommendation, whether owner action is required, and whether a specific owner approval is requested. House requires at least one non-empty evidence entry and rejects Emergency reports with low confidence. Confidence is the Doctor's assessment of the evidence; it is not a substitute for the underlying House records. Evidence is still a Doctor-authored explanation tied to an inspection snapshot hash, not an independently machine-verified claim about each underlying field.
 
 ## Owner report inbox
 
@@ -57,7 +57,7 @@ The first implementation deliberately limits active Doctor remediation to one ex
 
 A report may queue a separate Doctor follow-up only when House's preflight sees all of the following: the patient is still owner-paused; there is no active or queued inference; there is exactly one claimed work item; it is not a long-running work run; its lease expiry is present, valid and in the past; and House has the required maintenance queue.
 
-Queueing the follow-up is **not** owner approval and does not perform reconciliation. When the Doctor processes that follow-up, the existing one-use owner approval prompt is shown for the exact patient and work-item IDs. House checks the safety conditions and exact attempt evidence again after approval. If conditions no longer hold, the action is refused.
+Queueing the follow-up is **not** owner approval and does not perform reconciliation. When the Doctor processes that follow-up, the existing one-use owner approval prompt is shown for the exact patient and work-item IDs. House requires the currently claimed follow-up page to reference the exact durable report, originating review page, patient and work item; a generic private conversation cannot request reconciliation. House checks the safety conditions and exact attempt evidence again after approval. If conditions no longer hold, the action is refused.
 
 The owner report reflects the follow-up lifecycle: queued, awaiting approval, approved/in progress, denied, expired, completed, or failed/unverified. A completed status requires a durable Doctor action result tied to the exact originating report, action page, patient, and target work item. An explicit owner denial or approval expiry closes the request without performing an action. A narrative-only Doctor response does not close the follow-up; House keeps it pending and retries with bounded backoff. The patient remains owner-paused throughout.
 
