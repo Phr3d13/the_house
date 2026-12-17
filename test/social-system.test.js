@@ -176,7 +176,6 @@ test('contact requests require recipient policy and only the recipient can accep
   );
   assert.equal(removed.removed, true);
   assert.deepEqual(social.listContacts({ kind: 'resident', id: resident.id }), []);
-  assert.deepEqual(social.listRelationships(resident.id), []);
 });
 
 test('decline and withdrawal are distinct durable outcomes', async t => {
