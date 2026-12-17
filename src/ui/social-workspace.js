@@ -67,7 +67,7 @@ export class HouseSocialWorkspace {
     void this.open(this.section);
     if (!this.refreshTimer) {
       this.refreshTimer = globalThis.setInterval(() => {
-        if (this.visible && !document.hidden) void this.open(this.section);
+        if (this.role === "user" && this.visible && !document.hidden) void this.open(this.section);
       }, 20_000);
     }
   }
