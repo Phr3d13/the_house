@@ -29,10 +29,19 @@ function makeStorage(overrides = {}) {
       conversation,
       { id: 'conversation-prior', resident_id: 'resident-a', summary: 'Earlier decision about preserving history.' },
     ],
-    countConversationMessages: id => messages.filter(message => message.conversation_id === id).length,
-    listConversationMessages: (id, options = {}) => messages
-      .filter(message => message.conversation_id === id)
-      .slice(options.offset || 0, (options.offset || 0) + (options.limit || 50)),
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
     listAgencyActivity: () => [],
     listWorkCheckpoints: () => [],
     listMemories: id => [
@@ -89,6 +98,44 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(serialized.includes('Completed task'), false);
   assert.equal(Object.isFrozen(context), true);
   assert.equal(Object.isFrozen(context.conversation_history), true);
+});
+
+test('resident context excludes messages submitted after the exact current turn', () => {
+  const messages = [
+    { id: 'first-user', conversation_id: 'conversation-a', role: 'user', content: 'First request' },
+    { id: 'first-assistant', conversation_id: 'conversation-a', role: 'assistant', content: 'First response' },
+    { id: 'second-user', conversation_id: 'conversation-a', role: 'user', content: 'Second request' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+
+  const firstTurn = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'first-user',
+  });
+  assert.deepEqual(firstTurn.conversation_history.map(message => message.content), []);
+
+  const secondTurn = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'second-user',
+  });
+  assert.deepEqual(secondTurn.conversation_history.map(message => message.content), [
+    'First request', 'First response',
+  ]);
+  assert.equal(JSON.stringify(firstTurn).includes('Second request'), false);
 });
 
 test('ordinary House conversations do not inherit work intentions or historical checkpoints', () => {
