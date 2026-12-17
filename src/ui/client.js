@@ -16,6 +16,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 
 import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
+import { HouseSocialWorkspace } from "./social-workspace.js";
 import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
@@ -23,6 +24,8 @@ const API_BASE_URL = `${window.location.origin}/api/v1`;
 let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
+let socialWorkspace = null;
+let activeWorkspaceMode = "chat";
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -71,9 +74,40 @@ document.addEventListener("keydown", event => {
     paletteLibraryToggle?.focus();
 });
 
+
+const chatWorkspacePanel = document.getElementById("chatWorkspacePanel");
+const socialWorkspacePanel = document.getElementById("socialWorkspacePanel");
+const chatWorkspaceTab = document.getElementById("chatWorkspaceTab");
+const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
+
+function setWorkspaceMode(mode) {
+    const next = mode === "social" && currentAccessRole ? "social" : "chat";
+    activeWorkspaceMode = next;
+    chatWorkspacePanel.hidden = next !== "chat";
+    socialWorkspacePanel.hidden = next !== "social";
+    chatWorkspaceTab.classList.toggle("is-active", next === "chat");
+    socialWorkspaceTab.classList.toggle("is-active", next === "social");
+    chatWorkspaceTab.setAttribute("aria-current", next === "chat" ? "page" : "false");
+    socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
+    if (next === "social") {
+        setHumanInteractionEngaged(false);
+        socialWorkspace?.show();
+    } else {
+        socialWorkspace?.hide();
+    }
+}
+
+chatWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("chat"));
+socialWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("social"));
+
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
+    if (socialWorkspaceTab) {
+        socialWorkspaceTab.hidden = false;
+        socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social";
+    }
+    socialWorkspace?.setRole(currentAccessRole);
     const ownerOnlyIds = [
         "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
@@ -177,6 +211,13 @@ async function apiFetch(input, init = {}) {
     if (currentAccessRole === "owner") startToolApprovalWatch();
     return fetch(input, options);
 }
+
+const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
+socialWorkspace = new HouseSocialWorkspace({
+    root: socialWorkspaceRoot,
+    apiBaseUrl: API_BASE_URL,
+    request: (url, init) => apiFetch(url, init),
+});
 
 const humanInteractionLeaseController = new HumanInteractionLeaseController({
     request: async payload => {
