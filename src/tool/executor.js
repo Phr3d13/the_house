@@ -531,6 +531,45 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_doctor') {
+      const conversationId = provenance.conversation_id;
+      const conversation = typeof conversationId === 'string' && conversationId.trim()
+        ? this.storage.getConversation?.(conversationId) : null;
+      if (!conversation || conversation.resident_id !== resident.id ||
+          conversation.kind === 'social_direct' || conversation.room_id) {
+        return {
+          success: false,
+          error: 'Doctor maintenance is available only from the Doctor resident’s private House work context, not patient Social conversations or shared rooms.',
+          not_executed: true,
+        };
+      }
+      if (typeof this.storage.getConversationParticipants !== 'function') {
+        return {
+          success: false,
+          error: 'House cannot verify private conversation membership for Doctor maintenance; no action was taken.',
+          not_executed: true,
+        };
+      }
+      let participants;
+      try {
+        participants = this.storage.getConversationParticipants(conversationId);
+      } catch {
+        return {
+          success: false,
+          error: 'House could not verify conversation membership for Doctor maintenance; no action was taken.',
+          not_executed: true,
+        };
+      }
+      if (!Array.isArray(participants) || participants.some(participant =>
+        participant?.status === 'accepted' &&
+        !(participant.participant_kind === 'resident' && participant.participant_id === resident.id))) {
+        return {
+          success: false,
+          error: 'Doctor maintenance cannot run in a conversation with other accepted participants.',
+          not_executed: true,
+        };
+      }
+    }
     if (capability === 'house_start_work_run' && provenance.agency_cycle === true) {
       return {
         success: false,
