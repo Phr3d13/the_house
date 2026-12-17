@@ -439,9 +439,9 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
     reason: 'Must not mutate a model whose prior provider request is uncertain',
     expectedReturnMs: 5000,
   });
-  assert.equal(deferredLease.granted, true);
-  assert.equal(deferredLease.retention, 'deferred_until_inference_completes');
-  assert.equal(modelRetentionCalls, 0, 'an active uncertain model must not receive keep-alive/load/unload requests');
+  assert.equal(deferredLease.granted, false);
+  assert.equal(deferredLease.reason, 'provider_outcome_uncertain');
+  assert.equal(modelRetentionCalls, 0, 'an uncertain model must not receive keep-alive/load/unload requests or a warm lease');
 
   // Simulate a House process restart: in-memory active state is gone, but the
   // durable provider attempt still prevents a keep-alive or unload operation.
@@ -461,6 +461,18 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(restartLease.reason, 'provider_outcome_uncertain');
   assert.equal(modelRetentionCalls, 0, 'durable quarantine must also block provider lifecycle operations after restart');
 
+  reviews.set('uncertain-lane-request', 'confirmed_provider_idle');
+  const warmAfterReview = await broker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'resident-after-review',
+    reason: 'Warm the model after exact idle confirmation',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(warmAfterReview.granted, true);
+  assert.equal(warmAfterReview.retention, 'provider_confirmed');
+  assert.equal(modelRetentionCalls, 1,
+    'the owner review should release the retained active marker and permit warm residency without another inference');
+
   await assert.rejects(
     broker.execute(request({ request_id: 'blocked-same-lane' })),
     error => error.code === 'inference_provider_model_quarantined',
@@ -478,7 +490,6 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(otherModel.status, 'completed');
   assert.equal(starts, 2, 'a different model lane remains eligible');
 
-  reviews.set('uncertain-lane-request', 'confirmed_provider_idle');
   const resumed = await broker.execute(request({ request_id: 'same-lane-after-review' }));
   assert.equal(resumed.status, 'completed');
   assert.equal(starts, 3, 'the exact provider/model lane reopens after owner confirmation');
