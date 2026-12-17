@@ -1293,15 +1293,27 @@ export class ToolExecutor {
         } else if (action === 'report') {
           const target = getTarget(args.resident_id);
           const page = provenance.lifecycle_work_item;
-          if (!page || page.type !== 'doctor_page' || page.status !== 'claimed' ||
-              typeof page.id !== 'string' || page.id !== args.page_id ||
-              page.payload?.page_kind !== 'owner_pause_review' ||
-              page.payload?.patient_resident_id !== target.id) {
-            throw markNotExecuted(new Error('A Doctor report must be tied to the exact claimed private review page for this patient'));
-          }
           if (typeof args.inspection_id !== 'string' || !args.inspection_id.trim()) {
             throw markNotExecuted(new Error('A successful House inspection receipt is required before submitting a Doctor report'));
           }
+          const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
+          const pageBackedReview = page?.type === 'doctor_page' && page.status === 'claimed' &&
+            typeof page.id === 'string' && page.id === args.page_id &&
+            page.payload?.page_kind === 'owner_pause_review' &&
+            page.payload?.patient_resident_id === target.id;
+          const ownerGuidedReview = !page && ownerGuidedDoctorContext &&
+            inspectionReceipt?.details?.owner_guided === true &&
+            inspectionReceipt.details.conversation_id === provenance.conversation_id &&
+            inspectionReceipt.details.source_message_id === provenance.source_message_id &&
+            inspectionReceipt.details.page_id === args.page_id &&
+            inspectionReceipt.details.turn_id === provenance.turn_id;
+          if (!pageBackedReview && !ownerGuidedReview) {
+            throw markNotExecuted(new Error('A Doctor report must be tied to the exact claimed House review page or an authenticated owner-guided private review in this same turn'));
+          }
+          const reportPageId = pageBackedReview ? page.id : inspectionReceipt.details.page_id;
+          const reportIncidentId = pageBackedReview
+            ? (page.payload?.incident_id || page.source_id || page.id)
+            : null;
           if (!['issue', 'emergency'].includes(args.severity) ||
               !['low', 'medium', 'high'].includes(args.confidence) ||
               typeof args.diagnosis !== 'string' || !args.diagnosis.trim() || args.diagnosis.length > 2000 ||
@@ -1318,24 +1330,24 @@ export class ToolExecutor {
               (!args.approval_required && args.proposed_action === 'reconcile_stale_work')) {
             throw markNotExecuted(new Error('Doctor report fields are invalid or incomplete'));
           }
-          const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
           if (!inspectionReceipt || getDoctorPrivateActivityType(inspectionReceipt) !== 'inspection' ||
               inspectionReceipt.status !== 'succeeded' ||
               inspectionReceipt.resident_id !== residentId ||
               inspectionReceipt.details?.inspection_id !== args.inspection_id ||
               inspectionReceipt.details?.doctor_resident_id !== residentId ||
               inspectionReceipt.details?.patient_resident_id !== target.id ||
-              inspectionReceipt.details?.page_id !== page.id ||
+              inspectionReceipt.details?.page_id !== reportPageId ||
               inspectionReceipt.details?.turn_id !== provenance.turn_id ||
-              typeof inspectionReceipt.details?.snapshot_hash !== 'string') {
-            throw markNotExecuted(new Error('Doctor report requires a successful House inspection receipt for this exact patient and page in the same private work turn'));
+              typeof inspectionReceipt.details?.snapshot_hash !== 'string' ||
+              (ownerGuidedReview && inspectionReceipt.details?.owner_guided !== true)) {
+            throw markNotExecuted(new Error('Doctor report requires a successful House inspection receipt for this exact patient and review in the same private work turn'));
           }
           if (typeof this.storage?.addAgencyActivity !== 'function' ||
               typeof this.storage?.getAgencyActivity !== 'function') {
             throw markNotExecuted(new Error('Durable Doctor report storage is unavailable'));
           }
           const reportId = 'doctor-report-' + createHash('sha256')
-            .update(`${residentId}:${page.id}`).digest('hex').slice(0, 32);
+            .update(`${residentId}:${reportPageId}`).digest('hex').slice(0, 32);
           const existing = this.storage.getAgencyActivity(reportId);
           if (existing && (getDoctorPrivateActivityType(existing) !== 'report' || existing.resident_id !== residentId)) {
             throw markNotExecuted(new Error('The Doctor report identity is already used by another activity'));
@@ -1349,8 +1361,8 @@ export class ToolExecutor {
               saved.report_id === reportId &&
               saved.doctor_resident_id === residentId &&
               saved.patient_resident_id === target.id &&
-              saved.page_id === page.id &&
-              saved.incident_id === (page.payload?.incident_id || page.source_id || page.id) &&
+              saved.page_id === reportPageId &&
+              saved.incident_id === reportIncidentId &&
               saved.inspection_id === args.inspection_id &&
               saved.inspection_turn_id === inspectionReceipt.details.turn_id &&
               saved.inspection_snapshot_hash === inspectionReceipt.details.snapshot_hash &&
@@ -1376,8 +1388,8 @@ export class ToolExecutor {
             doctor_name: doctorName,
             patient_resident_id: target.id,
             patient_name: target.name || target.id,
-            page_id: page.id,
-            incident_id: page.source_id || page.id,
+            page_id: reportPageId,
+            incident_id: reportIncidentId,
             inspection_id: args.inspection_id,
             inspection_turn_id: inspectionReceipt.details.turn_id,
             inspection_snapshot_hash: inspectionReceipt.details.snapshot_hash,
@@ -1407,13 +1419,15 @@ export class ToolExecutor {
                 getDoctorPrivateActivityType(persistedReport) !== 'report' ||
                 persistedReport.resident_id !== residentId ||
                 persistedReport.details?.inspection_id !== args.inspection_id ||
-                persistedReport.details?.page_id !== page.id) {
+                persistedReport.details?.page_id !== reportPageId) {
               throw new Error('House could not verify durable persistence of the Doctor report');
             }
           }
-          const incidentId = typeof page.payload?.incident_id === 'string' && page.payload.incident_id
-            ? page.payload.incident_id
-            : typeof page.source_id === 'string' && page.source_id ? page.source_id : null;
+          const incidentId = pageBackedReview
+            ? (typeof page.payload?.incident_id === 'string' && page.payload.incident_id
+                ? page.payload.incident_id
+                : typeof page.source_id === 'string' && page.source_id ? page.source_id : null)
+            : null;
           if (incidentId) {
             const reviewedId = `doctor-incident-reviewed:${incidentId}`;
             if (!this.storage.getAgencyActivity?.(reviewedId)) {
@@ -1428,7 +1442,7 @@ export class ToolExecutor {
                   incident_id: incidentId,
                   doctor_resident_id: residentId,
                   report_id: reportId,
-                  page_id: page.id,
+                  page_id: reportPageId,
                   patient_resident_id: target.id,
                 },
               });
@@ -1466,7 +1480,7 @@ export class ToolExecutor {
                   source_id: reportId,
                   payload: {
                     report_id: reportId,
-                    source_page_id: page.id,
+                    source_page_id: reportPageId,
                     patient_resident_id: target.id,
                     work_item_id: args.work_item_id,
                     proposed_action: 'reconcile_stale_work',
