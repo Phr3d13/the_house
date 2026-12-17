@@ -292,6 +292,17 @@ export class HouseSocialWorkspace {
     this.selfProfile = selfProfile;
     const transcript = el("div", "", "house-social-transcript");
     if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
+    const deliveryLabels = {
+      queued: "Queued",
+      starting: "Starting",
+      checking: "Checking status",
+      running: "Resident responding",
+      completed: "Resident responded",
+      failed: "Resident turn failed",
+      cancelled: "Resident turn cancelled",
+      interrupted: "Resident turn interrupted",
+      uncertain: "Outcome uncertain — do not resend",
+    };
     for (const message of messages) {
       const sender = message.metadata?.sender;
       const bubble = el("article", "", "house-social-message");
@@ -299,6 +310,16 @@ export class HouseSocialWorkspace {
       bubble.append(el("strong", sender?.display_name || (message.role === "assistant" ? "Resident" : "Human")));
       bubble.append(el("p", message.content || ""));
       bubble.append(el("time", dateText(message.created_at)));
+      const deliveryLabel = deliveryLabels[message.delivery_status];
+      if (deliveryLabel) {
+        const delivery = el("span", "Delivery · " + deliveryLabel, "house-social-message-delivery");
+        delivery.setAttribute("aria-label", "Resident delivery status: " + deliveryLabel);
+        if (["failed", "cancelled", "interrupted", "uncertain"].includes(message.delivery_status)) {
+          delivery.classList.add("is-attention");
+        }
+        if (message.delivery_updated_at) delivery.title = "Status updated " + dateText(message.delivery_updated_at);
+        bubble.append(delivery);
+      }
       transcript.append(bubble);
     }
     if (total > 100) {
