@@ -1204,6 +1204,7 @@ export class HouseServer {
               (path === 'events' && req.method === 'GET') ||
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/activity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
@@ -3823,6 +3824,10 @@ export class HouseServer {
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
+            if (principal?.kind === 'user' &&
+                !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+              return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+            }
             return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions, principal) };
           }
         }
