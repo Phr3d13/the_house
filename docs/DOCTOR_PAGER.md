@@ -13,19 +13,19 @@ This is a bounded operational role, not a general supervisor and not an unrestri
 3. Enable the resident's scheduled **Autonomy** separately. Capability appointment and autonomy are independent controls.
 4. Leave the Doctor active and clear its own owner pause. A Doctor that is paused, autonomy-disabled, inactive, or blocked by an inference safety hold retains queued pages but does not process them yet.
 
-The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any resident can be appointed. Every appointed Doctor receives a private review page when a resident enters owner-paused state, including while the Doctor is inactive; the page waits until the Doctor is active and otherwise eligible to process it.
+The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any resident can be appointed. Every owner-pause transition creates a durable, confidential incident record, even when no Doctor is appointed. Every appointed Doctor receives a private review page for new incidents, including while that Doctor is inactive; the page waits until the Doctor is active and otherwise eligible to process it.
 
-When a Doctor is appointed after a resident is already owner-paused, House backfills the outstanding review page. Stable page IDs prevent repeating the appointment operation from creating duplicate reviews.
+When a Doctor is appointed later, House backfills all still-open owner-pause incidents—not just residents who remain paused. A Doctor page tells the resident to establish the current state. If the patient has resumed, the Doctor reports that fact and cannot propose pause-dependent recovery. Stable incident, assignment, and page IDs prevent repeated appointment operations from creating duplicate reviews. A durable inspection-verified report closes the incident for future backfill.
 
 ## What triggers a page
 
-A page is queued when House observes a transition from not owner-paused to owner-paused. This includes owner pause and stop-work controls that leave the resident owner-paused.
+A confidential incident is recorded when House observes a transition from not owner-paused to owner-paused. This includes owner pause and stop-work controls that leave the resident owner-paused. If a Doctor is already appointed, House queues a page immediately. If no Doctor is appointed, the incident remains open and can be assigned later—even after the resident resumes.
 
-A repeated pause command does not create another page. Resuming a resident does not create a page. House does not undo a pause if Doctor paging fails; the owner receives an explicit error from the lifecycle action and House records the failure for operations review.
+A repeated pause command does not create another incident. Resuming a resident does not erase or close the historical incident. House does not undo a pause if incident recording or Doctor paging fails; the owner receives an explicit error from the lifecycle action and House records the failure for operations review.
 
 Pages are durable work items in each Doctor's own private House work stack. They are not Social messages and do not copy patient conversation content. A page can interrupt ordinary resident-chosen rest. It remains pending while the Doctor is owner-paused, its autonomy is disabled, or an inference safety hold blocks execution.
 
-If no Doctor is appointed when a resident is paused, House leaves the patient paused. The owner UI reports that no Doctor is appointed; appointing one later backfills the review.
+If no Doctor is appointed when a resident is paused, House leaves the patient paused and retains the confidential incident for later assignment. The owner UI reports that no Doctor is currently appointed; enabling the Doctor capability later backfills open incidents.
 
 ## Doctor review
 
@@ -49,7 +49,7 @@ Reports appear in the confidential Doctor reports area at the top of the owner w
 
 Each report includes the patient and Doctor, severity, confidence, diagnosis, evidence, recommendation, inspection-verification status, and any owner action or approval requirement. **Review resident** opens the patient resident. **Mark reviewed** acknowledges that report in the durable record and removes it from the unacknowledged inbox.
 
-Doctor reports, inspection receipts, dispatch records and acknowledgements are hidden from ordinary resident activity feeds. User SSE streams do not receive the owner-only report event. No Social conversation is created.
+Doctor incidents, assignments, reports, inspection receipts, dispatch records, action approvals/results, and acknowledgements are hidden from ordinary resident activity feeds. User SSE streams do not receive the owner-only report event. No Social conversation is created.
 
 ## Approval and recovery boundaries
 
