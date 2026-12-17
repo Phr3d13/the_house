@@ -53,6 +53,7 @@ export class AutonomyScheduler {
     this.deferredResidents = new Set();
     this.idleWaitResidents = new Set();
     this.pendingWakeResidents = new Set();
+    this.socialEventUnsubscribe = null;
     this.reconciledRestingResidents = new Set();
     this.lastServedResidentId = null;
     this.stopPromise = null;
@@ -559,10 +560,192 @@ export class AutonomyScheduler {
       });
   }
 
+
+  #scheduleAdmissionTick(residentId) {
+    if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return;
+    this.pendingWakeResidents.add(residentId);
+    if (this.tickPromise) return;
+    queueMicrotask(() => {
+      if (this.isRunning && !this.isStopping && !this.tickPromise) {
+        void this.tick().catch(error => {
+          console.error(`[Autonomy scheduler] Social admission tick failed: ${error.message}`);
+        });
+      }
+    });
+  }
+
+  #socialRequestDescriptor(event) {
+    if (event?.scope !== 'social' || typeof event.event_id !== 'string' ||
+        typeof event.data?.request_id !== 'string' || !event.data.request_id.trim()) return null;
+    const target = event.data.target;
+    const requester = event.data.actor;
+    if (target?.kind !== 'resident' || typeof target.id !== 'string' || !target.id.trim() ||
+        !requester || !['user', 'resident'].includes(requester.kind) ||
+        typeof requester.id !== 'string' || !requester.id.trim()) return null;
+    const requestKind = event.type === 'social.contact_request.created' ? 'contact'
+      : event.type === 'social.message_request.created' ? 'message' : null;
+    if (!requestKind || (requester.kind === target.kind && requester.id === target.id)) return null;
+    return {
+      residentId: target.id,
+      requester,
+      requestId: event.data.request_id,
+      requestKind,
+      capability: requestKind === 'contact' ? 'house_social_contacts' : 'house_social_messages',
+    };
+  }
+
+  async #queueSocialRequest(event, requestRecord = null, { schedule = true } = {}) {
+    const details = this.#socialRequestDescriptor(event);
+    if (!details) return false;
+    const resident = this.storage.getResident?.(details.residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.storage.isResidentCapabilityEnabled?.(details.residentId, details.capability) !== true) {
+      return false;
+    }
+    const socialService = this.api.socialService;
+    if (!socialService) return false;
+    const recipient = { kind: 'resident', id: details.residentId };
+    let request = requestRecord;
+    if (!request) {
+      const rows = details.requestKind === 'contact'
+        ? socialService.listContactRequests(recipient, {
+            direction: 'incoming', status: 'pending', limit: 100, offset: 0,
+          })
+        : socialService.listMessageRequests(recipient, {
+            direction: 'incoming', status: 'pending', limit: 100, offset: 0,
+          });
+      request = rows.find(row => row.id === details.requestId) || null;
+    }
+    if (!request || request.id !== details.requestId || request.status !== 'pending' ||
+        request.requester_kind !== details.requester.kind ||
+        request.requester_id !== details.requester.id) return false;
+
+    // Mutes suppress message-request notifications only. They do not remove
+    // the request from the resident's Social inbox or change its consent state.
+    if (details.requestKind === 'message' &&
+        socialService.isNotificationMuted?.(recipient, event) === true) return false;
+
+    const queued = await this.workStack.enqueue(details.residentId, {
+      id: `social-request:${details.requestKind}:${details.requestId}`,
+      type: 'social_request',
+      source_id: event.event_id,
+      payload: {
+        request_kind: details.requestKind,
+        request_id: details.requestId,
+        event_id: event.event_id,
+        requester_kind: details.requester.kind,
+        requester_id: details.requester.id,
+      },
+    });
+    if (schedule && queued.item?.status === 'pending') {
+      this.#scheduleAdmissionTick(details.residentId);
+    }
+    return !queued.duplicate;
+  }
+
+  async #reconcilePendingSocialRequests() {
+    const socialService = this.api.socialService;
+    if (!socialService || typeof this.storage.listResidents !== 'function') return 0;
+    const listed = this.storage.listResidents({ perPage: 1000 });
+    const residents = Array.isArray(listed) ? listed : (listed?.data || []);
+    let queuedCount = 0;
+    const sources = [
+      {
+        requestKind: 'contact',
+        capability: 'house_social_contacts',
+        eventType: 'social.contact_request.created',
+        list: (actor, offset) => socialService.listContactRequests(actor, {
+          direction: 'incoming', status: 'pending', limit: 100, offset,
+        }),
+      },
+      {
+        requestKind: 'message',
+        capability: 'house_social_messages',
+        eventType: 'social.message_request.created',
+        list: (actor, offset) => socialService.listMessageRequests(actor, {
+          direction: 'incoming', status: 'pending', limit: 100, offset,
+        }),
+      },
+    ];
+    for (const resident of residents) {
+      if (!resident?.id || (resident.status && resident.status !== 'active')) continue;
+      const actor = { kind: 'resident', id: resident.id };
+      for (const source of sources) {
+        if (this.storage.isResidentCapabilityEnabled?.(resident.id, source.capability) !== true) continue;
+        // Keep startup replay bounded and within the durable work-stack capacity.
+        // Live events continue to admit new requests after this recovery window.
+        for (let offset = 0; offset < 200; offset += 100) {
+          const rows = source.list(actor, offset);
+          for (const request of rows) {
+            const event = {
+              schema_version: 1,
+              scope: 'social',
+              event_id: `social:${source.eventType}:${request.id}`,
+              turn_id: null,
+              resident_id: null,
+              type: source.eventType,
+              occurred_at: request.created_at || this.now().toISOString(),
+              source: { kind: 'house', adapter_id: 'social-request-reconciliation' },
+              data: {
+                actor: { kind: request.requester_kind, id: request.requester_id },
+                target: actor,
+                request_id: request.id,
+              },
+            };
+            try {
+              if (await this.#queueSocialRequest(event, request, { schedule: false })) queuedCount += 1;
+            } catch (error) {
+              houseDebug.log('social', 'resident_request_reconciliation_failed', {
+                resident_id: resident.id, request_kind: source.requestKind, error: error.message,
+              });
+            }
+          }
+          if (rows.length < 100) break;
+        }
+      }
+    }
+    return queuedCount;
+  }
+
+  #inspectSocialRequestWorkItem(residentId, item) {
+    const payload = item?.payload;
+    const requestKind = payload?.request_kind;
+    if (item?.type !== 'social_request' ||
+        !['contact', 'message'].includes(requestKind) ||
+        typeof payload.request_id !== 'string' ||
+        typeof payload.requester_kind !== 'string' ||
+        !['user', 'resident'].includes(payload.requester_kind) ||
+        typeof payload.requester_id !== 'string') return null;
+    const capability = requestKind === 'contact' ? 'house_social_contacts' : 'house_social_messages';
+    const event = {
+      scope: 'social',
+      type: requestKind === 'contact' ? 'social.contact_request.created' : 'social.message_request.created',
+      event_id: payload.event_id,
+      data: {
+        actor: { kind: payload.requester_kind, id: payload.requester_id },
+        target: { kind: 'resident', id: residentId },
+        request_id: payload.request_id,
+      },
+    };
+    return { requestKind, capability, event, recipient: { kind: 'resident', id: residentId } };
+  }
+
   start() {
     if (this.isRunning) return;
     this.isStopping = false;
     this.isRunning = true;
+    if (this.socialEventUnsubscribe) this.socialEventUnsubscribe();
+    if (typeof this.eventBus?.subscribe === 'function') {
+      this.socialEventUnsubscribe = this.eventBus.subscribe(event => {
+        if (!['social.contact_request.created', 'social.message_request.created'].includes(event?.type)) return;
+        return this.#queueSocialRequest(event).catch(error => {
+          houseDebug.log('social', 'resident_request_event_admission_failed', {
+            request_kind: event.type === 'social.contact_request.created' ? 'contact' : 'message',
+            error: error.message,
+          });
+        });
+      });
+    }
     this.timer = this.setIntervalFn(() => {
       void this.tick().catch(error => {
         console.error(`[Autonomy scheduler] Tick failed: ${error.message}`);
@@ -573,9 +756,16 @@ export class AutonomyScheduler {
     // of racing it and dispatching the same durable wake twice.
     queueMicrotask(() => {
       if (!this.isRunning || this.isStopping) return;
-      void this.tick().catch(error => {
-        console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
-      });
+      void this.#reconcilePendingSocialRequests()
+        .catch(error => {
+          houseDebug.log('social', 'resident_request_startup_reconciliation_failed', { error: error.message });
+        })
+        .finally(() => {
+          if (!this.isRunning || this.isStopping) return;
+          void this.tick().catch(error => {
+            console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
+          });
+        });
     });
   }
 
@@ -596,6 +786,10 @@ export class AutonomyScheduler {
     // this scheduler until its accepted cycle is cancelled or settles.
     this.isStopping = true;
     this.isRunning = false;
+    if (this.socialEventUnsubscribe) {
+      this.socialEventUnsubscribe();
+      this.socialEventUnsubscribe = null;
+    }
     if (this.timer) {
       this.clearIntervalFn(this.timer);
       this.timer = null;
@@ -907,6 +1101,11 @@ export class AutonomyScheduler {
           return item.type === 'continuation' &&
             typeof item.payload?.recovery_checkpoint_id === 'string';
         }
+        if (item.type === 'social_request') {
+          const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
+          return autonomyEnabled && Boolean(socialRequest) &&
+            this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) === true;
+        }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
         return run && ['queued', 'running'].includes(run.status);
@@ -1163,6 +1362,41 @@ export class AutonomyScheduler {
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      if (workItem.type === 'social_request') {
+        const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
+        const stillGranted = socialRequest &&
+          this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) === true;
+        if (!stillGranted) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: 'social_capability_revoked_before_dispatch',
+          });
+          continue;
+        }
+        const rows = socialRequest.requestKind === 'contact'
+          ? this.api.socialService.listContactRequests(socialRequest.recipient, {
+              direction: 'incoming', status: 'pending', limit: 100, offset: 0,
+            })
+          : this.api.socialService.listMessageRequests(socialRequest.recipient, {
+              direction: 'incoming', status: 'pending', limit: 100, offset: 0,
+            });
+        const requestIsPending = rows.some(request =>
+          request.id === workItem.payload.request_id &&
+          request.requester_kind === workItem.payload.requester_kind &&
+          request.requester_id === workItem.payload.requester_id);
+        if (!requestIsPending) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'superseded', {
+            reason: 'social_request_no_longer_pending',
+          });
+          continue;
+        }
+        if (socialRequest.requestKind === 'message' &&
+            this.api.socialService.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) === true) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: 'social_request_notification_muted',
+          });
+          continue;
+        }
+      }
       const claimedRunId = workRunIdFor(workItem);
       const workRun = claimedRunId ? this.storage.getWorkRun?.(claimedRunId) : null;
       if (claimedRunId && (!workRun || !['queued', 'running'].includes(workRun.status))) {
