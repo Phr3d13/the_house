@@ -666,8 +666,14 @@ Implementation should reuse existing House user/resident identities rather than 
 - Human and owner transcript views page through House's bounded message APIs using authoritative participant-visible message counts. Social direct-message reads expose only `user` and `assistant` transcript records; private `tool`/system execution records are not included in participant messages, inbox counts, or unread counts.
 - The House suite now includes an authenticated human HTTP workflow covering profile discovery, contact consent, message-request consent, inbox listing, and a direct human-to-human exchange, alongside the owner read-only oversight tests.
 
+**Durable delivery-state presentation now implemented in both clients:**
+- Social transcript reads attach a safe delivery snapshot to messages that have a corresponding recipient resident turn. The state is derived from the durable House turn row, not only from an in-memory event, so reopening a conversation after reconnect shows the current outcome.
+- The UI distinguishes queued, starting, checking, running, completed, failed, cancelled, interrupted, and uncertain outcomes. It does not expose runtime error text, provider details, or internal turn identifiers.
+- A checking/uncertain state is explicitly not an invitation to resend. The message remains in the transcript; the status view does not create duplicate sends or attempt automatic retries.
+- Human-to-human messages and messages without a recipient resident turn remain ordinary transcript entries without a synthetic delivery state. The built-in WebUI and standalone client use the same Social renderer.
+
 **Still to do in Phase 2:**
-- Improve delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and any additional resident-facing presentation that proves useful after the capability workflow is exercised.
+- Message replies/attachments and richer moderation/reporting.
 - Complete browser-driven end-to-end and accessibility checks on desktop/mobile for both clients.
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
