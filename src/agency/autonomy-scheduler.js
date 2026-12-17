@@ -1106,7 +1106,7 @@ export class AutonomyScheduler {
           if (!autonomyEnabled || !socialRequest ||
               this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
           return socialRequest.requestKind !== 'message' ||
-            this.api.socialService.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
+            this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
         }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
