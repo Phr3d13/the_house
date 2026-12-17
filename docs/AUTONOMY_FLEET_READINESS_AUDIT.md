@@ -68,7 +68,7 @@ Still open: long-duration mixed-priority starvation bounds, repeated event-signa
 ## Owner recovery flow and opt-in Doctor role
 
 **Date:** 2026-12-17  
-**Scope:** Reduce owner workflow friction while restoring evidence-bounded recovery; add a generic, opt-in resident maintenance capability.  
+**Scope:** Reduce owner workflow friction while restoring evidence-bounded recovery; appoint a generic, opt-in Doctor role for resident maintenance.  
 **Status:** Implemented on a feature branch; pending full GitHub Actions verification.
 
 ### Owner-facing recovery changes
@@ -88,7 +88,7 @@ That classification permits a fresh continuation from the checkpoint or archival
 
 ### Generic Doctor role capability
 
-Added `house_doctor`, an ordinary House capability which is **disabled by default and requires an explicit owner grant per resident**. It is not bound to Jarvis, a resident ID, a name, or a special role. The owner can grant it to any resident through the existing capability controls.
+Added `house_doctor`, an ordinary House capability which is **disabled by default and requires an explicit owner grant per resident**. Enabling it appoints that resident as Doctor; the mechanism is generic and is not bound to Jarvis, a resident ID, or a name. The owner can appoint or revoke any resident through the existing capability controls.
 
 The initial capability has three actions:
 
@@ -96,7 +96,7 @@ The initial capability has three actions:
 - `inspect`: bounded operational metadata for one other active resident, including work-item IDs/status/priority, checkpoint IDs/status, and provider/capability outcome identifiers.
 - `reconcile_stale_work`: one exact expired ordinary work claim at a time, only if the target is already owner-paused, has no active/queued inference, has exactly one claimed non-work-run item, and the lease expiry is verifiably in the past.
 
-Overview/inspection do not reveal prompts, conversations, messages, workspace content, goals/tasks text, or memories. Reconciliation requires a one-use owner approval for that exact target/work item. House uses the shared durable attempt reconciler: it may requeue only when the exact attempt proves no House turn was created, settle a known terminal turn, or leave the target held when evidence is uncertain. It never replays provider requests or capability calls, unpauses a resident, resumes a work run, or resolves owner-only provider/capability reviews. The action is audited against both the Doctor and target resident.
+Overview/inspection do not reveal prompts, conversations, messages, workspace content, goals/tasks text, or memories. The Doctor appointment is shown in Social identities, and every resident context receives the same confidentiality policy: Doctor-patient disclosures are not to be repeated to other residents or shared rooms, and the Doctor role does not grant access to private transcripts. Direct Social conversations remain participant-only; House owner retains its separate, audited, read-only platform oversight. This is an in-House behavioral confidentiality contract, not legal doctor-patient privilege. Reconciliation requires a one-use owner approval for that exact target/work item. House uses the shared durable attempt reconciler: it may requeue only when the exact attempt proves no House turn was created, settle a known terminal turn, or leave the target held when evidence is uncertain. It never replays provider requests or capability calls, unpauses a resident, resumes a work run, or resolves owner-only provider/capability reviews. The action is audited against both the Doctor and target resident.
 
 ### Regression coverage
 
