@@ -880,7 +880,7 @@ Determine and measure:
 
 Record queue wait, model-load wait, time to first content, generation duration, total permit/slot occupancy, token throughput, and terminal settlement separately. A resident waiting for model load must not be reported as actively generating; a locally closed stream must not be treated as proof that backend generation stopped.
 
-An unconfirmed cancellation must also quarantine the exact provider/model lane across residents and House restarts. New requests to that lane are rejected before provider dispatch until each unresolved request has an exact owner review confirming provider idleness. Different provider/model lanes remain eligible; this is not a blanket House-wide pause.
+An unconfirmed cancellation must also quarantine the exact provider/model lane across residents and House restarts. New inference requests and model load/retain/unload operations for that lane are blocked until each unresolved request has an exact owner review confirming provider idleness. House retains an active-residency marker while the outcome is unknown so rest or resource-pressure reconciliation cannot unload a possibly active model. Different provider/model lanes remain eligible; this is not a blanket House-wide pause.
 
 Review the existing purpose-lane scheduler and model-residency manager as one system. Determine whether the current lane and keep-alive behavior remains fair under mixed workloads, and whether model residency is creating more contention than it removes.
 
