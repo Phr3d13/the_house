@@ -134,6 +134,7 @@ export class ToolApprovalManager {
             doctor_record_type: 'action_approval',
             doctor_resident_id: entry.residentId,
             ...entry.auditContext,
+            approval_recorded_at: new Date().toISOString(),
           } : {}),
           ...(reason ? { reason: String(reason).slice(0, 500) } : {}),
         },
