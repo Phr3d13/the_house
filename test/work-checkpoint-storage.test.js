@@ -713,7 +713,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE conversations_legacy RENAME TO conversations;
     CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
     CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
@@ -1179,7 +1179,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     ALTER TABLE conversations_legacy RENAME TO conversations;
     CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
     CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
-    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0');
+    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);

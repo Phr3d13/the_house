@@ -549,7 +549,7 @@ export class ToolExecutor {
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
       (capability === 'house_social_contacts' && ['list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
-      (capability === 'house_social_messages' && ['get_preferences', 'list_requests', 'list_conversations', 'list_messages'].includes(args.action));
+      (capability === 'house_social_messages' && ['get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
@@ -2032,6 +2032,21 @@ export class ToolExecutor {
               message_request_policy: args.message_request_policy,
             });
             break;
+          case 'list_mutes':
+            data = this.socialService.listMutes(actor);
+            break;
+          case 'mute_actor':
+            data = this.socialService.muteActor(actor, target());
+            break;
+          case 'unmute_actor':
+            data = this.socialService.unmuteActor(actor, target());
+            break;
+          case 'mute_conversation':
+            data = this.socialService.muteConversation(actor, args.conversation_id);
+            break;
+          case 'unmute_conversation':
+            data = this.socialService.unmuteConversation(actor, args.conversation_id);
+            break;
           case 'list_requests':
             data = this.socialService.listMessageRequests(actor, {
               direction: args.direction || 'incoming',
@@ -2617,18 +2632,19 @@ export class ToolExecutor {
           request_id: { type: 'string', minLength: 1, maxLength: 200 },
           message: { type: 'string', maxLength: 500 },
           direction: { type: 'string', enum: ['incoming', 'outgoing'] },
-          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
           request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_social_messages', 'Manage consent-based House direct messages. This is separate from social contacts and from every resident home. Your owner must explicitly grant this capability; message requests are closed by default until each recipient changes their own policy. Only accepted one-to-one direct conversations can be messaged. Messages to a resident are delivered through House turns to that recipient, with the recipient receiving their own private context plus the shared direct transcript.', {
+      ['house_social_messages', 'Manage consent-based House direct messages. This is separate from social contacts and from every resident home. Your owner must explicitly grant this capability; message requests are closed by default until each recipient changes their own policy. Only accepted one-to-one direct conversations can be messaged. Messages to a resident are delivered through House turns to that recipient, with the recipient receiving their own private context plus the shared direct transcript. Mute a contact or conversation to suppress notifications only; this never blocks, changes consent, hides inbox history, or stops message delivery.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
-            'get_preferences', 'set_preferences', 'list_requests', 'send_request',
-            'accept_request', 'decline_request', 'withdraw_request',
-            'list_conversations', 'list_messages', 'send_message',
+            'get_preferences', 'set_preferences', 'list_mutes',
+            'mute_actor', 'unmute_actor', 'mute_conversation', 'unmute_conversation',
+            'list_requests', 'send_request', 'accept_request', 'decline_request',
+            'withdraw_request', 'list_conversations', 'list_messages', 'send_message',
           ] },
           other_actor_kind: { type: 'string', enum: ['user', 'resident'] },
           other_actor_id: { type: 'string', minLength: 1, maxLength: 200 },
@@ -2636,7 +2652,7 @@ export class ToolExecutor {
           message: { type: 'string', maxLength: 2000 },
           message_request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
           direction: { type: 'string', enum: ['incoming', 'outgoing', 'all'] },
-          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
           conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
           message_id: { type: 'string', minLength: 1, maxLength: 200 },
           content: { type: 'string', minLength: 1, maxLength: 8000 },

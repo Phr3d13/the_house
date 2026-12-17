@@ -46,15 +46,22 @@ test('social migration creates a stable House identity and preserves legacy rela
   const residentB = createResident('resident-b', 'Resident B');
 
   const version = storage.db.prepare(
-    "SELECT version FROM schema_version WHERE version = '1.38.0'"
+    "SELECT version FROM schema_version WHERE version = '1.39.0'"
   ).get();
-  assert.ok(version, 'schema 1.38.0 should be recorded');
+  assert.ok(version, 'schema 1.39.0 should be recorded');
   const journalColumns = new Map(storage.db.prepare('PRAGMA table_info(house_runtime_events)').all()
     .map(column => [column.name, column]));
   assert.equal(journalColumns.get('resident_id').notnull, 0,
     'domain events do not need a fabricated resident identity');
   assert.ok(journalColumns.has('event_scope'));
   assert.ok(journalColumns.has('conversation_id'));
+  const contactRequestColumns = new Set(storage.db.prepare('PRAGMA table_info(house_social_contact_requests)').all()
+    .map(column => column.name));
+  const messageRequestColumns = new Set(storage.db.prepare('PRAGMA table_info(house_social_message_requests)').all()
+    .map(column => column.name));
+  assert.ok(contactRequestColumns.has('expires_at'));
+  assert.ok(messageRequestColumns.has('expires_at'));
+  assert.ok(storage.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'house_social_mutes'").get());
   const firstIdentity = social.getInstance();
   assert.match(firstIdentity.instance_uuid, /^[0-9a-f-]{36}$/i);
 
@@ -128,6 +135,106 @@ test('Social request mutations write durable, replayable events without exposing
     'social.message_request.accepted',
   ]);
   assert.ok(socialEvents[1].stream_cursor > socialEvents[0].stream_cursor);
+});
+
+test('Social requests expire after thirty days and publish durable expiry events', async t => {
+  const { storage, createUser } = await createFixture(t);
+  let now = '2026-01-01T12:00:00.000Z';
+  const eventBus = new HouseEventBus({ storage });
+  const social = new HouseSocialService(storage, { eventBus, now: () => now });
+  const contactSender = createUser('expiry-contact-sender');
+  const contactRecipient = createUser('expiry-contact-recipient');
+  const messageSender = createUser('expiry-message-sender');
+  const messageRecipient = createUser('expiry-message-recipient');
+  social.updateContactPreferences({ kind: 'user', id: contactRecipient.id }, { request_policy: 'open' });
+  social.updateMessagePreferences({ kind: 'user', id: messageRecipient.id }, { message_request_policy: 'open' });
+
+  const contact = social.sendContactRequest(
+    { kind: 'user', id: contactSender.id },
+    { kind: 'user', id: contactRecipient.id },
+    'Contact request expires.',
+  );
+  const message = social.sendMessageRequest(
+    { kind: 'user', id: messageSender.id },
+    { kind: 'user', id: messageRecipient.id },
+    'Message request expires.',
+  );
+  assert.equal(contact.created, true);
+  assert.equal(message.created, true);
+  assert.equal(contact.request.expires_at, '2026-01-31T12:00:00.000Z');
+  assert.equal(message.request.expires_at, '2026-01-31T12:00:00.000Z');
+
+  now = '2026-02-02T12:00:00.000Z';
+  assert.deepEqual(social.expirePendingRequests(), {
+    contact_requests_expired: 1,
+    message_requests_expired: 1,
+    total_expired: 2,
+  });
+  assert.equal(social.listContactRequests({ kind: 'user', id: contactRecipient.id }, {
+    status: 'all',
+  })[0].status, 'expired');
+  assert.equal(social.listMessageRequests({ kind: 'user', id: messageRecipient.id }, {
+    status: 'all',
+  })[0].status, 'expired');
+  const expiredEvents = storage.listHouseRuntimeEventsAfter(0)
+    .filter(event => event.type.endsWith('.expired'));
+  assert.deepEqual(expiredEvents.map(event => event.type), [
+    'social.contact_request.expired',
+    'social.message_request.expired',
+  ]);
+  assert.equal(JSON.stringify(expiredEvents).includes('Contact request expires.'), false);
+  assert.equal(JSON.stringify(expiredEvents).includes('Message request expires.'), false);
+});
+
+test('Social mutes suppress incoming notifications without blocking or hiding messages', async t => {
+  const { social, createUser } = await createFixture(t);
+  const sender = createUser('mute-sender');
+  const recipient = createUser('mute-recipient');
+  social.updateMessagePreferences({ kind: 'user', id: recipient.id }, { message_request_policy: 'open' });
+  const request = social.sendMessageRequest(
+    { kind: 'user', id: sender.id },
+    { kind: 'user', id: recipient.id },
+    'Open a direct conversation.',
+  );
+  const accepted = social.respondToMessageRequest(
+    { kind: 'user', id: recipient.id }, request.request.id, 'accept',
+  );
+  const conversationId = accepted.conversation_id;
+  const actorEvent = {
+    scope: 'social',
+    conversation_id: conversationId,
+    data: {
+      actor: { kind: 'user', id: sender.id },
+      target: { kind: 'user', id: recipient.id },
+    },
+  };
+  assert.equal(social.isNotificationMuted({ kind: 'user', id: recipient.id }, actorEvent), false);
+  assert.equal(social.isNotificationMuted({ kind: 'user', id: sender.id }, actorEvent), false,
+    'a mute only suppresses inbound notifications, not the sender own event');
+
+  assert.equal(social.muteActor(
+    { kind: 'user', id: recipient.id }, { kind: 'user', id: sender.id },
+  ).muted, true);
+  assert.equal(social.isNotificationMuted({ kind: 'user', id: recipient.id }, actorEvent), true);
+  const sent = social.sendDirectMessage(
+    { kind: 'user', id: sender.id }, conversationId, 'Still delivered while muted.', 'mute-direct-1',
+  );
+  assert.equal(sent.duplicate, false);
+  assert.equal(social.listDirectMessages({ kind: 'user', id: recipient.id }, conversationId).length, 2);
+  assert.equal(social.listMutes({ kind: 'user', id: recipient.id }).length, 1);
+  assert.equal(social.unmuteActor(
+    { kind: 'user', id: recipient.id }, { kind: 'user', id: sender.id },
+  ).unmuted, true);
+
+  assert.equal(social.muteConversation({ kind: 'user', id: recipient.id }, conversationId).muted, true);
+  assert.equal(social.isNotificationMuted({ kind: 'user', id: recipient.id }, actorEvent), true);
+  const sentAgain = social.sendDirectMessage(
+    { kind: 'user', id: sender.id }, conversationId, 'Still visible after conversation mute.', 'mute-direct-2',
+  );
+  assert.equal(sentAgain.duplicate, false);
+  assert.equal(social.listDirectMessages({ kind: 'user', id: recipient.id }, conversationId).length, 3);
+  assert.equal(social.unmuteConversation({ kind: 'user', id: recipient.id }, conversationId).unmuted, true);
+  assert.equal(social.isNotificationMuted({ kind: 'user', id: recipient.id }, actorEvent), false);
 });
 
 test('profiles are private by default and discovery shows only opted-in local profiles', async t => {

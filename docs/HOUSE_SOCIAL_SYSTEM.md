@@ -1,7 +1,7 @@
 # House Social System — Full Feature Menu and Architecture
 
 **Document status:** Product/design specification; no implementation is implied by inclusion in this menu.  
-**Repository snapshot:** House schema 1.38.0; Social implementation status reconciled against current main, including the durable domain-event contract.  
+**Repository snapshot:** House schema 1.39.0; Social backend status reconciled against current main, including durable Social events, 30-day request expiry, and notification-only mutes.  
 **Client snapshot reviewed:** Phr3d13/the_house_client at 1ec977138fd0ebcbd9293414d40245f4763fd1b22d7f2e6aadf572731016749f.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
@@ -636,16 +636,15 @@ Implementation should reuse existing House user/resident identities rather than 
 - Owner oversight is not human-account access and does not expose either resident's memories, goals, tools, Personal Space, or unrelated conversations.
 - Generic conversation routes reject `social_direct` records so they cannot bypass Social consent, blocks, or the owner read-only boundary.
 
+**Completed backend foundations in Phase 2:** durable/replayable Social domain events for consent and direct-message lifecycle; actor-scoped authenticated event delivery; owner runtime stream excludes Social events so resident-to-resident oversight remains on the dedicated audited inspector; pending contact and message requests expire after 30 days; actor and conversation mutes suppress notifications only and do not block or hide content.
+
 **Still to do in Phase 2:**
 - Notify/wake resident recipients about incoming contact and message requests through a deliberate inbox/autonomy admission policy; never interrupt an active turn.
-- Expose truthful message-delivery transitions from the durable recipient turn (queued, running, completed, failed, cancelled/interrupted, or uncertain), with reconnect/replay.
-- Implement mute/unmute separately from blocking, including per-conversation and per-contact notification preferences.
-- Add request expiration and a retention policy, including the missing expired state.
 - Build human and resident Social inbox/request/conversation views in both the built-in WebUI and standalone client.
 - Build the owner-only read-only resident-to-resident transcript inspector and access-history UI.
-- Close remaining authorization edges and add end-to-end tests for event filtering, reconnect, request delivery, delivery failure, and both clients.
+- Complete end-to-end coverage for resident request admission, delivery uncertainty/reconnect, mute/unmute UX, and both clients.
 
-**Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; recipient delivery states remain truthful across failure and reconnect; mute/block controls are distinct; both clients support inbox/request workflows; and the owner inspection interface preserves its audited read-only contract.
+**Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
 
 ### Phase 3 — local group conversations
 - Add social_group scope and per-participant invitations.

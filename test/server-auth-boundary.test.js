@@ -1383,10 +1383,29 @@ test('Social event stream delivers request metadata only to the two involved hum
     assert.equal(initial.done, false, 'SSE stream should send its initial comment frame');
     return { reader, output: new TextDecoder().decode(initial.value) };
   };
-  const [senderStream, recipientStream, outsiderStream] = await Promise.all([
+  const muteResponse = await fetch(baseUrl + '/api/v1/social/mutes/actors/user/' + sender.user.id, {
+    method: 'PUT',
+    headers: { 'X-API-Key': recipient.key, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(muteResponse.status, 200);
+  const listedMutes = await fetch(baseUrl + '/api/v1/social/mutes', {
+    headers: { 'X-API-Key': recipient.key },
+  });
+  assert.equal(listedMutes.status, 200);
+  assert.equal((await listedMutes.json()).data.length, 1);
+  const unmuteResponse = await fetch(baseUrl + '/api/v1/social/mutes/actors/user/' + sender.user.id, {
+    method: 'DELETE',
+    headers: { 'X-API-Key': recipient.key, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(unmuteResponse.status, 200);
+
+  const [senderStream, recipientStream, outsiderStream, ownerStream] = await Promise.all([
     openStream(sender.key),
     openStream(recipient.key),
     openStream(outsider.key),
+    openStream(TEST_OWNER_API_KEY),
   ]);
 
   const request = server.api.socialService.sendMessageRequest(
@@ -1411,10 +1430,11 @@ test('Social event stream delivers request metadata only to the two involved hum
     await stream.reader.cancel().catch(() => {});
     return output;
   };
-  const [senderOutput, recipientOutput, outsiderOutput] = await Promise.all([
+  const [senderOutput, recipientOutput, outsiderOutput, ownerOutput] = await Promise.all([
     readUntilEvent(senderStream, /event: social\.message_request\.created/),
     readUntilEvent(recipientStream, /event: social\.message_request\.created/),
     readUntilEvent(outsiderStream, /(?:^|\n)id: \d+\n\n/),
+    readUntilEvent(ownerStream, /(?:^|\n)id: \d+\n\n/),
   ]);
   for (const output of [senderOutput, recipientOutput]) {
     assert.match(output, /event: social\.message_request\.created/);
@@ -1423,6 +1443,9 @@ test('Social event stream delivers request metadata only to the two involved hum
   }
   assert.doesNotMatch(outsiderOutput, /social\.message_request\.created/);
   assert.doesNotMatch(outsiderOutput, /PRIVATE_SOCIAL_REQUEST_TEXT/);
+  assert.doesNotMatch(ownerOutput, /social\.message_request\.created/,
+    'owner event stream must not bypass the separately audited Social transcript inspector');
+  assert.doesNotMatch(ownerOutput, /PRIVATE_SOCIAL_REQUEST_TEXT/);
 });
 
 test('owner has audited read-only oversight of resident-to-resident Social DMs', async t => {

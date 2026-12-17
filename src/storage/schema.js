@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.38.0';
+export const SCHEMA_VERSION = '1.39.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1557,14 +1557,128 @@ export const DATABASE_MIGRATIONS = [
       -- Retain domain events; narrowing this journal would discard durable
       -- Social notifications and break replay cursor continuity.
     `,
-  },
+  },,
+  {
+    version: '1.39.0',
+    requiresForeignKeysOff: true,
+    up: `
+      -- Pending contact/message requests expire after 30 days. Keep the original
+      -- request rows and transcripts; only the pending request lifecycle closes.
+      CREATE TABLE house_social_contact_requests_next (
+        id TEXT PRIMARY KEY NOT NULL,
+        requester_kind TEXT NOT NULL CHECK(requester_kind IN ('user','resident')),
+        requester_id TEXT NOT NULL,
+        recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('user','resident')),
+        recipient_id TEXT NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')),
+        pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')),
+        pair_second_id TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '' CHECK(length(message) <= 500),
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','accepted','declined','withdrawn','blocked','expired')),
+        responded_by_kind TEXT CHECK(responded_by_kind IS NULL OR responded_by_kind IN ('user','resident')),
+        responded_by_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        decided_at TEXT,
+        expires_at TEXT,
+        CHECK(requester_kind <> recipient_kind OR requester_id <> recipient_id),
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id)
+      );
+      INSERT INTO house_social_contact_requests_next
+        (id,requester_kind,requester_id,recipient_kind,recipient_id,
+         pair_first_kind,pair_first_id,pair_second_kind,pair_second_id,
+         message,status,responded_by_kind,responded_by_id,created_at,updated_at,decided_at,expires_at)
+      SELECT id,requester_kind,requester_id,recipient_kind,recipient_id,
+         pair_first_kind,pair_first_id,pair_second_kind,pair_second_id,
+         message,status,responded_by_kind,responded_by_id,created_at,updated_at,decided_at,
+         CASE WHEN status='pending' THEN strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'+30 days') ELSE NULL END
+      FROM house_social_contact_requests;
+      DROP TABLE house_social_contact_requests;
+      ALTER TABLE house_social_contact_requests_next RENAME TO house_social_contact_requests;
+      CREATE INDEX idx_house_social_requests_requester
+        ON house_social_contact_requests(requester_kind,requester_id,status,created_at DESC);
+      CREATE INDEX idx_house_social_requests_recipient
+        ON house_social_contact_requests(recipient_kind,recipient_id,status,created_at DESC);
+      CREATE UNIQUE INDEX idx_house_social_requests_one_pending_pair
+        ON house_social_contact_requests(pair_first_kind,pair_first_id,pair_second_kind,pair_second_id)
+        WHERE status='pending';
+
+      CREATE TABLE house_social_message_requests_next (
+        id TEXT PRIMARY KEY NOT NULL,
+        requester_kind TEXT NOT NULL CHECK(requester_kind IN ('user','resident')),
+        requester_id TEXT NOT NULL,
+        recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('user','resident')),
+        recipient_id TEXT NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')),
+        pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')),
+        pair_second_id TEXT NOT NULL,
+        message TEXT NOT NULL CHECK(length(trim(message)) BETWEEN 1 AND 2000),
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','accepted','declined','withdrawn','blocked','expired')),
+        responded_by_kind TEXT CHECK(responded_by_kind IS NULL OR responded_by_kind IN ('user','resident')),
+        responded_by_id TEXT,
+        conversation_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        decided_at TEXT,
+        expires_at TEXT,
+        CHECK(requester_kind <> recipient_kind OR requester_id <> recipient_id),
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id),
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      INSERT INTO house_social_message_requests_next
+        (id,requester_kind,requester_id,recipient_kind,recipient_id,
+         pair_first_kind,pair_first_id,pair_second_kind,pair_second_id,
+         message,status,responded_by_kind,responded_by_id,conversation_id,
+         created_at,updated_at,decided_at,expires_at)
+      SELECT id,requester_kind,requester_id,recipient_kind,recipient_id,
+         pair_first_kind,pair_first_id,pair_second_kind,pair_second_id,
+         message,status,responded_by_kind,responded_by_id,conversation_id,
+         created_at,updated_at,decided_at,
+         CASE WHEN status='pending' THEN strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'+30 days') ELSE NULL END
+      FROM house_social_message_requests;
+      DROP TABLE house_social_message_requests;
+      ALTER TABLE house_social_message_requests_next RENAME TO house_social_message_requests;
+      CREATE INDEX idx_house_social_message_requests_requester
+        ON house_social_message_requests(requester_kind,requester_id,status,created_at DESC);
+      CREATE INDEX idx_house_social_message_requests_recipient
+        ON house_social_message_requests(recipient_kind,recipient_id,status,created_at DESC);
+      CREATE UNIQUE INDEX idx_house_social_message_requests_one_pending_pair
+        ON house_social_message_requests(pair_first_kind,pair_first_id,pair_second_kind,pair_second_id)
+        WHERE status='pending';
+
+      -- Mutes are notification preferences only: they never block contacts,
+      -- hide inbox history, change consent, or stop message delivery.
+      CREATE TABLE house_social_mutes (
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        target_type TEXT NOT NULL CHECK(target_type IN ('actor','conversation')),
+        target_kind TEXT NOT NULL CHECK(target_kind IN ('user','resident','conversation')),
+        target_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(actor_kind,actor_id,target_type,target_kind,target_id),
+        CHECK((target_type='actor' AND target_kind IN ('user','resident'))
+          OR (target_type='conversation' AND target_kind='conversation'))
+      );
+      CREATE INDEX idx_house_social_mutes_actor
+        ON house_social_mutes(actor_kind,actor_id,target_type);
+    `,
+    down: `
+      -- Expiration and mute history is retained; older versions cannot safely
+      -- represent the additional request status or notification preferences.
+    `,
+  }
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.38.0',
+      version: '1.39.0',
     },
   },
 ];

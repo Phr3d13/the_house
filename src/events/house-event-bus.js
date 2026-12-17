@@ -4,6 +4,8 @@ const HOUSE_SOCIAL_EVENT_TYPES = new Set([
   'social.contact_request.accepted',
   'social.contact_request.declined',
   'social.contact_request.withdrawn',
+  'social.contact_request.expired',
+  'social.message_request.expired',
   'social.contact.removed',
   'social.actor.blocked',
   'social.actor.unblocked',

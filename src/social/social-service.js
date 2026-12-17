@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 const ACTOR_KINDS = new Set(['user', 'resident']);
 const PROFILE_VISIBILITIES = new Set(['private', 'local']);
 const REQUEST_POLICIES = new Set(['open', 'contacts_only', 'closed']);
-const REQUEST_STATUSES = new Set(['pending', 'accepted', 'declined', 'withdrawn', 'blocked']);
+const REQUEST_STATUSES = new Set(['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired']);
+const DEFAULT_REQUEST_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 
 function actorKey(actor) {
   return `${actor.kind}: ${actor.id}`;
@@ -54,8 +55,13 @@ export class HouseSocialService {
     this.storage = storage;
     this.eventBus = options.eventBus || null;
     this.maxRequestsPerHour = options.maxRequestsPerHour ?? 20;
+    this.requestExpiryMs = options.requestExpiryMs ?? DEFAULT_REQUEST_EXPIRY_MS;
     this.now = options.now ?? (() => new Date().toISOString());
     this.createId = options.createId ?? randomUUID;
+    if (!Number.isSafeInteger(this.requestExpiryMs) ||
+        this.requestExpiryMs < 1000 || this.requestExpiryMs > 365 * 24 * 60 * 60 * 1000) {
+      throw new TypeError('requestExpiryMs must be between one second and 365 days');
+    }
     if (!Number.isSafeInteger(this.maxRequestsPerHour) ||
         this.maxRequestsPerHour < 1 || this.maxRequestsPerHour > 1000) {
       throw new TypeError('maxRequestsPerHour must be an integer from 1 to 1000');
@@ -175,6 +181,7 @@ export class HouseSocialService {
       created_at: row.created_at,
       updated_at: row.updated_at,
       decided_at: row.decided_at,
+      expires_at: row.expires_at || null,
     };
   }
 
@@ -337,6 +344,7 @@ export class HouseSocialService {
       created_at: row.created_at,
       updated_at: row.updated_at,
       decided_at: row.decided_at,
+      expires_at: row.expires_at || null,
     };
   }
 
@@ -479,6 +487,125 @@ export class HouseSocialService {
     });
   }
 
+
+  listMutes(actorInput) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    return this.#db().prepare(`
+      SELECT target_type, target_kind, target_id,
+        datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
+      FROM house_social_mutes
+      WHERE actor_kind = :kind AND actor_id = :id
+      ORDER BY target_type, target_kind, target_id
+    `).all({ ':kind': actor.kind, ':id': actor.id });
+  }
+
+  muteActor(actorInput, targetInput) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const target = this.#normalizeMessageActor(targetInput);
+    if (actor.kind === target.kind && actor.id === target.id) throw new Error('An actor cannot mute itself');
+    return this.#transaction(() => {
+      this.#normalizeMessageActor(actor);
+      this.#normalizeMessageActor(target);
+      const result = this.#db().prepare(`
+        INSERT OR IGNORE INTO house_social_mutes
+          (actor_kind, actor_id, target_type, target_kind, target_id, created_at, updated_at)
+        VALUES (:kind, :id, 'actor', :target_kind, :target_id, :now, :now)
+      `).run({
+        ':kind': actor.kind, ':id': actor.id,
+        ':target_kind': target.kind, ':target_id': target.id, ':now': this.now(),
+      });
+      this.#recordAudit(actor, 'social_actor_muted', target);
+      return { muted: true, created: Number(result.changes) === 1, target };
+    });
+  }
+
+  unmuteActor(actorInput, targetInput) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const target = this.#normalizeMessageActor(targetInput);
+    if (actor.kind === target.kind && actor.id === target.id) throw new Error('An actor cannot unmute itself');
+    return this.#transaction(() => {
+      this.#normalizeMessageActor(actor);
+      this.#normalizeMessageActor(target);
+      const result = this.#db().prepare(`
+        DELETE FROM house_social_mutes
+        WHERE actor_kind = :kind AND actor_id = :id
+          AND target_type = 'actor' AND target_kind = :target_kind AND target_id = :target_id
+      `).run({
+        ':kind': actor.kind, ':id': actor.id,
+        ':target_kind': target.kind, ':target_id': target.id,
+      });
+      if (Number(result.changes) === 1) this.#recordAudit(actor, 'social_actor_unmuted', target);
+      return { unmuted: Number(result.changes) === 1, target };
+    });
+  }
+
+  muteConversation(actorInput, conversationId) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A conversation ID is required');
+    const counterpart = this.getDirectCounterpart(actor, conversationId);
+    return this.#transaction(() => {
+      this.getDirectCounterpart(actor, conversationId);
+      const result = this.#db().prepare(`
+        INSERT OR IGNORE INTO house_social_mutes
+          (actor_kind, actor_id, target_type, target_kind, target_id, created_at, updated_at)
+        VALUES (:kind, :id, 'conversation', 'conversation', :conversation_id, :now, :now)
+      `).run({
+        ':kind': actor.kind, ':id': actor.id,
+        ':conversation_id': conversationId, ':now': this.now(),
+      });
+      this.#recordAudit(actor, 'social_conversation_muted', counterpart, {
+        conversation_id: conversationId,
+      });
+      return { muted: true, created: Number(result.changes) === 1, conversation_id: conversationId };
+    });
+  }
+
+  unmuteConversation(actorInput, conversationId) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A conversation ID is required');
+    const counterpart = this.getDirectCounterpart(actor, conversationId);
+    return this.#transaction(() => {
+      this.getDirectCounterpart(actor, conversationId);
+      const result = this.#db().prepare(`
+        DELETE FROM house_social_mutes
+        WHERE actor_kind = :kind AND actor_id = :id
+          AND target_type = 'conversation' AND target_kind = 'conversation' AND target_id = :conversation_id
+      `).run({
+        ':kind': actor.kind, ':id': actor.id, ':conversation_id': conversationId,
+      });
+      if (Number(result.changes) === 1) this.#recordAudit(actor, 'social_conversation_unmuted', counterpart, {
+        conversation_id: conversationId,
+      });
+      return { unmuted: Number(result.changes) === 1, conversation_id: conversationId };
+    });
+  }
+
+  isNotificationMuted(actorInput, event) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const eventActor = event?.data?.actor;
+    const eventTarget = event?.data?.target;
+    const sameActor = value => value?.kind === actor.kind && value?.id === actor.id;
+    // A mute suppresses incoming notifications only. Never hide a user's own
+    // actions/status updates merely because they muted the other participant.
+    if (!sameActor(eventTarget) || !eventActor ||
+        !ACTOR_KINDS.has(eventActor.kind) || typeof eventActor.id !== 'string') return false;
+    const counterpart = eventActor;
+    return Boolean(this.#db().prepare(`
+      SELECT 1 FROM house_social_mutes
+      WHERE actor_kind = :kind AND actor_id = :id
+        AND (
+          (target_type = 'actor' AND target_kind = :target_kind AND target_id = :target_id)
+          OR (:conversation_id IS NOT NULL AND target_type = 'conversation'
+            AND target_kind = 'conversation' AND target_id = :conversation_id)
+        )
+      LIMIT 1
+    `).get({
+      ':kind': actor.kind, ':id': actor.id,
+      ':target_kind': counterpart.kind, ':target_id': counterpart.id,
+      ':conversation_id': typeof event.conversation_id === 'string' ? event.conversation_id : null,
+    }));
+  }
+
   updateContactPreferences(actorInput, input = {}) {
     const actor = this.#normalizeActor(actorInput);
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -580,10 +707,63 @@ export class HouseSocialService {
       });
   }
 
+  expirePendingRequests() {
+    const now = this.now();
+    return this.#transaction(recordEvent => {
+      const contactRows = this.#db().prepare(`
+        SELECT id, requester_kind, requester_id, recipient_kind, recipient_id, expires_at
+        FROM house_social_contact_requests
+        WHERE status = 'pending' AND expires_at IS NOT NULL
+          AND datetime(expires_at) <= datetime(:now)
+        ORDER BY expires_at, id
+      `).all({ ':now': now });
+      const expireContact = this.#db().prepare(`
+        UPDATE house_social_contact_requests
+        SET status = 'expired', decided_at = :now, updated_at = :now
+        WHERE id = :id AND status = 'pending'
+      `);
+      for (const row of contactRows) {
+        const result = expireContact.run({ ':now': now, ':id': row.id });
+        if (Number(result.changes) !== 1) continue;
+        recordEvent(this.#socialEvent('social.contact_request.expired', row.id,
+          { kind: row.requester_kind, id: row.requester_id },
+          { kind: row.recipient_kind, id: row.recipient_id },
+          { request_id: row.id, expires_at: row.expires_at }));
+      }
+
+      const messageRows = this.#db().prepare(`
+        SELECT id, requester_kind, requester_id, recipient_kind, recipient_id, expires_at
+        FROM house_social_message_requests
+        WHERE status = 'pending' AND expires_at IS NOT NULL
+          AND datetime(expires_at) <= datetime(:now)
+        ORDER BY expires_at, id
+      `).all({ ':now': now });
+      const expireMessage = this.#db().prepare(`
+        UPDATE house_social_message_requests
+        SET status = 'expired', decided_at = :now, updated_at = :now
+        WHERE id = :id AND status = 'pending'
+      `);
+      for (const row of messageRows) {
+        const result = expireMessage.run({ ':now': now, ':id': row.id });
+        if (Number(result.changes) !== 1) continue;
+        recordEvent(this.#socialEvent('social.message_request.expired', row.id,
+          { kind: row.requester_kind, id: row.requester_id },
+          { kind: row.recipient_kind, id: row.recipient_id },
+          { request_id: row.id, expires_at: row.expires_at }));
+      }
+      return {
+        contact_requests_expired: contactRows.length,
+        message_requests_expired: messageRows.length,
+        total_expired: contactRows.length + messageRows.length,
+      };
+    });
+  }
+
   listContactRequests(actorInput, {
     direction = 'incoming', status = 'pending', limit = 50, offset = 0,
   } = {}) {
     const actor = this.#normalizeActor(actorInput);
+    this.expirePendingRequests();
     if (!['incoming', 'outgoing'].includes(direction)) {
       throw new TypeError('Request direction must be incoming or outgoing');
     }
@@ -599,7 +779,7 @@ export class HouseSocialService {
     const statusClause = status === 'all' ? '' : 'AND status = :status';
     const rows = this.#db().prepare(`
       SELECT id, requester_kind, requester_id, recipient_kind, recipient_id,
-        message, status, created_at, updated_at, decided_at
+        message, status, created_at, updated_at, decided_at, expires_at
       FROM house_social_contact_requests
       WHERE ${fieldKind} = :kind AND ${fieldId} = :id
         ${statusClause}
@@ -615,6 +795,7 @@ export class HouseSocialService {
 
   sendContactRequest(actorInput, targetInput, message = '') {
     const requester = this.#normalizeActor(actorInput);
+    this.expirePendingRequests();
     const recipient = this.#normalizeActor(targetInput);
     if (requester.kind === recipient.kind && requester.id === recipient.id) {
       throw new Error('An actor cannot send a contact request to itself');
@@ -670,16 +851,17 @@ export class HouseSocialService {
         INSERT INTO house_social_contact_requests
           (id, requester_kind, requester_id, recipient_kind, recipient_id,
            pair_first_kind, pair_first_id, pair_second_kind, pair_second_id,
-           message, status, created_at, updated_at)
+           message, status, created_at, updated_at, expires_at)
         VALUES (:id, :requester_kind, :requester_id, :recipient_kind, :recipient_id,
            :pair_first_kind, :pair_first_id, :pair_second_kind, :pair_second_id,
-           :message, 'pending', :now, :now)
+           :message, 'pending', :now, :now, :expires_at)
       `).run({
         ':id': id, ':requester_kind': requester.kind, ':requester_id': requester.id,
         ':recipient_kind': recipient.kind, ':recipient_id': recipient.id,
         ':pair_first_kind': pair.pair_first_kind, ':pair_first_id': pair.pair_first_id,
         ':pair_second_kind': pair.pair_second_kind, ':pair_second_id': pair.pair_second_id,
         ':message': message.trim(), ':now': now,
+        ':expires_at': new Date(Date.parse(now) + this.requestExpiryMs).toISOString(),
       });
       this.#recordAudit(requester, 'contact_request_sent', recipient, {}, id);
       const row = this.#db().prepare(
@@ -694,6 +876,7 @@ export class HouseSocialService {
 
   respondToContactRequest(actorInput, requestId, decision) {
     const actor = this.#normalizeActor(actorInput);
+    this.expirePendingRequests();
     if (typeof requestId !== 'string' || !requestId.trim()) {
       throw new TypeError('A contact request ID is required');
     }
@@ -764,6 +947,7 @@ export class HouseSocialService {
 
   withdrawContactRequest(actorInput, requestId) {
     const actor = this.#normalizeActor(actorInput);
+    this.expirePendingRequests();
     if (typeof requestId !== 'string' || !requestId.trim()) {
       throw new TypeError('A contact request ID is required');
     }
@@ -797,6 +981,7 @@ export class HouseSocialService {
 
   sendMessageRequest(actorInput, targetInput, message = '') {
     const requester = this.#normalizeMessageActor(actorInput);
+    this.expirePendingRequests();
     const recipient = this.#normalizeMessageActor(targetInput);
     if (requester.kind === recipient.kind && requester.id === recipient.id) throw new Error('An actor cannot message itself');
     if (typeof message !== 'string' || message.trim().length < 1 || message.length > 2000) {
@@ -848,16 +1033,17 @@ export class HouseSocialService {
         INSERT INTO house_social_message_requests
           (id, requester_kind, requester_id, recipient_kind, recipient_id,
            pair_first_kind, pair_first_id, pair_second_kind, pair_second_id,
-           message, status, created_at, updated_at)
+           message, status, created_at, updated_at, expires_at)
         VALUES (:id, :requester_kind, :requester_id, :recipient_kind, :recipient_id,
            :pair_first_kind, :pair_first_id, :pair_second_kind, :pair_second_id,
-           :message, 'pending', :now, :now)
+           :message, 'pending', :now, :now, :expires_at)
       `).run({
         ':id': id, ':requester_kind': requester.kind, ':requester_id': requester.id,
         ':recipient_kind': recipient.kind, ':recipient_id': recipient.id,
         ':pair_first_kind': pair.pair_first_kind, ':pair_first_id': pair.pair_first_id,
         ':pair_second_kind': pair.pair_second_kind, ':pair_second_id': pair.pair_second_id,
         ':message': message.trim(), ':now': now,
+        ':expires_at': new Date(Date.parse(now) + this.requestExpiryMs).toISOString(),
       });
       this.#recordAudit(requester, 'message_request_sent', recipient, {}, id);
       const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': id });
@@ -870,8 +1056,9 @@ export class HouseSocialService {
 
   listMessageRequests(actorInput, { direction = 'incoming', status = 'pending', limit = 50, offset = 0 } = {}) {
     const actor = this.#normalizeMessageActor(actorInput);
+    this.expirePendingRequests();
     if (!['incoming', 'outgoing', 'all'].includes(direction)) throw new TypeError('Message request direction is invalid');
-    if (!['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'].includes(status)) throw new TypeError('Message request status is invalid');
+    if (!['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'].includes(status)) throw new TypeError('Message request status is invalid');
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
       throw new TypeError('Message request pagination is invalid');
     }
@@ -890,6 +1077,7 @@ export class HouseSocialService {
 
   respondToMessageRequest(actorInput, requestId, decision) {
     const actor = this.#normalizeMessageActor(actorInput);
+    this.expirePendingRequests();
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
     if (!['accept', 'decline'].includes(decision)) throw new TypeError('Decision must be accept or decline');
     return this.#transaction(recordEvent => {
@@ -966,6 +1154,7 @@ export class HouseSocialService {
 
   withdrawMessageRequest(actorInput, requestId) {
     const actor = this.#normalizeMessageActor(actorInput);
+    this.expirePendingRequests();
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
     return this.#transaction(recordEvent => {
       this.#normalizeMessageActor(actor);
@@ -990,6 +1179,7 @@ export class HouseSocialService {
 
   listDirectConversations(actorInput) {
     const actor = this.#normalizeMessageActor(actorInput);
+    this.expirePendingRequests();
     const rows = this.#db().prepare(`
       SELECT c.id AS conversation_id, c.summary, datetime(c.created_at) AS created_at,
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
@@ -1154,7 +1344,7 @@ export class HouseSocialService {
     if (actor.kind === target.kind && actor.id === target.id) {
       throw new Error('An actor cannot remove itself as a contact');
     }
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(actor);
       this.#normalizeActor(target);
       const relationship = this.#findActiveRelationship(actor, target);
@@ -1169,6 +1359,9 @@ export class HouseSocialService {
         ':relationship_id': relationship.id,
       });
       this.#recordAudit(actor, 'contact_removed', target, {}, null, relationship.id);
+      recordEvent(this.#socialEvent('social.contact.removed', relationship.id, actor, target, {
+        relationship_id: relationship.id,
+      }));
       return { removed: true, relationship_id: relationship.id };
     });
   }
@@ -1179,7 +1372,7 @@ export class HouseSocialService {
     if (actor.kind === target.kind && actor.id === target.id) {
       throw new Error('An actor cannot block itself');
     }
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(actor);
       this.#normalizeActor(target);
       const existing = this.#db().prepare(`
@@ -1265,6 +1458,11 @@ export class HouseSocialService {
         cancelled_pending_message_requests: pendingMessages.length,
         ended_relationship: Boolean(relationship),
       }, null, relationship?.id || null);
+      recordEvent(this.#socialEvent('social.actor.blocked', blockId, actor, target, {
+        cancelled_pending_requests: pending.length,
+        cancelled_pending_message_requests: pendingMessages.length,
+        ended_relationship: Boolean(relationship),
+      }));
       return {
         blocked: true,
         cancelled_pending_requests: pending.length,
@@ -1279,7 +1477,7 @@ export class HouseSocialService {
     if (actor.kind === target.kind && actor.id === target.id) {
       throw new Error('An actor cannot unblock itself');
     }
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(actor);
       this.#normalizeActor(target);
       const result = this.#db().prepare(`
@@ -1291,7 +1489,10 @@ export class HouseSocialService {
         ':blocked_kind': target.kind, ':blocked_id': target.id,
       });
       const removed = Number(result.changes) === 1;
-      if (removed) this.#recordAudit(actor, 'actor_unblocked', target);
+      if (removed) {
+        this.#recordAudit(actor, 'actor_unblocked', target);
+        recordEvent(this.#socialEvent('social.actor.unblocked', this.createId(), actor, target));
+      }
       return { unblocked: removed };
     });
   }

@@ -297,6 +297,26 @@ export class HouseAPI {
     return this.#socialResponse(() => this.socialService.withdrawMessageRequest(actor, requestId));
   }
 
+  listSocialMutes(actor) {
+    return this.#socialResponse(() => this.socialService.listMutes(actor));
+  }
+
+  muteSocialActor(actor, kind, id) {
+    return this.#socialResponse(() => this.socialService.muteActor(actor, { kind, id }));
+  }
+
+  unmuteSocialActor(actor, kind, id) {
+    return this.#socialResponse(() => this.socialService.unmuteActor(actor, { kind, id }));
+  }
+
+  muteSocialConversation(actor, conversationId) {
+    return this.#socialResponse(() => this.socialService.muteConversation(actor, conversationId));
+  }
+
+  unmuteSocialConversation(actor, conversationId) {
+    return this.#socialResponse(() => this.socialService.unmuteConversation(actor, conversationId));
+  }
+
   listSocialDirectConversations(actor) {
     return this.#socialResponse(() => this.socialService.listDirectConversations(actor));
   }

@@ -1219,6 +1219,9 @@ export class HouseServer {
               path === 'social/blocks' && req.method === 'GET' ||
               /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
               path === 'social/message-preferences' && ['GET', 'PATCH'].includes(req.method) ||
+              path === 'social/mutes' && req.method === 'GET' ||
+              /^social\/mutes\/actors\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
+              /^social\/mutes\/conversations\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
               path === 'social/message-requests' && ['GET', 'POST'].includes(req.method) ||
               (path.startsWith('social/message-requests/') && req.method === 'POST' && path.split('/').length === 4) ||
               path === 'social/inbox' && req.method === 'GET' ||
@@ -1272,6 +1275,8 @@ export class HouseServer {
             'social.contact_request.accepted',
             'social.contact_request.declined',
             'social.contact_request.withdrawn',
+            'social.contact_request.expired',
+            'social.message_request.expired',
             'social.contact.removed',
             'social.actor.blocked',
             'social.actor.unblocked',
@@ -1283,27 +1288,30 @@ export class HouseServer {
             'social.direct_message.queued',
             'social.direct_message.delivery_status_changed',
           ]);
-          const filterEvent = principal?.kind === 'user'
-            ? event => {
-              if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
-              if (event.scope === 'social') {
-                if (!userVisibleSocialEventTypes.has(event.type)) return false;
-                const actor = event.data?.actor;
-                const target = event.data?.target;
-                const userId = principal.subjectId;
-                const involved =
-                  (actor?.kind === 'user' && actor.id === userId) ||
-                  (target?.kind === 'user' && target.id === userId);
-                if (!involved) return false;
-                if (typeof event.conversation_id === 'string' &&
-                    !this.storage.isHouseUserAuthorizedForConversation(userId, event.conversation_id)) return false;
-                return true;
+          const filterEvent = principal?.kind === 'owner'
+            ? event => event.scope !== 'social'
+            : principal?.kind === 'user'
+              ? event => {
+                if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
+                if (event.scope === 'social') {
+                  if (!userVisibleSocialEventTypes.has(event.type)) return false;
+                  const actor = event.data?.actor;
+                  const target = event.data?.target;
+                  const userId = principal.subjectId;
+                  const involved =
+                    (actor?.kind === 'user' && actor.id === userId) ||
+                    (target?.kind === 'user' && target.id === userId);
+                  if (!involved) return false;
+                  if (typeof event.conversation_id === 'string' &&
+                      !this.storage.isHouseUserAuthorizedForConversation(userId, event.conversation_id)) return false;
+                  if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: userId }, event)) return false;
+                  return true;
+                }
+                return userVisibleEventTypes.has(event.type) &&
+                  typeof event.conversation_id === 'string' &&
+                  this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id);
               }
-              return userVisibleEventTypes.has(event.type) &&
-                typeof event.conversation_id === 'string' &&
-                this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id);
-            }
-            : null;
+              : () => false;
           let closeStream;
           closeStream = attachHouseEventStream({
             req,
@@ -2977,6 +2985,23 @@ export class HouseServer {
         }
         if (path === 'social/message-preferences' && method === 'PATCH') {
           return finish(this.api.updateSocialMessagePreferences(actor, body || {}));
+        }
+        if (path === 'social/mutes' && method === 'GET') {
+          return finish(this.api.listSocialMutes(actor));
+        }
+        let muteMatch = path.match(/^social\/mutes\/actors\/(user|resident)\/([^/]+)$/);
+        if (muteMatch && method === 'PUT') {
+          return finish(this.api.muteSocialActor(actor, muteMatch[1], muteMatch[2]));
+        }
+        if (muteMatch && method === 'DELETE') {
+          return finish(this.api.unmuteSocialActor(actor, muteMatch[1], muteMatch[2]));
+        }
+        muteMatch = path.match(/^social\/mutes\/conversations\/([^/]+)$/);
+        if (muteMatch && method === 'PUT') {
+          return finish(this.api.muteSocialConversation(actor, muteMatch[1]));
+        }
+        if (muteMatch && method === 'DELETE') {
+          return finish(this.api.unmuteSocialConversation(actor, muteMatch[1]));
         }
         if (path === 'social/message-requests' && method === 'GET') {
           return finish(this.api.listSocialMessageRequests(actor, {
