@@ -92,7 +92,9 @@ function projectHouseTurnTiming(turn, nowMs = Date.now()) {
 }
 
 function listResidentDoctorIncidents(storage, residentId) {
-  if (typeof storage?.listAgencyActivity !== 'function') return [];
+  if (typeof storage?.listAgencyActivity !== 'function') {
+    return { has_incident_records: false, incidents: [] };
+  }
   const activities = [];
   for (let offset = 0; ; offset += 500) {
     const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
