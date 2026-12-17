@@ -3224,12 +3224,13 @@ export class HouseAPI {
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
         : workItem.type === 'doctor_page'
           ? [
-              'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of a resident who the owner has paused. A pause is a request for examination, not proof of an emergency.',
+              'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of an owner-pause incident. The resident may still be paused or may since have resumed. Establish and report the current operational state; do not mistake a historical pause for a current hold. A pause is a request for examination, not proof of an emergency.',
               `PAGE ID: ${workItem.id || 'unknown'}`,
               `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
               `PATIENT NAME: ${workItem.payload?.patient_name || 'unknown'}`,
               `OWNER PAUSE REASON: ${workItem.payload?.pause_reason || 'not provided'}`,
               `PAUSED AT: ${workItem.payload?.paused_at || 'not recorded'}`,
+              `INCIDENT ID: ${workItem.payload?.incident_id || workItem.source_id || 'unknown'}`,
               'Use house_doctor action=inspect for this exact patient. You are authorized only to inspect bounded operational metadata. Do not seek or read the patient’s conversations, messages, memories, prompts, workspace files, goals, tasks, or private Social content. Do not copy patient-specific findings into long-term memories, scratch, documents, tool-learning notes, or shared House content; the durable owner-only Doctor report is the official record.',
               'Classify as issue by default. Use emergency only when the available operational evidence supports a credible, imminent serious threat to resident identity, memory/data integrity, safety, or continuity. A pause by itself, a missing signal, a lease expiry, or uncertainty is not an emergency. State unknown rather than inventing evidence.',
               'Prepare a concise diagnosis, evidence list, confidence (low/medium/high), recommended action, whether the owner must act, and whether one exact owner approval is required. Explain why the evidence supports your confidence and recommendation.',
