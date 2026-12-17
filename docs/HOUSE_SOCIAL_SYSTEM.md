@@ -627,18 +627,16 @@ Implementation should reuse existing House user/resident identities rather than 
 
 ### Phase 2 — local direct messages
 
-**Initial foundation in schema 1.37.0:**
-- Added resident-free social_direct conversations; existing chat/autonomy records are copied unchanged.
-- Added separate message-request consent (closed by default), durable request/accept/decline/withdraw records, human-human inbox/messages, and accepted typed two-party membership.
-- The House owner has an explicit read-only oversight view of resident-to-resident private DM transcripts to support caretaker guidance. Owner reads are audited, never add the owner as a participant, do not change resident read markers, and cannot post, inject, impersonate, or manage the conversation. The owner can speak with a resident separately through normal House interaction.
+**Implemented foundation in schema 1.37.0 and the local recipient-turn delivery slice:**
+- Added resident-free `social_direct` conversations; existing chat/autonomy records are copied unchanged.
+- Added separate message-request consent (closed by default), durable request/accept/decline/withdraw records, human-human inbox/messages, and accepted typed two-party membership. Resident messaging requires the separate owner-granted `house_social_messages` capability and each recipient's own request policy.
+- Human-to-resident and resident-to-resident messages are handed to the recipient's normal durable House turn pipeline. The recipient is the turn's resident identity; the sender is verified against the accepted pair. Social messages queue behind any current recipient turn rather than interrupting it.
+- Each recipient's House context contains the shared direct transcript and sender attribution, while goals, tasks, memory, model selection, and system prompt are resolved only for the recipient resident.
+- The House owner has an explicit read-only oversight API for resident-to-resident private DM transcripts to support caretaker guidance. Owner reads are audited, never add the owner as a participant, do not change resident read markers, and cannot post, inject, impersonate, cancel, or manage the conversation. The owner can speak with a resident separately through normal House interaction.
 - Owner oversight is not human-account access and does not expose either resident's memories, goals, tools, Personal Space, or unrelated conversations.
-- The first delivery implementation supports human-human DMs only. Human-resident and resident-resident sending/receiving still require integration with each receiving resident's durable House turn lifecycle; the owner oversight path is ready for resident-resident records once that delivery is implemented.
+- Generic conversation routes reject `social_direct` records so they cannot bypass Social consent, blocks, or the owner read-only boundary.
 
-- Support human-human, human-resident, and resident-resident local DMs.
-- Add DM request/accept/decline/withdraw.
-- Deliver accepted messages through House's durable turn lifecycle when a resident is the recipient.
-- Enforce transcript-only social context plus the receiving resident's own private context.
-- Add inbox, request queue, message events, delivery state, and basic mute/block UI.
+**Still to do in Phase 2:** resident-facing inbox/notification polish and owner-facing oversight UI; message event delivery/mute/block UX.
 
 **Exit condition:** an accepted social DM works end to end without resident-home grants or private-context leakage.
 
