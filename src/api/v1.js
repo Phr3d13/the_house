@@ -2096,9 +2096,15 @@ export class HouseAPI {
       ? capabilityOutcomes : this.#listUnresolvedCapabilityOutcomes(residentId);
     const item = (lifecycle.items || []).find(entry =>
       entry.id === checkpoint.work_item_id) || null;
-    const turn = resolveCheckpointSourceTurn(
-      this.storage, residentId, checkpoint, item,
-    );
+    let turn = null;
+    let sourceTurnLookupFailed = false;
+    try {
+      turn = resolveCheckpointSourceTurn(
+        this.storage, residentId, checkpoint, item,
+      );
+    } catch {
+      sourceTurnLookupFailed = true;
+    }
     const turnTerminal = Boolean(turn && ['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status));
     const attemptKey = checkpoint.associated_attempt_key ||
       checkpoint.active_attempt_key || item?.active_attempt_key || item?.last_attempt_key || null;
@@ -2120,11 +2126,17 @@ export class HouseAPI {
       ...(Array.isArray(checkpoint.source_event_ids) ? checkpoint.source_event_ids : []),
     ].filter((value, index, values) =>
       typeof value === 'string' && value.trim() && values.indexOf(value) === index);
+    let explicitSourceLookupsAvailable = explicitSourceIds.length === 0 ||
+      typeof this.storage.getConversationTurn === 'function';
     const existingExplicitSourceTurn = explicitSourceIds.some(id => {
       try { return Boolean(this.storage.getConversationTurn?.(id)); }
-      catch { return true; }
+      catch {
+        explicitSourceLookupsAvailable = false;
+        return true;
+      }
     });
-    const missingTurnProvenNotExecuted = !turn && !exactAttemptTurn &&
+    const missingTurnProvenNotExecuted = !sourceTurnLookupFailed &&
+      explicitSourceLookupsAvailable && !turn && !exactAttemptTurn &&
       !existingExplicitSourceTurn &&
       classifyWorkAttemptTurnLookup({
         attemptKey,
