@@ -48,9 +48,9 @@ test('social migration creates a stable House identity and preserves legacy rela
   const residentB = createResident('resident-b', 'Resident B');
 
   const version = storage.db.prepare(
-    "SELECT version FROM schema_version WHERE version = '1.39.0'"
+    "SELECT version FROM schema_version WHERE version = '1.40.0'"
   ).get();
-  assert.ok(version, 'schema 1.39.0 should be recorded');
+  assert.ok(version, 'schema 1.40.0 should be recorded');
   const journalColumns = new Map(storage.db.prepare('PRAGMA table_info(house_runtime_events)').all()
     .map(column => [column.name, column]));
   assert.equal(journalColumns.get('resident_id').notnull, 0,
@@ -64,6 +64,12 @@ test('social migration creates a stable House identity and preserves legacy rela
   assert.ok(contactRequestColumns.has('expires_at'));
   assert.ok(messageRequestColumns.has('expires_at'));
   assert.ok(storage.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'house_social_mutes'").get());
+  const notificationColumns = new Set(storage.db.prepare('PRAGMA table_info(house_social_notifications)').all()
+    .map(column => column.name));
+  for (const column of ['recipient_user_id', 'event_id', 'notification_type', 'actor_kind',
+    'actor_id', 'actor_display_name', 'request_id', 'conversation_id', 'created_at', 'read_at']) {
+    assert.ok(notificationColumns.has(column), 'notification storage includes ' + column);
+  }
   const firstIdentity = social.getInstance();
   assert.match(firstIdentity.instance_uuid, /^[0-9a-f-]{36}$/i);
 
@@ -1242,3 +1248,83 @@ test('withdrawn Social requests are superseded before resident review rather tha
   assert.equal(settled.result.reason, 'social_request_no_longer_pending');
   await scheduler.stop();
 });
+
+
+test('human Social notifications are durable, private, deduplicated, and independently markable as read', async t => {
+  const { social, createUser } = await createFixture(t);
+  const sender = createUser('notification-sender', 'notification-sender', 'Sender');
+  const recipient = createUser('notification-recipient', 'notification-recipient', 'Recipient');
+  const senderActor = { kind: 'user', id: sender.id };
+  const recipientActor = { kind: 'user', id: recipient.id };
+
+  social.updateContactPreferences(recipientActor, { request_policy: 'open' });
+  const contactRequest = social.sendContactRequest(senderActor, recipientActor,
+    'PRIVATE_CONTACT_REQUEST_BODY');
+  assert.equal(social.listNotifications(recipientActor).unread_count, 1);
+  let page = social.listNotifications(recipientActor);
+  const contactNotification = page.notifications.find(item => item.type === 'contact_request_received');
+  assert.ok(contactNotification);
+  assert.equal(contactNotification.actor.display_name, 'Sender');
+  assert.equal(contactNotification.is_read, false);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE_CONTACT_REQUEST_BODY/);
+
+  const notificationId = contactNotification.id;
+  assert.deepEqual(social.markNotificationRead(senderActor, notificationId),
+    { updated: false, read: false }, 'another user cannot mark this notification read or learn it exists');
+  assert.deepEqual(social.markNotificationRead(recipientActor, notificationId),
+    { updated: true, read: true });
+  assert.equal(social.listNotifications(recipientActor).unread_count, 0);
+  assert.deepEqual(social.markNotificationRead(recipientActor, notificationId),
+    { updated: false, read: true }, 'mark-read is idempotent');
+
+  social.respondToContactRequest(recipientActor, contactRequest.request.id, 'accept');
+  assert.ok(social.listNotifications(senderActor).notifications.some(item =>
+    item.type === 'contact_request_accepted'));
+
+  social.updateMessagePreferences(recipientActor, { message_request_policy: 'open' });
+  const messageRequest = social.sendMessageRequest(senderActor, recipientActor,
+    'PRIVATE_MESSAGE_REQUEST_BODY');
+  page = social.listNotifications(recipientActor);
+  const messageRequestNotification = page.notifications.find(item =>
+    item.type === 'message_request_received');
+  assert.ok(messageRequestNotification);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE_MESSAGE_REQUEST_BODY/);
+  social.markNotificationRead(recipientActor, messageRequestNotification.id);
+  const accepted = social.respondToMessageRequest(recipientActor, messageRequest.request.id, 'accept');
+  assert.ok(social.listNotifications(senderActor).notifications.some(item =>
+    item.type === 'message_request_accepted'));
+
+  const conversationId = accepted.conversation_id;
+  const first = social.sendDirectMessage(senderActor, conversationId,
+    'PRIVATE_DIRECT_MESSAGE_BODY', 'notification-direct-message-1');
+  assert.equal(first.duplicate, false);
+  page = social.listNotifications(recipientActor);
+  const directMessageNotification = page.notifications.find(item =>
+    item.type === 'direct_message_received');
+  assert.ok(directMessageNotification);
+  assert.equal(directMessageNotification.conversation_id, conversationId);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE_DIRECT_MESSAGE_BODY/);
+  const notificationCount = page.total;
+
+  const duplicate = social.sendDirectMessage(senderActor, conversationId,
+    'PRIVATE_DIRECT_MESSAGE_BODY', 'notification-direct-message-1');
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(social.listNotifications(recipientActor).total, notificationCount,
+    'idempotent message retries do not create additional notifications');
+
+  social.muteActor(recipientActor, senderActor);
+  const mutedMessage = social.sendDirectMessage(senderActor, conversationId,
+    'STILL_VISIBLE_WHILE_MUTED', 'notification-direct-message-2');
+  assert.equal(mutedMessage.duplicate, false);
+  assert.equal(social.listNotifications(recipientActor).unread_count, 1,
+    'the muted sender does not create another notification');
+  assert.equal(social.listDirectMessages(recipientActor, conversationId).length, 3,
+    'muting suppresses notification only; the message remains in the transcript');
+  assert.equal(social.listNotifications(recipientActor).unread_count, 0,
+    'opening the conversation marks its existing direct-message notifications read');
+
+  assert.deepEqual(social.markAllNotificationsRead(recipientActor), { updated_count: 0 });
+  assert.equal(social.listNotifications(recipientActor).unread_count, 0);
+
+});
+

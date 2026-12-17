@@ -78,6 +78,7 @@ export class HouseSocialService {
     const events = [];
     const recordEvent = event => {
       this.storage.appendHouseSocialEvent(event);
+      this.#createNotificationForEvent(event);
       events.push(event);
     };
     db.exec('BEGIN IMMEDIATE');
@@ -122,6 +123,50 @@ export class HouseSocialService {
         ...data,
       },
     };
+  }
+
+  #createNotificationForEvent(event) {
+    const notificationTypes = {
+      'social.contact_request.created': 'contact_request_received',
+      'social.message_request.created': 'message_request_received',
+      'social.contact_request.accepted': 'contact_request_accepted',
+      'social.contact_request.declined': 'contact_request_declined',
+      'social.message_request.accepted': 'message_request_accepted',
+      'social.message_request.declined': 'message_request_declined',
+      'social.direct_message.created': 'direct_message_received',
+    };
+    const notificationType = notificationTypes[event?.type];
+    const actor = event?.data?.actor;
+    const recipient = event?.data?.target;
+    // Resident inbox review remains in the resident work stack. This durable
+    // notification center is scoped to authenticated human-user accounts.
+    if (!notificationType || recipient?.kind !== 'user' ||
+        typeof recipient.id !== 'string' || !actor ||
+        !ACTOR_KINDS.has(actor.kind) || typeof actor.id !== 'string' ||
+        (actor.kind === recipient.kind && actor.id === recipient.id)) return;
+
+    const user = this.storage.getHouseUser(recipient.id);
+    if (!user || user.status !== 'active') return;
+    if (this.isNotificationMuted(recipient, event)) return;
+
+    this.#db().prepare(`
+      INSERT OR IGNORE INTO house_social_notifications
+        (id, recipient_user_id, event_id, notification_type,
+         actor_kind, actor_id, actor_display_name, request_id, conversation_id, created_at)
+      VALUES (:id, :recipient_user_id, :event_id, :notification_type,
+         :actor_kind, :actor_id, :actor_display_name, :request_id, :conversation_id, :created_at)
+    `).run({
+      ':id': this.createId(),
+      ':recipient_user_id': recipient.id,
+      ':event_id': event.event_id,
+      ':notification_type': notificationType,
+      ':actor_kind': actor.kind,
+      ':actor_id': actor.id,
+      ':actor_display_name': this.#actorDisplayName(actor),
+      ':request_id': typeof event.data.request_id === 'string' ? event.data.request_id : null,
+      ':conversation_id': typeof event.conversation_id === 'string' ? event.conversation_id : null,
+      ':created_at': event.occurred_at || this.now(),
+    });
   }
 
   #normalizeActor(actor, { requireActive = true } = {}) {
@@ -1177,6 +1222,85 @@ export class HouseSocialService {
     });
   }
 
+  listNotifications(actorInput, { limit = 50, offset = 0 } = {}) {
+    const actor = this.#normalizeActor(actorInput);
+    if (actor.kind !== 'user') throw new Error('Social notifications are available only to human users');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Social notification pagination is invalid');
+    }
+
+    const rows = this.#db().prepare(`
+      SELECT id, event_id, notification_type, actor_kind, actor_id,
+        actor_display_name, request_id, conversation_id,
+        datetime(created_at) AS created_at,
+        CASE WHEN read_at IS NULL THEN NULL ELSE datetime(read_at) END AS read_at
+      FROM house_social_notifications
+      WHERE recipient_user_id = :user_id
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':user_id': actor.id, ':limit': limit, ':offset': offset });
+    const total = this.#db().prepare(`
+      SELECT COUNT(*) AS count FROM house_social_notifications
+      WHERE recipient_user_id = :user_id
+    `).get({ ':user_id': actor.id }).count;
+    const unread = this.#db().prepare(`
+      SELECT COUNT(*) AS count FROM house_social_notifications
+      WHERE recipient_user_id = :user_id AND read_at IS NULL
+    `).get({ ':user_id': actor.id }).count;
+
+    return {
+      notifications: rows.map(row => ({
+        id: row.id,
+        event_id: row.event_id,
+        type: row.notification_type,
+        actor: {
+          kind: row.actor_kind,
+          id: row.actor_id,
+          display_name: row.actor_display_name || this.#actorDisplayName({
+            kind: row.actor_kind, id: row.actor_id,
+          }),
+        },
+        request_id: row.request_id,
+        conversation_id: row.conversation_id,
+        created_at: row.created_at,
+        read_at: row.read_at,
+        is_read: Boolean(row.read_at),
+      })),
+      total: Number(total) || 0,
+      unread_count: Number(unread) || 0,
+    };
+  }
+
+  markNotificationRead(actorInput, notificationId) {
+    const actor = this.#normalizeActor(actorInput);
+    if (actor.kind !== 'user') throw new Error('Social notifications are available only to human users');
+    if (typeof notificationId !== 'string' || !notificationId.trim()) {
+      throw new TypeError('A Social notification ID is required');
+    }
+    const existing = this.#db().prepare(`
+      SELECT read_at FROM house_social_notifications
+      WHERE id = :id AND recipient_user_id = :user_id
+    `).get({ ':id': notificationId, ':user_id': actor.id });
+    if (!existing) return { updated: false, read: false };
+    if (existing.read_at) return { updated: false, read: true };
+    this.#db().prepare(`
+      UPDATE house_social_notifications SET read_at = :read_at
+      WHERE id = :id AND recipient_user_id = :user_id AND read_at IS NULL
+    `).run({ ':read_at': this.now(), ':id': notificationId, ':user_id': actor.id });
+    return { updated: true, read: true };
+  }
+
+  markAllNotificationsRead(actorInput) {
+    const actor = this.#normalizeActor(actorInput);
+    if (actor.kind !== 'user') throw new Error('Social notifications are available only to human users');
+    const result = this.#db().prepare(`
+      UPDATE house_social_notifications SET read_at = :read_at
+      WHERE recipient_user_id = :user_id AND read_at IS NULL
+    `).run({ ':read_at': this.now(), ':user_id': actor.id });
+    return { updated_count: Number(result.changes) || 0 };
+  }
+
   listDirectConversations(actorInput) {
     const actor = this.#normalizeMessageActor(actorInput);
     this.expirePendingRequests();
@@ -1253,6 +1377,17 @@ export class HouseSocialService {
     });
     const messages = rows.map(row => this.storage.getConversationMessage(row.id));
     this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+    // Opening a conversation is also an acknowledgement of its direct-message
+    // notifications. Keep the notification badge consistent with inbox unread.
+    if (actor.kind === 'user') {
+      this.#db().prepare(`
+        UPDATE house_social_notifications SET read_at = :read_at
+        WHERE recipient_user_id = :user_id AND conversation_id = :conversation_id
+          AND notification_type = 'direct_message_received' AND read_at IS NULL
+      `).run({
+        ':read_at': this.now(), ':user_id': actor.id, ':conversation_id': conversationId,
+      });
+    }
     return messages;
   }
 

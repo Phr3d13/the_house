@@ -14,12 +14,24 @@ test("built-in WebUI exposes a separate Social workspace without mixing it into 
   assert.match(client, /new HouseSocialWorkspace/);
   assert.ok(client.includes('socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social"'));
   assert.match(client, /setHumanInteractionEngaged\(false\)/);
+  assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count is shown on the Social top-level tab");
+  assert.ok(client.includes('socialWorkspaceEventTypes'), "the existing House stream subscribes to Social events");
+  for (const eventType of [
+    "social.contact_request.withdrawn", "social.contact_request.expired",
+    "social.message_request.withdrawn", "social.message_request.expired",
+    "social.contact.removed", "social.actor.blocked", "social.actor.unblocked",
+    "social.direct_message.queued", "social.direct_message.delivery_status_changed",
+  ]) assert.ok(client.includes('"' + eventType + '"'), "live House stream subscribes to " + eventType);
+  assert.ok(client.includes('socialWorkspace?.handleReplayReset()'), "replay reset reconciles notification state");
 });
 
 test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {
   const source = await read("src/ui/social-workspace.js");
   for (const path of [
     "social/inbox",
+    "social/notifications?limit=",
+    "social/notifications/read-all",
+    "social/notifications/",
     "social/requests?direction=incoming",
     "social/message-requests?direction=incoming",
     "social/contacts",
@@ -38,6 +50,19 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
   assert.ok(source.includes("sender?.id === this.selfProfile?.actor_id"), "message alignment follows the authenticated sender identity");
   assert.ok(source.includes('resident turn ended as " + delivery'), "failed recipient turns are not reported as sent");
+  assert.ok(source.includes('["notifications", "Notifications"]'), "human navigation includes a notification center");
+  assert.ok(source.includes("handleSocialEvent(type)"), "Social events trigger canonical unread reconciliation");
+  assert.ok(source.includes("handleReplayReset()"), "expired event cursors trigger canonical notification reconciliation");
+  assert.ok(source.includes("roleGeneration !== this.roleGeneration"), "late requests cannot leak unread state across account changes");
+  assert.ok(source.includes("requestGeneration !== this.notificationRequestGeneration"), "older unread responses cannot replace newer snapshots");
+  assert.equal(source.includes("setInterval("), false, "Social view no longer polls on a timer");
+  assert.ok(source.includes('type === "social.message_request.accepted"'), "accepted message requests refresh an open inbox");
+  assert.ok(source.includes('(type === "social.contact_request.accepted" || contactRelationshipEvent) && this.section === "contacts"'), "accepted contact requests refresh an open contact list");
+  assert.ok(source.includes('type.startsWith("social.contact_request.")'), "withdrawn and expired contact requests refresh the request list");
+  assert.ok(source.includes('type.startsWith("social.message_request.")'), "withdrawn and expired message requests refresh the request list");
+  assert.ok(source.includes('type === "social.actor.blocked" || type === "social.actor.unblocked"'), "block changes refresh contacts and safety views");
+  assert.ok(source.includes('type === "social.direct_message.delivery_status_changed"'), "direct-message delivery changes refresh an open inbox");
+  assert.ok(source.includes('this.role !== "user") return;'), "notifications UI discards results after a role change");
 });
 
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {

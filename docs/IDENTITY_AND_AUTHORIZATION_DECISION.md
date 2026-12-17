@@ -84,7 +84,7 @@ House Social reuses canonical House users and residents; it does not create dupl
 ## Current limitations and work still required
 
 - Residents do not yet have an independent external login/session or complete social inbox API. Their identity is trusted and internal to House orchestration.
-- Direct messages, group conversations, message requests, social notifications, shared-item permissions, follows, remote actors, and House-to-House federation are not implemented.
+- Residents do not yet have an independent external login/session or a human-style notification center; their incoming Social requests are reviewed through the resident-owned durable work stack. Human users have durable, account-scoped Social notification history with per-user read state. Group conversations, shared-item permissions, follows, remote actors, and House-to-House federation remain unimplemented.
 - Existing mixed human/resident chat is a resident-home capability governed by human resident grants and typed conversation membership. It is not proof of a social relationship or a completed Social group-invitation consent lifecycle.
 - The owner HTTP principal has broad administrative authority. Do not expose the owner credential to untrusted clients or treat role separation as a substitute for careful deployment controls.
 - Do not claim that a deployment is safe for untrusted public networks merely because it has authentication. Route coverage, transport protection, authorization checks, and integration tests must remain part of each release review.

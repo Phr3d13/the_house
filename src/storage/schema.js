@@ -1671,6 +1671,42 @@ export const DATABASE_MIGRATIONS = [
       -- Expiration and mute history is retained; older versions cannot safely
       -- represent the additional request status or notification preferences.
     `,
+  },
+  {
+    version: '1.40.0',
+    up: `
+      -- Human-user notifications are a read-state projection of durable Social
+      -- domain events. Store only safe metadata, never request or message bodies.
+      CREATE TABLE house_social_notifications (
+        id TEXT PRIMARY KEY NOT NULL,
+        recipient_user_id TEXT NOT NULL,
+        event_id TEXT NOT NULL UNIQUE,
+        notification_type TEXT NOT NULL CHECK(notification_type IN (
+          'contact_request_received',
+          'message_request_received',
+          'contact_request_accepted',
+          'contact_request_declined',
+          'message_request_accepted',
+          'message_request_declined',
+          'direct_message_received'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        actor_display_name TEXT NOT NULL,
+        request_id TEXT,
+        conversation_id TEXT,
+        created_at TEXT NOT NULL,
+        read_at TEXT,
+        FOREIGN KEY (recipient_user_id) REFERENCES house_users(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_social_notifications_recipient
+        ON house_social_notifications(recipient_user_id, created_at DESC, id DESC);
+      CREATE INDEX idx_house_social_notifications_unread
+        ON house_social_notifications(recipient_user_id, read_at, created_at DESC);
+    `,
+    down: `
+      DROP TABLE IF EXISTS house_social_notifications;
+    `,
   }
 ];
 
@@ -1678,7 +1714,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.39.0',
+      version: '1.40.0',
     },
   },
 ];

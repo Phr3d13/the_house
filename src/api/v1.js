@@ -317,6 +317,18 @@ export class HouseAPI {
     return this.#socialResponse(() => this.socialService.unmuteConversation(actor, conversationId));
   }
 
+  listSocialNotifications(actor, query) {
+    return this.#socialResponse(() => this.socialService.listNotifications(actor, query));
+  }
+
+  markSocialNotificationRead(actor, notificationId) {
+    return this.#socialResponse(() => this.socialService.markNotificationRead(actor, notificationId));
+  }
+
+  markAllSocialNotificationsRead(actor) {
+    return this.#socialResponse(() => this.socialService.markAllNotificationsRead(actor));
+  }
+
   listSocialDirectConversations(actor) {
     return this.#socialResponse(() => this.socialService.listDirectConversations(actor));
   }

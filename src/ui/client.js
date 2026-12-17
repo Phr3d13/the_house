@@ -217,6 +217,7 @@ socialWorkspace = new HouseSocialWorkspace({
     root: socialWorkspaceRoot,
     apiBaseUrl: API_BASE_URL,
     request: (url, init) => apiFetch(url, init),
+    tabElement: socialWorkspaceTab,
 });
 
 const humanInteractionLeaseController = new HumanInteractionLeaseController({
@@ -5961,6 +5962,29 @@ function connectHouseEventStream() {
         : "/api/v1/events";
     const source = new EventSource(eventUrl, { withCredentials: true });
     houseEventSource = source;
+    const socialWorkspaceEventTypes = [
+        "social.contact_request.created",
+        "social.contact_request.accepted",
+        "social.contact_request.declined",
+        "social.message_request.created",
+        "social.message_request.accepted",
+        "social.message_request.declined",
+        "social.contact_request.withdrawn",
+        "social.contact_request.expired",
+        "social.contact.removed",
+        "social.actor.blocked",
+        "social.actor.unblocked",
+        "social.message_request.withdrawn",
+        "social.message_request.expired",
+        "social.direct_message.queued",
+        "social.direct_message.delivery_status_changed",
+        "social.direct_message.created",
+    ];
+    for (const type of socialWorkspaceEventTypes) {
+        source.addEventListener(type, () => {
+            if (currentAccessRole === "user") socialWorkspace?.handleSocialEvent(type);
+        });
+    }
     source.addEventListener("client.update_available", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
@@ -5972,6 +5996,7 @@ function connectHouseEventStream() {
     });
 
     source.addEventListener("house.replay.reset", event => {
+        socialWorkspace?.handleReplayReset();
         noteHouseEventReceived("house.replay.reset", event);
         // The requested cursor aged out of the bounded journal. Reconcile from
         // canonical House state; this is not a turn failure or a restart.
