@@ -173,17 +173,26 @@ function listResidentDoctorIncidents(storage, residentId) {
     .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_assignment')
     .map(activity => activity.details?.assignment_id)
     .filter(value => typeof value === 'string' && value.length > 0));
-  const incidents = activities
-    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident' &&
-      typeof activity.details?.incident_id === 'string' && activity.details.incident_id)
-    .map(activity => ({
-      incident_id: activity.details.incident_id,
+  const incidentById = new Map();
+  for (const activity of activities) {
+    const recordType = getDoctorPrivateActivityType(activity);
+    if (!['incident', 'incident_delivery_failure'].includes(recordType)) continue;
+    const details = activity.details || {};
+    if (typeof details.incident_id !== 'string' || !details.incident_id) continue;
+    const candidate = {
+      incident_id: details.incident_id,
       patient_resident_id: residentId,
-      patient_name: activity.details.patient_name || residentId,
-      pause_reason: activity.details.pause_reason || 'owner_pause',
-      paused_at: activity.details.paused_at || activity.created_at || null,
+      patient_name: details.patient_name || residentId,
+      pause_reason: details.pause_reason || 'owner_pause',
+      paused_at: details.paused_at || activity.created_at || null,
       source_activity_id: activity.id || null,
-    }));
+    };
+    const existing = incidentById.get(candidate.incident_id);
+    // Prefer the original incident record; retain the delivery-failure
+    // journal as a recoverable fallback when the first write never committed.
+    if (!existing || recordType === 'incident') incidentById.set(candidate.incident_id, candidate);
+  }
+  const incidents = [...incidentById.values()];
   return {
     has_incident_records: incidents.length > 0,
     incidents: incidents
