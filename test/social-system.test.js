@@ -135,7 +135,7 @@ test('contact requests require recipient policy and only the recipient can accep
   );
   assert.equal(sent.created, true);
   assert.equal(sent.request.status, 'pending');
-  assert.equal(sent.request.message, undefined);
+  assert.equal(sent.request.message, 'Would you like to connect?');
 
   const incoming = social.listContactRequests(
     { kind: 'resident', id: resident.id }, { direction: 'incoming' },
@@ -307,7 +307,7 @@ test('resident social capabilities are opt-in and remain bound to the resident p
     'house_social_profile', 'house_social_contacts',
   ]);
 
-  assert.throws(() => executor.executeResidentCapability(
+  await assert.rejects(executor.executeResidentCapability(
     resident.id,
     'house_social_profile',
     { action: 'get' },
