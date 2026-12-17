@@ -119,12 +119,15 @@ function listResidentDoctorIncidents(storage, residentId) {
       paused_at: activity.details.paused_at || activity.created_at || null,
       source_activity_id: activity.id || null,
     }));
-  return incidents
-    .filter(incident => !reviewed.has(incident.incident_id))
-    .map(incident => ({
-      ...incident,
-      assigned_doctors: assigned,
-    }));
+  return {
+    has_incident_records: incidents.length > 0,
+    incidents: incidents
+      .filter(incident => !reviewed.has(incident.incident_id))
+      .map(incident => ({
+        ...incident,
+        assigned_doctors: assigned,
+      })),
+  };
 }
 
 async function queueDoctorIncidentReview({ storage, workStack, doctor, incident }) {
@@ -1417,10 +1420,11 @@ export class HouseAPI {
         for (const patient of residents) {
           if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
           const lifecycle = this.workStack.list(patient.id);
-          let incidents = listResidentDoctorIncidents(this.storage, patient.id);
+          let incidentState = listResidentDoctorIncidents(this.storage, patient.id);
           // Older installations may have an owner-paused resident from before
-          // incident journaling existed. Create one bounded legacy incident.
-          if (incidents.length === 0 && lifecycle.owner_paused === true) {
+          // incident journaling existed. Create one bounded legacy incident,
+          // but never recreate an incident that was already reviewed.
+          if (!incidentState.has_incident_records && lifecycle.owner_paused === true) {
             const pausedAt = typeof lifecycle.owner_paused_at === 'string' && lifecycle.owner_paused_at
               ? lifecycle.owner_paused_at : new Date().toISOString();
             const incidentId = `owner-pause:${patient.id}:${pausedAt}`;
@@ -1442,19 +1446,23 @@ export class HouseAPI {
                 },
               });
             }
-            incidents = listResidentDoctorIncidents(this.storage, patient.id);
-            if (incidents.length === 0) {
-              incidents = [{
-                incident_id: incidentId,
-                patient_resident_id: patient.id,
-                patient_name: patient.name || patient.id,
-                pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
-                paused_at: pausedAt,
-                assigned_doctors: new Set(),
-              }];
+            incidentState = listResidentDoctorIncidents(this.storage, patient.id);
+            if (!incidentState.has_incident_records) {
+              incidentState = {
+                has_incident_records: false,
+                incidents: [{
+                  incident_id: incidentId,
+                  patient_resident_id: patient.id,
+                  patient_name: patient.name || patient.id,
+                  pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+                  paused_at: pausedAt,
+                  assigned_doctors: new Set(),
+                }],
+              };
             }
           }
-          for (const incident of incidents) {
+          for (const incident of incidentState.incidents) {
+
             const assignmentId = `doctor-incident-assignment:${incident.incident_id}:${residentId}`;
             if (incident.assigned_doctors?.has(assignmentId)) continue;
             const queued = await queueDoctorIncidentReview({
