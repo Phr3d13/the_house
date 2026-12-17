@@ -282,6 +282,26 @@ test('appointing a Doctor does not recreate an incident that already has a verif
         inspection_snapshot_hash: 'verified-snapshot-hash',
       },
     }],
+    ['incident-b', {
+      id: 'incident-b', resident_id: 'patient-a',
+      details: {
+        doctor_record_type: 'incident',
+        incident_id: 'owner-pause:patient-a:marker-without-report',
+        patient_name: 'Patient A', pause_reason: 'another inspection',
+        paused_at: '2026-12-17T11:00:00.000Z',
+      },
+    }],
+    ['marker-without-report', {
+      id: 'marker-without-report', resident_id: 'patient-a',
+      details: {
+        doctor_record_type: 'incident_reviewed',
+        incident_id: 'owner-pause:patient-a:marker-without-report',
+        report_id: 'missing-doctor-report',
+        doctor_resident_id: 'doctor-a',
+        page_id: 'missing-doctor-page',
+        patient_resident_id: 'patient-a',
+      },
+    }],
   ]);
   const capabilities = new Set();
   const storage = {
@@ -315,8 +335,11 @@ test('appointing a Doctor does not recreate an incident that already has a verif
   const api = new HouseAPI(storage);
   const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
   assert.equal(appointed.success, true);
-  assert.equal(appointed.data.doctor_pages_queued, 0);
-  assert.equal(api.workStack.list('doctor-a').items.length, 0);
+  assert.equal(appointed.data.doctor_pages_queued, 1,
+    'a closure marker without its referenced durable report is not accepted as a verified examination');
+  const queued = api.workStack.list('doctor-a').items.filter(item => item.type === 'doctor_page');
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].payload.incident_id, 'owner-pause:patient-a:marker-without-report');
   assert.equal(api.workStack.list('patient-a').owner_paused, true);
 });
 
