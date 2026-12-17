@@ -232,7 +232,6 @@ test('an unassigned pause incident is retained and backfilled after the patient 
   const resumed = await api.controlResidentLifecycle('patient-a', { action: 'resume' });
   assert.equal(resumed.success, true);
   assert.equal(api.workStack.list('patient-a').owner_paused, false);
-  residents.find(row => row.id === 'patient-a').status = 'inactive';
 
   const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
   assert.equal(appointed.success, true);
