@@ -342,7 +342,10 @@ export class HouseSocialWorkspace {
   }
 
   async contacts() {
-    const contacts = await this.api("social/contacts");
+    const [contacts, mutes] = await Promise.all([
+      this.api("social/contacts"),
+      this.api("social/mutes"),
+    ]);
     this.content.replaceChildren(
       this.heading("Contacts", "Social relationships never grant resident-home access."),
       this.rows(contacts, "No accepted contacts yet. Discover a local profile to connect.", item => {
@@ -355,8 +358,12 @@ export class HouseSocialWorkspace {
           });
           this.statusText("Message request sent. The recipient must accept before messaging opens.");
         }));
-        card.append(button("Mute notifications", async () => {
-          await this.api("social/mutes/actors/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "PUT" });
+        const muted = mutes.some(entry => entry.target_type === "actor" &&
+          entry.target_kind === item.actor_kind && entry.target_id === item.actor_id);
+        card.append(button(muted ? "Unmute notifications" : "Mute notifications", async () => {
+          await this.api("social/mutes/actors/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), {
+            method: muted ? "DELETE" : "PUT",
+          });
           await this.open("contacts");
         }));
         card.append(button("Remove contact", async () => {
