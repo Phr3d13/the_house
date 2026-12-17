@@ -1380,19 +1380,22 @@ test('Social event stream delivers request metadata only to the two involved hum
   );
   assert.equal(request.created, true);
 
-  const readStream = async key => {
+  const readStream = async (key, expectSocialEvent) => {
     const response = await fetch(baseUrl + '/api/v1/events', {
       headers: { 'X-API-Key': key, 'Last-Event-ID': '0' },
+      signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, 200);
     const reader = response.body.getReader();
     let output = '';
     try {
-      for (let attempt = 0; attempt < 5 && !output.includes('social.message_request.created'); attempt += 1) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
         const next = await reader.read();
         if (next.done) break;
         output += new TextDecoder().decode(next.value);
-        if (output.includes('id: 1') || output.includes('social.message_request.created')) break;
+        const sawSocialEvent = output.includes('event: social.message_request.created');
+        const sawCursorOnlyFrame = /(?:^|\\n)id: \\d+\\n/.test(output);
+        if ((expectSocialEvent && sawSocialEvent) || (!expectSocialEvent && sawCursorOnlyFrame)) break;
       }
     } finally {
       await reader.cancel().catch(() => {});
@@ -1401,9 +1404,9 @@ test('Social event stream delivers request metadata only to the two involved hum
   };
 
   const [senderOutput, recipientOutput, outsiderOutput] = await Promise.all([
-    readStream(sender.key),
-    readStream(recipient.key),
-    readStream(outsider.key),
+    readStream(sender.key, true),
+    readStream(recipient.key, true),
+    readStream(outsider.key, false),
   ]);
   for (const output of [senderOutput, recipientOutput]) {
     assert.match(output, /event: social\.message_request\.created/);
