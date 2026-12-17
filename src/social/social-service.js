@@ -1377,6 +1377,17 @@ export class HouseSocialService {
     });
     const messages = rows.map(row => this.storage.getConversationMessage(row.id));
     this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+    // Opening a conversation is also an acknowledgement of its direct-message
+    // notifications. Keep the notification badge consistent with inbox unread.
+    if (actor.kind === 'user') {
+      this.#db().prepare(`
+        UPDATE house_social_notifications SET read_at = :read_at
+        WHERE recipient_user_id = :user_id AND conversation_id = :conversation_id
+          AND notification_type = 'direct_message_received' AND read_at IS NULL
+      `).run({
+        ':read_at': this.now(), ':user_id': actor.id, ':conversation_id': conversationId,
+      });
+    }
     return messages;
   }
 
