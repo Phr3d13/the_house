@@ -63,6 +63,8 @@ test('House context includes conversation and resident-owned work context withou
     currentMessageId: 'current',
   });
   assert.equal(context.version, 1);
+  assert.match(context.social_confidentiality_policy, /Doctor-patient disclosures.*confidential/);
+  assert.match(context.social_confidentiality_policy, /not legal doctor-patient privilege/);
   assert.equal(context.resident.system_prompt, 'Be thoughtful.');
   assert.equal(context.resident.model, 'ollama/qwen3-coder-next:latest');
   assert.equal(context.resident.model_source, 'state.configuration.model');
