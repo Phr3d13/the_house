@@ -3398,3 +3398,115 @@ test('autonomy scheduler scans residents beyond the first thousand', async () =>
   assert.ok(evaluatedResidents.includes('fleet-resident-1003'),
     'an active resident beyond the first 1,000 records must be evaluated');
 });
+
+
+test('cross-resident equal-priority admission rotates its first resident across complete sweeps', async () => {
+  const clock = fakeClock('2026-12-17T12:00:00.000Z');
+  const residents = ['resident-fair-a', 'resident-fair-b', 'resident-fair-c']
+    .map(id => ({ id, status: 'active' }));
+  const settings = new Map(residents.map(resident => [resident.id, {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: null,
+  }]));
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return value;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const calls = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(id, _body, options) {
+        calls.push({ resident_id: id, work_item_id: options.work_item.id });
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.isRunning = true;
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const resident of residents) {
+      await stack.enqueue(resident.id, {
+        id: `owner-message-${pass}-${resident.id}`,
+        type: 'owner_message',
+        payload: { content: `Message for pass ${pass}` },
+      });
+    }
+    await scheduler.tick();
+  }
+  await scheduler.stop();
+
+  assert.deepEqual(calls.map(call => call.resident_id), [
+    'resident-fair-a', 'resident-fair-b', 'resident-fair-c',
+    'resident-fair-b', 'resident-fair-c', 'resident-fair-a',
+    'resident-fair-c', 'resident-fair-a', 'resident-fair-b',
+  ]);
+});
+
+test('autonomy scheduler drains a simultaneous 128-resident work burst exactly once', async () => {
+  const clock = fakeClock('2026-12-17T12:00:00.000Z');
+  const residents = Array.from({ length: 128 }, (_, index) => ({
+    id: `burst-resident-${String(index + 1).padStart(3, '0')}`,
+    status: 'active',
+  }));
+  const settings = new Map(residents.map(resident => [resident.id, {
+    enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: null,
+  }]));
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return value;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  for (const resident of residents) {
+    await stack.enqueue(resident.id, {
+      id: `burst-message-${resident.id}`,
+      type: 'owner_message',
+      payload: { content: 'Process this wake once.' },
+    });
+  }
+
+  let active = 0;
+  let peakActive = 0;
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(id, _body, options) {
+        active += 1;
+        peakActive = Math.max(peakActive, active);
+        dispatched.push({ resident_id: id, work_item_id: options.work_item.id });
+        await Promise.resolve();
+        active -= 1;
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.isRunning = true;
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 128);
+  assert.equal(new Set(dispatched.map(entry => entry.resident_id)).size, 128);
+  assert.equal(new Set(dispatched.map(entry => entry.work_item_id)).size, 128);
+  assert.equal(peakActive, 1, 'autonomy slices remain serialized by the scheduler');
+  assert.equal(active, 0);
+  for (const resident of residents) {
+    const lifecycle = stack.list(resident.id);
+    assert.equal(
+      lifecycle.items.find(item => item.id === `burst-message-${resident.id}`).status,
+      'completed',
+    );
+  }
+});
