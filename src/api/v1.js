@@ -29,6 +29,7 @@ import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
+import { HouseSocialService } from '../social/social-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { inspectTurnRecoveryAttempts } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -159,6 +160,7 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    this.socialService = options.socialService || new HouseSocialService(storage);
     this.operationalSettings = options.operationalSettings || null;
     this.secretSettings = options.secretSettings || null;
     this.inferenceScheduler = options.inferenceScheduler || null;
@@ -185,6 +187,90 @@ export class HouseAPI {
     this.activeAgencyCycleKeys = new Map();
   }
 
+
+  #socialResponse(operation) {
+    try {
+      return {
+        success: true,
+        data: operation(),
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message || 'House social operation failed',
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  getSocialInstance() {
+    return this.#socialResponse(() => this.socialService.getInstance());
+  }
+
+  getSocialProfile(actor) {
+    return this.#socialResponse(() => this.socialService.getOwnProfile(actor));
+  }
+
+  updateSocialProfile(actor, input) {
+    return this.#socialResponse(() => this.socialService.updateOwnProfile(actor, input));
+  }
+
+  getSocialContactPreferences(actor) {
+    return this.#socialResponse(() => this.socialService.getContactPreferences(actor));
+  }
+
+  updateSocialContactPreferences(actor, input) {
+    return this.#socialResponse(() => this.socialService.updateContactPreferences(actor, input));
+  }
+
+  discoverSocialActors(actor, query) {
+    return this.#socialResponse(() => this.socialService.discover(actor, query));
+  }
+
+  listSocialContacts(actor) {
+    return this.#socialResponse(() => this.socialService.listContacts(actor));
+  }
+
+  listSocialContactRequests(actor, query) {
+    return this.#socialResponse(() => this.socialService.listContactRequests(actor, query));
+  }
+
+  sendSocialContactRequest(actor, input = {}) {
+    return this.#socialResponse(() => this.socialService.sendContactRequest(
+      actor,
+      { kind: input.other_actor_kind, id: input.other_actor_id },
+      input.message || '',
+    ));
+  }
+
+  respondSocialContactRequest(actor, requestId, decision) {
+    return this.#socialResponse(() => this.socialService.respondToContactRequest(actor, requestId, decision));
+  }
+
+  withdrawSocialContactRequest(actor, requestId) {
+    return this.#socialResponse(() => this.socialService.withdrawContactRequest(actor, requestId));
+  }
+
+  removeSocialContact(actor, kind, id) {
+    return this.#socialResponse(() => this.socialService.removeContact(actor, { kind, id }));
+  }
+
+  listSocialBlocks(actor) {
+    return this.#socialResponse(() => this.socialService.listBlocks(actor));
+  }
+
+  blockSocialActor(actor, kind, id) {
+    return this.#socialResponse(() => this.socialService.blockActor(actor, { kind, id }));
+  }
+
+  unblockSocialActor(actor, kind, id) {
+    return this.#socialResponse(() => this.socialService.unblockActor(actor, { kind, id }));
+  }
+
+  listSocialAuditEvents(query) {
+    return this.#socialResponse(() => this.socialService.listAuditEvents(query));
+  }
 
   /**
    * Stop House-owned elapsed-time pulses once accepted requests have drained.
