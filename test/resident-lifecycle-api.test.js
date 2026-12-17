@@ -49,12 +49,26 @@ test('owner pause queues a durable private review page for appointed Doctors', a
     ['doctor-inactive', { enabled: true, lifecycle: { mode: 'awake', reason: 'working', owner_paused: false, items: [], desires: [], intentions: [] } }],
   ]);
   const residents = [{ id: 'patient-a', name: 'Patient', status: 'active' }, { id: 'doctor-a', name: 'Doctor', status: 'active' }, { id: 'doctor-paused', name: 'Paused Doctor', status: 'active' }, { id: 'doctor-inactive', name: 'Inactive Doctor', status: 'inactive' }];
+  const activities = new Map();
   const storage = {
     getResident: id => residents.find(row => row.id === id) || null,
     listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
     isResidentCapabilityEnabled: (id, capability) => ['doctor-a', 'doctor-paused', 'doctor-inactive'].includes(id) && capability === 'house_doctor',
     getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
     updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = {
+        id: input.id || `activity:${activities.size + 1}`,
+        ...structuredClone(input),
+        details: structuredClone(input.details || {}),
+        created_at: new Date().toISOString(),
+      };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
   };
   const api = new HouseAPI(storage);
   api.autonomyScheduler = { activeResidents: new Set(), tick: async () => {} };
@@ -81,12 +95,22 @@ test('repeating an existing owner pause does not create another Doctor incident'
     ['doctor-a', { enabled: true, lifecycle: { mode: 'asleep', reason: 'resident_rest', owner_paused: false, items: [], desires: [], intentions: [] } }],
   ]);
   const residents = [{ id: 'patient-a', name: 'Patient', status: 'active' }, { id: 'doctor-a', name: 'Doctor', status: 'active' }];
+  const activities = new Map();
   const storage = {
     getResident: id => residents.find(row => row.id === id) || null,
     listResidents: () => residents,
     isResidentCapabilityEnabled: (id, capability) => id === 'doctor-a' && capability === 'house_doctor',
     getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
     updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = { id: input.id || `activity:${activities.size + 1}`, ...structuredClone(input),
+        details: structuredClone(input.details || {}), created_at: new Date().toISOString() };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
   };
   const api = new HouseAPI(storage);
   api.autonomyScheduler = { activeResidents: new Set(), tick: async () => {} };
@@ -113,12 +137,26 @@ test('appointing a Doctor backfills owner-paused residents without paging the Do
     { id: 'patient-b', name: 'Working Patient', status: 'active' },
     { id: 'doctor-a', name: 'Doctor', status: 'active' },
   ];
+  const activities = new Map();
+  const capabilities = new Set();
   const storage = {
     getResident: id => residents.find(row => row.id === id) || null,
     listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
-    setResidentCapabilityEnabled: (id, capability, enabled) => ({ resident_id: id, capability, enabled }),
-    isResidentCapabilityEnabled: () => true,
-    addAgencyActivity: () => null,
+    setResidentCapabilityEnabled: (id, capability, enabled) => {
+      const key = `${id}:${capability}`;
+      if (enabled) capabilities.add(key); else capabilities.delete(key);
+      return { resident_id: id, capability, enabled };
+    },
+    isResidentCapabilityEnabled: (id, capability) => capabilities.has(`${id}:${capability}`),
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = { id: input.id || `activity:${activities.size + 1}`, ...structuredClone(input),
+        details: structuredClone(input.details || {}), created_at: new Date().toISOString() };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
     getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
     updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
   };
@@ -146,3 +184,63 @@ test('appointing a Doctor backfills owner-paused residents without paging the Do
   assert.equal(second.data.doctor_pages_queued, 0);
   assert.equal(api.workStack.list('doctor-a').items.length, 1);
 });
+
+test('an unassigned pause incident is retained and backfilled after the patient resumes', async () => {
+  const settings = new Map([
+    ['patient-a', { enabled: true, lifecycle: {
+      mode: 'awake', reason: 'working', owner_paused: false, items: [], desires: [], intentions: [],
+    } }],
+    ['doctor-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'resident_rest', owner_paused: false, items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const residents = [
+    { id: 'patient-a', name: 'Patient A', status: 'active' },
+    { id: 'doctor-a', name: 'Doctor A', status: 'active' },
+  ];
+  const activities = new Map();
+  const capabilities = new Set();
+  const storage = {
+    getResident: id => residents.find(row => row.id === id) || null,
+    listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
+    setResidentCapabilityEnabled: (id, capability, enabled) => {
+      const key = `${id}:${capability}`;
+      if (enabled) capabilities.add(key); else capabilities.delete(key);
+      return { resident_id: id, capability, enabled };
+    },
+    isResidentCapabilityEnabled: (id, capability) => capabilities.has(`${id}:${capability}`),
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = { id: input.id || `activity:${activities.size + 1}`, ...structuredClone(input),
+        details: structuredClone(input.details || {}), created_at: new Date().toISOString() };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
+  };
+  const api = new HouseAPI(storage);
+  const paused = await api.controlResidentLifecycle('patient-a', { action: 'pause', reason: 'review this interruption' });
+  assert.equal(paused.success, true);
+  assert.equal(paused.data.doctor_pages_queued, 0);
+  assert.equal(paused.data.doctor_page_error, null);
+  const incident = [...activities.values()].find(row => row.details?.doctor_record_type === 'incident');
+  assert.ok(incident, 'House journals the incident even without an appointed Doctor');
+
+  const resumed = await api.controlResidentLifecycle('patient-a', { action: 'resume' });
+  assert.equal(resumed.success, true);
+  assert.equal(api.workStack.list('patient-a').owner_paused, false);
+
+  const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(appointed.success, true);
+  assert.equal(appointed.data.doctor_pages_queued, 1);
+  const page = api.workStack.list('doctor-a').items.find(item => item.type === 'doctor_page');
+  assert.ok(page, 'the historical incident is delivered after appointment');
+  assert.equal(page.payload.incident_id, incident.details.incident_id);
+  assert.equal(page.payload.patient_resident_id, 'patient-a');
+  assert.equal(api.workStack.list('patient-a').owner_paused, false,
+    'delivering a historical review never re-pauses the patient');
+});
+
