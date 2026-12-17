@@ -683,7 +683,7 @@ export class ToolExecutor {
             reportDetails.report_id !== reportId ||
             reportDetails.doctor_resident_id !== residentId ||
             reportDetails.patient_resident_id !== args.resident_id ||
-            typeof reportDetails.page_id !== 'string' || !reportDetails.page_id ||
+            reportDetails.page_id !== page.payload?.source_page_id ||
             reportDetails.approval_required !== true ||
             reportDetails.proposed_action !== 'reconcile_stale_work' ||
             reportDetails.work_item_id !== args.work_item_id) {
@@ -1342,6 +1342,7 @@ export class ToolExecutor {
                   source_id: reportId,
                   payload: {
                     report_id: reportId,
+                    source_page_id: page.id,
                     patient_resident_id: target.id,
                     work_item_id: args.work_item_id,
                     proposed_action: 'reconcile_stale_work',
