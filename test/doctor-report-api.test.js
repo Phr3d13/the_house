@@ -33,7 +33,8 @@ test('owner Doctor report inbox lists unacknowledged reports and includes gated 
   ]]]]);
   const storage = {
     listResidents: () => ({ data: [doctor, patient], pagination: { total: 2, total_pages: 1 } }),
-    listAgencyActivity: id => rows.get(id) || [],
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      (rows.get(id) || []).slice(offset, offset + limit),
     getAgencyActivity: id => [...rows.values()].flat().find(row => row.id === id) || null,
     addAgencyActivity(input) {
       const item = { ...structuredClone(input), created_at: new Date().toISOString() };
@@ -78,4 +79,6 @@ test('Doctor report acknowledgement is idempotent and refuses non-report activit
   const second = api.acknowledgeDoctorReport('report-1');
   assert.equal(second.success, true);
   assert.equal(second.data.duplicate, true);
+  assert.ok(activities.has('doctor-report-ack:report-1'),
+    'acknowledgement uses an exact deterministic record rather than scanning a capped activity window');
 });

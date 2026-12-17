@@ -3597,7 +3597,13 @@ export class HouseAPI {
     }
     for (const doctor of residents) {
       if (!doctor?.id) continue;
-      const activities = this.storage.listAgencyActivity(doctor.id, { limit: 500, offset: 0 });
+      const activities = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = this.storage.listAgencyActivity(doctor.id, { limit: 500, offset });
+        if (!Array.isArray(page) || page.length === 0) break;
+        activities.push(...page);
+        if (page.length < 500) break;
+      }
       const dispatches = new Map();
       const acknowledged = new Set();
       for (const activity of activities) {
@@ -3653,14 +3659,16 @@ export class HouseAPI {
     if (!report || report.activity_type !== 'doctor_report' || !report.details?.report_id) {
       return { success: false, error: 'Doctor report not found', timestamp: new Date().toISOString() };
     }
-    const activities = this.storage.listAgencyActivity(report.resident_id, { limit: 500, offset: 0 });
-    const existing = activities.find(activity =>
-      activity.activity_type === 'doctor_report_acknowledged' &&
-      activity.details?.report_id === report.details.report_id);
+    const acknowledgementId = `doctor-report-ack:${report.details.report_id}`;
+    const existing = this.storage.getAgencyActivity(acknowledgementId);
     if (existing) {
+      if (existing.activity_type !== 'doctor_report_acknowledged' ||
+          existing.details?.report_id !== report.details.report_id ||
+          existing.resident_id !== report.resident_id) {
+        return { success: false, error: 'Doctor acknowledgement identity conflicts with another activity', timestamp: new Date().toISOString() };
+      }
       return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: true }, timestamp: new Date().toISOString() };
     }
-    const acknowledgementId = 'doctor-report-ack-' + createId();
     this.storage.addAgencyActivity({
       id: acknowledgementId,
       resident_id: report.resident_id,
