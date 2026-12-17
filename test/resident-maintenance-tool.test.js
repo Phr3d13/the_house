@@ -204,11 +204,6 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
     system_prompt: 'Test',
     state: {},
   });
-  const doctorConversation = storage.createConversation({
-    id: 'doctor-private-live-context',
-    resident_id: actor.id,
-    summary: 'Private Doctor context',
-  });
   const stack = new ResidentWorkStack({ storage, leaseMs: 60_000 });
   await stack.enqueue(target.id, {
     id: 'live-work-item',
@@ -260,11 +255,6 @@ test('Doctor role never treats provider uncertainty as permission to replay or u
     name: 'Coordinator',
     system_prompt: 'Test',
     state: {},
-  });
-  const doctorConversation = storage.createConversation({
-    id: 'doctor-private-provider-context',
-    resident_id: 'resident-Doctor-provider-actor',
-    summary: 'Private Doctor context',
   });
   const target = storage.createResident({
     id: 'resident-Doctor-provider-target',
