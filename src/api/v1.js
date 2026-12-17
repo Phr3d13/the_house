@@ -5261,19 +5261,9 @@ export class HouseAPI {
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
       await reportTurnProgress({ status: 'preparing_context' });
-      // Context is assembled by House Core before inference admission. The
+      // Context is assembled inside the admitted resident FIFO slot. The
       // runtime receives a bounded, resident-scoped package and never queries
       // conversation, memory, goal, or task storage directly.
-      const houseContext = this.runtime?.requiresHouseContext === true
-        ? buildHouseResidentContext({
-            storage: this.storage,
-            residentId,
-            conversationId: conversation_id,
-            currentMessageId: userMessage.id,
-            turnId: turn.id,
-            lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
-          })
-        : null;
       // Autonomous follow-up work can reuse image attachments from the exact
       // owner interaction that created it. Hydrate only resident-owned,
       // message-scoped persisted attachments; never search the workspace or
@@ -5329,6 +5319,19 @@ export class HouseAPI {
         });
       }
       const executeAdmittedTurn = async (executionContext = {}) => {
+        // Build the prompt snapshot only after this turn owns the resident FIFO
+        // slot. Earlier turns have now settled; later queued messages are
+        // excluded by the exact current-message boundary in House context.
+        const houseContext = this.runtime?.requiresHouseContext === true
+          ? buildHouseResidentContext({
+              storage: this.storage,
+              residentId,
+              conversationId: conversation_id,
+              currentMessageId: userMessage.id,
+              turnId: turn.id,
+              lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
+            })
+          : null;
         // House admission has completed and the adapter is about to receive
         // the turn. A crash from this point may have crossed a provider
         // boundary; broker-backed runtimes refine this to dispatching/in_flight.
