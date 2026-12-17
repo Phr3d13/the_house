@@ -16,6 +16,7 @@ const WORK_ITEM_POLICY = Object.freeze({
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
   memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
   resident_message: Object.freeze({ priority: 70, classification: 'external_request', wake: 'interrupt_rest' }),
+  social_request: Object.freeze({ priority: 65, classification: 'external_request', wake: 'preserve_rest' }),
   continuation: Object.freeze({ priority: 60, classification: 'continuation', wake: 'preserve_rest' }),
   intention: Object.freeze({ priority: 50, classification: 'resident_intention', wake: 'preserve_rest' }),
   desire: Object.freeze({ priority: 30, classification: 'desire_review', wake: 'preserve_rest' }),
