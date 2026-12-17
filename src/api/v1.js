@@ -3104,7 +3104,7 @@ export class HouseAPI {
               'Use house_doctor action=inspect for this exact patient. You are authorized only to inspect bounded operational metadata. Do not seek or read the patient’s conversations, messages, memories, prompts, workspace files, goals, tasks, or private Social content.',
               'Classify as issue by default. Use emergency only when the available operational evidence supports a credible, imminent serious threat to resident identity, memory/data integrity, safety, or continuity. A pause by itself, a missing signal, a lease expiry, or uncertainty is not an emergency. State unknown rather than inventing evidence.',
               'Prepare a concise diagnosis, evidence list, confidence (low/medium/high), recommended action, whether the owner must act, and whether one exact owner approval is required. Explain why the evidence supports your confidence and recommendation.',
-              'Submit the report with house_doctor action=report, the exact PAGE ID above, and exact patient resident ID. Include severity, confidence, diagnosis, evidence, recommendation, owner_action_required, approval_required, and owner_action when needed.',
+              'After inspect succeeds, copy its House-issued inspection_id exactly into the report. Submit with house_doctor action=report, the exact PAGE ID above, exact patient resident ID, and inspection_id from this same private work turn. Include severity, confidence, diagnosis, evidence, recommendation, owner_action_required, approval_required, and owner_action when needed.',
               'Do not attempt reconciliation during this review slice. If inspection proves that the only safe next step is reconciliation of one exact expired ordinary work claim, request approval in the report using proposed_action=reconcile_stale_work and the exact work_item_id. House will verify the preconditions again and schedule a separate slice; the existing one-use owner approval wall remains mandatory.',
               'Never request reconciliation for a work run, unverified/missing expiry, live lease, active/queued inference, provider uncertainty, multiple claims, or anything whose exact attempt outcome is not independently verifiable. Never unpause the patient, replay a provider request, replay a tool call, or bypass any safety hold.',
             ].join('\\n')
@@ -3630,6 +3630,9 @@ export class HouseAPI {
           page_id: details.page_id || null,
           severity: details.severity === 'emergency' ? 'emergency' : 'issue',
           confidence: details.confidence || 'low',
+          inspection_verified: typeof details.inspection_id === 'string' &&
+            typeof details.inspection_turn_id === 'string' &&
+            typeof details.inspection_snapshot_hash === 'string',
           diagnosis: details.diagnosis || '',
           evidence: Array.isArray(details.evidence) ? details.evidence : [],
           recommendation: details.recommendation || '',

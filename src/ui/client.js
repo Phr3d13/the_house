@@ -332,6 +332,11 @@ function renderDoctorReports() {
         const diagnosis = document.createElement("p");
         diagnosis.className = "doctor-report-diagnosis";
         diagnosis.textContent = report.diagnosis || "No diagnosis supplied.";
+        const inspection = document.createElement("p");
+        inspection.className = "doctor-report-byline";
+        inspection.textContent = report.inspection_verified
+            ? "House inspection verified for this review."
+            : "House inspection provenance unavailable.";
 
         const evidenceTitle = document.createElement("strong");
         evidenceTitle.textContent = "Evidence";
@@ -352,7 +357,7 @@ function renderDoctorReports() {
         const recommendation = document.createElement("p");
         recommendation.textContent = report.recommendation || "No recommendation supplied.";
 
-        card.append(top, patient, doctor, diagnosis, evidenceTitle, evidence, recommendationTitle, recommendation);
+        card.append(top, patient, doctor, diagnosis, inspection, evidenceTitle, evidence, recommendationTitle, recommendation);
         if (report.owner_action_required) {
             const action = document.createElement("p");
             action.className = "doctor-report-owner-action";

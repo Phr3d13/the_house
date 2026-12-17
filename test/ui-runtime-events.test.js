@@ -423,6 +423,8 @@ test('owner-only Doctor reports are hydrated from durable state and live events 
   assert.match(source, /function acknowledgeDoctorReport\(/);
   assert.match(source, /\/acknowledge/);
   assert.match(source, /function renderDoctorReports\(\)/);
+  assert.match(source, /House inspection verified for this review/);
+  assert.match(apiSource, /inspection_verified:/);
   assert.match(html, /id="doctorReportNotifications"[^>]*aria-live="polite"/);
   assert.match(html, /\.doctor-report-card\.is-emergency/);
   assert.match(apiSource, /listDoctorReports\(/);

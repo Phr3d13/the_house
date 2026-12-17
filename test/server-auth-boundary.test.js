@@ -1793,6 +1793,12 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
   });
   const reportId = 'doctor-report-owner-boundary-item';
   server.storage.addAgencyActivity({
+    id: 'doctor-inspection-boundary-receipt', resident_id: doctor.id,
+    activity_type: 'doctor_inspection', status: 'succeeded',
+    summary: 'Private Doctor inspection receipt',
+    details: { patient_resident_id: 'doctor-report-patient-boundary', marker: 'CONFIDENTIAL_INSPECTION_RECEIPT' },
+  });
+  server.storage.addAgencyActivity({
     id: reportId, resident_id: doctor.id, activity_type: 'doctor_report',
     status: 'issue', summary: 'Private Doctor report',
     details: {
@@ -1826,7 +1832,7 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
     headers: userHeaders,
   });
   assert.equal(userActivity.status, 200);
-  assert.doesNotMatch(JSON.stringify(await userActivity.json()), /Private Doctor report|A bounded test diagnosis|Test evidence/);
+  assert.doesNotMatch(JSON.stringify(await userActivity.json()), /Private Doctor report|A bounded test diagnosis|Test evidence|CONFIDENTIAL_INSPECTION_RECEIPT/);
 
   const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
   assert.equal(ownerList.status, 200);
