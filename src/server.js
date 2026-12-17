@@ -401,6 +401,7 @@ export class HouseServer {
       houseLogDirectory: resolve(houseConfiguration.directoryPath, 'logs'),
     });
     this.toolExecutor = new ToolExecutor({
+      eventBus: this.eventBus,
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,

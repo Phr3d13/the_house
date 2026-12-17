@@ -3,7 +3,7 @@
  * Handles the runtime execution of tool calls from residents
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
@@ -290,6 +290,7 @@ export class ToolExecutor {
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
+    this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
       typeof this.storage?.getHouseUser === 'function' && typeof this.storage?.getResident === 'function'
         ? new HouseSocialService(this.storage) : null
@@ -934,8 +935,8 @@ export class ToolExecutor {
         });
       } else if (capability === 'house_doctor') {
         const action = args.action;
-        if (!['overview', 'inspect', 'reconcile_stale_work'].includes(action)) {
-          throw markNotExecuted(new Error('Doctor action must be overview, inspect, or reconcile_stale_work'));
+        if (!['overview', 'inspect', 'report', 'reconcile_stale_work'].includes(action)) {
+          throw markNotExecuted(new Error('Doctor action must be overview, inspect, report, or reconcile_stale_work'));
         }
         if (action !== 'overview') {
           if (typeof args.resident_id !== 'string' || !args.resident_id.trim()) {
@@ -1065,6 +1066,174 @@ export class ToolExecutor {
               recovery: recovery.truncated,
             },
             privacy: 'No private conversation, message, prompt, workspace, or memory content is returned.',
+          };
+        } else if (action === 'report') {
+          const target = getTarget(args.resident_id);
+          const page = provenance.lifecycle_work_item;
+          if (!page || page.type !== 'doctor_page' || page.status !== 'claimed' ||
+              typeof page.id !== 'string' || page.id !== args.page_id ||
+              page.payload?.page_kind !== 'owner_pause_review' ||
+              page.payload?.patient_resident_id !== target.id) {
+            throw markNotExecuted(new Error('A Doctor report must be tied to the exact claimed private review page for this patient'));
+          }
+          if (!['issue', 'emergency'].includes(args.severity) ||
+              !['low', 'medium', 'high'].includes(args.confidence) ||
+              typeof args.diagnosis !== 'string' || !args.diagnosis.trim() || args.diagnosis.length > 2000 ||
+              typeof args.recommendation !== 'string' || !args.recommendation.trim() || args.recommendation.length > 2000 ||
+              !Array.isArray(args.evidence) || args.evidence.length > 8 ||
+              args.evidence.some(entry => typeof entry !== 'string' || !entry.trim() || entry.length > 500) ||
+              typeof args.owner_action_required !== 'boolean' ||
+              typeof args.approval_required !== 'boolean' ||
+              (args.owner_action_required && (typeof args.owner_action !== 'string' || !args.owner_action.trim() || args.owner_action.length > 1000)) ||
+              (!args.owner_action_required && args.approval_required) ||
+              (args.approval_required && (args.proposed_action !== 'reconcile_stale_work' ||
+                typeof args.work_item_id !== 'string' || !args.work_item_id.trim())) ||
+              (!args.approval_required && args.proposed_action === 'reconcile_stale_work')) {
+            throw markNotExecuted(new Error('Doctor report fields are invalid or incomplete'));
+          }
+          if (typeof this.storage?.addAgencyActivity !== 'function' ||
+              typeof this.storage?.getAgencyActivity !== 'function') {
+            throw markNotExecuted(new Error('Durable Doctor report storage is unavailable'));
+          }
+          const reportId = 'doctor-report-' + createHash('sha256')
+            .update(`${residentId}:${page.id}`).digest('hex').slice(0, 32);
+          const existing = this.storage.getAgencyActivity(reportId);
+          if (existing && (existing.activity_type !== 'doctor_report' || existing.resident_id !== residentId)) {
+            throw markNotExecuted(new Error('The Doctor report identity is already used by another activity'));
+          }
+          const createdAt = existing?.created_at || new Date().toISOString();
+          const doctorName = resident.name || 'House Doctor';
+          const reportDetails = {
+            report_id: reportId,
+            doctor_resident_id: residentId,
+            doctor_name: doctorName,
+            patient_resident_id: target.id,
+            patient_name: target.name || target.id,
+            page_id: page.id,
+            incident_id: page.source_id || page.id,
+            severity: args.severity,
+            confidence: args.confidence,
+            diagnosis: args.diagnosis.trim(),
+            evidence: args.evidence.map(entry => entry.trim()),
+            recommendation: args.recommendation.trim(),
+            owner_action_required: args.owner_action_required,
+            owner_action: args.owner_action_required ? args.owner_action.trim() : null,
+            approval_required: args.approval_required,
+            proposed_action: args.proposed_action || 'none',
+            work_item_id: args.approval_required ? args.work_item_id : null,
+            created_at: createdAt,
+          };
+          if (!existing) {
+            this.storage.addAgencyActivity({
+              id: reportId,
+              resident_id: residentId,
+              activity_type: 'doctor_report',
+              status: args.severity,
+              summary: `Doctor report for ${reportDetails.patient_name}: ${args.diagnosis.trim().slice(0, 180)}`,
+              details: reportDetails,
+            });
+          }
+          let actionQueueStatus = args.approval_required ? 'blocked' : 'not_requested';
+          let actionQueueReason = null;
+          let actionQueueItemId = null;
+          if (args.approval_required) {
+            const lifecycle = this.workStack?.list?.(target.id) || {};
+            const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
+            const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
+            const claimedItems = (lifecycle.items || []).filter(item => item.status === 'claimed');
+            const candidate = claimedItems.find(item => item.id === args.work_item_id);
+            const expiresAt = Date.parse(candidate?.lease_expires_at || '');
+            if (lifecycle.owner_paused !== true) actionQueueReason = 'The patient is no longer owner-paused.';
+            else if (schedulerActive || (Number(turnStats.active) || 0) > 0 || (Number(turnStats.queued) || 0) > 0) {
+              actionQueueReason = 'The patient still has active or queued inference.';
+            } else if (claimedItems.length !== 1 || !candidate) {
+              actionQueueReason = 'The proposed item is not the patient’s sole claimed work item.';
+            } else if (candidate.type === 'work_run' || candidate.payload?.work_run_id) {
+              actionQueueReason = 'Long-running work is outside Doctor reconciliation authority.';
+            } else if (!Number.isFinite(expiresAt)) {
+              actionQueueReason = 'The claimed work item has no verifiable lease expiry.';
+            } else if (expiresAt > Date.now()) {
+              actionQueueReason = 'The claimed work item still has a live lease.';
+            } else if (typeof this.workStack?.enqueue !== 'function') {
+              actionQueueReason = 'The Doctor work queue is unavailable.';
+            } else {
+              actionQueueItemId = `doctor-action:${reportId}`;
+              try {
+                await this.workStack.enqueue(residentId, {
+                  id: actionQueueItemId,
+                  type: 'doctor_action',
+                  source_id: reportId,
+                  payload: {
+                    report_id: reportId,
+                    patient_resident_id: target.id,
+                    work_item_id: args.work_item_id,
+                    proposed_action: 'reconcile_stale_work',
+                    instruction: 'Request the existing one-use owner approval for this exact reconciliation; never unpause or replay.',
+                  },
+                });
+                actionQueueStatus = 'queued';
+              } catch (error) {
+                actionQueueStatus = 'blocked';
+                actionQueueReason = `House could not queue the approved-action request: ${error.message}`;
+              }
+            }
+            const dispatchId = `${reportId}:dispatch`;
+            if (!this.storage.getAgencyActivity(dispatchId)) {
+              this.storage.addAgencyActivity({
+                id: dispatchId,
+                resident_id: residentId,
+                activity_type: 'doctor_report_dispatch',
+                status: actionQueueStatus,
+                summary: actionQueueStatus === 'queued'
+                  ? 'Doctor requested owner approval for one exact reconciliation'
+                  : 'Doctor reconciliation proposal was not queued',
+                details: {
+                  report_id: reportId,
+                  action_queue_status: actionQueueStatus,
+                  action_queue_reason: actionQueueReason,
+                  action_queue_item_id: actionQueueItemId,
+                },
+              });
+            }
+          }
+          let ownerEventPublished = false;
+          let ownerEventError = null;
+          if (!existing && this.eventBus?.publish) {
+            try {
+              await this.eventBus.publish({
+                schema_version: 1,
+                event_id: `doctor-report:${reportId}`,
+                turn_id: typeof provenance.turn_id === 'string' ? provenance.turn_id : page.id,
+                resident_id: residentId,
+                type: 'doctor.page.created',
+                occurred_at: createdAt,
+                source: { kind: 'house', adapter_id: 'doctor' },
+                scope: 'owner',
+                data: {
+                  ...reportDetails,
+                  action_queue_status: actionQueueStatus,
+                  action_queue_reason: actionQueueReason,
+                  action_queue_item_id: actionQueueItemId,
+                },
+              });
+              ownerEventPublished = true;
+            } catch (error) {
+              ownerEventError = error.message;
+            }
+          } else if (!this.eventBus?.publish) {
+            ownerEventError = 'House owner event delivery is unavailable; the report remains durable.';
+          }
+          data = {
+            ...reportDetails,
+            action_queue_status: actionQueueStatus,
+            action_queue_reason: actionQueueReason,
+            action_queue_item_id: actionQueueItemId,
+            owner_event_published: ownerEventPublished,
+            owner_event_error: ownerEventError,
+            duplicate_report: Boolean(existing),
+            patient_unpaused: false,
+            original_turn_replayed: false,
+            tool_calls_replayed: false,
           };
         } else {
           const target = getTarget(args.resident_id);
@@ -2633,12 +2802,22 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
+      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=report is allowed only while processing the exact claimed private doctor_page work item and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'inspect', 'reconcile_stale_work'] },
-          resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect and reconcile_stale_work; omit for overview.' },
-          work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed work item ID from inspect; required for reconcile_stale_work.' },
+          action: { type: 'string', enum: ['overview', 'inspect', 'report', 'reconcile_stale_work'] },
+          resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect, report, and reconcile_stale_work; omit for overview.' },
+          work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed patient work item ID. Required for reconcile_stale_work and for a report proposing that action.' },
+          page_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed Doctor page ID; required for report.' },
+          severity: { type: 'string', enum: ['issue', 'emergency'] },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          diagnosis: { type: 'string', minLength: 1, maxLength: 2000 },
+          evidence: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 8 },
+          recommendation: { type: 'string', minLength: 1, maxLength: 2000 },
+          owner_action_required: { type: 'boolean' },
+          owner_action: { type: 'string', minLength: 1, maxLength: 1000 },
+          approval_required: { type: 'boolean' },
+          proposed_action: { type: 'string', enum: ['reconcile_stale_work', 'none'] },
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Overview page size; defaults to 25.' },
           offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Overview offset; use next_offset from the previous page.' },
         },
