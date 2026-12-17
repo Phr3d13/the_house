@@ -1373,40 +1373,48 @@ test('Social event stream delivers request metadata only to the two involved hum
     { message_request_policy: 'open' },
   );
 
+  const openStream = async key => {
+    const response = await fetch(baseUrl + '/api/v1/events', {
+      headers: { 'X-API-Key': key },
+    });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const initial = await reader.read();
+    assert.equal(initial.done, false, 'SSE stream should send its initial comment frame');
+    return { reader, output: new TextDecoder().decode(initial.value) };
+  };
+  const [senderStream, recipientStream, outsiderStream] = await Promise.all([
+    openStream(sender.key),
+    openStream(recipient.key),
+    openStream(outsider.key),
+  ]);
+
   const request = server.api.socialService.sendMessageRequest(
     { kind: 'user', id: sender.user.id },
     { kind: 'user', id: recipient.user.id },
     'PRIVATE_SOCIAL_REQUEST_TEXT',
   );
   assert.equal(request.created, true);
+  await new Promise(resolve => setImmediate(resolve));
 
-  const readStream = async (key, expectSocialEvent) => {
-    const response = await fetch(baseUrl + '/api/v1/events', {
-      headers: { 'X-API-Key': key, 'Last-Event-ID': '0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(response.status, 200);
-    const reader = response.body.getReader();
-    let output = '';
-    try {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const next = await reader.read();
-        if (next.done) break;
-        output += new TextDecoder().decode(next.value);
-        const sawSocialEvent = output.includes('event: social.message_request.created');
-        const sawCursorOnlyFrame = /(?:^|\\n)id: \\d+\\n/.test(output);
-        if ((expectSocialEvent && sawSocialEvent) || (!expectSocialEvent && sawCursorOnlyFrame)) break;
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
+  const readUntilEvent = async (stream, expected) => {
+    let output = stream.output;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const result = await Promise.race([
+        stream.reader.read(),
+        new Promise(resolve => setTimeout(() => resolve({ timeout: true }), 1500)),
+      ]);
+      if (result.timeout || result.done) break;
+      output += new TextDecoder().decode(result.value);
+      if (expected.test(output)) break;
     }
+    await stream.reader.cancel().catch(() => {});
     return output;
   };
-
   const [senderOutput, recipientOutput, outsiderOutput] = await Promise.all([
-    readStream(sender.key, true),
-    readStream(recipient.key, true),
-    readStream(outsider.key, false),
+    readUntilEvent(senderStream, /event: social\.message_request\.created/),
+    readUntilEvent(recipientStream, /event: social\.message_request\.created/),
+    readUntilEvent(outsiderStream, /(?:^|\n)id: \d+\n\n/),
   ]);
   for (const output of [senderOutput, recipientOutput]) {
     assert.match(output, /event: social\.message_request\.created/);

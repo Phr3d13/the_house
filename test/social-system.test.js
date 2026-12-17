@@ -121,7 +121,13 @@ test('Social request mutations write durable, replayable events without exposing
     'social.message_request.accepted',
   ]);
   assert.equal(live[1].conversation_id, accepted.conversation_id);
-  assert.equal(storage.getHouseRuntimeEventBounds().latest_cursor, 2);
+  const socialEvents = storage.listHouseRuntimeEventsAfter(0)
+    .filter(event => event.scope === 'social');
+  assert.deepEqual(socialEvents.map(event => event.type), [
+    'social.message_request.created',
+    'social.message_request.accepted',
+  ]);
+  assert.ok(socialEvents[1].stream_cursor > socialEvents[0].stream_cursor);
 });
 
 test('profiles are private by default and discovery shows only opted-in local profiles', async t => {
