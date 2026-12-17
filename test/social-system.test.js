@@ -165,6 +165,8 @@ test('contact requests require recipient policy and only the recipient can accep
   assert.ok(accepted.relationship.id);
   assert.equal(social.listContacts({ kind: 'user', id: alice.id })[0].actor_id, resident.id);
   assert.equal(social.listContacts({ kind: 'resident', id: resident.id })[0].actor_id, alice.id);
+  assert.equal(storage.isHouseUserGrantedResident(alice.id, resident.id), false,
+    'social contact acceptance must not create resident-home access');
   assert.equal(social.sendContactRequest(
     { kind: 'user', id: alice.id }, { kind: 'resident', id: resident.id },
   ).reason, 'already_connected');
@@ -286,6 +288,7 @@ test('resident social capabilities are opt-in and remain bound to the resident p
   const principal = createResidentPrincipal(resident.id);
 
   assert.equal(storage.isResidentCapabilityEnabled(resident.id, 'house_social_profile'), false);
+  assert.deepEqual(executor.getNativeToolDefinitions(resident.id, ['house_social_profile']), []);
   const disabled = await executor.executeResidentCapability(
     resident.id, 'house_social_profile', { action: 'get' }, principal,
   );
@@ -342,4 +345,21 @@ test('House Social audit is durable, bounded, and does not copy private message 
   assert.equal(JSON.stringify(events).includes('PRIVATE REQUEST MESSAGE'), false);
   assert.ok(events.every(item => item.actor_id && item.action));
   assert.throws(() => social.listAuditEvents({ limit: 501 }), /pagination/i);
+});
+
+
+test('outgoing contact requests are rate-limited per actor across recipients', async t => {
+  const { social, createUser } = await createFixture(t, { maxRequestsPerHour: 1 });
+  const alice = createUser('user-alice', 'alice', 'Alice');
+  const bob = createUser('user-bob', 'bob', 'Bob');
+  const carol = createUser('user-carol', 'carol', 'Carol');
+  social.updateContactPreferences({ kind: 'user', id: bob.id }, { request_policy: 'open' });
+  social.updateContactPreferences({ kind: 'user', id: carol.id }, { request_policy: 'open' });
+
+  assert.equal(social.sendContactRequest(
+    { kind: 'user', id: alice.id }, { kind: 'user', id: bob.id },
+  ).created, true);
+  assert.throws(() => social.sendContactRequest(
+    { kind: 'user', id: alice.id }, { kind: 'user', id: carol.id },
+  ), /rate limit/i);
 });
