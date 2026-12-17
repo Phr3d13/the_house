@@ -410,6 +410,12 @@ function renderDoctorReports() {
         acknowledge.type = "button";
         acknowledge.className = "btn btn-primary";
         acknowledge.textContent = "Mark reviewed";
+        const followUpPending = report.approval_required &&
+            ["queued", "approval_pending", "approval_approved", "in_progress", "unverified", "failed"].includes(report.action_queue_status);
+        acknowledge.disabled = followUpPending;
+        if (followUpPending) {
+            acknowledge.title = "Keep this report in the owner inbox until House records the exact follow-up outcome or an explicit owner decision.";
+        }
         acknowledge.addEventListener("click", () => void acknowledgeDoctorReport(report.report_id, acknowledge));
         actions.append(review, acknowledge);
         card.appendChild(actions);
