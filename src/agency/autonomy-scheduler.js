@@ -1445,17 +1445,6 @@ export class AutonomyScheduler {
         ? Math.max(1000, Math.min(workRun.slice_timeout_ms, claimedRunRemainingMs))
         : defaultSliceTimeoutMs;
 
-      houseDebug.log('autonomy', 'resident_slice_started', {
-        resident_id: resident.id,
-        work_item_id: workItem.id,
-        work_type: workItem.type,
-        attempt: workItem.attempts,
-        timeout_ms: effectiveSliceTimeoutMs,
-        work_run_id: workRun?.id || null,
-        work_run_remaining_ms: Number.isFinite(claimedRunRemainingMs)
-          ? Math.max(0, claimedRunRemainingMs) : null,
-      });
-
       if (this.workStack.list(resident.id).owner_paused === true &&
           this.workStack.list(resident.id).owner_approved_work_item_id !== workItem.id) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
@@ -1468,6 +1457,17 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
+
+      houseDebug.log('autonomy', 'resident_slice_started', {
+        resident_id: resident.id,
+        work_item_id: workItem.id,
+        work_type: workItem.type,
+        attempt: workItem.attempts,
+        timeout_ms: effectiveSliceTimeoutMs,
+        work_run_id: workRun?.id || null,
+        work_run_remaining_ms: Number.isFinite(claimedRunRemainingMs)
+          ? Math.max(0, claimedRunRemainingMs) : null,
+      });
 
       const intervalMs = Math.max(1, Number(settings.interval_minutes) || 30) * 60_000;
       const nextWakeAt = new Date(nowMs + intervalMs).toISOString();
