@@ -12,7 +12,7 @@ test("built-in WebUI exposes a separate Social workspace without mixing it into 
   assert.match(html, /id="socialWorkspaceRoot"/);
   assert.match(html, /id="socialWorkspaceTab"/);
   assert.match(client, /new HouseSocialWorkspace/);
-  assert.match(client, /currentAccessRole === "owner" ? "Social oversight" : "Social"/);
+  assert.ok(client.includes('socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social"'));
   assert.match(client, /setHumanInteractionEngaged\(false\)/);
 });
 
