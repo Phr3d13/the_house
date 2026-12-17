@@ -30,6 +30,11 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
     system_prompt: 'PRIVATE TARGET SYSTEM PROMPT',
     state: {},
   });
+  const doctorConversation = storage.createConversation({
+    id: 'doctor-private-work-context',
+    resident_id: Doctor.id,
+    summary: 'Private Doctor work context',
+  });
 
   // An old injected clock makes the lease expired relative to the real
   // execution clock, while preserving the exact work-attempt identity.
@@ -93,7 +98,8 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   const principal = createResidentPrincipal(Doctor.id);
 
   const denied = await executor.executeResidentCapability(
-    Doctor.id, 'house_doctor', { action: 'overview' }, principal,
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal, null,
+    { conversation_id: doctorConversation.id },
   );
   assert.equal(denied.success, false);
   assert.match(denied.error, /disabled|revoked/i);
@@ -101,6 +107,19 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   const grant = api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
   assert.equal(grant.success, true);
   assert.equal(grant.data.enabled, true);
+  const sharedRoom = storage.createConversation({
+    id: 'doctor-shared-room',
+    resident_id: Doctor.id,
+    summary: 'Shared room must not be used for Doctor maintenance',
+  });
+  storage.addConversationParticipant(sharedRoom.id, 'resident', target.id);
+  const sharedRoomDenied = await executor.executeResidentCapability(
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal, null,
+    { conversation_id: sharedRoom.id },
+  );
+  assert.equal(sharedRoomDenied.success, false);
+  assert.match(sharedRoomDenied.error, /other accepted participants/i);
+  assert.equal(sharedRoomDenied.not_executed, true);
 
   const overview = await executor.executeResidentCapability(
     Doctor.id, 'house_doctor', { action: 'overview' }, principal,
@@ -117,7 +136,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   const inspection = await executor.executeResidentCapability(
     Doctor.id, 'house_doctor',
     { action: 'inspect', resident_id: target.id },
-    principal,
+    principal, null, { conversation_id: doctorConversation.id },
   );
   assert.equal(inspection.success, true);
   assert.equal(approvalRequests.length, 0, 'Doctor overview and inspection are read-only');
@@ -143,7 +162,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
       resident_id: target.id,
       work_item_id: claimed.id,
     },
-    principal,
+    principal, null, { conversation_id: doctorConversation.id },
   );
   assert.equal(reconciled.success, true);
   assert.equal(approvalRequests.length, 1, 'cross-resident reconciliation requires one-use owner approval');
@@ -179,6 +198,11 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
     system_prompt: 'Test',
     state: {},
   });
+  const doctorConversation = storage.createConversation({
+    id: 'doctor-private-live-context',
+    resident_id: actor.id,
+    summary: 'Private Doctor context',
+  });
   const stack = new ResidentWorkStack({ storage, leaseMs: 60_000 });
   await stack.enqueue(target.id, {
     id: 'live-work-item',
@@ -201,7 +225,7 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
   const selfInspect = await executor.executeResidentCapability(
     actor.id, 'house_doctor',
     { action: 'inspect', resident_id: actor.id },
-    principal,
+    principal, null, { conversation_id: doctorConversation.id },
   );
   assert.equal(selfInspect.success, false);
   assert.match(selfInspect.error, /other residents/);
@@ -209,7 +233,7 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
   const liveLease = await executor.executeResidentCapability(
     actor.id, 'house_doctor',
     { action: 'reconcile_stale_work', resident_id: target.id, work_item_id: claimed.id },
-    principal,
+    principal, null, { conversation_id: doctorConversation.id },
   );
   assert.equal(liveLease.success, false);
   assert.match(liveLease.error, /lease has not expired/);
@@ -236,6 +260,11 @@ test('Doctor role never treats provider uncertainty as permission to replay or u
     name: 'Provider Uncertain Target',
     system_prompt: 'Test',
     state: {},
+  });
+  const doctorConversation = storage.createConversation({
+    id: 'doctor-private-provider-context',
+    resident_id: Doctor.id,
+    summary: 'Private Doctor context',
   });
   const stack = new ResidentWorkStack({
     storage,
@@ -292,7 +321,8 @@ test('Doctor role never treats provider uncertainty as permission to replay or u
       resident_id: target.id,
       work_item_id: claimed.id,
     },
-    createResidentPrincipal(Doctor.id),
+    createResidentPrincipal(Doctor.id), null,
+    { conversation_id: doctorConversation.id },
   );
   assert.equal(result.success, true);
   assert.equal(result.data.action, 'blocked');
