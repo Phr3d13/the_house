@@ -446,6 +446,86 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('broker rechecks provider/model quarantine after an awaited dispatch observer', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const attempts = new Map();
+  let starts = 0;
+  const storage = {
+    beginProviderAttempt(row) {
+      attempts.set(row.request_id, { ...row, status: 'dispatching' });
+    },
+    markProviderAttemptRunning(requestId) {
+      const row = attempts.get(requestId);
+      if (row) row.status = 'running';
+    },
+    finishProviderAttempt(row) {
+      const attempt = attempts.get(row.request_id);
+      if (!attempt) throw new Error('missing provider attempt');
+      attempt.status = row.status;
+      attempt.error_code = row.error_code;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(attempt =>
+        attempt.provider_id === provider_id &&
+        attempt.model_id === model_id &&
+        attempt.status === 'uncertain'
+      ).length;
+    },
+  };
+  let releaseObserver;
+  let notifyObserverStarted;
+  const observerStarted = new Promise(resolve => { notifyObserverStarted = resolve; });
+  const observerGate = new Promise(resolve => { releaseObserver = resolve; });
+  let notifyFirstStarted;
+  const firstStarted = new Promise(resolve => { notifyFirstStarted = resolve; });
+
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      starts++;
+      if (req.request_id === 'first-uncertain-request') {
+        notifyFirstStarted();
+        return {
+          events: (async function* () { await new Promise(() => {}); })(),
+          async cancel() { return false; },
+          async close() { return true; },
+        };
+      }
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler, adapters: [adapter], storage, idleTimeoutMs: 30,
+  });
+
+  const first = broker.execute(request({ request_id: 'first-uncertain-request' }));
+  await firstStarted;
+  const racing = broker.execute(request({ request_id: 'waiting-at-dispatch-observer' }), {
+    onDispatch: async () => {
+      notifyObserverStarted();
+      await observerGate;
+    },
+  });
+  await observerStarted;
+
+  await assert.rejects(first, error =>
+    error.code === 'inference_cancellation_unconfirmed');
+  releaseObserver();
+  await assert.rejects(racing, error =>
+    error.code === 'inference_provider_model_quarantined');
+
+  assert.equal(starts, 1, 'the waiting request must be stopped before provider dispatch');
+  assert.equal(attempts.get('waiting-at-dispatch-observer')?.status, 'not_dispatched');
+  assert.equal(scheduler.getStats().active, 0);
+});
+
 test('broker borrows coordinator admission without acquiring a second scheduler permit', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
