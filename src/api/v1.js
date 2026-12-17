@@ -3758,7 +3758,9 @@ export class HouseAPI {
           actionResults.set(details.report_id, details);
         } else if (recordType === 'action_approval' && details.report_id && details.action_work_item_id) {
           const existing = actionApprovals.get(details.action_work_item_id);
-          if (!existing || Date.parse(activity.created_at || '') > Date.parse(existing.created_at || '')) {
+          const recordedAt = details.approval_recorded_at || activity.created_at || null;
+          const existingRecordedAt = existing?.approval_recorded_at || existing?.created_at || null;
+          if (!existing || (Date.parse(recordedAt || '') || 0) >= (Date.parse(existingRecordedAt || '') || 0)) {
             actionApprovals.set(details.action_work_item_id, {
               ...details, approval_status: activity.status || 'unknown', created_at: activity.created_at || null,
             });
