@@ -1231,6 +1231,22 @@ export class HouseAPI {
       });
     }
 
+    // Preserve the identity and recovery evidence while any provider request
+    // may still be executing. Check before deactivation so the owner can still
+    // inspect and reconcile an already-paused resident.
+    const existingProviderOutcomes = this.#listResidentProviderRecovery(id);
+    if (existingProviderOutcomes.length > 0) {
+      const requestIds = existingProviderOutcomes.flatMap(item =>
+        item.attempts.map(attempt => attempt.request_id).filter(Boolean));
+      return ApiResponseSchema.parse({
+        success: false,
+        error: requestIds.length
+          ? `Resident cannot be deleted while provider request outcome(s) remain uncertain: ${requestIds.join(', ')}. Confirm each exact provider request is idle first.`
+          : 'Resident cannot be deleted while a legacy provider outcome remains uncertain. Reconcile the provider outcome first.',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     // Mark inactive before awaiting runtime cleanup so no new turn can begin.
     this.storage.deactivateResident(id, 'Resident deleted by House owner');
     await this.#stopResidentRuntime(id);
@@ -1242,6 +1258,16 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: false,
         error: `Resident cannot be deleted while unresolved House conversation turn(s) remain: ${turnIds}. Reconcile the runtime outcome before retrying deletion.`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    // A turn may have become provider-uncertain while runtime shutdown was
+    // draining. Recheck after the stop boundary before deleting durable state.
+    const remainingProviderOutcomes = this.#listResidentProviderRecovery(id);
+    if (remainingProviderOutcomes.length > 0) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Resident cannot be deleted because a provider outcome became uncertain during shutdown. Confirm provider idleness before retrying deletion.',
         timestamp: new Date().toISOString(),
       });
     }
