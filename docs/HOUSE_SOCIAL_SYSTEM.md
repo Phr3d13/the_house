@@ -2,7 +2,7 @@
 
 **Document status:** Product/design specification; no implementation is implied by inclusion in this menu.  
 **Repository snapshot:** House schema 1.40.0; Social status reconciled against the live-notifications implementation: durable Social events, human notification history/read state, event-driven unread updates, 30-day request expiry, notification-only mutes, and non-interrupting resident request admission.  
-**Client snapshot reviewed:** Phr3d13/the_house_client at 1ec977138fd0ebcbd9293414d40245f4763fd1b22d7f2e6aadf572731016749f.  
+**Client snapshot reviewed:** Phr3d13/the_house_client at b560081e519ddba470da9c098b1517a3fbed113b94972cc9f40b161d91173391.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
 ---
