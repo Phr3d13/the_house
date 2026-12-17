@@ -1032,6 +1032,61 @@
         @media (max-width: 850px) { .terminal-hud-config-layout { grid-template-columns: 1fr; } }
         @media (max-width: 520px) { .terminal-hud-option-grid { grid-template-columns: 1fr; } }
         [hidden] { display: none !important; }
+
+        .house-workspace-tabs { display:flex; gap:8px; padding:10px clamp(16px,3vw,32px); border-bottom:1px solid var(--house-border); background:var(--house-surface); }
+        .house-workspace-tabs button { border:1px solid transparent; border-radius:999px; padding:8px 15px; background:transparent; color:var(--house-muted); cursor:pointer; font:inherit; }
+        .house-workspace-tabs button.is-active { color:var(--house-text); border-color:var(--house-border); background:var(--house-bg); }
+        .house-workspace-tabs button[hidden] { display:none; }
+        .house-workspace-panel { min-width:0; min-height:0; flex:1 1 auto; display:flex; flex-direction:column; overflow:auto; }
+        .house-workspace-panel[hidden] { display:none; }
+        .house-social-shell { min-width:0; padding:clamp(14px,2.5vw,28px); color:var(--house-text); }
+        .house-social-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+        .house-social-header h2 { margin:0; font-size:1.35rem; }
+        .house-social-header p,.house-social-section-heading p,.house-social-note { color:var(--house-muted); margin:5px 0 0; font-size:.88rem; line-height:1.5; }
+        .house-social-status { min-height:1.3em; color:var(--house-muted); font-size:.85rem; }
+        .house-social-status[data-state="error"],.house-social-error { color:#e28b8b; }
+        .house-social-body { display:grid; grid-template-columns:minmax(150px,210px) minmax(0,1fr); gap:18px; align-items:start; }
+        .house-social-nav { display:grid; gap:6px; position:sticky; top:8px; }
+        .house-social-button { border:1px solid var(--house-border); border-radius:9px; padding:8px 11px; background:var(--house-surface); color:var(--house-text); cursor:pointer; font:inherit; font-size:.88rem; }
+        .house-social-button:hover { border-color:var(--house-primary); }
+        .house-social-button-primary { background:var(--house-primary); color:var(--house-bg); border-color:var(--house-primary); }
+        .house-social-button-danger { color:#f0a0a0; }
+        .house-social-button-nav { text-align:left; }
+        .house-social-button-nav.is-active { border-color:var(--house-primary); background:var(--house-assistant-message); }
+        .house-social-content { min-width:0; display:grid; gap:16px; }
+        .house-social-section-heading h3 { margin:0; font-size:1.05rem; }
+        .house-social-list { display:grid; gap:9px; }
+        .house-social-card { min-width:0; display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; padding:12px; border:1px solid var(--house-border); border-radius:10px; background:var(--house-surface); }
+        .house-social-card-copy { min-width:0; flex:1 1 190px; }
+        .house-social-card-copy p { margin:4px 0 0; color:var(--house-muted); font-size:.85rem; overflow-wrap:anywhere; }
+        .house-social-card.is-selected { border-color:var(--house-primary); }
+        .house-social-inline-actions,.house-social-header-actions { display:flex; flex-wrap:wrap; gap:7px; }
+        .house-social-empty { color:var(--house-muted); padding:10px 0; }
+        .house-social-error { padding:10px; }
+        .house-social-request-message { white-space:pre-wrap; overflow-wrap:anywhere; padding:8px 10px; border-radius:8px; background:var(--house-assistant-message); }
+        .house-social-inbox,.house-social-owner-layout { display:grid; grid-template-columns:minmax(220px,.85fr) minmax(0,1.5fr); gap:16px; align-items:start; }
+        .house-social-transcript { display:flex; flex-direction:column; gap:9px; max-height: min(60vh,720px); overflow:auto; padding:10px; border:1px solid var(--house-border); border-radius:10px; }
+        .house-social-message { max-width:95%; padding:10px 12px; border:1px solid var(--house-border); border-radius:10px; background:var(--house-assistant-message); overflow-wrap:anywhere; }
+        .house-social-message.is-own { align-self:flex-end; background:var(--house-user-message); }
+        .house-social-message p { margin:6px 0; white-space:pre-wrap; }
+        .house-social-message time { color:var(--house-muted); font-size:.75rem; }
+        .house-social-compose { display:flex; gap:8px; align-items:end; }
+        .house-social-compose textarea,.house-social-field input,.house-social-field textarea,.house-social-field select,.house-social-search input { width:100%; min-width:0; padding:9px 10px; border:1px solid var(--house-border); border-radius:8px; color:var(--house-text); background:var(--house-bg); font:inherit; }
+        .house-social-compose textarea { flex:1; resize:vertical; }
+        .house-social-search { display:flex; gap:8px; }
+        .house-social-profile-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; max-width:900px; }
+        .house-social-field { display:grid; gap:6px; color:var(--house-muted); font-size:.86rem; }
+        .house-social-field input[type="checkbox"] { width:auto; justify-self:start; }
+        .house-social-profile-form .house-social-note { grid-column:1/-1; }
+        .house-social-owner-history { margin-top:18px; }
+        @media(max-width:720px) {
+          .house-social-body { grid-template-columns:1fr; }
+          .house-social-nav { position:static; display:flex; overflow-x:auto; padding-bottom:3px; }
+          .house-social-button-nav { white-space:nowrap; }
+          .house-social-inbox,.house-social-owner-layout { grid-template-columns:1fr; }
+          .house-social-compose,.house-social-search { flex-direction:column; align-items:stretch; }
+        }
+
     </style>
 <style id="house-modern-design-system">
 /* Modern House workspace layer: all reusable colors derive from resident palette tokens. */
@@ -1586,6 +1641,11 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 role="status" aria-live="polite" title="Live message transport status">Live updates: connecting…</div>
                 </div>
             </header>
+            <nav class="house-workspace-tabs" id="houseWorkspaceTabs" aria-label="Workspace">
+                <button type="button" id="chatWorkspaceTab" class="is-active" aria-current="page">Chat &amp; Work</button>
+                <button type="button" id="socialWorkspaceTab" hidden>Social</button>
+            </nav>
+            <section id="chatWorkspacePanel" class="house-workspace-panel">
             <section class="inference-usage" id="inferenceUsagePanel" aria-label="Inference usage" hidden>
                 <div class="inference-usage-summary">
                     <span id="inferenceUsageSummary">Inference usage unavailable</span>
@@ -1629,6 +1689,10 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     </div>
                 </div>
             </div>
+            </section>
+            <section id="socialWorkspacePanel" class="house-workspace-panel" hidden>
+                <div id="socialWorkspaceRoot"></div>
+            </section>
         </main>
     </div>
 
