@@ -129,7 +129,18 @@ test('contact requests require recipient policy and only the recipient can accep
     { kind: 'user', id: alice.id }, { kind: 'resident', id: resident.id }, 'Hello',
   ), /not available/i);
 
+  // Even an old open policy does not override a subsequently revoked
+  // owner-granted social capability.
   social.updateContactPreferences({ kind: 'resident', id: resident.id }, { request_policy: 'open' });
+  assert.throws(() => social.sendContactRequest(
+    { kind: 'user', id: alice.id }, { kind: 'resident', id: resident.id }, 'Hello',
+  ), /not available/i);
+  const { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } =
+    await import('../src/security/resident-capabilities.js');
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_social_contacts'));
+  // The resident's home owner must explicitly grant this capability first.
+  const capabilityStorage = social.storage;
+  capabilityStorage.setResidentCapabilityEnabled(resident.id, 'house_social_contacts', true);
   const sent = social.sendContactRequest(
     { kind: 'user', id: alice.id }, { kind: 'resident', id: resident.id }, 'Would you like to connect?',
   );
