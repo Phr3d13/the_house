@@ -604,7 +604,7 @@ export class ToolExecutor {
       if (!ownerGuidedPrivateChat && !ordinaryPrivateChat && !ordinaryAutonomyContext) {
         return {
           success: false,
-          error: 'Doctor maintenance requires the Doctor’s private House work context or an authenticated House-owner message in a private one-to-one conversation. Other human/resident participants, Social conversations, and shared rooms are not allowed.',
+          error: 'Doctor maintenance requires the Doctor’s private House work context or an authenticated House-owner message in a private one-to-one conversation. Other accepted participants or pending invitations, Social conversations, and shared rooms are not allowed.',
           not_executed: true,
         };
       }
