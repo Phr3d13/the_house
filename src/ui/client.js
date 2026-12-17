@@ -3594,7 +3594,7 @@ async function continueResidentWorkFromCheckpoint(residentId, record) {
         }
         await refreshResidentWorkRecovery(residentId);
         showSystemMessage(result.data?.run_once_authorized
-            ? "One bounded continuation is authorized. The resident remains paused; unrelated work stays queued."
+            ? "One bounded continuation is authorized. The resident remains paused; unrelated work stays queued. The original turn and tool calls are never replayed."
             : "This checkpoint already has a continuation. No duplicate work was queued.");
     } catch (error) {
         showSystemMessage(`Could not continue from checkpoint: ${error.message}`);
