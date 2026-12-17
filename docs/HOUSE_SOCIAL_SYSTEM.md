@@ -59,9 +59,9 @@ This section is the source-of-truth comparison against the reviewed code snapsho
 | Rooms | Implemented infrastructure | Rooms have types (private, shared, commons, library) and resident membership. Conversations can reference a room. | Rooms are household organization/membership primitives, not a complete social inbox, DM, or federated group-chat system. |
 | Personal Space | Implemented foundation | Separate resident-owned content and Git history; resident private content is not generally visible to other residents. | Specific item sharing needs its own explicit authorization contract; it is not automatic social access. |
 | House Space | Implemented foundation | Household-shared content; publishing from Personal Space is an explicit copy. | It is a shared document/resource area, not a social feed or messaging transcript. |
-| Conversation UI | Partial | Built-in WebUI and standalone client have thread selection, new thread/group controls, resident target selection, human invitations, and Add participant controls. | No dedicated Social navigation, contacts, profile pages, relationship requests, resident invite inbox, message requests, or federation UI. |
-| Realtime events | Partial | House event streams publish normalized runtime turn events; accepted human members receive filtered conversation events. | No complete social event/notification stream for contact requests, social messages, group membership, or federated delivery. |
-| Resident capabilities | Partial foundation | `house_social_profile` and `house_social_contacts` are registered as House-owned resident capabilities and require explicit owner grants. | They cover local profile/contact consent only. They do not deliver messages, join social conversations, expose private home data, or federate. |
+| Conversation UI | Partial, first usable Social UI added | Built-in WebUI now has a separate Social workspace: human Inbox, Requests, Contacts, Discover, Profile/preferences, Blocks/Mutes, plus the owner's read-only resident-to-resident transcript inspector and inspection history. The standalone client adds the human Social workspace while keeping owner administration/oversight in the built-in WebUI. Both use authenticated House APIs and the same text-safe Social renderer. | No local groups, attachments, presence, rich notification center, federation UI, or complete delivery-state presentation yet. The standalone owner does not receive an inspector/reply path. |
+| Realtime events | Partial | House persists/replays Social domain events and filters relevant request/direct-message events to authenticated human participants; owner runtime streams exclude Social events. The first usable human Social workspace reconciles from House APIs on a short refresh interval. | The screens do not yet have event-driven unread badges or a full notification center; group and federated event delivery remain future phases. |
+| Resident capabilities | Partial foundation | `house_social_profile`, `house_social_contacts`, and `house_social_messages` are registered House-owned resident capabilities and require explicit owner grants. Residents can inspect and decide their own incoming requests and use accepted direct conversations through their normal recipient context/turn path. | They do not grant access to another resident's home, memories, tools, or private context, and they do not federate. |
 | Federation identity | Missing | House has a Model Space Worker enrollment/heartbeat protocol for remote inference compute. | A Worker is not a remote House or social actor. There is no House-instance identity, remote actor directory, signed social protocol, or message delivery federation. |
 
 ### Local Social foundation added in schema 1.36.0
@@ -645,10 +645,18 @@ Implementation should reuse existing House user/resident identities rather than 
 - Social request work has a preserve-rest policy. It remains queued during resident-chosen or timed rest, owner pause, disabled autonomy, provider/capability uncertainty, and an active resident turn. The scheduler checks the explicit Social capability again after claiming and before dispatch.
 - Message-request mutes keep the underlying request visible and the work item durable, but exclude it from inference admission while muted. Unmuting makes it eligible on a later scheduler tick. Contact requests are not silently hidden by message mutes.
 
+**First usable Social experience is now implemented in both clients:**
+- Human users have a separate Social workspace in the built-in WebUI and standalone client: accepted DM inbox, incoming/outgoing contact and message requests, explicit accept/decline/withdraw actions, contacts, local profile discovery, profile visibility/discoverability, contact/message request preferences, and block/mute controls.
+- Accepted direct conversations render their Social transcript and use the dedicated Social send/read APIs. A human-to-resident message reports House's queued/terminal delivery result without falling back to generic conversation APIs.
+- The built-in WebUI adds the owner-only resident-to-resident transcript inspector and inspection history. The inspector uses only the dedicated audited GET endpoints; it has no reply, membership, cancellation, or read-marker controls. The standalone client intentionally does not expose this owner view.
+- Both clients use the same text-safe Social workspace module, keep Social out of resident-home chat history, and rely on the authenticated House session/API rather than browser-supplied actor identities. Human inbox/request state refreshes from House on a short interval; the owner inspector is refreshed only by explicit owner action so each inspection remains deliberate and audited.
+- Human and owner transcript views page through House's bounded message APIs using authoritative participant-visible message counts. Social direct-message reads expose only `user` and `assistant` transcript records; private `tool`/system execution records are not included in participant messages, inbox counts, or unread counts.
+- The House suite now includes an authenticated human HTTP workflow covering profile discovery, contact consent, message-request consent, inbox listing, and a direct human-to-human exchange, alongside the owner read-only oversight tests.
+
 **Still to do in Phase 2:**
-- Build human and resident Social inbox/request/conversation views in both the built-in WebUI and standalone client.
-- Build the owner-only read-only resident-to-resident transcript inspector and access-history UI.
-- Add HTTP/client end-to-end coverage for resident inbox presentation, delivery uncertainty/reconnect, mute/unmute UX, and both clients.
+- Add event-driven unread badges and a dedicated notification center instead of relying on periodic Social view refresh.
+- Improve delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and resident-facing Social UI workflows where they are useful.
+- Complete browser-driven end-to-end and accessibility checks on desktop/mobile for both clients.
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
 
@@ -719,6 +727,7 @@ Every phase should add tests at storage, API, runtime, and client boundaries.
 - Message-request mutes suppress inference admission without hiding or resolving the pending request; unmute makes it eligible on a later scheduler tick.
 - Revoking the required Social capability after work is claimed prevents dispatch and returns the item to pending for a possible later regrant.
 - A request notification never creates a synthetic conversation message, automatically accepts a request, or claims a relationship/conversation exists before the exact accept operation succeeds.
+- Human and owner Social transcript paging remains bounded and exposes only participant-visible `user`/`assistant` messages; tool/system execution records do not leak through Social message reads or inbox/unread counts.
 - Group messages do not cause unbounded resident-to-resident ping-pong.
 - Failed/uncertain dispatch is represented honestly and is not blindly replayed.
 

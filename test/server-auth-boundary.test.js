@@ -1599,3 +1599,124 @@ test('authenticated human can send a Social DM to a resident without resident-ho
   );
   assert.equal(genericWrite.status, 404);
 });
+
+
+
+test('authenticated humans can discover, connect, accept message requests, and exchange Social DMs over HTTP', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const makeUser = (id, name) => {
+    const user = server.storage.createHouseUser({
+      id, login_name: id, display_name: name,
+    });
+    const key = createUserApiKey();
+    server.storage.createHouseUserApiKey({
+      user_id: user.id,
+      key_hash: key.key_hash,
+      key_prefix: key.key_prefix,
+      label: 'Social HTTP workflow',
+    });
+    return { user, key: key.key };
+  };
+  const alice = makeUser('social-http-alice', 'Alice');
+  const bob = makeUser('social-http-bob', 'Bob');
+  const request = (key, path, init = {}) => fetch(baseUrl + '/api/v1/social/' + path, {
+    ...init,
+    headers: {
+      'X-API-Key': key,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.headers || {}),
+    },
+  });
+  const send = (key, path, body) => request(key, path, {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  const update = (key, path, body) => request(key, path, {
+    method: 'PATCH', body: JSON.stringify(body),
+  });
+
+  const profileUpdate = await update(alice.key, 'profile', {
+    handle: 'alice-social',
+    bio: 'Available for local House conversations.',
+    visibility: 'local',
+    discoverable: true,
+  });
+  assert.equal(profileUpdate.status, 200);
+  const profile = await profileUpdate.json();
+  assert.equal(profile.data.handle, 'alice-social');
+
+  const contactPolicy = await update(bob.key, 'preferences', { request_policy: 'open' });
+  assert.equal(contactPolicy.status, 200);
+  const discoveryResponse = await request(bob.key, 'discover?q=alice');
+  assert.equal(discoveryResponse.status, 200);
+  const discovery = await discoveryResponse.json();
+  assert.ok(discovery.data.data.some(item => item.actor_id === alice.user.id));
+
+  const contactSend = await send(alice.key, 'requests', {
+    other_actor_kind: 'user',
+    other_actor_id: bob.user.id,
+    message: 'Let us connect on House.',
+  });
+  assert.equal(contactSend.status, 201);
+  const contact = await contactSend.json();
+  assert.equal(contact.data.created, true);
+  const incomingContactsResponse = await request(bob.key, 'requests?direction=incoming&status=pending');
+  assert.equal(incomingContactsResponse.status, 200);
+  const incomingContacts = await incomingContactsResponse.json();
+  assert.equal(incomingContacts.data[0].id, contact.data.request.id);
+  const acceptedContactResponse = await send(bob.key, 'requests/' + contact.data.request.id + '/accept', {});
+  assert.equal(acceptedContactResponse.status, 200);
+  assert.equal((await acceptedContactResponse.json()).data.decision, 'accept');
+  const contactsResponse = await request(bob.key, 'contacts');
+  assert.equal(contactsResponse.status, 200);
+  assert.ok((await contactsResponse.json()).data.some(item => item.actor_id === alice.user.id));
+
+  const messagePolicy = await update(bob.key, 'message-preferences', {
+    message_request_policy: 'open',
+  });
+  assert.equal(messagePolicy.status, 200);
+  const messageSend = await send(alice.key, 'message-requests', {
+    other_actor_kind: 'user',
+    other_actor_id: bob.user.id,
+    message: 'Would you like to start a private conversation?',
+  });
+  assert.equal(messageSend.status, 201);
+  const messageRequest = await messageSend.json();
+  assert.equal(messageRequest.data.created, true);
+  const incomingMessagesResponse = await request(bob.key, 'message-requests?direction=incoming&status=pending');
+  assert.equal(incomingMessagesResponse.status, 200);
+  const incomingMessages = await incomingMessagesResponse.json();
+  assert.equal(incomingMessages.data[0].id, messageRequest.data.request.id);
+
+  const acceptedMessageResponse = await send(
+    bob.key, 'message-requests/' + messageRequest.data.request.id + '/accept', {},
+  );
+  assert.equal(acceptedMessageResponse.status, 200);
+  const acceptedMessage = await acceptedMessageResponse.json();
+  const conversationId = acceptedMessage.data.conversation_id;
+  assert.ok(conversationId);
+
+  const inboxResponse = await request(bob.key, 'inbox');
+  assert.equal(inboxResponse.status, 200);
+  assert.ok((await inboxResponse.json()).data.some(item => item.conversation_id === conversationId));
+
+  const directSendResponse = await request(alice.key, 'direct/' + conversationId + '/messages', {
+    method: 'POST',
+    body: JSON.stringify({ id: 'social-http-direct-message-1', content: 'Hello, Bob.' }),
+  });
+  assert.equal(directSendResponse.status, 201);
+  const sent = await directSendResponse.json();
+  assert.equal(sent.data.message.content, 'Hello, Bob.');
+
+  const directReadResponse = await request(bob.key, 'direct/' + conversationId + '/messages?limit=100');
+  assert.equal(directReadResponse.status, 200);
+  const directRead = await directReadResponse.json();
+  assert.ok(directRead.data.some(item => item.content === 'Hello, Bob.'));
+  assert.equal(directRead.data.at(-1).metadata.sender.id, alice.user.id);
+
+  const genericBypass = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversationId + '/state',
+    { headers: { 'X-API-Key': bob.key } },
+  );
+  assert.equal(genericBypass.status, 404,
+    'human Social transcripts remain behind the Social participant routes');
+});

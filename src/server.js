@@ -82,6 +82,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/work-recovery-counts.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -2838,6 +2839,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the authenticated Social workspace module as a first-party browser asset.
+    if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: module
+        };
+      } catch (error) {
+        console.error('Failed to serve Social workspace module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load Social workspace module' } };
+      }
+    }
+
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
@@ -2849,7 +2865,8 @@ export class HouseServer {
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"');
+          .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
