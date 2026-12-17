@@ -114,3 +114,17 @@ test('a missing source turn is not treated as proof when the exact attempt looku
   assert.equal(listed.data.items[0].safe_to_archive, false);
 });
 
+
+test('a throwing exact attempt lookup remains unknown and does not break recovery listing', async t => {
+  const harness = await setup(t, 'lookup-error');
+  harness.storage.getConversationTurnByIdempotencyKey = () => {
+    throw new Error('Simulated exact lookup outage');
+  };
+  const listed = harness.api.listResidentWorkRecovery(harness.resident.id);
+  assert.equal(listed.success, true);
+  assert.equal(listed.data.items.length, 1);
+  assert.equal(listed.data.items[0].source_turn_missing_proven_not_executed, false);
+  assert.equal(listed.data.items[0].safe_to_continue, false);
+  assert.equal(listed.data.items[0].safe_to_archive, false);
+});
+
