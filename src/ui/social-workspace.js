@@ -272,11 +272,16 @@ export class HouseSocialWorkspace {
         const result = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages", {
           method: "POST", body: JSON.stringify({ content: text, id: idempotencyId() }),
         });
-        const delivery = result?.delivery_status;
+        const delivery = result?.delivery_status || result?.status || result?.turn?.status || null;
         this.messageOffsets.delete(conversation.conversation_id);
-        this.statusText(delivery === "queued"
-          ? "House accepted the message and queued the resident's turn."
-          : "Message sent.");
+        if (delivery === "queued") {
+          this.statusText("House saved the message and queued the resident's turn.");
+        } else if (["failed", "interrupted", "cancelled", "uncertain", "provider_outcome_uncertain"].includes(delivery)) {
+          this.statusText("House saved the message, but the resident turn ended as " + delivery +
+            ". The message remains in the Social transcript; check the resident's status before retrying.", true);
+        } else {
+          this.statusText("Message sent.");
+        }
         await this.open("inbox");
       } catch (error) {
         this.statusText(error.message, true);
