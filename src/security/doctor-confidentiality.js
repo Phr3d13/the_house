@@ -9,6 +9,8 @@ const DOCTOR_RECORD_TYPES = new Set([
   'report',
   'report_dispatch',
   'report_acknowledged',
+  'action_approval',
+  'action_result',
 ]);
 
 export function getDoctorPrivateActivityType(activity) {
