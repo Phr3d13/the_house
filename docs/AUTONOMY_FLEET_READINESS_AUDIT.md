@@ -69,7 +69,7 @@ Still open: long-duration mixed-priority starvation bounds, repeated event-signa
 
 **Date:** 2026-12-17  
 **Scope:** Reduce owner workflow friction while restoring evidence-bounded recovery; appoint a generic, opt-in Doctor role for resident maintenance.  
-**Status:** Implemented on a feature branch; pending full GitHub Actions verification.
+**Status:** Merged into `main` in PR #41; the latest main-branch GitHub Actions run passed all 1,179 tests.
 
 ### Owner-facing recovery changes
 
