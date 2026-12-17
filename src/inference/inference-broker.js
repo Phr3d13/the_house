@@ -199,7 +199,12 @@ export class HouseInferenceBroker {
     // Every provider keep-alive operation for one model is serialized. The
     // latest requested state therefore lands last even when a prior local HTTP
     // request is slow to settle.
-    const operation = previous.catch(() => {}).then(() => adapter.retainModel(modelId, keepAlive));
+    const operation = previous.catch(() => {}).then(() => {
+      // A queued retention operation may have passed the first check before
+      // another request became uncertain. Re-check when its turn actually runs.
+      this.#assertProviderModelLaneAvailable(adapter.providerId, modelId);
+      return adapter.retainModel(modelId, keepAlive);
+    });
     this.residencyUpdateQueues.set(modelKey, operation);
     try {
       return await operation;
