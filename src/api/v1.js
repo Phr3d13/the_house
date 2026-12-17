@@ -348,9 +348,6 @@ export class HouseAPI {
 
       const userMessage = this.storage.getConversationMessage(turn.user_message_id);
       if (actor.kind === 'resident') {
-        this.socialService.recordDirectMessageTurnQueued(
-          actor, recipient, conversationId, messageId,
-        );
         void deliveryPromise.then(result => {
           if (!result?.success || ['failed', 'cancelled', 'interrupted'].includes(result.data?.status)) {
             console.warn('[House Social] Resident direct-message turn did not complete normally', {
@@ -367,6 +364,9 @@ export class HouseAPI {
             error: error?.message || String(error),
           });
         });
+        this.socialService.recordDirectMessageTurnQueued(
+          actor, recipient, conversationId, messageId,
+        );
         return {
           success: true,
           data: {

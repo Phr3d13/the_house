@@ -583,6 +583,15 @@ test('resident Social tool sends a durable turn to the counterpart with only the
 
   assert.deepEqual(executor.getNativeToolDefinitions(sender.id, ['house_social_messages'])
     .map(item => item.function.name), ['house_social_messages']);
+  const forged = await api.addConversationMessage(residentConversationId, {
+    role: 'user',
+    content: 'A fabricated resident identity must not be accepted.',
+  }, {
+    actor: { kind: 'resident', subjectId: sender.id },
+    targetResidentId: recipient.id,
+  });
+  assert.equal(forged.success, false, 'plain actor objects are not trusted principals');
+
   const toolResult = await executor.executeResidentCapability(
     sender.id,
     'house_social_messages',
@@ -622,6 +631,13 @@ test('resident Social tool sends a durable turn to the counterpart with only the
   const reply = storage.getConversationMessage(terminal.assistant_message_id);
   assert.equal(reply.metadata.sender.kind, 'resident');
   assert.equal(reply.metadata.sender.id, recipient.id);
+  const ownerTranscript = social.listOwnerResidentDirectMessages('house-owner', residentConversationId);
+  assert.ok(ownerTranscript.some(message =>
+    message.sender_resident_id === sender.id &&
+    message.content === 'Here is the important part of my thought.'));
+  assert.ok(ownerTranscript.some(message =>
+    message.sender_resident_id === recipient.id &&
+    message.content === 'Recipient resident reply.'));
 
   // A human can also message the resident without receiving any resident-home grant.
   const humanRequest = social.sendMessageRequest(
@@ -687,5 +703,6 @@ test('resident direct-message context verifies participant identity without impo
     message.sender?.kind === 'resident' && message.sender.id === sender.id &&
     message.content === 'Context opener'));
   assert.equal(JSON.stringify(context).includes(sender.system_prompt), false);
-  assert.equal(JSON.stringify(context).includes(recipient.system_prompt), false);
+  assert.equal(context.resident.system_prompt, recipient.system_prompt,
+    'the recipient receives its own private system context');
 });
