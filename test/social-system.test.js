@@ -1251,7 +1251,7 @@ test('withdrawn Social requests are superseded before resident review rather tha
 
 
 test('human Social notifications are durable, private, deduplicated, and independently markable as read', async t => {
-  const { social, storage, createUser } = await createFixture(t);
+  const { social, createUser } = await createFixture(t);
   const sender = createUser('notification-sender', 'notification-sender', 'Sender');
   const recipient = createUser('notification-recipient', 'notification-recipient', 'Recipient');
   const senderActor = { kind: 'user', id: sender.id };
@@ -1311,7 +1311,7 @@ test('human Social notifications are durable, private, deduplicated, and indepen
   assert.equal(mutedMessage.duplicate, false);
   assert.equal(social.listNotifications(recipientActor).unread_count, 1,
     'the muted sender does not create another notification');
-  assert.equal(social.listDirectMessages(recipientActor, conversationId).length, 2,
+  assert.equal(social.listDirectMessages(recipientActor, conversationId).length, 3,
     'muting suppresses notification only; the message remains in the transcript');
 
   assert.deepEqual(social.markAllNotificationsRead(recipientActor), { updated_count: 1 });
