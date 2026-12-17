@@ -6,6 +6,18 @@ const REQUEST_POLICIES = new Set(['open', 'contacts_only', 'closed']);
 const REQUEST_STATUSES = new Set(['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired']);
 const DEFAULT_REQUEST_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 
+function socialDeliveryStatus(status, dispatchState, error) {
+  if (!status) return null;
+  if (status === 'pending') return 'queued';
+  if (status === 'running') {
+    if (error) return 'uncertain';
+    if (dispatchState === 'not_dispatched') return 'starting';
+    if (dispatchState === 'unknown') return 'checking';
+  }
+  return ['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(status)
+    ? status : null;
+}
+
 function actorKey(actor) {
   return `${actor.kind}: ${actor.id}`;
 }
@@ -1374,9 +1386,28 @@ export class HouseSocialService {
             AND (self.last_read_at IS NULL OR datetime(m.created_at) > datetime(self.last_read_at))
             AND NOT (json_extract(m.metadata, '$.sender.kind') = :kind
               AND json_extract(m.metadata, '$.sender.id') = :actor_id)
-        ) AS unread_count
+        ) AS unread_count,
+        last_delivery.status AS last_delivery_turn_status,
+        last_delivery.dispatch_state AS last_delivery_dispatch_state,
+        last_delivery.turn_error AS last_delivery_turn_error,
+        last_delivery.updated_at AS last_delivery_updated_at
       FROM house_social_direct_pairs d
       JOIN conversations c ON c.id = d.conversation_id AND c.kind = 'social_direct'
+      LEFT JOIN (
+        SELECT conversation_id, status, dispatch_state, turn_error, updated_at
+        FROM (
+          SELECT m.conversation_id, t.status, t.dispatch_state, t.error AS turn_error,
+            datetime(t.updated_at) AS updated_at,
+            ROW_NUMBER() OVER (
+              PARTITION BY m.conversation_id
+              ORDER BY m.created_at DESC, m.rowid DESC
+            ) AS delivery_rank
+          FROM conversation_messages m
+          JOIN conversation_turns t ON t.user_message_id = m.id
+          WHERE m.role = 'user'
+        )
+        WHERE delivery_rank = 1
+      ) last_delivery ON last_delivery.conversation_id = c.id
       JOIN house_conversation_participants self
         ON self.conversation_id = c.id AND self.participant_kind = :kind
        AND self.participant_id = :actor_id AND self.status = 'accepted'
@@ -1396,6 +1427,14 @@ export class HouseSocialService {
         created_at: row.created_at, updated_at: row.updated_at,
         message_count: Number(row.message_count) || 0,
         unread_count: Number(row.unread_count) || 0,
+        ...(row.last_delivery_turn_status ? {
+          last_delivery_status: socialDeliveryStatus(
+            row.last_delivery_turn_status,
+            row.last_delivery_dispatch_state,
+            row.last_delivery_turn_error,
+          ),
+          last_delivery_updated_at: row.last_delivery_updated_at,
+        } : {}),
       }];
     });
   }
@@ -1448,13 +1487,11 @@ export class HouseSocialService {
       const message = this.storage.getConversationMessage(row.id);
       if (!row.delivery_turn_id) return message;
 
-      let deliveryStatus = row.delivery_turn_status;
-      if (deliveryStatus === 'pending') deliveryStatus = 'queued';
-      else if (deliveryStatus === 'running') {
-        if (row.delivery_turn_error) deliveryStatus = 'uncertain';
-        else if (row.delivery_dispatch_state === 'not_dispatched') deliveryStatus = 'starting';
-        else if (row.delivery_dispatch_state === 'unknown') deliveryStatus = 'checking';
-      }
+      const deliveryStatus = socialDeliveryStatus(
+        row.delivery_turn_status,
+        row.delivery_dispatch_state,
+        row.delivery_turn_error,
+      );
 
       return {
         ...message,

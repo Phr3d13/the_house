@@ -31,6 +31,7 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
     read("index.html"),
   ]);
   assert.ok(html.includes(".house-social-message-delivery"), "delivery status labels have a compact transcript style");
+  assert.ok(html.includes(".house-social-delivery-summary"), "delivery summaries have a compact inbox-card style");
   for (const path of [
     "social/inbox",
     "social/notifications?limit=",
@@ -58,6 +59,8 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("Outcome uncertain — do not resend"), "uncertain outcomes explicitly prevent blind resend");
   assert.ok(source.includes("message.delivery_updated_at"), "status timestamps survive reconnects with transcript snapshots");
   assert.ok(source.includes("house-social-message-delivery"), "delivery state has its own accessible label");
+  assert.ok(source.includes("item.last_delivery_status"), "conversation cards expose the latest durable delivery result");
+  assert.ok(source.includes("house-social-delivery-summary"), "inbox delivery summaries have an accessible label");
   assert.ok(source.includes('["notifications", "Notifications"]'), "human navigation includes a notification center");
   assert.ok(source.includes("handleSocialEvent(type)"), "Social events trigger canonical unread reconciliation");
   assert.ok(source.includes("handleReplayReset()"), "expired event cursors trigger canonical notification reconciliation");
