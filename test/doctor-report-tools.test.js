@@ -145,3 +145,39 @@ test('a Doctor reconciliation proposal queues one separate exact action item but
   assert.equal(harness.queued[0].payload.report_id, result.data.report_id);
   assert.equal(harness.events[0].data.action_queue_status, 'queued');
 });
+
+test('Doctor inspection distinguishes live, expired, and unverifiable work leases', async () => {
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const harness = createHarness({
+    owner_paused: true,
+    items: [
+      { id: 'missing-expiry', type: 'intention', status: 'claimed' },
+      { id: 'invalid-expiry', type: 'intention', status: 'claimed', lease_expires_at: 'not-a-date' },
+      { id: 'live-expiry', type: 'intention', status: 'claimed', lease_expires_at: future },
+      { id: 'expired-expiry', type: 'intention', status: 'claimed', lease_expires_at: past },
+    ],
+  });
+  harness.storage.listResidentConversationTurns = () => [];
+  harness.storage.listConversationTurnToolCalls = () => [];
+  harness.storage.listProviderAttempts = () => [];
+  harness.storage.listProviderRecoveryReviews = () => [];
+  harness.storage.listWorkCheckpoints = () => [];
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor', { action: 'inspect', resident_id: 'patient-a' },
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+
+  assert.equal(result.success, true);
+  const items = new Map(result.data.work_items.map(item => [item.id, item]));
+  assert.equal(items.get('missing-expiry').lease_state, 'unverifiable');
+  assert.equal(items.get('missing-expiry').stale_claim, false);
+  assert.equal(items.get('invalid-expiry').lease_state, 'unverifiable');
+  assert.equal(items.get('invalid-expiry').stale_claim, false);
+  assert.equal(items.get('live-expiry').lease_state, 'live');
+  assert.equal(items.get('live-expiry').stale_claim, false);
+  assert.equal(items.get('expired-expiry').lease_state, 'expired_candidate');
+  assert.equal(items.get('expired-expiry').stale_claim, true);
+  assert.equal(result.data.summary.work_queue.stale_claims, 1);
+  assert.equal(result.data.summary.work_queue.unverifiable_claims, 2);
+});

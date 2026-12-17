@@ -953,11 +953,14 @@ export class ToolExecutor {
           const lifecycle = readLifecycle(target.id);
           const items = Array.isArray(lifecycle.items) ? lifecycle.items : [];
           const now = Date.now();
-          const staleClaims = items.filter(item => {
-            if (item.status !== 'claimed') return false;
+          const claimLeaseState = item => {
+            if (item.status !== 'claimed') return null;
             const expiresAt = Date.parse(item.lease_expires_at || '');
-            return Number.isFinite(expiresAt) && expiresAt <= now;
-          });
+            if (!Number.isFinite(expiresAt)) return 'unverifiable';
+            return expiresAt <= now ? 'expired_candidate' : 'live';
+          };
+          const staleClaims = items.filter(item => claimLeaseState(item) === 'expired_candidate');
+          const unverifiableClaims = items.filter(item => claimLeaseState(item) === 'unverifiable');
           const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
           const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
           const checkpoints = this.storage.listWorkCheckpoints?.(target.id, {
@@ -980,6 +983,7 @@ export class ToolExecutor {
               pending: items.filter(item => item.status === 'pending').length,
               claimed: items.filter(item => item.status === 'claimed').length,
               stale_claims: staleClaims.length,
+              unverifiable_claims: unverifiableClaims.length,
               failed: items.filter(item => item.status === 'failed').length,
               completed: items.filter(item => item.status === 'completed').length,
             },
@@ -1025,6 +1029,9 @@ export class ToolExecutor {
             summary: buildSnapshot(target),
             work_items: items.map(item => {
               const expiresAt = Date.parse(item.lease_expires_at || '');
+              const leaseState = item.status !== 'claimed' ? null
+                : !Number.isFinite(expiresAt) ? 'unverifiable'
+                  : expiresAt <= Date.now() ? 'expired_candidate' : 'live';
               return {
                 id: item.id,
                 type: item.type,
@@ -1032,8 +1039,8 @@ export class ToolExecutor {
                 priority: item.priority,
                 attempts: item.attempts,
                 lease_expires_at: item.lease_expires_at || null,
-                stale_claim: item.status === 'claimed' &&
-                  (!Number.isFinite(expiresAt) || expiresAt <= Date.now()),
+                lease_state: leaseState,
+                stale_claim: leaseState === 'expired_candidate',
                 work_run: item.type === 'work_run' || Boolean(item.payload?.work_run_id),
               };
             }).slice(0, 100),
