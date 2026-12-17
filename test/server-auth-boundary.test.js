@@ -1720,3 +1720,62 @@ test('authenticated humans can discover, connect, accept message requests, and e
   assert.equal(genericBypass.status, 404,
     'human Social transcripts remain behind the Social participant routes');
 });
+
+
+test('Social notification APIs are restricted to the owning human user and keep bodies private', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const sender = server.storage.createHouseUser({
+    id: 'notification-http-sender', login_name: 'notification-http-sender', display_name: 'HTTP Sender',
+  });
+  const recipient = server.storage.createHouseUser({
+    id: 'notification-http-recipient', login_name: 'notification-http-recipient', display_name: 'HTTP Recipient',
+  });
+  const senderKey = createUserApiKey();
+  const recipientKey = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: sender.id, key_hash: senderKey.key_hash, key_prefix: senderKey.key_prefix,
+  });
+  server.storage.createHouseUserApiKey({
+    user_id: recipient.id, key_hash: recipientKey.key_hash, key_prefix: recipientKey.key_prefix,
+  });
+  server.api.socialService.updateContactPreferences({ kind: 'user', id: recipient.id }, {
+    request_policy: 'open',
+  });
+  server.api.socialService.sendContactRequest(
+    { kind: 'user', id: sender.id }, { kind: 'user', id: recipient.id },
+    'HTTP_PRIVATE_NOTIFICATION_REQUEST_BODY',
+  );
+
+  const ownerAccess = await fetch(`${baseUrl}/api/v1/social/notifications`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerAccess.status, 403, 'owner Social oversight does not expose human notification inboxes');
+
+  const recipientResponse = await fetch(`${baseUrl}/api/v1/social/notifications`, {
+    headers: { 'X-API-Key': recipientKey.key },
+  });
+  assert.equal(recipientResponse.status, 200);
+  const recipientPage = (await recipientResponse.json()).data;
+  assert.equal(recipientPage.unread_count, 1);
+  assert.equal(recipientPage.notifications[0].actor.display_name, 'HTTP Sender');
+  assert.doesNotMatch(JSON.stringify(recipientPage), /HTTP_PRIVATE_NOTIFICATION_REQUEST_BODY/);
+
+  const senderResponse = await fetch(`${baseUrl}/api/v1/social/notifications`, {
+    headers: { 'X-API-Key': senderKey.key },
+  });
+  assert.equal((await senderResponse.json()).data.total, 0,
+    'notification history is not visible to the other participant');
+
+  const otherUserRead = await fetch(
+    `${baseUrl}/api/v1/social/notifications/${recipientPage.notifications[0].id}/read`,
+    { method: 'POST', headers: { 'X-API-Key': senderKey.key } },
+  );
+  assert.equal(otherUserRead.status, 200);
+  assert.deepEqual((await otherUserRead.json()).data, { updated: false, read: false });
+
+  const readAll = await fetch(`${baseUrl}/api/v1/social/notifications/read-all`, {
+    method: 'POST', headers: { 'X-API-Key': recipientKey.key },
+  });
+  assert.equal(readAll.status, 200);
+  assert.deepEqual((await readAll.json()).data, { updated_count: 1 });
+});
