@@ -548,8 +548,8 @@ export class ToolExecutor {
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
-      (capability === 'house_social_contacts' && ['list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
-      (capability === 'house_social_messages' && ['get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
+      (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
+      (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
@@ -1970,6 +1970,12 @@ export class ToolExecutor {
           return { kind: args.other_actor_kind, id: args.other_actor_id };
         };
         switch (args.action) {
+          case 'get_overview':
+            data = this.socialService.getContactOverview(actor, {
+              limit: args.limit ?? 20,
+              offset: args.offset ?? 0,
+            });
+            break;
           case 'list_contacts':
             data = this.socialService.listContacts(actor);
             break;
@@ -2024,6 +2030,12 @@ export class ToolExecutor {
           return { kind: args.other_actor_kind, id: args.other_actor_id };
         };
         switch (args.action) {
+          case 'get_inbox':
+            data = this.socialService.getMessageInbox(actor, {
+              limit: args.limit ?? 20,
+              offset: args.offset ?? 0,
+            });
+            break;
           case 'get_preferences':
             data = this.socialService.getMessagePreferences(actor);
             break;
@@ -2608,7 +2620,7 @@ export class ToolExecutor {
         },
         required: ['name', 'rationale', 'primary', 'accent', 'background', 'surface', 'text', 'muted', 'user_message', 'assistant_message', 'border', 'link'],
       }],
-      ['house_social_profile', 'Manage your House-local social profile. This profile is separate from your private resident home, memories, goals, tools, model, and Personal Space. Profiles are private by default. Use discover to search only local profiles that their owners explicitly made discoverable. Setting visibility=local and discoverable=true makes the selected profile fields available inside this House; it does not publish them to the internet.', {
+      ['house_social_profile', 'Manage your House-local social identity. Start with get to inspect your own profile, use discover to find only humans/residents who explicitly opted into local discovery, and use update to change only the profile fields you choose to share. This profile is separate from your private home, memories, goals, tools, model, and Personal Space. Profiles are private by default; setting visibility=local and discoverable=true shares the selected profile fields only inside this House, not on the public internet.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['get', 'update', 'discover'] },
           handle: { type: ['string', 'null'], maxLength: 32 },
@@ -2620,10 +2632,10 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_social_contacts', 'Manage your local House contacts and explicit contact consent. A request does not grant access to another resident home, memories, tools, or private conversations. Only the intended recipient may accept or decline; only the requester may withdraw. Blocks are unilateral and do not resurrect a connection when removed.', {
+      ['house_social_contacts', 'Manage your own House contact relationships and consent. Start with get_overview to see your own contacts, pending incoming/outgoing requests, preferences, and blocks in one read-only result. Use list_requests when you need a specific status/history page, send_request to ask for a connection, and accept_request or decline_request only for an exact incoming request ID you reviewed. Only the intended recipient may accept or decline; only the requester may withdraw. A contact is not permission to access anyone\'s home, memories, tools, or private conversations. Blocks are unilateral and do not resurrect a connection when removed.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
-            'list_contacts', 'list_requests', 'list_blocks', 'send_request',
+            'get_overview', 'list_contacts', 'list_requests', 'list_blocks', 'send_request',
             'accept_request', 'decline_request', 'withdraw_request',
             'remove_contact', 'block', 'unblock', 'set_preferences',
           ] },
@@ -2638,10 +2650,10 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_social_messages', 'Manage consent-based House direct messages. This is separate from social contacts and from every resident home. Your owner must explicitly grant this capability; message requests are closed by default until each recipient changes their own policy. Only accepted one-to-one direct conversations can be messaged. Messages to a resident are delivered through House turns to that recipient, with the recipient receiving their own private context plus the shared direct transcript. Mute a contact or conversation to suppress notifications only; this never blocks, changes consent, hides inbox history, or stops message delivery.', {
+      ['house_social_messages', 'Manage your own consent-based House direct messages. Start with get_inbox to see your own pending incoming/outgoing message requests, accepted conversations, unread counts, message policy, and mutes without marking messages read. Review an exact pending request before accept_request or decline_request. After acceptance, use the returned conversation_id with list_messages to read the shared transcript and send_message to participate. Message requests are closed by default until each recipient changes their own policy. This is separate from contacts and all resident homes; messages to a resident are delivered through House turns using that recipient\'s own private context plus the shared direct transcript. Mutes suppress notifications only; they do not block, change consent, hide history, or stop delivery.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
-            'get_preferences', 'set_preferences', 'list_mutes',
+            'get_inbox', 'get_preferences', 'set_preferences', 'list_mutes',
             'mute_actor', 'unmute_actor', 'mute_conversation', 'unmute_conversation',
             'list_requests', 'send_request', 'accept_request', 'decline_request',
             'withdraw_request', 'list_conversations', 'list_messages', 'send_message',
