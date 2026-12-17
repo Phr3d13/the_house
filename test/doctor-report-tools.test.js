@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
-function createHarness({ patientLifecycle = null } = {}) {
+function createHarness({
+  patientLifecycle = null,
+  participants = [{
+    participant_kind: 'resident',
+    participant_id: 'doctor-a',
+    role: 'member',
+    status: 'accepted',
+  }],
+  sourceMessage = null,
+} = {}) {
   const residents = new Map([
     ['doctor-a', { id: 'doctor-a', name: 'Dr. House', status: 'active' }],
     ['patient-a', { id: 'patient-a', name: 'Patient A', status: 'active' }],
@@ -33,7 +42,8 @@ function createHarness({ patientLifecycle = null } = {}) {
     getConversation: id => id === 'doctor-private' ? {
       id, resident_id: 'doctor-a', kind: 'chat', room_id: null,
     } : null,
-    getConversationParticipants: () => [],
+    getConversationParticipants: () => structuredClone(participants),
+    getConversationMessage: id => id === sourceMessage?.id ? structuredClone(sourceMessage) : null,
     listResidentConversationTurns: () => [],
     listConversationTurnToolCalls: () => [],
     listProviderAttempts: () => [],
@@ -101,6 +111,91 @@ async function inspectBeforeReport(harness) {
   assert.equal(typeof inspection.data.inspection_id, 'string');
   return inspection.data.inspection_id;
 }
+
+test('an authenticated House owner can guide a Doctor through a private inspection and same-turn report', async () => {
+  const ownerMessage = {
+    id: 'owner-message-1',
+    conversation_id: 'doctor-private',
+    role: 'user',
+    metadata: { sender: { kind: 'owner', id: 'house-owner' } },
+  };
+  const harness = createHarness({ sourceMessage: ownerMessage });
+  const provenance = {
+    ...harness.provenance,
+    source_message_id: ownerMessage.id,
+  };
+  const inspection = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    { action: 'inspect', resident_id: 'patient-a' },
+    createResidentPrincipal('doctor-a'), null, provenance,
+  );
+
+  assert.equal(inspection.success, true);
+  assert.equal(inspection.data.review_mode, 'owner_guided_private_chat');
+  assert.match(inspection.data.page_id, /^doctor-guided-review-/);
+  const receipt = harness.storage.getAgencyActivity(inspection.data.inspection_id);
+  assert.equal(receipt.details.owner_guided, true);
+  assert.equal(receipt.details.source_message_id, ownerMessage.id);
+
+  const report = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({
+      page_id: inspection.data.page_id,
+      inspection_id: inspection.data.inspection_id,
+    }),
+    createResidentPrincipal('doctor-a'), null, provenance,
+  );
+  assert.equal(report.success, true);
+  assert.equal(report.data.page_id, inspection.data.page_id);
+  const savedReport = [...harness.activities.values()].find(row =>
+    row.details?.doctor_record_type === 'report');
+  assert.ok(savedReport);
+  assert.equal(savedReport.details.incident_id, null);
+  assert.equal(savedReport.details.inspection_id, inspection.data.inspection_id);
+  assert.equal(
+    [...harness.activities.values()].some(row =>
+      row.details?.doctor_record_type === 'incident_reviewed'),
+    false,
+    'an owner-guided discussion must not close a separately paged incident',
+  );
+});
+
+test('an owner-guided Doctor conversation rejects additional or pending participants', async () => {
+  const ownerMessage = {
+    id: 'owner-message-1',
+    conversation_id: 'doctor-private',
+    role: 'user',
+    metadata: { sender: { kind: 'owner', id: 'house-owner' } },
+  };
+  const harness = createHarness({
+    sourceMessage: ownerMessage,
+    participants: [
+      {
+        participant_kind: 'resident',
+        participant_id: 'doctor-a',
+        role: 'member',
+        status: 'accepted',
+      },
+      {
+        participant_kind: 'resident',
+        participant_id: 'patient-a',
+        role: 'member',
+        status: 'pending',
+      },
+    ],
+  });
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    { action: 'inspect', resident_id: 'patient-a' },
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance,
+      source_message_id: ownerMessage.id,
+    },
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /private one-to-one conversation/i);
+  assert.equal(result.not_executed, true);
+});
 
 test('Doctor report is tied to the exact claimed private page and creates an owner-only durable event', async () => {
   const harness = createHarness();
