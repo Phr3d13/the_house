@@ -244,11 +244,22 @@ test('House context enforces history and content-size limits', () => {
     content: 'x'.repeat(100),
   }));
   const storage = makeStorage({
-    countConversationMessages: () => messages.length,
-    listConversationMessages: (id, options = {}) => messages.slice(
-      options.offset || 0,
-      (options.offset || 0) + (options.limit || 50),
-    ),
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(
+        options.offset || 0,
+        (options.offset || 0) + (options.limit || 50),
+      );
+    },
     listMemories: () => [],
     listGoals: () => [],
     listTasks: () => [],
