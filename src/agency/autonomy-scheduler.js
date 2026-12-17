@@ -25,6 +25,84 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
+// A successful model turn is not proof that a Doctor completed its review.
+// Only a durable report tied to this exact Doctor, page, and patient closes it.
+function listAllAgencyActivity(storage, residentId) {
+  if (typeof storage?.listAgencyActivity !== 'function') return null;
+  const activities = [];
+  let previousFirstId = null;
+  try {
+    for (let offset = 0; ; offset += 500) {
+      const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
+      if (!Array.isArray(page)) return null;
+      if (page.length === 0) break;
+      const firstKey = page[0]?.id || JSON.stringify(page[0]);
+      if (firstKey && firstKey === previousFirstId) break;
+      previousFirstId = firstKey || null;
+      activities.push(...page);
+      if (page.length < 500) break;
+    }
+  } catch {
+    return null;
+  }
+  return activities;
+}
+
+function hasVerifiedDoctorPageReport(storage, doctorId, workItem) {
+  if (typeof storage?.listAgencyActivity !== 'function') return false;
+  const patientId = workItem?.payload?.patient_resident_id;
+  if (typeof patientId !== 'string' || !patientId) return false;
+  const activities = listAllAgencyActivity(storage, doctorId);
+  if (!activities) return false;
+  return activities.some(activity => {
+    const details = activity?.details || {};
+    return activity?.resident_id === doctorId &&
+      details.doctor_record_type === 'report' &&
+      details.doctor_resident_id === doctorId &&
+      details.page_id === workItem.id &&
+      details.patient_resident_id === patientId &&
+      typeof details.report_id === 'string' && details.report_id.length > 0 &&
+      typeof details.inspection_id === 'string' && details.inspection_id.length > 0 &&
+      typeof details.inspection_turn_id === 'string' && details.inspection_turn_id.length > 0 &&
+      typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash.length > 0 &&
+      ['issue', 'emergency'].includes(details.severity) &&
+      ['low', 'medium', 'high'].includes(details.confidence) &&
+      typeof details.diagnosis === 'string' && details.diagnosis.trim().length > 0 &&
+      typeof details.recommendation === 'string' && details.recommendation.trim().length > 0 &&
+      Array.isArray(details.evidence);
+  });
+}
+
+function getVerifiedDoctorActionOutcome(storage, doctorId, workItem) {
+  if (typeof storage?.listAgencyActivity !== 'function' ||
+      workItem?.type !== 'doctor_action') return null;
+  const reportId = workItem.payload?.report_id;
+  const patientId = workItem.payload?.patient_resident_id;
+  const targetWorkItemId = workItem.payload?.work_item_id;
+  if (![reportId, patientId, targetWorkItemId].every(value =>
+      typeof value === 'string' && value.length > 0)) return null;
+  const activities = listAllAgencyActivity(storage, doctorId);
+  if (!activities) return null;
+  for (const activity of activities) {
+    const details = activity?.details || {};
+    if (activity?.resident_id !== doctorId ||
+        details.doctor_resident_id !== doctorId ||
+        details.report_id !== reportId ||
+        details.action_work_item_id !== workItem.id ||
+        details.patient_resident_id !== patientId ||
+        details.target_work_item_id !== targetWorkItemId) continue;
+    if (details.doctor_record_type === 'action_result' &&
+        typeof details.recovery_action === 'string' && details.recovery_action.length > 0) {
+      return { kind: 'action_result', recovery_action: details.recovery_action };
+    }
+    if (details.doctor_record_type === 'action_approval' &&
+        ['denied', 'expired'].includes(activity.status)) {
+      return { kind: 'approval_resolved', approval_status: activity.status };
+    }
+  }
+  return null;
+}
+
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -1143,6 +1221,12 @@ export class AutonomyScheduler {
           return socialRequest.requestKind !== 'message' ||
             this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
         }
+        if (item.type === 'doctor_page' || item.type === 'doctor_action') {
+          // Doctor work is sensitive operational authority. Re-check the
+          // explicit grant at dispatch time so revocation leaves pages pending.
+          return autonomyEnabled &&
+            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
+        }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
         return run && ['queued', 'running'].includes(run.status);
@@ -1157,6 +1241,15 @@ export class AutonomyScheduler {
       // explicit resident-choice rest guard above blocks all background
       // inference, including dreaming. DreamingCoordinator enforces its own
       // interval/threshold for ordinary session rest.
+      const hasBlockedDoctorWorkBeforeDreaming = lifecycle.items.some(item =>
+        ['doctor_page', 'doctor_action'].includes(item.type) &&
+        isRecoverable(item) && !isRunnableWorkItem(item));
+      if (pendingWork.length === 0 && hasBlockedDoctorWorkBeforeDreaming) {
+        // Do not run dreaming or synthesize other work while an appointed
+        // Doctor's page is waiting for its capability/admission gate.
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       const dreamingDeferred = autonomyEnabled && lifecycle.mode === 'asleep' &&
         pendingWork.length === 0 && this.dreamingCoordinator &&
         this.#shouldDeferScheduledDreaming();
@@ -1294,6 +1387,16 @@ export class AutonomyScheduler {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
       }
+      const hasBlockedDoctorWork = lifecycle.items.some(item =>
+        ['doctor_page', 'doctor_action'].includes(item.type) &&
+        isRecoverable(item) && !isRunnableWorkItem(item));
+      if (pendingWork.length === 0 && hasBlockedDoctorWork) {
+        // A revoked Doctor appointment is a durable admission hold. Do not
+        // replace its gated page with a generic awake/scheduled work item.
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       let hasPendingWork = pendingWork.length > 0;
       // An awake resident remains entitled to resume after a House restart.
       // Do not rely on an old timer or a generated continuation token to
@@ -1351,7 +1454,7 @@ export class AutonomyScheduler {
 
       // Make the resource decision before claiming or creating a work item.
       // Deferral leaves durable queue entries untouched for a later healthy tick.
-      const selectedItem = pendingWork.find(item => !this.#shouldDeferWorkItem(item)) || null;
+      let selectedItem = pendingWork.find(item => !this.#shouldDeferWorkItem(item)) || null;
       if (hasPendingWork && !selectedItem) {
         this.#recordResourceDeferral(resident.id, pendingWork[0]?.type || 'background_work');
         continue;
@@ -1362,12 +1465,17 @@ export class AutonomyScheduler {
       }
 
       if (!hasPendingWork) {
+        const scheduledWorkItemId = `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`;
         await this.workStack.enqueue(resident.id, {
-          id: `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`,
+          id: scheduledWorkItemId,
           type: 'self_directed',
           source_id: `scheduled-wake:${settings.next_wake_at}`,
           payload: { reason: 'scheduled_wake' },
         });
+        const refreshedLifecycle = this.workStack.list(resident.id);
+        selectedItem = refreshedLifecycle.items.find(item =>
+          item.id === scheduledWorkItemId && isRecoverable(item) && isRunnableWorkItem(item)) || null;
+        if (!selectedItem) continue;
       }
       // Explicit long-running work is processed one bounded slice at a time.
       // When ordinary autonomy is disabled, claim only the selected work-run
@@ -1394,11 +1502,19 @@ export class AutonomyScheduler {
         (selectedRun ? Math.min(selectedRun.slice_timeout_ms, selectedRunRemainingMs) : defaultSliceTimeoutMs) + 60_000);
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
-        ...(selectedItem ? { workItemId: selectedItem.id } : {}),
+        workItemId: selectedItem.id,
         ...(ownerApprovedRecoveryId && selectedItem?.id === ownerApprovedRecoveryId
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
+          (!autonomyEnabled ||
+           this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+          reason: 'doctor_capability_revoked_before_dispatch',
+        });
+        continue;
+      }
       if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&
@@ -1535,22 +1651,53 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
-        const cycleStatus = yieldedForHuman ? 'yielded' :
+        let cycleStatus = yieldedForHuman ? 'yielded' :
           result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
             outcomeUncertain ? 'failed' :
               result?.success ? (result.data?.status || 'completed') : 'failed';
-        const cycleError = result?.data?.error || result?.error ||
-          (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
-        const retryScheduled = cycleStatus === 'failed' &&
-          result?.data?.safe_to_retry === true &&
-          workItem.attempts < 3;
+        const doctorPageReportVerified = workItem.type === 'doctor_page' &&
+          hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
+        const doctorPageNeedsReview = workItem.type === 'doctor_page' && !doctorPageReportVerified;
+        const doctorActionOutcome = workItem.type === 'doctor_action'
+          ? getVerifiedDoctorActionOutcome(this.storage, resident.id, workItem)
+          : null;
+        const doctorActionNeedsReview = workItem.type === 'doctor_action' && !doctorActionOutcome;
+        const doctorWorkItemNeedsReview = doctorPageNeedsReview || doctorActionNeedsReview;
+        if (doctorPageReportVerified || doctorActionOutcome) {
+          // Durable, provenance-checked House records are the completion proof
+          // even if the conversational turn was interrupted after the commit.
+          cycleStatus = 'completed';
+        } else if (doctorWorkItemNeedsReview && !['yielded', 'paused'].includes(cycleStatus)) {
+          // Narrative-only, cancelled, or failed turns must not consume a
+          // mandatory review or an owner-authorized follow-up page.
+          cycleStatus = 'failed';
+        }
+        const cycleError = doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+          ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
+          : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+            ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
+            : result?.data?.error || result?.error ||
+              (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        // Doctor pages stay pending until a matching House receipt exists.
+        // Follow-up pages stay pending until an exact action result or an
+        // explicit owner denial/approval expiry is durably recorded.
+        // Unknown provider outcomes never receive an automatic retry deadline.
+        const retryScheduled = doctorWorkItemNeedsReview
+          ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
+          : cycleStatus === 'failed' &&
+            result?.data?.safe_to_retry === true &&
+            workItem.attempts < 3;
+        const retryDelayMs = doctorWorkItemNeedsReview
+          ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
+          : Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)));
         const retryAt = retryScheduled
-          ? new Date(this.now().getTime() + Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)))).toISOString()
+          ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
-          cycleStatus === 'completed' ? 'completed' :
-            cycleStatus === 'cancelled' ? 'cancelled' :
-              ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
+          doctorWorkItemNeedsReview ? 'pending' :
+            cycleStatus === 'completed' ? 'completed' :
+              cycleStatus === 'cancelled' ? 'cancelled' :
+                ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
           {
             turn_id: result?.data?.turn?.id || null,
             status: cycleStatus,

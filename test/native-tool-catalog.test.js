@@ -143,7 +143,7 @@ test('opt-in Doctor role is discoverable only through its owner-granted capabili
   assert.ok(definition);
   assert.deepEqual(
     definition.function.parameters.properties.action.enum,
-    ['overview', 'inspect', 'reconcile_stale_work'],
+    ['overview', 'inspect', 'report', 'reconcile_stale_work'],
   );
   assert.match(definition.function.description, /disabled by default/);
   assert.match(definition.function.description, /does not grant access to patient conversations/);

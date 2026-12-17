@@ -60,11 +60,26 @@ export class ToolApprovalManager {
     const argsHash = createHash('sha256').update(JSON.stringify(canonical(args))).digest('hex');
     const id = randomUUID();
     const requestedAt = new Date().toISOString();
+    const auditInput = input.audit_context && typeof input.audit_context === 'object' &&
+      !Array.isArray(input.audit_context) ? input.audit_context : {};
+    const doctorActionAudit = input.toolName === 'house_doctor' &&
+      typeof auditInput.report_id === 'string' && auditInput.report_id.length > 0 &&
+      typeof auditInput.action_work_item_id === 'string' && auditInput.action_work_item_id.length > 0 &&
+      typeof auditInput.patient_resident_id === 'string' && auditInput.patient_resident_id.length > 0 &&
+      typeof auditInput.target_work_item_id === 'string' && auditInput.target_work_item_id.length > 0
+      ? {
+          report_id: auditInput.report_id.slice(0, 200),
+          action_work_item_id: auditInput.action_work_item_id.slice(0, 200),
+          patient_resident_id: auditInput.patient_resident_id.slice(0, 200),
+          target_work_item_id: auditInput.target_work_item_id.slice(0, 200),
+        }
+      : null;
     const entry = {
       id, residentId: input.residentId, residentName: input.residentName || 'Resident',
       toolName: input.toolName, sessionId,
       description: input.description || 'Resident requested a diagnostic operation.',
       arguments: args, argumentsHash: argsHash, requestedAt,
+      auditContext: doctorActionAudit,
       expiresAt: new Date(Date.now() + this.timeoutMs).toISOString(),
       resolve: null, timer: null, abortHandler: null, signal: input.signal || null,
     };
@@ -115,6 +130,12 @@ export class ToolApprovalManager {
           invocation_id: entry.id,
           tool_id: entry.toolName,
           arguments_hash: entry.argumentsHash,
+          ...(entry.auditContext ? {
+            doctor_record_type: 'action_approval',
+            doctor_resident_id: entry.residentId,
+            ...entry.auditContext,
+            approval_recorded_at: new Date().toISOString(),
+          } : {}),
           ...(reason ? { reason: String(reason).slice(0, 500) } : {}),
         },
       });

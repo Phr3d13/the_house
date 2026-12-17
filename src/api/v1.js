@@ -28,6 +28,7 @@ import {
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+import { getDoctorPrivateActivityType, isDoctorPrivateActivity } from '../security/doctor-confidentiality.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
@@ -88,6 +89,229 @@ function projectHouseTurnTiming(turn, nowMs = Date.now()) {
       ? 0
       : Math.max(0, Math.round(elapsedEnd - timerStartedAt)),
   };
+}
+
+function listResidentDoctorIncidents(storage, residentId) {
+  if (typeof storage?.listAgencyActivity !== 'function') {
+    return { has_incident_records: false, incidents: [] };
+  }
+  const activities = [];
+  let previousPatientPageFirstId = null;
+  for (let offset = 0; ; offset += 500) {
+    const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
+    if (!Array.isArray(page) || page.length === 0) break;
+    const firstKey = page[0]?.id || JSON.stringify(page[0]);
+    if (firstKey && firstKey === previousPatientPageFirstId) break;
+    previousPatientPageFirstId = firstKey || null;
+    activities.push(...page);
+    if (page.length < 500) break;
+  }
+  // A report is stored in the Doctor's activity stream, while the incident
+  // belongs to the patient's stream. Read all resident streams so a crash
+  // between report persistence and the patient-side closure marker cannot
+  // cause an already examined incident to be reissued.
+  const residentsResult = typeof storage.listResidents === 'function'
+    ? storage.listResidents({ page: 1, perPage: 1000 }) : null;
+  const residents = Array.isArray(residentsResult)
+    ? [...residentsResult] : [...(residentsResult?.data || [])];
+  const totalPages = Array.isArray(residentsResult) ? 1 :
+    (Number.isSafeInteger(residentsResult?.pagination?.total_pages) && residentsResult.pagination.total_pages >= 1
+      ? residentsResult.pagination.total_pages
+      : (Number.isSafeInteger(residentsResult?.pagination?.total)
+        ? Math.max(1, Math.ceil(residentsResult.pagination.total / 1000)) : 1));
+  for (let page = 2; page <= totalPages; page += 1) {
+    const next = storage.listResidents({ page, perPage: 1000 });
+    const rows = Array.isArray(next) ? next : (next?.data || []);
+    if (!rows.length) break;
+    residents.push(...rows);
+  }
+  const reportRecords = [];
+  for (const doctor of residents) {
+    if (!doctor?.id || doctor.id === residentId) continue;
+    let previousDoctorPageFirstId = null;
+    for (let offset = 0; ; offset += 500) {
+      const page = storage.listAgencyActivity(doctor.id, { limit: 500, offset });
+      if (!Array.isArray(page) || page.length === 0) break;
+      // Defensive against adapters/mocks that ignore offset and repeat a full
+      // page forever. Real storage pages have unique activity IDs.
+      const firstKey = page[0]?.id || JSON.stringify(page[0]);
+      if (firstKey && firstKey === previousDoctorPageFirstId) break;
+      previousDoctorPageFirstId = firstKey || null;
+      reportRecords.push(...page.filter(activity => getDoctorPrivateActivityType(activity) === 'report'));
+      if (page.length < 500) break;
+    }
+  }
+  const verifiedReports = new Map();
+  for (const activity of reportRecords) {
+    const details = activity?.details || {};
+    if (details.patient_resident_id === residentId &&
+        typeof details.incident_id === 'string' && details.incident_id &&
+        typeof details.report_id === 'string' && details.report_id &&
+        typeof details.inspection_id === 'string' && details.inspection_id &&
+        typeof details.inspection_turn_id === 'string' && details.inspection_turn_id &&
+        typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash &&
+        typeof details.page_id === 'string' && details.page_id &&
+        (!details.doctor_resident_id || details.doctor_resident_id === activity.resident_id)) {
+      verifiedReports.set(details.report_id, { ...details, activity_resident_id: activity.resident_id });
+    }
+  }
+  // The report is the primary proof. A patient-side marker is accepted only
+  // when it points back to that exact durable report, Doctor, patient and page.
+  const reviewed = new Set();
+  for (const report of verifiedReports.values()) reviewed.add(report.incident_id);
+  for (const activity of activities) {
+    const details = activity?.details || {};
+    if (getDoctorPrivateActivityType(activity) !== 'incident_reviewed') continue;
+    const report = verifiedReports.get(details.report_id);
+    if (report &&
+        details.patient_resident_id === residentId &&
+        details.incident_id === report.incident_id &&
+        details.doctor_resident_id === report.activity_resident_id &&
+        details.page_id === report.page_id) {
+      reviewed.add(details.incident_id);
+    }
+  }
+  const assigned = new Set(activities
+    .filter(activity => getDoctorPrivateActivityType(activity) === 'incident_assignment')
+    .map(activity => activity.details?.assignment_id)
+    .filter(value => typeof value === 'string' && value.length > 0));
+  const incidentById = new Map();
+  for (const activity of activities) {
+    const recordType = getDoctorPrivateActivityType(activity);
+    if (!['incident', 'incident_delivery_failure'].includes(recordType)) continue;
+    const details = activity.details || {};
+    if (typeof details.incident_id !== 'string' || !details.incident_id) continue;
+    const candidate = {
+      incident_id: details.incident_id,
+      patient_resident_id: residentId,
+      patient_name: details.patient_name || residentId,
+      pause_reason: details.pause_reason || 'owner_pause',
+      paused_at: details.paused_at || activity.created_at || null,
+      source_activity_id: activity.id || null,
+    };
+    const existing = incidentById.get(candidate.incident_id);
+    // Prefer the original incident record; retain the delivery-failure
+    // journal as a recoverable fallback when the first write never committed.
+    if (!existing || recordType === 'incident') incidentById.set(candidate.incident_id, candidate);
+  }
+  // Reconstruct pause transitions written by House versions before the
+  // confidential Doctor incident journal existed. Owner lifecycle decisions
+  // are durable audit records; replaying pause/stop/resume (rather than treating
+  // every pause command as a new event) preserves the transition semantics.
+  const ownerControlEvents = activities
+    .filter(activity => activity?.activity_type === 'decision' &&
+      activity.details?.actor === 'house-owner' &&
+      ['pause', 'stop', 'resume'].includes(activity.details?.action) &&
+      typeof activity.created_at === 'string' &&
+      Number.isFinite(Date.parse(activity.created_at)))
+    .sort((left, right) => Date.parse(left.created_at) - Date.parse(right.created_at) ||
+      String(left.id || '').localeCompare(String(right.id || '')));
+  const legacyTransitions = [];
+  let ownerPausedInHistory = false;
+  for (const activity of ownerControlEvents) {
+    const action = activity.details.action;
+    if (action === 'resume') {
+      ownerPausedInHistory = false;
+      continue;
+    }
+    if (ownerPausedInHistory) continue;
+    ownerPausedInHistory = true;
+    const sourceActivityId = typeof activity.id === 'string' && activity.id
+      ? activity.id : activity.created_at;
+    legacyTransitions.push({
+      incident_id: `owner-pause:${residentId}:legacy:${sourceActivityId}`,
+      patient_resident_id: residentId,
+      patient_name: activity.details.patient_name || storage.getResident?.(residentId)?.name || residentId,
+      pause_reason: activity.details.reason || 'owner_pause',
+      paused_at: activity.created_at,
+      source_activity_id: activity.id || null,
+    });
+  }
+  // Newer House versions write both an incident journal record and the
+  // ordinary owner-control audit entry. Match those one-to-one by reason and
+  // nearby timestamps so the compatibility pass never creates a second page.
+  const journalIncidents = [...incidentById.values()];
+  const possibleMatches = [];
+  for (const journal of journalIncidents) {
+    const journalTime = Date.parse(journal.paused_at);
+    if (!Number.isFinite(journalTime)) continue;
+    for (const legacy of legacyTransitions) {
+      if ((journal.pause_reason || 'owner_pause') !== legacy.pause_reason) continue;
+      const distanceMs = Math.abs(journalTime - Date.parse(legacy.paused_at));
+      if (distanceMs <= 5 * 60_000) {
+        possibleMatches.push({
+          journal_id: journal.incident_id,
+          legacy_id: legacy.incident_id,
+          distance_ms: distanceMs,
+        });
+      }
+    }
+  }
+  // Resolve closest pairs first, one-to-one. This avoids an older pause event
+  // consuming a journal record that belongs to a later, nearer pause event.
+  possibleMatches.sort((left, right) =>
+    left.distance_ms - right.distance_ms ||
+    left.journal_id.localeCompare(right.journal_id) ||
+    left.legacy_id.localeCompare(right.legacy_id));
+  const matchedJournalIds = new Set();
+  const matchedLegacyIds = new Set();
+  for (const pair of possibleMatches) {
+    if (matchedJournalIds.has(pair.journal_id) || matchedLegacyIds.has(pair.legacy_id)) continue;
+    matchedJournalIds.add(pair.journal_id);
+    matchedLegacyIds.add(pair.legacy_id);
+  }
+  for (const legacy of legacyTransitions) {
+    if (!matchedLegacyIds.has(legacy.incident_id)) incidentById.set(legacy.incident_id, legacy);
+  }
+  const incidents = [...incidentById.values()];
+  return {
+    has_incident_records: incidents.length > 0,
+    incidents: incidents
+      .filter(incident => !reviewed.has(incident.incident_id))
+      .map(incident => ({
+        ...incident,
+        assigned_doctors: assigned,
+      })),
+  };
+}
+
+async function queueDoctorIncidentReview({ storage, workStack, doctor, incident }) {
+  const assignmentId = `doctor-incident-assignment:${incident.incident_id}:${doctor.id}`;
+  const existingAssignment = storage?.getAgencyActivity?.(assignmentId);
+  if (existingAssignment) return { duplicate: true, assigned: true, item: null };
+  const pageId = `doctor-page:${incident.incident_id}:${doctor.id}`;
+  const queued = await workStack.enqueue(doctor.id, {
+    id: pageId,
+    type: 'doctor_page',
+    source_id: incident.incident_id,
+    payload: {
+      page_kind: 'owner_pause_review',
+      incident_id: incident.incident_id,
+      severity: 'issue',
+      patient_resident_id: incident.patient_resident_id,
+      patient_name: incident.patient_name,
+      pause_reason: incident.pause_reason,
+      paused_at: incident.paused_at,
+      instruction: 'Review the operational state associated with this exact owner-pause incident. The resident may still be paused or may since have resumed; establish the current state from House evidence. Report the historical pause and current findings accurately. Do not unpause the resident or perform recovery without the exact owner approval required by House.',
+    },
+  });
+  const assignmentRecord = storage?.addAgencyActivity?.({
+    id: assignmentId,
+    resident_id: incident.patient_resident_id,
+    activity_type: 'note',
+    status: 'queued',
+    summary: 'House assigned a private Doctor review for an owner-pause incident',
+    details: {
+      doctor_record_type: 'incident_assignment',
+      incident_id: incident.incident_id,
+      assignment_id: assignmentId,
+      patient_resident_id: incident.patient_resident_id,
+      doctor_resident_id: doctor.id,
+      doctor_page_id: pageId,
+    },
+  });
+  if (!assignmentRecord) throw new Error('House could not persist the Doctor incident assignment receipt');
+  return { ...queued, assigned: true };
 }
 
 function getToolCallDisplayTarget(capability, args = {}) {
@@ -1311,7 +1535,105 @@ export class HouseAPI {
       summary: `Owner ${body.enabled ? 'enabled' : 'revoked'} resident capability: ${capability}`,
       details: { capability, enabled: body.enabled, actor: 'house-owner' },
     });
-    return { success: true, data, timestamp: new Date().toISOString() };
+
+    // Preserve the synchronous API contract for every ordinary capability.
+    // Appointing a Doctor is the one case that also needs durable queue work.
+    if (capability !== 'house_doctor' || body.enabled !== true) {
+      return { success: true, data, timestamp: new Date().toISOString() };
+    }
+
+    return (async () => {
+      let doctorPagesQueued = 0;
+      let doctorPageError = null;
+      try {
+        if (!this.workStack?.enqueue || typeof this.storage.listResidents !== 'function' ||
+            typeof this.storage.isResidentCapabilityEnabled !== 'function') {
+          throw new Error('House cannot backfill paused-resident Doctor reviews');
+        }
+        const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+        const residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+        const totalPages = Array.isArray(first) ? 1 :
+          (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+            ? first.pagination.total_pages
+            : (Number.isSafeInteger(first?.pagination?.total)
+              ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+        for (let page = 2; page <= totalPages; page += 1) {
+          const next = this.storage.listResidents({ page, perPage: 1000 });
+          const rows = Array.isArray(next) ? next : (next?.data || []);
+          if (!rows.length) break;
+          residents.push(...rows);
+        }
+        for (const patient of residents) {
+          if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
+          const lifecycle = this.workStack.list(patient.id);
+          let incidentState = listResidentDoctorIncidents(this.storage, patient.id);
+          // Older installations may have an owner-paused resident from before
+          // incident journaling existed. Create one bounded legacy incident,
+          // but never recreate an incident that was already reviewed.
+          if (!incidentState.has_incident_records && lifecycle.owner_paused === true) {
+            const pausedAt = typeof lifecycle.owner_paused_at === 'string' && lifecycle.owner_paused_at
+              ? lifecycle.owner_paused_at : new Date().toISOString();
+            const incidentId = `owner-pause:${patient.id}:${pausedAt}`;
+            const incidentRecordId = `doctor-incident:${incidentId}`;
+            if (!this.storage.getAgencyActivity?.(incidentRecordId)) {
+              this.storage.addAgencyActivity?.({
+                id: incidentRecordId,
+                resident_id: patient.id,
+                activity_type: 'note',
+                status: 'open',
+                summary: 'House recorded a legacy owner-pause incident for confidential Doctor review',
+                details: {
+                  doctor_record_type: 'incident',
+                  incident_id: incidentId,
+                  patient_resident_id: patient.id,
+                  patient_name: patient.name || patient.id,
+                  pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+                  paused_at: pausedAt,
+                },
+              });
+            }
+            incidentState = listResidentDoctorIncidents(this.storage, patient.id);
+            if (!incidentState.has_incident_records) {
+              incidentState = {
+                has_incident_records: false,
+                incidents: [{
+                  incident_id: incidentId,
+                  patient_resident_id: patient.id,
+                  patient_name: patient.name || patient.id,
+                  pause_reason: lifecycle.owner_pause_reason || 'owner_pause',
+                  paused_at: pausedAt,
+                  assigned_doctors: new Set(),
+                }],
+              };
+            }
+          }
+          for (const incident of incidentState.incidents) {
+
+            const assignmentId = `doctor-incident-assignment:${incident.incident_id}:${residentId}`;
+            if (incident.assigned_doctors?.has(assignmentId)) continue;
+            const queued = await queueDoctorIncidentReview({
+              storage: this.storage,
+              workStack: this.workStack,
+              doctor: { id: residentId },
+              incident,
+            });
+            if (!queued.duplicate) doctorPagesQueued += 1;
+          }
+        }
+      } catch (error) {
+        doctorPageError = error.message;
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId, activity_type: 'error',
+          summary: 'House could not backfill Doctor review pages for previously paused residents',
+          details: { reason: doctorPageError, actor: 'house-pager' },
+        });
+      }
+      return {
+        success: true,
+        data: { ...data, doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError },
+        timestamp: new Date().toISOString(),
+      };
+    })();
   }
 
   getResidentVisualIdentity(residentId) {
@@ -1492,7 +1814,78 @@ export class HouseAPI {
     const paused = action !== 'resume';
     const reason = typeof body.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 500) : `owner_${action}`;
-    await this.workStack.setOwnerPaused(residentId, paused, reason);
+    const pauseResult = await this.workStack.setOwnerPaused(residentId, paused, reason);
+    let doctorPagesQueued = 0;
+    let doctorPageError = null;
+    // Persist the incident even when no Doctor is appointed yet. Appointment
+    // later can deliver the review even if this resident has since resumed.
+    if (paused && lifecycleBeforeControl.owner_paused !== true) {
+      const pausedAt = pauseResult.state.owner_paused_at || new Date().toISOString();
+      const incidentId = `owner-pause:${residentId}:${pausedAt}`;
+      const incidentRecordId = `doctor-incident:${incidentId}`;
+      const patient = this.storage.getResident(residentId);
+      const incident = {
+        incident_id: incidentId,
+        patient_resident_id: residentId,
+        patient_name: typeof patient?.name === 'string' ? patient.name : residentId,
+        pause_reason: reason,
+        paused_at: pausedAt,
+      };
+      try {
+        if (typeof this.storage.addAgencyActivity !== 'function') {
+          throw new Error('House cannot persist the Doctor review incident');
+        }
+        if (!this.storage.getAgencyActivity?.(incidentRecordId)) {
+          const savedIncident = this.storage.addAgencyActivity({
+            id: incidentRecordId,
+            resident_id: residentId,
+            activity_type: 'note',
+            status: 'open',
+            summary: 'House recorded an owner-pause incident for confidential Doctor review',
+            details: { doctor_record_type: 'incident', ...incident },
+          });
+          if (!savedIncident) throw new Error('House could not persist the owner-pause Doctor incident');
+        }
+        if (typeof this.storage.listResidents !== 'function' ||
+            typeof this.storage.isResidentCapabilityEnabled !== 'function') {
+          throw new Error('House cannot enumerate appointed Doctors');
+        }
+        const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+        let residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+        const totalPages = Array.isArray(first) ? 1 :
+          (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+            ? first.pagination.total_pages
+            : (Number.isSafeInteger(first?.pagination?.total) ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+        for (let page = 2; page <= totalPages; page += 1) {
+          const next = this.storage.listResidents({ page, perPage: 1000 });
+          const rows = Array.isArray(next) ? next : (next?.data || []);
+          if (!rows.length) break;
+          residents.push(...rows);
+        }
+        for (const doctor of residents) {
+          if (!doctor?.id || doctor.id === residentId ||
+              this.storage.isResidentCapabilityEnabled(doctor.id, 'house_doctor') !== true) continue;
+          const queued = await queueDoctorIncidentReview({
+            storage: this.storage, workStack: this.workStack, doctor, incident,
+          });
+          if (!queued.duplicate) doctorPagesQueued += 1;
+        }
+      } catch (error) {
+        // The owner pause itself remains authoritative; the incident is kept
+        // open if it was persisted, and the owner receives the paging failure.
+        doctorPageError = error.message;
+        this.storage.addAgencyActivity?.({
+          resident_id: residentId, activity_type: 'error',
+          summary: 'House could not complete Doctor incident delivery for an owner pause',
+          details: {
+            doctor_record_type: 'incident_delivery_failure',
+            ...incident,
+            reason: doctorPageError,
+            actor: 'house-pager',
+          },
+        });
+      }
+    }
     const settings = this.storage.getResidentAutonomySettings(residentId) || {};
     this.storage.updateResidentAutonomySettings(residentId, {
       ...settings,
@@ -1569,7 +1962,7 @@ export class HouseAPI {
     });
     return {
       success: true,
-      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId) },
+      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId), doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError },
       timestamp: new Date().toISOString(),
     };
   }
@@ -2129,8 +2522,16 @@ export class HouseAPI {
     let explicitSourceLookupsAvailable = explicitSourceIds.length === 0 ||
       typeof this.storage.getConversationTurn === 'function';
     const existingExplicitSourceTurn = explicitSourceIds.some(id => {
-      try { return Boolean(this.storage.getConversationTurn?.(id)); }
-      catch {
+      try {
+        const candidate = this.storage.getConversationTurn?.(id) || null;
+        // Continuation checkpoints retain prior-turn lineage in source_event_ids.
+        // Only a turn for this exact attempt can prove that the current attempt
+        // crossed House's durable turn-creation boundary.
+        return Boolean(candidate &&
+          candidate.resident_id === residentId &&
+          (!checkpoint.conversation_id || candidate.conversation_id === checkpoint.conversation_id) &&
+          (!attemptKey || candidate.idempotency_key === attemptKey));
+      } catch {
         explicitSourceLookupsAvailable = false;
         return true;
       }
@@ -2972,6 +3373,7 @@ export class HouseAPI {
     const cycleSource = workItem ? 'house-resident-work-cycle'
       : ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle';
     const workContext = workItem ? JSON.stringify({
+      id: workItem.id,
       type: workItem.type,
       source_id: workItem.source_id,
       payload: workItem.payload,
@@ -2988,7 +3390,32 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'social_request'
+        : workItem.type === 'doctor_page'
+          ? [
+              'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of an owner-pause incident. The resident may still be paused or may since have resumed. Establish and report the current operational state; do not mistake a historical pause for a current hold. A pause is a request for examination, not proof of an emergency.',
+              `PAGE ID: ${workItem.id || 'unknown'}`,
+              `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
+              `PATIENT NAME: ${workItem.payload?.patient_name || 'unknown'}`,
+              `OWNER PAUSE REASON: ${workItem.payload?.pause_reason || 'not provided'}`,
+              `PAUSED AT: ${workItem.payload?.paused_at || 'not recorded'}`,
+              `INCIDENT ID: ${workItem.payload?.incident_id || workItem.source_id || 'unknown'}`,
+              'Use house_doctor action=inspect for this exact patient. You are authorized only to inspect bounded operational metadata. Do not seek or read the patient’s conversations, messages, memories, prompts, workspace files, goals, tasks, or private Social content. Do not copy patient-specific findings into long-term memories, scratch, documents, tool-learning notes, or shared House content; the durable owner-only Doctor report is the official record.',
+              'Classify as issue by default. Use emergency only when the available operational evidence supports a credible, imminent serious threat to resident identity, memory/data integrity, safety, or continuity. A pause by itself, a missing signal, a lease expiry, or uncertainty is not an emergency. State unknown rather than inventing evidence.',
+              'Prepare a concise diagnosis, evidence list, confidence (low/medium/high), recommended action, whether the owner must act, and whether one exact owner approval is required. Explain why the evidence supports your confidence and recommendation.',
+              'After inspect succeeds, copy its House-issued inspection_id exactly into the report. Submit with house_doctor action=report, the exact PAGE ID above, exact patient resident ID, and inspection_id from this same private work turn. Include severity, confidence, diagnosis, evidence, recommendation, owner_action_required, approval_required, and owner_action when needed.',
+              'Do not attempt reconciliation during this review slice. If inspection proves that the only safe next step is reconciliation of one exact expired ordinary work claim, request approval in the report using proposed_action=reconcile_stale_work and the exact work_item_id. House will verify the preconditions again and schedule a separate slice; the existing one-use owner approval wall remains mandatory.',
+              'Never request reconciliation for a work run, unverified/missing expiry, live lease, active/queued inference, provider uncertainty, multiple claims, or anything whose exact attempt outcome is not independently verifiable. Never unpause the patient, replay a provider request, replay a tool call, or bypass any safety hold.',
+            ].join('\n')
+          : workItem.type === 'doctor_action'
+            ? [
+                'HOUSE DOCTOR ACTION: Continue one exact, separately approved recovery proposal from your prior Doctor report.',
+                `REPORT ID: ${workItem.payload?.report_id || 'unknown'}`,
+                `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
+                `EXACT WORK ITEM ID: ${workItem.payload?.work_item_id || 'unknown'}`,
+                'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
+                'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
+              ].join('\n')
+          : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
               `REQUEST KIND: ${workItem.payload?.request_kind || 'unknown'}`,
@@ -3421,9 +3848,11 @@ export class HouseAPI {
     };
   }
 
-  listAgencyActivity(residentId, query = {}) {
+  listAgencyActivity(residentId, query = {}, principal = null) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    const activities = this.storage.listAgencyActivity(residentId, query).map(activity => {
+    const visibleActivities = this.storage.listAgencyActivity(residentId, query).filter(activity =>
+      principal?.kind === 'owner' || !isDoctorPrivateActivity(activity));
+    const activities = visibleActivities.map(activity => {
       const turnId = activity.details?.turn_id;
       const turn = turnId && typeof this.storage.getConversationTurn === 'function'
         ? this.storage.getConversationTurn(turnId)
@@ -3440,6 +3869,161 @@ export class HouseAPI {
       };
     });
     return { success: true, data: activities, timestamp: new Date().toISOString() };
+  }
+
+
+  listDoctorReports({ limit = 25 } = {}) {
+    if (typeof this.storage?.listResidents !== 'function' ||
+        typeof this.storage?.listAgencyActivity !== 'function') {
+      return { success: false, error: 'Doctor report storage is unavailable', timestamp: new Date().toISOString() };
+    }
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 25;
+    const reports = [];
+    const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+    const residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+    const totalPages = Array.isArray(first) ? 1 :
+      (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+        ? first.pagination.total_pages
+        : (Number.isSafeInteger(first?.pagination?.total)
+          ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+    for (let page = 2; page <= totalPages; page += 1) {
+      const next = this.storage.listResidents({ page, perPage: 1000 });
+      const rows = Array.isArray(next) ? next : (next?.data || []);
+      if (!rows.length) break;
+      residents.push(...rows);
+    }
+    for (const doctor of residents) {
+      if (!doctor?.id) continue;
+      const activities = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = this.storage.listAgencyActivity(doctor.id, { limit: 500, offset });
+        if (!Array.isArray(page) || page.length === 0) break;
+        activities.push(...page);
+        if (page.length < 500) break;
+      }
+      const dispatches = new Map();
+      const actionResults = new Map();
+      const actionApprovals = new Map();
+      const acknowledged = new Set();
+      for (const activity of activities) {
+        const details = activity.details || {};
+        const recordType = getDoctorPrivateActivityType(activity);
+        if (recordType === 'report_dispatch' && details.report_id) {
+          dispatches.set(details.report_id, details);
+        } else if (recordType === 'action_result' && details.report_id) {
+          actionResults.set(details.report_id, details);
+        } else if (recordType === 'action_approval' && details.report_id && details.action_work_item_id) {
+          const existing = actionApprovals.get(details.action_work_item_id);
+          const recordedAt = details.approval_recorded_at || activity.created_at || null;
+          const existingRecordedAt = existing?.approval_recorded_at || existing?.created_at || null;
+          if (!existing || (Date.parse(recordedAt || '') || 0) >= (Date.parse(existingRecordedAt || '') || 0)) {
+            actionApprovals.set(details.action_work_item_id, {
+              ...details, approval_status: activity.status || 'unknown', created_at: activity.created_at || null,
+            });
+          }
+        } else if (recordType === 'report_acknowledged' && details.report_id) {
+          acknowledged.add(details.report_id);
+        }
+      }
+      let doctorWorkItems = [];
+      try {
+        doctorWorkItems = this.workStack?.list?.(doctor.id)?.items || [];
+      } catch {
+        // The durable report remains readable even when lifecycle detail is unavailable.
+      }
+      for (const activity of activities) {
+        if (getDoctorPrivateActivityType(activity) !== 'report') continue;
+        const details = activity.details || {};
+        const reportId = details.report_id || activity.id;
+        if (acknowledged.has(reportId)) continue;
+        const dispatch = dispatches.get(reportId) || {};
+        const actionResult = actionResults.get(reportId) || null;
+        const actionApproval = dispatch.action_queue_item_id
+          ? actionApprovals.get(dispatch.action_queue_item_id) || null : null;
+        const actionWorkItem = dispatch.action_queue_item_id
+          ? doctorWorkItems.find(item => item.id === dispatch.action_queue_item_id) || null : null;
+        let actionQueueStatus = dispatch.action_queue_status ||
+          (details.approval_required ? 'requested' : 'not_requested');
+        if (actionResult) actionQueueStatus = ['blocked', 'unverified'].includes(actionResult.recovery_action)
+          ? actionResult.recovery_action : 'completed';
+        else if (actionApproval?.approval_status === 'denied') actionQueueStatus = 'denied';
+        else if (actionApproval?.approval_status === 'expired') actionQueueStatus = 'approval_expired';
+        else if (actionApproval?.approval_status === 'pending') actionQueueStatus = 'approval_pending';
+        else if (actionApproval?.approval_status === 'approved') actionQueueStatus = 'approval_approved';
+        else if (actionWorkItem?.status === 'failed') actionQueueStatus = 'failed';
+        else if (actionWorkItem?.status === 'claimed') actionQueueStatus = 'in_progress';
+        else if (actionWorkItem?.status === 'completed') actionQueueStatus = 'unverified';
+        reports.push({
+          report_id: reportId,
+          created_at: details.created_at || activity.created_at || null,
+          doctor_resident_id: doctor.id,
+          doctor_name: details.doctor_name || doctor.name || 'House Doctor',
+          patient_resident_id: details.patient_resident_id || null,
+          patient_name: details.patient_name || details.patient_resident_id || 'Resident',
+          page_id: details.page_id || null,
+          severity: details.severity === 'emergency' ? 'emergency' : 'issue',
+          confidence: details.confidence || 'low',
+          inspection_verified: typeof details.inspection_id === 'string' &&
+            typeof details.inspection_turn_id === 'string' &&
+            typeof details.inspection_snapshot_hash === 'string',
+          diagnosis: details.diagnosis || '',
+          evidence: Array.isArray(details.evidence) ? details.evidence : [],
+          recommendation: details.recommendation || '',
+          owner_action_required: details.owner_action_required === true,
+          owner_action: details.owner_action || null,
+          approval_required: details.approval_required === true,
+          proposed_action: details.proposed_action || 'none',
+          work_item_id: details.work_item_id || null,
+          action_queue_status: actionQueueStatus,
+          action_queue_reason: actionResult?.reason || actionApproval?.reason ||
+            actionWorkItem?.result?.error || dispatch.action_queue_reason || null,
+          action_queue_item_id: dispatch.action_queue_item_id || null,
+          action_queue_approval_status: actionApproval?.approval_status || null,
+          action_queue_result: actionResult ? {
+            recovery_action: actionResult.recovery_action || null,
+            recovery_classification: actionResult.recovery_classification || null,
+            target_work_item_id: actionResult.target_work_item_id || null,
+            reason: actionResult.reason || null,
+          } : null,
+        });
+      }
+    }
+    reports.sort((a, b) =>
+      Number(b.severity === 'emergency') - Number(a.severity === 'emergency') ||
+      (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0));
+    return { success: true, data: { reports: reports.slice(0, safeLimit), total_unacknowledged: reports.length }, timestamp: new Date().toISOString() };
+  }
+
+  acknowledgeDoctorReport(reportId) {
+    if (typeof reportId !== 'string' || !reportId.trim() ||
+        typeof this.storage?.getAgencyActivity !== 'function' ||
+        typeof this.storage?.listAgencyActivity !== 'function' ||
+        typeof this.storage?.addAgencyActivity !== 'function') {
+      return { success: false, error: 'Doctor report acknowledgement is unavailable', timestamp: new Date().toISOString() };
+    }
+    const report = this.storage.getAgencyActivity(reportId);
+    if (!report || getDoctorPrivateActivityType(report) !== 'report' || !report.details?.report_id) {
+      return { success: false, error: 'Doctor report not found', timestamp: new Date().toISOString() };
+    }
+    const acknowledgementId = `doctor-report-ack:${report.details.report_id}`;
+    const existing = this.storage.getAgencyActivity(acknowledgementId);
+    if (existing) {
+      if (getDoctorPrivateActivityType(existing) !== 'report_acknowledged' ||
+          existing.details?.report_id !== report.details.report_id ||
+          existing.resident_id !== report.resident_id) {
+        return { success: false, error: 'Doctor acknowledgement identity conflicts with another activity', timestamp: new Date().toISOString() };
+      }
+      return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: true }, timestamp: new Date().toISOString() };
+    }
+    this.storage.addAgencyActivity({
+      id: acknowledgementId,
+      resident_id: report.resident_id,
+      activity_type: 'note',
+      status: 'acknowledged',
+      summary: 'Owner acknowledged a confidential Doctor report',
+      details: { doctor_record_type: 'report_acknowledged', report_id: report.details.report_id, actor: 'house-owner', acknowledged_at: new Date().toISOString() },
+    });
+    return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: false }, timestamp: new Date().toISOString() };
   }
 
   // ==================== Resident Relationships and Shared Conversations ====================
@@ -4754,19 +5338,9 @@ export class HouseAPI {
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);
       await reportTurnProgress({ status: 'preparing_context' });
-      // Context is assembled by House Core before inference admission. The
+      // Context is assembled inside the admitted resident FIFO slot. The
       // runtime receives a bounded, resident-scoped package and never queries
       // conversation, memory, goal, or task storage directly.
-      const houseContext = this.runtime?.requiresHouseContext === true
-        ? buildHouseResidentContext({
-            storage: this.storage,
-            residentId,
-            conversationId: conversation_id,
-            currentMessageId: userMessage.id,
-            turnId: turn.id,
-            lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
-          })
-        : null;
       // Autonomous follow-up work can reuse image attachments from the exact
       // owner interaction that created it. Hydrate only resident-owned,
       // message-scoped persisted attachments; never search the workspace or
@@ -4822,6 +5396,19 @@ export class HouseAPI {
         });
       }
       const executeAdmittedTurn = async (executionContext = {}) => {
+        // Build the prompt snapshot only after this turn owns the resident FIFO
+        // slot. Earlier turns have now settled; later queued messages are
+        // excluded by the exact current-message boundary in House context.
+        const houseContext = this.runtime?.requiresHouseContext === true
+          ? buildHouseResidentContext({
+              storage: this.storage,
+              residentId,
+              conversationId: conversation_id,
+              currentMessageId: userMessage.id,
+              turnId: turn.id,
+              lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
+            })
+          : null;
         // House admission has completed and the adapter is about to receive
         // the turn. A crash from this point may have crossed a provider
         // boundary; broker-backed runtimes refine this to dispatching/in_flight.

@@ -112,11 +112,18 @@ function setAccessRole(role) {
         "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
-        "houseEventStreamStatus"
+        "houseEventStreamStatus", "doctorReportNotifications"
     ];
     for (const id of ownerOnlyIds) {
         const element = document.getElementById(id);
         if (element) element.hidden = currentAccessRole !== "owner";
+    }
+    if (currentAccessRole === "owner") {
+        void loadDoctorReports();
+    } else {
+        doctorReportLoadRevision += 1;
+        doctorReports.clear();
+        renderDoctorReports();
     }
     if (currentAccessRole !== "owner") {
         const menu = document.getElementById("sidebarMenu");
@@ -261,6 +268,8 @@ const residentWorkRunsOpen = new Set();
 const workRunControlInFlight = new Set();
 
 let selectedResidentId = null;
+const doctorReports = new Map();
+let doctorReportLoadRevision = 0;
 let inferenceUsageRevision = 0;
 let conversations = [];
 let activeConversationId = null;
@@ -279,6 +288,197 @@ let conversationInvitationsButton = null;
 let addConversationParticipantButton = null;
 let conversationParticipants = [];
 let groupTargetResidentId = null;
+
+
+function renderDoctorReports() {
+    const container = document.getElementById("doctorReportNotifications");
+    if (!container) return;
+    if (currentAccessRole !== "owner" || doctorReports.size === 0) {
+        container.hidden = true;
+        container.replaceChildren();
+        return;
+    }
+    container.hidden = false;
+    container.replaceChildren();
+
+    const heading = document.createElement("div");
+    heading.className = "doctor-report-heading";
+    const title = document.createElement("h3");
+    title.textContent = "Doctor reports";
+    const count = document.createElement("span");
+    count.textContent = String(doctorReports.size);
+    count.setAttribute("aria-label", `${doctorReports.size} unreviewed Doctor reports`);
+    heading.append(title, count);
+    container.appendChild(heading);
+
+    const orderedReports = [...doctorReports.values()].sort((a, b) =>
+        Number(b.severity === "emergency") - Number(a.severity === "emergency") ||
+        (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0));
+    for (const report of orderedReports) {
+        const card = document.createElement("article");
+        card.className = `doctor-report-card ${report.severity === "emergency" ? "is-emergency" : "is-issue"}`;
+        card.setAttribute("role", report.severity === "emergency" ? "alert" : "status");
+        card.setAttribute("aria-label", `${report.severity === "emergency" ? "Emergency" : "Issue"} Doctor report for ${report.patient_name || "resident"}`);
+
+        const top = document.createElement("div");
+        top.className = "doctor-report-topline";
+        const severity = document.createElement("strong");
+        severity.textContent = report.severity === "emergency" ? "EMERGENCY" : "ISSUE";
+        const when = document.createElement("time");
+        when.textContent = report.created_at ? new Date(report.created_at).toLocaleString() : "Recently";
+        top.append(severity, when);
+
+        const patient = document.createElement("h4");
+        patient.textContent = report.patient_name || report.patient_resident_id || "Resident";
+        const doctor = document.createElement("p");
+        doctor.className = "doctor-report-byline";
+        doctor.textContent = `Reviewed by ${report.doctor_name || "House Doctor"} · Confidence: ${report.confidence || "unknown"}`;
+        const diagnosis = document.createElement("p");
+        diagnosis.className = "doctor-report-diagnosis";
+        diagnosis.textContent = report.diagnosis || "No diagnosis supplied.";
+        const inspection = document.createElement("p");
+        inspection.className = "doctor-report-byline";
+        inspection.textContent = report.inspection_verified
+            ? "House inspection verified for this review."
+            : "House inspection provenance unavailable.";
+
+        const evidenceTitle = document.createElement("strong");
+        evidenceTitle.textContent = "Evidence";
+        const evidence = document.createElement("ul");
+        for (const item of Array.isArray(report.evidence) ? report.evidence : []) {
+            const li = document.createElement("li");
+            li.textContent = item;
+            evidence.appendChild(li);
+        }
+        if (!evidence.childElementCount) {
+            const li = document.createElement("li");
+            li.textContent = "No evidence items supplied.";
+            evidence.appendChild(li);
+        }
+
+        const recommendationTitle = document.createElement("strong");
+        recommendationTitle.textContent = "Recommendation";
+        const recommendation = document.createElement("p");
+        recommendation.textContent = report.recommendation || "No recommendation supplied.";
+
+        card.append(top, patient, doctor, diagnosis, inspection, evidenceTitle, evidence, recommendationTitle, recommendation);
+        if (report.owner_action_required) {
+            const action = document.createElement("p");
+            action.className = "doctor-report-owner-action";
+            action.textContent = `Owner action required: ${report.owner_action || "Review the recommendation."}`;
+            card.appendChild(action);
+        }
+        if (report.approval_required) {
+            const approval = document.createElement("p");
+            approval.className = "doctor-report-approval";
+            const actionStatus = report.action_queue_status || "requested";
+            const actionResult = report.action_queue_result || null;
+            if (actionStatus === "queued") {
+                approval.textContent = "A Doctor follow-up is queued. It will request one-use owner approval for this exact action before proceeding.";
+            } else if (actionStatus === "blocked") {
+                approval.textContent = `Approval was not queued: ${report.action_queue_reason || "House could not verify the required safety conditions."}`;
+            } else if (actionStatus === "approval_pending") {
+                approval.textContent = "The Doctor's exact follow-up is waiting for your one-use approval.";
+            } else if (actionStatus === "approval_approved") {
+                approval.textContent = "One-use approval was granted. House is checking the exact recovery outcome; the patient remains owner-paused.";
+            } else if (actionStatus === "denied") {
+                approval.textContent = "The follow-up was denied. No recovery action was performed.";
+            } else if (actionStatus === "approval_expired") {
+                approval.textContent = "The one-use approval request expired before a decision. No recovery action was performed.";
+            } else if (actionStatus === "completed") {
+                const outcome = actionResult?.recovery_action || "completed";
+                approval.textContent = outcome === "blocked"
+                    ? `The approved follow-up was inspected, but House retained the safety hold: ${actionResult?.reason || report.action_queue_reason || "the outcome could not be safely reconciled."} The patient remains owner-paused.`
+                    : `The approved follow-up reached a verified House outcome (${outcome}). The patient remains owner-paused.`;
+            } else if (actionStatus === "failed") {
+                approval.textContent = `The Doctor follow-up failed before a verified action result: ${report.action_queue_reason || "House recorded no successful reconciliation."} The patient remains owner-paused.`;
+            } else if (actionStatus === "unverified") {
+                approval.textContent = "House has no verified outcome for this follow-up. The action remains unverified and the patient remains owner-paused.";
+            } else if (actionStatus === "in_progress") {
+                approval.textContent = "The Doctor is processing the owner-authorized follow-up. The patient remains owner-paused.";
+            } else {
+                approval.textContent = "The Doctor requested owner approval for a specific action.";
+            }
+            card.appendChild(approval);
+        }
+        const actions = document.createElement("div");
+        actions.className = "doctor-report-actions";
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "btn btn-secondary";
+        review.textContent = "Review resident";
+        review.addEventListener("click", () => {
+            if (typeof report.patient_resident_id === "string") void selectResident(report.patient_resident_id);
+        });
+        const acknowledge = document.createElement("button");
+        acknowledge.type = "button";
+        acknowledge.className = "btn btn-primary";
+        acknowledge.textContent = "Mark reviewed";
+        const followUpPending = report.approval_required &&
+            ["queued", "approval_pending", "approval_approved", "in_progress", "unverified", "failed"].includes(report.action_queue_status);
+        acknowledge.disabled = followUpPending;
+        if (followUpPending) {
+            acknowledge.title = "Keep this report in the owner inbox until House records the exact follow-up outcome or an explicit owner decision.";
+        }
+        acknowledge.addEventListener("click", () => void acknowledgeDoctorReport(report.report_id, acknowledge));
+        actions.append(review, acknowledge);
+        card.appendChild(actions);
+        container.appendChild(card);
+    }
+}
+
+function upsertDoctorReport(report) {
+    if (currentAccessRole !== "owner" || !report ||
+        typeof report.report_id !== "string" ||
+        typeof report.patient_resident_id !== "string") return;
+    doctorReports.set(report.report_id, { ...doctorReports.get(report.report_id), ...report });
+    renderDoctorReports();
+}
+
+async function loadDoctorReports() {
+    if (currentAccessRole !== "owner") return;
+    const revision = ++doctorReportLoadRevision;
+    try {
+        const response = await apiFetch(API_BASE_URL + "/doctor-reports?limit=50", { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not load Doctor reports");
+        if (revision !== doctorReportLoadRevision || currentAccessRole !== "owner") return;
+        doctorReports.clear();
+        for (const report of result.data?.reports || []) {
+            if (report && typeof report.report_id === "string") doctorReports.set(report.report_id, report);
+        }
+        renderDoctorReports();
+    } catch (error) {
+        if (revision !== doctorReportLoadRevision) return;
+        const container = document.getElementById("doctorReportNotifications");
+        if (container && currentAccessRole === "owner") {
+            container.hidden = false;
+            container.textContent = `Doctor reports unavailable: ${error.message}`;
+        }
+    }
+}
+
+async function acknowledgeDoctorReport(reportId, button = null) {
+    if (currentAccessRole !== "owner" || typeof reportId !== "string") return;
+    if (button) button.disabled = true;
+    try {
+        const response = await apiFetch(API_BASE_URL + "/doctor-reports/" + encodeURIComponent(reportId) + "/acknowledge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not acknowledge Doctor report");
+        doctorReports.delete(reportId);
+        renderDoctorReports();
+    } catch (error) {
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Retry review";
+        }
+        showSystemMessage(`Doctor report acknowledgement failed: ${error.message}`);
+    }
+}
 
 function ensureConversationToolbar() {
     if (conversationToolbar || !chatContainer?.parentElement) return;
@@ -2208,7 +2408,18 @@ async function updateResidentCapability(residentId, checkbox) {
         });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Could not update tool permission");
-        capabilityStatus.textContent = `${checkbox.dataset.capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+        const capability = checkbox.dataset.capability;
+        if (capability === "house_doctor" && checkbox.checked) {
+            if (result.data?.doctor_page_error) {
+                capabilityStatus.textContent = `Doctor appointed, but House could not backfill open Doctor incidents: ${result.data.doctor_page_error}`;
+            } else if (result.data?.doctor_pages_queued > 0) {
+                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open owner-pause incidents.`;
+            } else {
+                capabilityStatus.textContent = "Doctor appointed. No open owner-pause incidents need review."; 
+            }
+        } else {
+            capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+        }
     } catch (error) {
         checkbox.checked = previous;
         capabilityStatus.textContent = `Permission change failed: ${error.message}`;
@@ -3653,6 +3864,15 @@ async function controlResidentLifecycle(residentId, action) {
         residentLifecycleStates.set(residentId, refreshed.data);
         await refreshResidentWorkRecovery(residentId).catch(error =>
             console.warn("Resident work recovery refresh failed:", error.message));
+        if (action !== "resume") {
+            if (result.data?.doctor_page_error) {
+                showSystemMessage(`Resident paused, but House could not queue Doctor review: ${result.data.doctor_page_error}`);
+            } else if (result.data?.doctor_pages_queued > 0) {
+                showSystemMessage(`Resident paused. House queued a private Doctor review for ${result.data.doctor_pages_queued} appointed Doctor(s).`);
+            } else {
+                showSystemMessage("Resident paused. No Doctor is currently appointed; House will queue the review when a Doctor is appointed.");
+            }
+        }
     } catch (error) {
         window.alert(`Could not ${action} resident: ${error.message}`);
     } finally {
@@ -6004,6 +6224,14 @@ function connectHouseEventStream() {
         }
     });
 
+    source.addEventListener("doctor.page.created", event => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        noteHouseEventReceived("doctor.page.created", event);
+        if (currentAccessRole !== "owner" || !payload?.data) return;
+        upsertDoctorReport(payload.data);
+    });
+
     source.addEventListener("resident.lifecycle.changed", event => {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
@@ -7012,16 +7240,22 @@ async function init() {
         }, 15_000);
     }
     void checkClientVersion();
-    // Lifecycle state is separate from conversation activity and is not yet
-    // published as a resident-specific event, so refresh the sidebar quietly.
+    // Lifecycle and Doctor follow-up state are durable House records; refresh
+    // them while the owner workspace is visible so approvals and outcomes do not
+    // remain stale after the live event that created the original report.
     window.setInterval(() => {
-        if (!document.hidden) void fetchResidents({ quiet: true });
+        if (document.hidden) return;
+        void fetchResidents({ quiet: true });
+        if (currentAccessRole === "owner") void loadDoctorReports();
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
         setHumanInteractionPageActive();
         if (!document.hidden) {
             syncConversationState();
-            if (currentAccessRole === "owner") void refreshHostResourceStatus();
+            if (currentAccessRole === "owner") {
+                void refreshHostResourceStatus();
+                void loadDoctorReports();
+            }
             maybeReloadForClientUpdate();
         }
     });

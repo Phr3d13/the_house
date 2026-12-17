@@ -1,3 +1,5 @@
+import { hasDoctorConfidentiality, isDoctorPrivateActivity } from '../security/doctor-confidentiality.js';
+
 /**
  * Build a bounded, resident-scoped episodic timeline from canonical House records.
  *
@@ -54,12 +56,24 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const cursorOptions = Number.isFinite(afterAt)
     ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
     : {};
-  const conversations = storage.listConversations(residentId, {
+  const allConversations = storage.listConversations(residentId, {
     includeAutonomy: true,
     limit: conversationLimit,
     offset: 0,
     ...cursorOptions,
   });
+  const isDoctorResident = hasDoctorConfidentiality(storage, residentId);
+  const conversations = isDoctorResident
+    ? allConversations.filter(conversation => {
+        if (conversation.kind === 'autonomy' || conversation.kind === 'social_direct' || conversation.room_id) return false;
+        if (typeof storage.getConversationParticipants !== 'function') return false;
+        let participants;
+        try { participants = storage.getConversationParticipants(conversation.id); } catch { return false; }
+        return Array.isArray(participants) && !participants.some(participant =>
+          participant?.status === 'accepted' &&
+          !(participant.participant_kind === 'resident' && participant.participant_id === residentId));
+      })
+    : allConversations;
   const candidates = [];
   const sourceCounts = { conversations: 0, messages: 0, agency_activity: 0, checkpoints: 0 };
   let messagesTruncated = false;
@@ -104,9 +118,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     }
   }
 
-  const activities = storage.listAgencyActivity(residentId, {
+  const allActivities = storage.listAgencyActivity(residentId, {
     limit: activityLimit, offset: 0, ...cursorOptions,
   });
+  const activities = allActivities.filter(activity => !isDoctorPrivateActivity(activity));
   for (const activity of activities) {
     candidates.push(event({
       id: `activity:${activity.id}`,
@@ -177,8 +192,8 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     limit,
     offset,
     source_counts: sourceCounts,
-    truncated_sources: messagesTruncated || conversations.length >= conversationLimit ||
-      activities.length >= activityLimit || checkpoints.length >= checkpointLimit,
+    truncated_sources: messagesTruncated || allConversations.length >= conversationLimit ||
+      allActivities.length >= activityLimit || checkpoints.length >= checkpointLimit,
     retrieval_bounds: { conversations: conversationLimit, messages_per_conversation: messagesPerConversation, agency_activity: activityLimit, checkpoints: checkpointLimit },
   };
 }

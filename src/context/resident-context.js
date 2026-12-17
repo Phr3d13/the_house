@@ -86,11 +86,17 @@ export function buildHouseResidentContext({
   const taskLimit = positiveLimit(limits.tasks, DEFAULT_LIMITS.tasks, 50);
   const taskFieldChars = positiveLimit(limits.task_field_chars, DEFAULT_LIMITS.task_field_chars, 5000);
 
+  // Snapshot only messages that existed before this exact turn's user
+  // message. Later queued messages may already be persisted while this turn
+  // waits for its resident slot; they must never leak into an earlier prompt.
+  const historyBoundary = { before_message_id: currentMessageId };
   const totalMessages = typeof storage.countConversationMessages === 'function'
-    ? storage.countConversationMessages(conversationId) : null;
+    ? storage.countConversationMessages(conversationId, historyBoundary) : null;
   const offset = Number.isSafeInteger(totalMessages)
-    ? Math.max(0, totalMessages - (historyLimit + 1)) : 0;
-  const rawHistory = storage.listConversationMessages(conversationId, { limit: historyLimit + 1, offset });
+    ? Math.max(0, totalMessages - historyLimit) : 0;
+  const rawHistory = storage.listConversationMessages(conversationId, {
+    limit: historyLimit, offset, ...historyBoundary,
+  });
   // House-generated autonomy and resident-work prompts are durable records,
   // but they are not current user instructions. Keep them in experience history,
   // not conversational prompt history, and omit their paired assistant replies.

@@ -890,6 +890,17 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
     source: { kind: 'runtime_adapter', adapter_id: 'test-adapter' },
     data: {},
   });
+  await server.eventBus.publish({
+    schema_version: 1,
+    event_id: 'sse-http-doctor-report:1',
+    turn_id: 'sse-http-doctor-report',
+    resident_id: 'sse-http-doctor',
+    type: 'doctor.page.created',
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'house', adapter_id: 'doctor' },
+    scope: 'owner',
+    data: { diagnosis: 'OWNER_ONLY_DOCTOR_DIAGNOSIS' },
+  });
 
   let received = '';
   while (!received.includes('event: turn.started')) {
@@ -898,6 +909,13 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
     received += new TextDecoder().decode(chunk.value);
   }
   assert.match(received, /sse-http-turn:1/);
+  while (!received.includes('event: doctor.page.created')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += new TextDecoder().decode(chunk.value);
+  }
+  assert.match(received, /OWNER_ONLY_DOCTOR_DIAGNOSIS/,
+    'the authenticated owner stream must receive the Doctor report payload');
 
   await server.stop();
   assert.equal(server.eventBus.subscriberCount, 0);
@@ -949,7 +967,10 @@ test('human user event streams deliver only authorized conversation updates', as
   const unauthenticated = await fetch(`${baseUrl}/api/v1/events`);
   assert.equal(unauthenticated.status, 401);
   const response = await fetch(`${baseUrl}/api/v1/events`, {
-    headers: { 'X-API-Key': credential.key },
+    headers: {
+      'X-API-Key': credential.key,
+      'Last-Event-ID': String(streamStartCursor),
+    },
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^text\/event-stream/);
@@ -990,9 +1011,17 @@ test('human user event streams deliver only authorized conversation updates', as
     type: 'tool.call.status',
     data: { arguments: { path: '/SECRET/TOOL/ARG' } },
   });
+  await server.eventBus.publish({
+    ...eventBase,
+    event_id: 'user-sse-doctor-report:1',
+    turn_id: 'user-sse-doctor-report',
+    type: 'doctor.page.created',
+    scope: 'owner',
+    data: { diagnosis: 'USER_MUST_NOT_SEE_DOCTOR_DIAGNOSIS' },
+  });
 
   let received = '';
-  while (!received.includes(cursorFrame(streamStartCursor + 3))) {
+  while (!received.includes(cursorFrame(streamStartCursor + 4))) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     received += new TextDecoder().decode(chunk.value);
@@ -1001,7 +1030,8 @@ test('human user event streams deliver only authorized conversation updates', as
   assert.match(received, /AUTHORIZED_DELTA/);
   assert.ok(received.includes(cursorFrame(streamStartCursor + 2)));
   assert.ok(received.includes(cursorFrame(streamStartCursor + 3)));
-  assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status/);
+  assert.ok(received.includes(cursorFrame(streamStartCursor + 4)));
+  assert.doesNotMatch(received, /PRIVATE_CONVERSATION_PAYLOAD|SECRET\/TOOL\/ARG|event: tool\.call\.status|USER_MUST_NOT_SEE_DOCTOR_DIAGNOSIS|event: doctor\.page\.created/);
   server.storage.setHouseUserStatus(user.id, 'disabled');
   await server.eventBus.publish({
     ...eventBase,
@@ -1013,7 +1043,7 @@ test('human user event streams deliver only authorized conversation updates', as
     data: { text: 'DISABLED_USER_PAYLOAD' },
   });
   let afterDisable = '';
-  while (!afterDisable.includes(cursorFrame(streamStartCursor + 4))) {
+  while (!afterDisable.includes(cursorFrame(streamStartCursor + 5))) {
     const chunk = await reader.read();
     assert.equal(chunk.done, false);
     afterDisable += new TextDecoder().decode(chunk.value);
@@ -1778,4 +1808,121 @@ test('Social notification APIs are restricted to the owning human user and keep 
   });
   assert.equal(readAll.status, 200);
   assert.deepEqual((await readAll.json()).data, { updated_count: 1 });
+});
+
+
+test('Doctor report inbox and acknowledgement are owner-only', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const doctor = server.storage.createResident({
+    id: 'doctor-report-owner-boundary', name: 'Doctor Report Doctor',
+    system_prompt: 'Test resident', state: { status: 'active' },
+  });
+  server.storage.createResident({
+    id: 'doctor-report-patient-boundary', name: 'Doctor Report Patient',
+    system_prompt: 'Test resident', state: { status: 'active' },
+  });
+  const reportId = 'doctor-report-owner-boundary-item';
+  server.storage.addAgencyActivity({
+    id: 'doctor-inspection-boundary-receipt', resident_id: doctor.id,
+    activity_type: 'note', status: 'succeeded',
+    summary: 'Private Doctor inspection receipt',
+    details: { doctor_record_type: 'inspection', patient_resident_id: 'doctor-report-patient-boundary', marker: 'CONFIDENTIAL_INSPECTION_RECEIPT' },
+  });
+  server.storage.addAgencyActivity({
+    id: reportId, resident_id: doctor.id, activity_type: 'note',
+    status: 'issue', summary: 'Private Doctor report',
+    details: {
+      doctor_record_type: 'report',
+      report_id: reportId, doctor_name: 'Doctor Report Doctor',
+      patient_resident_id: 'doctor-report-patient-boundary',
+      patient_name: 'Doctor Report Patient', severity: 'issue',
+      confidence: 'high', diagnosis: 'A bounded test diagnosis',
+      evidence: ['Test evidence'], recommendation: 'Review the resident',
+      owner_action_required: false, approval_required: false,
+    },
+  });
+  const patient = server.storage.getResident('doctor-report-patient-boundary');
+  server.storage.addAgencyActivity({
+    id: 'doctor-incident-boundary',
+    resident_id: patient.id,
+    activity_type: 'note',
+    status: 'open',
+    summary: 'Confidential Doctor incident marker',
+    details: {
+      doctor_record_type: 'incident',
+      incident_id: 'owner-pause:doctor-report-patient-boundary:one',
+      marker: 'CONFIDENTIAL_OWNER_PAUSE_INCIDENT',
+    },
+  });
+  server.storage.addAgencyActivity({
+    id: 'doctor-incident-assignment-boundary',
+    resident_id: patient.id,
+    activity_type: 'note',
+    status: 'queued',
+    summary: 'Confidential Doctor assignment marker',
+    details: {
+      doctor_record_type: 'incident_assignment',
+      incident_id: 'owner-pause:doctor-report-patient-boundary:one',
+      assignment_id: 'assignment-boundary',
+      marker: 'CONFIDENTIAL_DOCTOR_ASSIGNMENT',
+    },
+  });
+  const user = server.storage.createHouseUser({
+    login_name: 'doctor-report-boundary-user',
+    display_name: 'Doctor Report Boundary User',
+  });
+  server.storage.grantHouseUserResidentAccess(user.id, doctor.id);
+  server.storage.grantHouseUserResidentAccess(user.id, patient.id);
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id, key_hash: credential.key_hash, key_prefix: credential.key_prefix,
+  });
+  const userHeaders = { 'X-API-Key': credential.key };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const userList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: userHeaders });
+  assert.equal(userList.status, 403);
+  const userAcknowledge = await fetch(`${baseUrl}/api/v1/doctor-reports/${reportId}/acknowledge`, {
+    method: 'POST', headers: userHeaders,
+  });
+  assert.equal(userAcknowledge.status, 403);
+  const userActivity = await fetch(`${baseUrl}/api/v1/residents/${doctor.id}/activity`, {
+    headers: userHeaders,
+  });
+  assert.equal(userActivity.status, 200);
+  assert.doesNotMatch(JSON.stringify(await userActivity.json()), /Private Doctor report|A bounded test diagnosis|Test evidence|CONFIDENTIAL_INSPECTION_RECEIPT/);
+
+  const ungrantedUser = server.storage.createHouseUser({
+    login_name: 'doctor-report-ungranted-user',
+    display_name: 'Doctor Report Ungranted User',
+  });
+  const ungrantedCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: ungrantedUser.id,
+    key_hash: ungrantedCredential.key_hash,
+    key_prefix: ungrantedCredential.key_prefix,
+  });
+  const ungrantedActivity = await fetch(`${baseUrl}/api/v1/residents/${doctor.id}/activity`, {
+    headers: { 'X-API-Key': ungrantedCredential.key },
+  });
+  assert.equal(ungrantedActivity.status, 404, 'resident activity remains scoped to explicit resident grants');
+  const patientActivity = await fetch(`${baseUrl}/api/v1/residents/${patient.id}/activity`, {
+    headers: userHeaders,
+  });
+  assert.equal(patientActivity.status, 200);
+  assert.doesNotMatch(JSON.stringify(await patientActivity.json()),
+    /CONFIDENTIAL_OWNER_PAUSE_INCIDENT|CONFIDENTIAL_DOCTOR_ASSIGNMENT|owner-pause:doctor-report-patient-boundary/);
+
+  const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
+  assert.equal(ownerList.status, 200);
+  const ownerReports = await ownerList.json();
+  assert.equal(ownerReports.data.reports.length, 1);
+  assert.equal(ownerReports.data.reports[0].report_id, reportId);
+  const ownerAcknowledge = await fetch(`${baseUrl}/api/v1/doctor-reports/${reportId}/acknowledge`, {
+    method: 'POST', headers: ownerHeaders,
+  });
+  assert.equal(ownerAcknowledge.status, 200);
+  assert.equal((await ownerAcknowledge.json()).data.acknowledged, true);
+  const empty = await (await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders })).json();
+  assert.equal(empty.data.reports.length, 0);
 });

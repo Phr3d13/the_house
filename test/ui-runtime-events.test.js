@@ -413,3 +413,26 @@ test('live responses are static and already-placed stream bubbles are never move
   assert.ok(!html.includes("animation:"));
   assert.ok(source.includes("while (cursor && cursor !== nextUserMessage && cursor !== element)"));
 });
+
+
+test('owner lifecycle pause UI reports whether a Doctor review was queued or needs appointment', () => {
+  assert.match(source, /doctor_pages_queued > 0/);
+  assert.match(source, /No Doctor is currently appointed/);
+  assert.match(source, /could not queue Doctor review/);
+});
+
+test('owner-only Doctor reports are hydrated from durable state and live events without Social exposure', () => {
+  assert.match(source, /source\.addEventListener\("doctor\.page\.created"/);
+  assert.match(source, /currentAccessRole !== "owner" \|\| !payload\?\.data/);
+  assert.match(source, /function loadDoctorReports\(\)/);
+  assert.match(source, /\/doctor-reports\?limit=50/);
+  assert.match(source, /function acknowledgeDoctorReport\(/);
+  assert.match(source, /\/acknowledge/);
+  assert.match(source, /function renderDoctorReports\(\)/);
+  assert.match(source, /House inspection verified for this review/);
+  assert.match(apiSource, /inspection_verified:/);
+  assert.match(html, /id="doctorReportNotifications"[^>]*aria-live="polite"/);
+  assert.match(html, /\.doctor-report-card\.is-emergency/);
+  assert.match(apiSource, /listDoctorReports\(/);
+  assert.match(apiSource, /acknowledgeDoctorReport\(/);
+});

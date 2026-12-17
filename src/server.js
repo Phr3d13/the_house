@@ -401,6 +401,7 @@ export class HouseServer {
       houseLogDirectory: resolve(houseConfiguration.directoryPath, 'logs'),
     });
     this.toolExecutor = new ToolExecutor({
+      eventBus: this.eventBus,
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
@@ -1203,6 +1204,7 @@ export class HouseServer {
               (path === 'events' && req.method === 'GET') ||
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/activity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
@@ -1314,6 +1316,7 @@ export class HouseServer {
                   if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: userId }, event)) return false;
                   return true;
                 }
+                if (event.scope === 'owner') return false;
                 return userVisibleEventTypes.has(event.type) &&
                   typeof event.conversation_id === 'string' &&
                   this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id);
@@ -2888,6 +2891,25 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // Confidential Doctor reports are visible only to the House owner.
+      if (path === 'doctor-reports' && method === 'GET') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        const result = this.api.listDoctorReports({
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 100),
+        });
+        return { statusCode: result.success ? 200 : 503, body: result };
+      }
+      const doctorReportAck = path.match(/^doctor-reports\/([^/]+)\/acknowledge$/);
+      if (doctorReportAck && method === 'POST') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        let reportId;
+        try { reportId = decodeURIComponent(doctorReportAck[1]); } catch {
+          return { statusCode: 400, body: { success: false, error: 'Invalid Doctor report ID' } };
+        }
+        const result = this.api.acknowledgeDoctorReport(reportId);
+        return { statusCode: result.success ? 200 : 404, body: result };
+      }
+
       // House Social is an actor-level API, not resident-home access. Human
       // requests act only as the authenticated House user. Resident requests
       // are performed through trusted, explicitly granted resident tools.
@@ -3756,7 +3778,7 @@ export class HouseServer {
         let match = path.match(/^residents\/([^/]+)\/capabilities$/);
         if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
         match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
-        if (match && method === 'PATCH') return { statusCode: 200, body: this.api.setResidentCapability(match[1], match[2], body || {}) };
+        if (match && method === 'PATCH') return { statusCode: 200, body: await this.api.setResidentCapability(match[1], match[2], body || {}) };
       }
 
       // Owner-only inference usage telemetry. This returns numeric measurements
@@ -3802,7 +3824,11 @@ export class HouseServer {
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
-            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions) };
+            if (principal?.kind === 'user' &&
+                !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+              return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+            }
+            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions, principal) };
           }
         }
 
