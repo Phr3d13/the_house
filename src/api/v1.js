@@ -160,7 +160,10 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
-    this.socialService = options.socialService || new HouseSocialService(storage);
+    this.socialService = options.socialService || (
+      typeof storage?.getHouseUser === 'function' && typeof storage?.getResident === 'function'
+        ? new HouseSocialService(storage) : null
+    );
     this.operationalSettings = options.operationalSettings || null;
     this.secretSettings = options.secretSettings || null;
     this.inferenceScheduler = options.inferenceScheduler || null;
