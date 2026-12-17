@@ -148,7 +148,20 @@ test('owner Doctor inbox reflects verified follow-up completion and explicit app
     listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
       (id === 'doctor-a' ? rows : []).slice(offset, offset + limit),
   };
+  rows.push({
+    id: 'report-emergency', resident_id: 'doctor-a', activity_type: 'note',
+    details: {
+      doctor_record_type: 'report', report_id: 'report-emergency',
+      patient_resident_id: 'patient-a', severity: 'emergency', confidence: 'high',
+      diagnosis: 'A credible urgent continuity risk was confirmed.',
+      evidence: ['A durable House safety condition is active.'],
+      recommendation: 'Owner review is required immediately.',
+      owner_action_required: true,
+    },
+  });
   const response = new HouseAPI(storage).listDoctorReports({ limit: 25 });
+  assert.equal(response.data.reports[0].report_id, 'report-emergency',
+    'emergency reports are presented before ordinary issues');
   const reports = new Map(response.data.reports.map(report => [report.report_id, report]));
   assert.equal(reports.get('report-completed').action_queue_status, 'completed');
   assert.equal(reports.get('report-completed').action_queue_result.recovery_action, 'requeued');
