@@ -1225,6 +1225,9 @@ export class HouseServer {
               /^social\/mutes\/conversations\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
               path === 'social/message-requests' && ['GET', 'POST'].includes(req.method) ||
               (path.startsWith('social/message-requests/') && req.method === 'POST' && path.split('/').length === 4) ||
+              path === 'social/notifications' && req.method === 'GET' ||
+              path === 'social/notifications/read-all' && req.method === 'POST' ||
+              /^social\/notifications\/[^/]+\/read$/.test(path) && req.method === 'POST' ||
               path === 'social/inbox' && req.method === 'GET' ||
               (path.startsWith('social/direct/') && path.endsWith('/messages') &&
                 path.split('/').length === 4 && ['GET', 'POST'].includes(req.method));
@@ -1294,6 +1297,7 @@ export class HouseServer {
             : principal?.kind === 'user'
               ? event => {
                 if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
+                if (event.type === 'house.replay.reset') return true;
                 if (event.scope === 'social') {
                   if (!userVisibleSocialEventTypes.has(event.type)) return false;
                   const actor = event.data?.actor;
@@ -3040,6 +3044,19 @@ export class HouseServer {
             ? this.api.withdrawSocialMessageRequest(actor, requestParts[2])
             : this.api.respondSocialMessageRequest(actor, requestParts[2], requestParts[3]);
           return finish(result);
+        }
+        if (path === 'social/notifications' && method === 'GET') {
+          return finish(this.api.listSocialNotifications(actor, {
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          }));
+        }
+        if (path === 'social/notifications/read-all' && method === 'POST') {
+          return finish(this.api.markAllSocialNotificationsRead(actor));
+        }
+        const notificationReadMatch = path.match(/^social\/notifications\/([^/]+)\/read$/);
+        if (notificationReadMatch && method === 'POST') {
+          return finish(this.api.markSocialNotificationRead(actor, notificationReadMatch[1]));
         }
         if (path === 'social/inbox' && method === 'GET') {
           return finish(this.api.listSocialDirectConversations(actor));
