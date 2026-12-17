@@ -343,3 +343,53 @@ test('Doctor review and follow-up pages cannot read ordinary Social or workspace
   }
 });
 
+test('Doctor cannot reconcile from the review page before publishing the owner report', async () => {
+  const harness = createHarness();
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a',
+    'house_doctor',
+    { action: 'reconcile_stale_work', resident_id: 'patient-a', work_item_id: 'patient-work-1' },
+    createResidentPrincipal('doctor-a'),
+    null,
+    harness.provenance,
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /submit the inspection-backed owner report/);
+  assert.equal([...harness.activities.values()].some(row =>
+    row.details?.doctor_record_type === 'action_approval'), false,
+  'no approval prompt is created before the owner can review the diagnosis and evidence');
+});
+
+test('a Doctor follow-up cannot substitute a different patient work item', async () => {
+  const harness = createHarness();
+  harness.provenance.lifecycle_work_item = {
+    id: 'doctor-action:report-bound',
+    type: 'doctor_action',
+    status: 'claimed',
+    payload: {
+      report_id: 'doctor-report:bound',
+      patient_resident_id: 'patient-a',
+      work_item_id: 'patient-work-1',
+    },
+  };
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a',
+    'house_doctor',
+    { action: 'reconcile_stale_work', resident_id: 'patient-a', work_item_id: 'patient-work-2' },
+    createResidentPrincipal('doctor-a'),
+    null,
+    harness.provenance,
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /bound to a different report, patient, or work item/);
+  const outcome = [...harness.activities.values()].find(row =>
+    row.details?.doctor_record_type === 'action_result');
+  assert.ok(outcome, 'the exact follow-up is closed as blocked rather than repeatedly requesting approval');
+  assert.equal(outcome.details.report_id, 'doctor-report:bound');
+  assert.equal(outcome.details.action_work_item_id, 'doctor-action:report-bound');
+  assert.equal(outcome.details.target_work_item_id, 'patient-work-1');
+  assert.equal(outcome.details.recovery_action, 'blocked');
+});
+
