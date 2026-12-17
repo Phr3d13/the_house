@@ -120,7 +120,7 @@ test('profiles are private by default and discovery shows only opted-in local pr
 });
 
 test('contact requests require recipient policy and only the recipient can accept or decline', async t => {
-  const { social, createUser, createResident } = await createFixture(t);
+  const { storage, social, createUser, createResident } = await createFixture(t);
   const alice = createUser('user-alice', 'alice', 'Alice');
   const resident = createResident('resident-jarvis', 'Jarvis');
 
