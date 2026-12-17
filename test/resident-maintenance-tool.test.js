@@ -77,7 +77,11 @@ test('owner can grant a generic resident caretaker that exposes metadata and rec
     false,
   );
 
-  const executor = new ToolExecutor({ storage, workStack: stack });
+  const executor = new ToolExecutor({
+    storage,
+    workStack: stack,
+    approvalManager: { request: async () => ({ approved: true }) },
+  });
   executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
   const principal = createResidentPrincipal(caretaker.id);
