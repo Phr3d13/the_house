@@ -14,12 +14,18 @@ test("built-in WebUI exposes a separate Social workspace without mixing it into 
   assert.match(client, /new HouseSocialWorkspace/);
   assert.ok(client.includes('socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social"'));
   assert.match(client, /setHumanInteractionEngaged\(false\)/);
+  assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count is shown on the Social top-level tab");
+  assert.ok(client.includes('socialWorkspaceEventTypes'), "the existing House stream subscribes to Social events");
+  assert.ok(client.includes('socialWorkspace?.handleReplayReset()'), "replay reset reconciles notification state");
 });
 
 test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {
   const source = await read("src/ui/social-workspace.js");
   for (const path of [
     "social/inbox",
+    "social/notifications?limit=",
+    "social/notifications/read-all",
+    "social/notifications/",
     "social/requests?direction=incoming",
     "social/message-requests?direction=incoming",
     "social/contacts",
@@ -38,6 +44,11 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
   assert.ok(source.includes("sender?.id === this.selfProfile?.actor_id"), "message alignment follows the authenticated sender identity");
   assert.ok(source.includes('resident turn ended as " + delivery'), "failed recipient turns are not reported as sent");
+  assert.ok(source.includes('["notifications", "Notifications"]'), "human navigation includes a notification center");
+  assert.ok(source.includes("handleSocialEvent(type)"), "Social events trigger canonical unread reconciliation");
+  assert.ok(source.includes("handleReplayReset()"), "expired event cursors trigger canonical notification reconciliation");
+  assert.ok(source.includes("roleGeneration !== this.roleGeneration"), "late requests cannot leak unread state across account changes");
+  assert.equal(source.includes("setInterval("), false, "Social view no longer polls on a timer");
 });
 
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
