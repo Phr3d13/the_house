@@ -3587,6 +3587,26 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
     api: {
       async runAgencyCycle(_residentId, _body, options) {
         dispatched.push(options.work_item.id);
+        if (options.work_item.type === 'doctor_page') {
+          activities.push({
+            resident_id: _residentId,
+            details: {
+              doctor_record_type: 'report',
+              doctor_resident_id: _residentId,
+              report_id: 'doctor-report:grant-check',
+              page_id: options.work_item.id,
+              patient_resident_id: options.work_item.payload.patient_resident_id,
+              inspection_id: 'doctor-inspection:grant-check',
+              inspection_turn_id: 'doctor-turn:grant-check',
+              inspection_snapshot_hash: 'verified-snapshot-hash',
+              severity: 'issue',
+              confidence: 'medium',
+              diagnosis: 'The bounded operational inspection completed.',
+              evidence: ['House inspection receipt is durable.'],
+              recommendation: 'No additional recovery action is required.',
+            },
+          });
+        }
         return { success: true, data: { status: 'completed' } };
       },
     },
