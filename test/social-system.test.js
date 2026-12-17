@@ -1442,12 +1442,42 @@ test('resident Social overviews support discover, contact consent, and message i
       action: 'accept_request', request_id: humanMessageRequest.request.id,
     });
   assert.equal(acceptedHumanMessage.success, true);
+  storage.createConversationMessage({
+    id: 'resident-inbox-human-message',
+    conversation_id: acceptedHumanMessage.data.conversation_id,
+    role: 'user',
+    content: 'A private message for Jarvis.',
+    metadata: {
+      source: 'house_social_direct',
+      sender: { kind: 'user', id: human.id, display_name: 'Human Friend' },
+    },
+  });
   const jarvisInboxWithHuman = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
     'house_social_messages', { action: 'get_inbox' });
-  assert.ok(jarvisInboxWithHuman.data.conversations.some(conversation =>
-    conversation.conversation_id === acceptedHumanMessage.data.conversation_id &&
-    conversation.other_actor.kind === 'user' &&
-    conversation.other_actor.id === human.id));
+  const humanConversation = jarvisInboxWithHuman.data.conversations.find(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id);
+  assert.ok(humanConversation);
+  assert.equal(humanConversation.other_actor.kind, 'user');
+  assert.equal(humanConversation.other_actor.id, human.id);
+  assert.equal(humanConversation.unread_count, 1,
+    'reading the overview does not mark the private conversation as read');
+  const otherCannotSeeHumanConversation = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(otherCannotSeeHumanConversation.data.conversations.some(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id), false);
+  const openedMessages = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', {
+      action: 'list_messages',
+      conversation_id: acceptedHumanMessage.data.conversation_id,
+      limit: 20,
+      offset: 0,
+    });
+  assert.equal(openedMessages.success, true);
+  assert.ok(openedMessages.data.some(message => message.content === 'A private message for Jarvis.'));
+  const jarvisInboxAfterRead = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(jarvisInboxAfterRead.data.conversations.find(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id).unread_count, 0);
 
   const residentMessageRequest = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
     'house_social_messages', {
