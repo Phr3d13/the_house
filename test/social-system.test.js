@@ -620,14 +620,14 @@ test('resident Social tool sends a durable turn to the counterpart with only the
     terminal = storage.getConversationTurn(recipientTurn.id);
   }
   assert.equal(terminal.status, 'completed');
-  const residentRequest = runtimeRequests.find(item => item.turn_id === recipientTurn.id);
-  assert.ok(residentRequest);
-  assert.equal(residentRequest.resident_id, recipient.id);
-  assert.equal(residentRequest.house_context.current_speaker.kind, 'resident');
-  assert.equal(residentRequest.house_context.current_speaker.id, sender.id);
-  assert.deepEqual(residentRequest.house_context.goals.map(goal => goal.title), ['Recipient private goal']);
-  assert.equal(JSON.stringify(residentRequest.house_context).includes('Sender private goal'), false);
-  assert.equal(JSON.stringify(residentRequest.house_context).includes('Only the sender should know'), false);
+  const recipientRuntimeRequest = runtimeRequests.find(item => item.turn_id === recipientTurn.id);
+  assert.ok(recipientRuntimeRequest);
+  assert.equal(recipientRuntimeRequest.resident_id, recipient.id);
+  assert.equal(recipientRuntimeRequest.house_context.current_speaker.kind, 'resident');
+  assert.equal(recipientRuntimeRequest.house_context.current_speaker.id, sender.id);
+  assert.deepEqual(recipientRuntimeRequest.house_context.goals.map(goal => goal.title), ['Recipient private goal']);
+  assert.equal(JSON.stringify(recipientRuntimeRequest.house_context).includes('Sender private goal'), false);
+  assert.equal(JSON.stringify(recipientRuntimeRequest.house_context).includes('Only the sender should know'), false);
   const reply = storage.getConversationMessage(terminal.assistant_message_id);
   assert.equal(reply.metadata.sender.kind, 'resident');
   assert.equal(reply.metadata.sender.id, recipient.id);

@@ -1474,7 +1474,7 @@ test('authenticated human can send a Social DM to a resident without resident-ho
   // This HTTP fixture deliberately has no attached runtime. The message and
   // recipient turn must still be durable, with the honest failed delivery state.
   assert.equal(directResult.data.status, 'failed');
-  assert.match(directResult.data.error, /Runtime not attached/i);
+  assert.match(directResult.data.error, /No runtime is currently attached/i);
   assert.equal(directResult.data.turn.resident_id, resident.id);
 
   const persisted = server.storage.getConversationMessage('http-social-direct-message-1');
