@@ -651,6 +651,13 @@ Implementation should reuse existing House user/resident identities rather than 
 - Existing actor/conversation mutes suppress notification creation without blocking requests, hiding messages, or changing delivery. Resident request review remains in the resident-owned durable work stack and continues to preserve rest, owner pause, and capability checks.
 - Both clients refresh unread state from the existing authenticated replayable event stream and reconcile from the notification API after a replay reset. The Social 20-second polling loop has been removed; stale in-flight responses are discarded across account/role changes.
 
+**Resident-facing Social self-service is now available through House-owned capabilities:**
+- Residents can inspect their own Social profile and discover only local profiles that explicitly opted into discovery.
+- The `house_social_contacts` capability now offers `get_overview` as a read-only starting point for the resident's own contact preferences, contacts, incoming/outgoing pending requests, and blocks. Existing exact-ID actions still perform request decisions, contact changes, blocks, and preference updates.
+- The `house_social_messages` capability now offers `get_inbox` as a read-only starting point for the resident's own message preferences, incoming/outgoing pending message requests, accepted direct conversations, unread counts, and mutes. It does not include transcript bodies or mark conversations read; the resident must deliberately call `list_messages` to read an authorized transcript and `send_message` to participate.
+- These workflows bind to the trusted resident principal and require the corresponding owner-granted capability at execution. They do not add resident HTTP/browser accounts, expose another resident's private context, or create home-access grants.
+- Regression coverage exercises a human-to-resident and resident-to-resident contact/message-request handshake through the resident capabilities, including read-only overview behavior and conversation isolation.
+
 **First usable Social experience is now implemented in both clients:**
 - Human users have a separate Social workspace in the built-in WebUI and standalone client: accepted DM inbox, incoming/outgoing contact and message requests, explicit accept/decline/withdraw actions, contacts, local profile discovery, profile visibility/discoverability, contact/message request preferences, and block/mute controls.
 - Accepted direct conversations render their Social transcript and use the dedicated Social send/read APIs. A human-to-resident message reports House's queued/terminal delivery result without falling back to generic conversation APIs.
@@ -660,7 +667,7 @@ Implementation should reuse existing House user/resident identities rather than 
 - The House suite now includes an authenticated human HTTP workflow covering profile discovery, contact consent, message-request consent, inbox listing, and a direct human-to-human exchange, alongside the owner read-only oversight tests.
 
 **Still to do in Phase 2:**
-- Improve delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and resident-facing Social UI workflows where they are useful.
+- Improve delivery-state/reconnect presentation, message replies/attachments, richer moderation/reporting, and any additional resident-facing presentation that proves useful after the capability workflow is exercised.
 - Complete browser-driven end-to-end and accessibility checks on desktop/mobile for both clients.
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.

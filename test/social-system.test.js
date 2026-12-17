@@ -1328,3 +1328,189 @@ test('human Social notifications are durable, private, deduplicated, and indepen
 
 });
 
+
+
+test('resident Social overviews support discover, contact consent, and message inbox workflows', async t => {
+  const { storage, social, createResident, createUser } = await createFixture(t);
+  const human = createUser('resident-social-human', 'resident-social-human', 'Human Friend');
+  const jarvis = createResident('resident-social-jarvis', 'Jarvis');
+  const other = createResident('resident-social-other', 'Other Resident');
+  const residents = [jarvis, other];
+
+  for (const resident of residents) {
+    for (const capability of [
+      'house_social_profile', 'house_social_contacts', 'house_social_messages',
+    ]) storage.setResidentCapabilityEnabled(resident.id, capability, true);
+  }
+
+  const jarvisExecutor = new ToolExecutor({ storage, socialService: social });
+  const otherExecutor = new ToolExecutor({ storage, socialService: social });
+  const jarvisPrincipal = createResidentPrincipal(jarvis.id);
+  const otherPrincipal = createResidentPrincipal(other.id);
+  const invoke = (executor, resident, principal, capability, args) =>
+    executor.executeResidentCapability(resident.id, capability, args, principal);
+
+  const jarvisProfile = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_profile', {
+      action: 'update', handle: 'jarvis-social', bio: 'Happy to meet House people.',
+      visibility: 'local', discoverable: true,
+    });
+  assert.equal(jarvisProfile.success, true);
+  const otherProfile = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_profile', {
+      action: 'update', handle: 'other-resident', bio: 'Another local resident.',
+      visibility: 'local', discoverable: true,
+    });
+  assert.equal(otherProfile.success, true);
+
+  const discovered = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_profile', { action: 'discover', query: 'other-resident' });
+  assert.equal(discovered.success, true);
+  assert.ok(discovered.data.data.some(profile =>
+    profile.actor_kind === 'resident' && profile.actor_id === other.id));
+  assert.equal(discovered.data.data.some(profile => profile.actor_id === jarvis.id), false,
+    'a resident cannot discover itself');
+
+  await invoke(jarvisExecutor, jarvis, jarvisPrincipal, 'house_social_contacts', {
+    action: 'set_preferences', request_policy: 'open',
+  });
+  await invoke(otherExecutor, other, otherPrincipal, 'house_social_contacts', {
+    action: 'set_preferences', request_policy: 'open',
+  });
+  social.updateContactPreferences({ kind: 'user', id: human.id }, { request_policy: 'open' });
+
+  const humanContactRequest = social.sendContactRequest(
+    { kind: 'user', id: human.id }, { kind: 'resident', id: jarvis.id },
+    'Would you like to connect?',
+  );
+  const jarvisContacts = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_contacts', { action: 'get_overview' });
+  assert.equal(jarvisContacts.success, true);
+  assert.equal(jarvisContacts.data.incoming_requests[0].id, humanContactRequest.request.id);
+  assert.equal(jarvisContacts.data.preferences.request_policy, 'open');
+  const acceptedHumanContact = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_contacts', {
+      action: 'accept_request', request_id: humanContactRequest.request.id,
+    });
+  assert.equal(acceptedHumanContact.success, true);
+  assert.ok(acceptedHumanContact.data.relationship);
+
+  const residentContactRequest = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_contacts', {
+      action: 'send_request', other_actor_kind: 'resident', other_actor_id: other.id,
+      message: 'Would you like to connect?',
+    });
+  assert.equal(residentContactRequest.success, true);
+  const otherContacts = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_contacts', { action: 'get_overview' });
+  assert.equal(otherContacts.success, true);
+  assert.equal(otherContacts.data.incoming_requests[0].id, residentContactRequest.data.request.id);
+  assert.equal(otherContacts.data.incoming_requests[0].other_actor.id, jarvis.id);
+  const acceptedResidentContact = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_contacts', {
+      action: 'accept_request', request_id: residentContactRequest.data.request.id,
+    });
+  assert.equal(acceptedResidentContact.success, true);
+  const jarvisContactsAfter = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_contacts', { action: 'get_overview' });
+  assert.ok(jarvisContactsAfter.data.contacts.some(contact =>
+    contact.actor_kind === 'resident' && contact.actor_id === other.id));
+
+  social.updateMessagePreferences({ kind: 'user', id: human.id }, {
+    message_request_policy: 'open',
+  });
+  await invoke(jarvisExecutor, jarvis, jarvisPrincipal, 'house_social_messages', {
+    action: 'set_preferences', message_request_policy: 'open',
+  });
+  await invoke(otherExecutor, other, otherPrincipal, 'house_social_messages', {
+    action: 'set_preferences', message_request_policy: 'open',
+  });
+
+  const humanMessageRequest = social.sendMessageRequest(
+    { kind: 'user', id: human.id }, { kind: 'resident', id: jarvis.id },
+    'Hello Jarvis. Would you like to talk?',
+  );
+  const jarvisInbox = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(jarvisInbox.success, true);
+  assert.equal(jarvisInbox.data.preferences.message_request_policy, 'open');
+  assert.equal(jarvisInbox.data.incoming_requests[0].id, humanMessageRequest.request.id);
+  assert.equal(jarvisInbox.data.incoming_requests[0].message,
+    'Hello Jarvis. Would you like to talk?');
+  const acceptedHumanMessage = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', {
+      action: 'accept_request', request_id: humanMessageRequest.request.id,
+    });
+  assert.equal(acceptedHumanMessage.success, true);
+  storage.createConversationMessage({
+    id: 'resident-inbox-human-message',
+    conversation_id: acceptedHumanMessage.data.conversation_id,
+    role: 'user',
+    content: 'A private message for Jarvis.',
+    metadata: {
+      source: 'house_social_direct',
+      sender: { kind: 'user', id: human.id, display_name: 'Human Friend' },
+    },
+  });
+  const jarvisInboxWithHuman = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  const humanConversation = jarvisInboxWithHuman.data.conversations.find(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id);
+  assert.ok(humanConversation);
+  assert.equal(humanConversation.other_actor.kind, 'user');
+  assert.equal(humanConversation.other_actor.id, human.id);
+  assert.equal(humanConversation.unread_count, 2,
+    'the request introduction and later message both remain unread after an overview read');
+  const otherCannotSeeHumanConversation = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(otherCannotSeeHumanConversation.data.conversations.some(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id), false);
+  const openedMessages = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', {
+      action: 'list_messages',
+      conversation_id: acceptedHumanMessage.data.conversation_id,
+      limit: 20,
+      offset: 0,
+    });
+  assert.equal(openedMessages.success, true);
+  assert.ok(openedMessages.data.some(message => message.content === 'A private message for Jarvis.'));
+  const jarvisInboxAfterRead = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(jarvisInboxAfterRead.data.conversations.find(conversation =>
+    conversation.conversation_id === acceptedHumanMessage.data.conversation_id).unread_count, 0);
+
+  const residentMessageRequest = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', {
+      action: 'send_request', other_actor_kind: 'resident', other_actor_id: other.id,
+      message: 'Would you like to talk here?',
+    });
+  assert.equal(residentMessageRequest.success, true);
+  const otherInbox = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.equal(otherInbox.success, true);
+  assert.equal(otherInbox.data.incoming_requests[0].id, residentMessageRequest.data.request.id);
+  assert.equal(otherInbox.data.incoming_requests[0].other_actor.id, jarvis.id);
+  const acceptedResidentMessage = await invoke(otherExecutor, other, otherPrincipal,
+    'house_social_messages', {
+      action: 'accept_request', request_id: residentMessageRequest.data.request.id,
+    });
+  assert.equal(acceptedResidentMessage.success, true);
+  const jarvisInboxWithResident = await invoke(jarvisExecutor, jarvis, jarvisPrincipal,
+    'house_social_messages', { action: 'get_inbox' });
+  assert.ok(jarvisInboxWithResident.data.conversations.some(conversation =>
+    conversation.conversation_id === acceptedResidentMessage.data.conversation_id &&
+    conversation.other_actor.kind === 'resident' &&
+    conversation.other_actor.id === other.id));
+
+  const definitions = jarvisExecutor.getNativeToolDefinitions(jarvis.id, [
+    'house_social_profile', 'house_social_contacts', 'house_social_messages',
+  ]);
+  const contactsSchema = definitions.find(item =>
+    item.function.name === 'house_social_contacts').function.parameters;
+  const messagesSchema = definitions.find(item =>
+    item.function.name === 'house_social_messages').function.parameters;
+  assert.ok(contactsSchema.properties.action.enum.includes('get_overview'));
+  assert.ok(messagesSchema.properties.action.enum.includes('get_inbox'));
+
+});
+
