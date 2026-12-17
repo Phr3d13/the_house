@@ -351,6 +351,25 @@ export class DatabaseStorage {
             'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
           ).run({ ':version': migration.version });
         }
+      } else if (migration.transactional === true) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          this.db.exec(migration.up);
+          const violations = this.db.prepare('PRAGMA foreign_key_check').all();
+          if (violations.length > 0) {
+            throw new Error(
+              `Migration ${migration.version} would leave ${violations.length} foreign-key violation(s)`,
+            );
+          }
+          this.db.prepare(
+            'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (:version, CURRENT_TIMESTAMP)'
+          ).run({ ':version': migration.version });
+          this.db.exec('COMMIT');
+        } catch (error) {
+          try { this.db.exec('ROLLBACK'); } catch { /* no active transaction */ }
+          throw error;
+        }
+        continue;
       } else if (migration.requiresForeignKeysOff === true) {
         // This migration rebuilds a parent table referenced by work checkpoints.
         // Disable enforcement before the transaction, then validate all
@@ -2340,25 +2359,52 @@ export class DatabaseStorage {
     };
   }
 
-  /** Append a normalized event and return its globally ordered replay cursor. */
-  appendHouseRuntimeEvent(event) {
-    if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
-        typeof event.resident_id !== 'string') throw new TypeError('A normalized House runtime event is required');
+  /** Append one event to the globally ordered House event journal. */
+  #appendHouseEvent(event, eventScope) {
     const payload = JSON.stringify(event);
     this.db.prepare(`
-      INSERT OR IGNORE INTO house_runtime_events (event_id, turn_id, resident_id, event_type, payload)
-      VALUES (:event_id, :turn_id, :resident_id, :event_type, :payload)
-    `).run({ ':event_id': event.event_id, ':turn_id': event.turn_id ?? null,
-      ':resident_id': event.resident_id, ':event_type': event.type, ':payload': payload });
+      INSERT OR IGNORE INTO house_runtime_events
+        (event_id, turn_id, resident_id, event_scope, conversation_id, event_type, payload)
+      VALUES (:event_id, :turn_id, :resident_id, :event_scope, :conversation_id, :event_type, :payload)
+    `).run({
+      ':event_id': event.event_id,
+      ':turn_id': event.turn_id ?? null,
+      ':resident_id': event.resident_id ?? null,
+      ':event_scope': eventScope,
+      ':conversation_id': event.conversation_id ?? null,
+      ':event_type': event.type,
+      ':payload': payload,
+    });
     const persisted = this.db.prepare('SELECT cursor, payload FROM house_runtime_events WHERE event_id = :event_id')
       .get({ ':event_id': event.event_id });
     if (!persisted || persisted.payload !== payload) {
-      throw new Error(`Conflicting House runtime event identity: ${event.event_id}`);
+      throw new Error(`Conflicting House event identity: ${event.event_id}`);
     }
     const cursor = Number(persisted.cursor);
     if (cursor > 100_000) this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
       .run({ ':cutoff': cursor - 100_000 });
     return cursor;
+  }
+
+  appendHouseRuntimeEvent(event) {
+    if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
+        typeof event.resident_id !== 'string' || (event.scope && event.scope !== 'runtime')) {
+      throw new TypeError('A normalized House runtime event is required');
+    }
+    return this.#appendHouseEvent(event, 'runtime');
+  }
+
+  appendHouseSocialEvent(event) {
+    const actor = event?.data?.actor;
+    const target = event?.data?.target;
+    if (!event || event.scope !== 'social' || typeof event.event_id !== 'string' ||
+        typeof event.type !== 'string' || !event.type.startsWith('social.') ||
+        event.turn_id !== null || event.resident_id !== null ||
+        !actor || !['user', 'resident'].includes(actor.kind) || typeof actor.id !== 'string' ||
+        !target || !['user', 'resident'].includes(target.kind) || typeof target.id !== 'string') {
+      throw new TypeError('A normalized House Social domain event is required');
+    }
+    return this.#appendHouseEvent(event, 'social');
   }
 
   listHouseRuntimeEventsAfter(cursor = 0, limit = 1000) {

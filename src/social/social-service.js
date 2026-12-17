@@ -52,6 +52,7 @@ export class HouseSocialService {
       throw new TypeError('HouseSocialService requires initialized House storage');
     }
     this.storage = storage;
+    this.eventBus = options.eventBus || null;
     this.maxRequestsPerHour = options.maxRequestsPerHour ?? 20;
     this.now = options.now ?? (() => new Date().toISOString());
     this.createId = options.createId ?? randomUUID;
@@ -68,15 +69,53 @@ export class HouseSocialService {
 
   #transaction(operation) {
     const db = this.#db();
+    const events = [];
+    const recordEvent = event => {
+      this.storage.appendHouseSocialEvent(event);
+      events.push(event);
+    };
     db.exec('BEGIN IMMEDIATE');
     try {
-      const result = operation();
+      const result = operation(recordEvent);
       db.exec('COMMIT');
+      // Events are durable before live publication. Replay covers a process
+      // exit between commit and notification; subscribers never see uncommitted state.
+      for (const event of events) {
+        if (!this.eventBus?.publish) continue;
+        try {
+          Promise.resolve(this.eventBus.publish(event)).catch(error => {
+            console.warn('[House Social] Live event publication failed; durable replay remains available:', error?.message || error);
+          });
+        } catch (error) {
+          console.warn('[House Social] Live event publication failed; durable replay remains available:', error?.message || error);
+        }
+      }
       return result;
     } catch (error) {
       try { db.exec('ROLLBACK'); } catch { /* transaction may already be closed */ }
       throw error;
     }
+  }
+
+  #socialEvent(type, eventKey, actor, target, details = {}) {
+    const conversationId = details.conversation_id || null;
+    const { conversation_id: _conversationId, ...data } = details;
+    return {
+      schema_version: 1,
+      scope: 'social',
+      event_id: `social:${type}:${eventKey}`,
+      turn_id: null,
+      resident_id: null,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+      type,
+      occurred_at: this.now(),
+      source: { kind: 'house', adapter_id: 'house-social-service' },
+      data: {
+        actor: { kind: actor.kind, id: actor.id },
+        target: { kind: target.kind, id: target.id },
+        ...data,
+      },
+    };
   }
 
   #normalizeActor(actor, { requireActive = true } = {}) {
@@ -585,7 +624,7 @@ export class HouseSocialService {
     }
     const pair = this.#pairParams(requester, recipient);
 
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(requester);
       this.#normalizeActor(recipient);
       if (this.#findPairBlock(requester, recipient)) {
@@ -646,6 +685,9 @@ export class HouseSocialService {
       const row = this.#db().prepare(
         'SELECT * FROM house_social_contact_requests WHERE id = :id'
       ).get({ ':id': id });
+      recordEvent(this.#socialEvent('social.contact_request.created', id, requester, recipient, {
+        request_id: id,
+      }));
       return { created: true, request: this.#requestView(row, requester) };
     });
   }
@@ -659,7 +701,7 @@ export class HouseSocialService {
       throw new TypeError('Decision must be accept or decline');
     }
 
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(actor);
       const row = this.#db().prepare(
         'SELECT * FROM house_social_contact_requests WHERE id = :id'
@@ -707,6 +749,11 @@ export class HouseSocialService {
       this.#recordAudit(actor,
         decision === 'accept' ? 'contact_request_accepted' : 'contact_request_declined',
         requester, {}, requestId, relationship?.id || null);
+      recordEvent(this.#socialEvent(
+        decision === 'accept' ? 'social.contact_request.accepted' : 'social.contact_request.declined',
+        requestId, actor, requester,
+        { request_id: requestId, ...(relationship?.id ? { relationship_id: relationship.id } : {}) },
+      ));
       return {
         decision,
         request_id: requestId,
@@ -720,7 +767,7 @@ export class HouseSocialService {
     if (typeof requestId !== 'string' || !requestId.trim()) {
       throw new TypeError('A contact request ID is required');
     }
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeActor(actor);
       const row = this.#db().prepare(
         'SELECT * FROM house_social_contact_requests WHERE id = :id'
@@ -741,6 +788,9 @@ export class HouseSocialService {
         ':now': now, ':id': requestId,
       });
       this.#recordAudit(actor, 'contact_request_withdrawn', recipient, {}, requestId);
+      recordEvent(this.#socialEvent('social.contact_request.withdrawn', requestId, actor, recipient, {
+        request_id: requestId,
+      }));
       return { request_id: requestId, decision: 'withdrawn' };
     });
   }
@@ -753,7 +803,7 @@ export class HouseSocialService {
       throw new TypeError('Message request text must contain 1-2000 characters');
     }
     const pair = this.#pairParams(requester, recipient);
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeMessageActor(requester);
       this.#normalizeMessageActor(recipient);
       if (this.#findPairBlock(requester, recipient)) throw new Error('This message request is not available');
@@ -811,6 +861,9 @@ export class HouseSocialService {
       });
       this.#recordAudit(requester, 'message_request_sent', recipient, {}, id);
       const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': id });
+      recordEvent(this.#socialEvent('social.message_request.created', id, requester, recipient, {
+        request_id: id,
+      }));
       return { created: true, request: this.#messageRequestView(row, requester) };
     });
   }
@@ -839,7 +892,7 @@ export class HouseSocialService {
     const actor = this.#normalizeMessageActor(actorInput);
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
     if (!['accept', 'decline'].includes(decision)) throw new TypeError('Decision must be accept or decline');
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeMessageActor(actor);
       const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': requestId });
       if (!row || row.recipient_kind !== actor.kind || row.recipient_id !== actor.id) throw new Error('Message request not found');
@@ -902,6 +955,11 @@ export class HouseSocialService {
       });
       this.#recordAudit(actor, decision === 'accept' ? 'message_request_accepted' : 'message_request_declined',
         requester, { conversation_id: conversationId }, requestId);
+      recordEvent(this.#socialEvent(
+        decision === 'accept' ? 'social.message_request.accepted' : 'social.message_request.declined',
+        requestId, actor, requester,
+        { request_id: requestId, ...(conversationId ? { conversation_id: conversationId } : {}) },
+      ));
       return { decision, request_id: requestId, conversation_id: conversationId, request_message: decision === 'accept' ? row.message : null };
     });
   }
@@ -909,7 +967,7 @@ export class HouseSocialService {
   withdrawMessageRequest(actorInput, requestId) {
     const actor = this.#normalizeMessageActor(actorInput);
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeMessageActor(actor);
       const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': requestId });
       if (!row || row.requester_kind !== actor.kind || row.requester_id !== actor.id || row.status !== 'pending') {
@@ -923,6 +981,9 @@ export class HouseSocialService {
             decided_at = :now, updated_at = :now WHERE id = :id AND status = 'pending'
       `).run({ ':kind': actor.kind, ':actor_id': actor.id, ':now': now, ':id': requestId });
       this.#recordAudit(actor, 'message_request_withdrawn', recipient, {}, requestId);
+      recordEvent(this.#socialEvent('social.message_request.withdrawn', requestId, actor, recipient, {
+        request_id: requestId,
+      }));
       return { request_id: requestId, decision: 'withdrawn' };
     });
   }
@@ -1010,7 +1071,7 @@ export class HouseSocialService {
         recipient,
       };
     }
-    return this.#transaction(() => {
+    return this.#transaction(recordEvent => {
       this.#normalizeMessageActor(actor);
       const again = this.getDirectCounterpart(actor, conversationId);
       if (again.kind !== 'user' || again.id !== recipient.id) throw new Error('Direct conversation changed while sending');
@@ -1029,11 +1090,14 @@ export class HouseSocialService {
       });
       this.#recordAudit(actor, 'direct_message_sent', recipient, { conversation_id: conversationId, message_id: messageId });
       this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+      recordEvent(this.#socialEvent('social.direct_message.created', messageId, actor, recipient, {
+        conversation_id: conversationId, message_id: messageId,
+      }));
       return { duplicate: false, message, recipient, conversation_id: conversationId };
     });
   }
 
-  recordDirectMessageTurnQueued(actorInput, recipientInput, conversationId, messageId) {
+  recordDirectMessageTurnQueued(actorInput, recipientInput, conversationId, messageId, turnId = null) {
     const actor = this.#normalizeMessageActor(actorInput);
     const recipient = this.#normalizeMessageActor(recipientInput);
     if (!this.storage.isConversationParticipant(conversationId, actor.kind, actor.id) ||
@@ -1041,11 +1105,47 @@ export class HouseSocialService {
       throw new Error('Direct conversation not found');
     }
     if (this.#findPairBlock(actor, recipient)) throw new Error('Direct conversation is not available');
-    this.#recordAudit(actor, 'direct_message_sent', recipient, {
-      conversation_id: conversationId, message_id: messageId, delivery: 'house_turn',
+    return this.#transaction(recordEvent => {
+      this.#recordAudit(actor, 'direct_message_sent', recipient, {
+        conversation_id: conversationId, message_id: messageId, delivery: 'house_turn',
+      });
+      this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+      recordEvent(this.#socialEvent('social.direct_message.queued', messageId, actor, recipient, {
+        conversation_id: conversationId, message_id: messageId, turn_id: turnId,
+        delivery_status: 'queued',
+      }));
+      return true;
     });
-    this.storage.markConversationRead(conversationId, actor.kind, actor.id);
-    return true;
+  }
+
+  recordDirectMessageDeliveryStatus(actorInput, recipientInput, conversationId, messageId, turnId, deliveryStatus) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const recipient = this.#normalizeMessageActor(recipientInput);
+    const allowedStatuses = new Set(['pending', 'running', 'completed', 'failed', 'cancelled', 'interrupted', 'uncertain']);
+    if (typeof messageId !== 'string' || !messageId.trim() ||
+        typeof turnId !== 'string' || !turnId.trim() || !allowedStatuses.has(deliveryStatus)) {
+      throw new TypeError('Direct-message delivery status evidence is invalid');
+    }
+    if (!this.storage.isConversationParticipant(conversationId, actor.kind, actor.id) ||
+        !this.storage.isConversationParticipant(conversationId, recipient.kind, recipient.id)) {
+      throw new Error('Direct conversation not found');
+    }
+    if (this.#findPairBlock(actor, recipient)) throw new Error('Direct conversation is not available');
+    return this.#transaction(recordEvent => {
+      recordEvent(this.#socialEvent(
+        'social.direct_message.delivery_status_changed',
+        `${messageId}:${deliveryStatus}`,
+        actor,
+        recipient,
+        {
+          conversation_id: conversationId,
+          message_id: messageId,
+          turn_id: turnId,
+          delivery_status: deliveryStatus,
+        },
+      ));
+      return true;
+    });
   }
 
   removeContact(actorInput, targetInput) {

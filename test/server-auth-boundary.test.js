@@ -1387,6 +1387,8 @@ test('owner has audited read-only oversight of resident-to-resident Social DMs',
   });
   assert.equal(ownerPost.status, 405);
 
+  const genericMetadata = await fetch(baseUrl + '/api/v1/conversations/' + conversationId, { headers: ownerHeaders });
+  assert.equal(genericMetadata.status, 404, 'generic conversation metadata must not expose Social direct records');
   const genericRead = await fetch(baseUrl + '/api/v1/conversations/' + conversationId + '/messages', { headers: ownerHeaders });
   assert.equal(genericRead.status, 404);
   const genericPost = await fetch(baseUrl + '/api/v1/conversations/' + conversationId + '/messages', {

@@ -1267,11 +1267,42 @@ export class HouseServer {
             'turn.cancelled',
             'turn.uncertain',
           ]);
+          const userVisibleSocialEventTypes = new Set([
+            'social.contact_request.created',
+            'social.contact_request.accepted',
+            'social.contact_request.declined',
+            'social.contact_request.withdrawn',
+            'social.contact.removed',
+            'social.actor.blocked',
+            'social.actor.unblocked',
+            'social.message_request.created',
+            'social.message_request.accepted',
+            'social.message_request.declined',
+            'social.message_request.withdrawn',
+            'social.direct_message.created',
+            'social.direct_message.queued',
+            'social.direct_message.delivery_status_changed',
+          ]);
           const filterEvent = principal?.kind === 'user'
-            ? event => this.storage.getHouseUser(principal.subjectId)?.status === 'active' &&
-              userVisibleEventTypes.has(event.type) &&
-              typeof event.conversation_id === 'string' &&
-              this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id)
+            ? event => {
+              if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
+              if (event.scope === 'social') {
+                if (!userVisibleSocialEventTypes.has(event.type)) return false;
+                const actor = event.data?.actor;
+                const target = event.data?.target;
+                const userId = principal.subjectId;
+                const involved =
+                  (actor?.kind === 'user' && actor.id === userId) ||
+                  (target?.kind === 'user' && target.id === userId);
+                if (!involved) return false;
+                if (typeof event.conversation_id === 'string' &&
+                    !this.storage.isHouseUserAuthorizedForConversation(userId, event.conversation_id)) return false;
+                return true;
+              }
+              return userVisibleEventTypes.has(event.type) &&
+                typeof event.conversation_id === 'string' &&
+                this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id);
+            }
             : null;
           let closeStream;
           closeStream = attachHouseEventStream({
@@ -4221,6 +4252,9 @@ export class HouseServer {
       if (path.startsWith('conversations/')) {
         const id = path.substring(14); // Extract ID (length of 'conversations/')
         if (method === 'GET') {
+          if (this.storage.getConversation(id)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           return { statusCode: 200, body: this.api.getConversation(id) };
         }
       }

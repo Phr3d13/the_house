@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.37.0';
+export const SCHEMA_VERSION = '1.38.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1522,13 +1522,49 @@ export const DATABASE_MIGRATIONS = [
       -- Social message and owner-inspection history is retained on downgrade.
     `,
   },
+  {
+    version: '1.38.0',
+    transactional: true,
+    up: `
+      -- Preserve existing runtime event IDs/cursors while supporting domain
+      -- events that do not belong to a resident or a turn.
+      DROP INDEX IF EXISTS idx_house_runtime_events_turn_cursor;
+      DROP INDEX IF EXISTS idx_house_runtime_events_resident_cursor;
+      ALTER TABLE house_runtime_events RENAME TO house_runtime_events_legacy;
+      CREATE TABLE house_runtime_events (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        turn_id TEXT,
+        resident_id TEXT,
+        event_scope TEXT NOT NULL DEFAULT 'runtime' CHECK(event_scope IN ('runtime','social')),
+        conversation_id TEXT,
+        event_type TEXT NOT NULL,
+        payload TEXT NOT NULL CHECK(json_valid(payload)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO house_runtime_events
+        (cursor,event_id,turn_id,resident_id,event_scope,conversation_id,event_type,payload,created_at)
+      SELECT cursor,event_id,turn_id,resident_id,'runtime',
+        json_extract(payload,'$.conversation_id'),event_type,payload,created_at
+      FROM house_runtime_events_legacy ORDER BY cursor;
+      DROP TABLE house_runtime_events_legacy;
+      CREATE INDEX idx_house_runtime_events_turn_cursor ON house_runtime_events(turn_id, cursor);
+      CREATE INDEX idx_house_runtime_events_resident_cursor ON house_runtime_events(resident_id, cursor);
+      CREATE INDEX idx_house_runtime_events_scope_cursor ON house_runtime_events(event_scope, cursor);
+      CREATE INDEX idx_house_runtime_events_conversation_cursor ON house_runtime_events(conversation_id, cursor);
+    `,
+    down: `
+      -- Retain domain events; narrowing this journal would discard durable
+      -- Social notifications and break replay cursor continuity.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.37.0',
+      version: '1.38.0',
     },
   },
 ];

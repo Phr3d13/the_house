@@ -1,4 +1,21 @@
 /** Durable, globally ordered House event distribution with isolated observers. */
+const HOUSE_SOCIAL_EVENT_TYPES = new Set([
+  'social.contact_request.created',
+  'social.contact_request.accepted',
+  'social.contact_request.declined',
+  'social.contact_request.withdrawn',
+  'social.contact.removed',
+  'social.actor.blocked',
+  'social.actor.unblocked',
+  'social.message_request.created',
+  'social.message_request.accepted',
+  'social.message_request.declined',
+  'social.message_request.withdrawn',
+  'social.direct_message.created',
+  'social.direct_message.queued',
+  'social.direct_message.delivery_status_changed',
+]);
+
 export class HouseEventBus {
   #subscribers = new Set();
   constructor({ storage = null } = {}) { this.storage = storage; }
@@ -9,7 +26,18 @@ export class HouseEventBus {
     return () => { if (active) { active = false; this.#subscribers.delete(listener); } };
   }
   async publish(event) {
-    if (!event || typeof event !== 'object' || event.schema_version !== 1 ||
+    const social = event?.scope === 'social';
+    if (social) {
+      const actor = event.data?.actor;
+      const target = event.data?.target;
+      if (event.schema_version !== 1 || typeof event.event_id !== 'string' ||
+          !HOUSE_SOCIAL_EVENT_TYPES.has(event.type) || event.turn_id !== null ||
+          event.resident_id !== null || event.source?.kind !== 'house' ||
+          !actor || !['user', 'resident'].includes(actor.kind) || typeof actor.id !== 'string' ||
+          !target || !['user', 'resident'].includes(target.kind) || typeof target.id !== 'string') {
+        throw new TypeError('House event bus accepts only normalized House Social domain events');
+      }
+    } else if (!event || typeof event !== 'object' || event.schema_version !== 1 ||
         typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
         !(typeof event.turn_id === 'string' ||
           (event.type === 'resident.lifecycle.changed' && event.turn_id === null)) ||
@@ -18,7 +46,12 @@ export class HouseEventBus {
     }
     // Fail closed: never fan out an event that cannot be replayed later.
     const durable = this.storage
-      ? { ...event, stream_cursor: this.storage.appendHouseRuntimeEvent(event) }
+      ? {
+          ...event,
+          stream_cursor: social
+            ? this.storage.appendHouseSocialEvent(event)
+            : this.storage.appendHouseRuntimeEvent(event),
+        }
       : event;
     const subscribers = [...this.#subscribers];
     const results = await Promise.allSettled(subscribers.map(listener =>

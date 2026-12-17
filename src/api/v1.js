@@ -162,7 +162,7 @@ export class HouseAPI {
     this.storage = storage;
     this.socialService = options.socialService || (
       typeof storage?.getHouseUser === 'function' && typeof storage?.getResident === 'function'
-        ? new HouseSocialService(storage) : null
+        ? new HouseSocialService(storage, { eventBus: options.eventBus || null }) : null
     );
     this.operationalSettings = options.operationalSettings || null;
     this.secretSettings = options.secretSettings || null;
@@ -349,11 +349,16 @@ export class HouseAPI {
       const userMessage = this.storage.getConversationMessage(turn.user_message_id);
       if (actor.kind === 'resident') {
         void deliveryPromise.then(result => {
-          if (!result?.success || ['failed', 'cancelled', 'interrupted'].includes(result.data?.status)) {
+          const settledTurn = result?.data?.turn || this.storage.getConversationTurn(turn.id);
+          const deliveryStatus = settledTurn?.status || result?.data?.status || 'uncertain';
+          this.socialService.recordDirectMessageDeliveryStatus(
+            actor, recipient, conversationId, messageId, turn.id, deliveryStatus,
+          );
+          if (!result?.success || ['failed', 'cancelled', 'interrupted'].includes(deliveryStatus)) {
             console.warn('[House Social] Resident direct-message turn did not complete normally', {
               conversation_id: conversationId,
               turn_id: turn.id,
-              status: result?.data?.status || null,
+              status: deliveryStatus,
               error: result?.error || result?.data?.error || null,
             });
           }
@@ -365,7 +370,7 @@ export class HouseAPI {
           });
         });
         this.socialService.recordDirectMessageTurnQueued(
-          actor, recipient, conversationId, messageId,
+          actor, recipient, conversationId, messageId, turn.id,
         );
         return {
           success: true,
@@ -379,12 +384,15 @@ export class HouseAPI {
         };
       }
 
+      this.socialService.recordDirectMessageTurnQueued(
+        actor, recipient, conversationId, messageId, turn.id,
+      );
       const result = await deliveryPromise;
-      if (result?.success) {
-        this.socialService.recordDirectMessageTurnQueued(
-          actor, recipient, conversationId, messageId,
-        );
-      }
+      const settledTurn = result?.data?.turn || this.storage.getConversationTurn(turn.id);
+      const deliveryStatus = settledTurn?.status || result?.data?.status || 'uncertain';
+      this.socialService.recordDirectMessageDeliveryStatus(
+        actor, recipient, conversationId, messageId, turn.id, deliveryStatus,
+      );
       return result;
     } catch (error) {
       return {

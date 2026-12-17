@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseEventBus } from '../src/events/house-event-bus.js';
 import { HouseSocialService } from '../src/social/social-service.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
@@ -45,9 +46,15 @@ test('social migration creates a stable House identity and preserves legacy rela
   const residentB = createResident('resident-b', 'Resident B');
 
   const version = storage.db.prepare(
-    "SELECT version FROM schema_version WHERE version = '1.37.0'"
+    "SELECT version FROM schema_version WHERE version = '1.38.0'"
   ).get();
-  assert.ok(version, 'schema 1.37.0 should be recorded');
+  assert.ok(version, 'schema 1.38.0 should be recorded');
+  const journalColumns = new Map(storage.db.prepare('PRAGMA table_info(house_runtime_events)').all()
+    .map(column => [column.name, column]));
+  assert.equal(journalColumns.get('resident_id').notnull, 0,
+    'domain events do not need a fabricated resident identity');
+  assert.ok(journalColumns.has('event_scope'));
+  assert.ok(journalColumns.has('conversation_id'));
   const firstIdentity = social.getInstance();
   assert.match(firstIdentity.instance_uuid, /^[0-9a-f-]{36}$/i);
 
@@ -70,6 +77,51 @@ test('social migration creates a stable House identity and preserves legacy rela
     id: legacy.id, relationship_type: 'legacy acquaintance', context: { retained: true },
   }]);
   await reopened.close();
+});
+
+test('Social request mutations write durable, replayable events without exposing request text', async t => {
+  const { storage, createUser } = await createFixture(t);
+  const eventBus = new HouseEventBus({ storage });
+  const social = new HouseSocialService(storage, { eventBus });
+  const sender = createUser('social-event-sender');
+  const recipient = createUser('social-event-recipient');
+  social.updateMessagePreferences({ kind: 'user', id: recipient.id }, { message_request_policy: 'open' });
+  const live = [];
+  eventBus.subscribe(event => live.push(event));
+
+  const created = social.sendMessageRequest(
+    { kind: 'user', id: sender.id },
+    { kind: 'user', id: recipient.id },
+    'PRIVATE_REQUEST_BODY_MUST_NOT_ENTER_THE_EVENT',
+  );
+  assert.equal(created.created, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(live.length, 1);
+  assert.equal(live[0].type, 'social.message_request.created');
+  assert.equal(live[0].turn_id, null);
+  assert.equal(live[0].resident_id, null);
+  assert.equal(live[0].data.request_id, created.request.id);
+  assert.equal(JSON.stringify(live[0]).includes('PRIVATE_REQUEST_BODY'), false);
+
+  const journal = storage.listHouseRuntimeEventsAfter(0);
+  assert.equal(journal.length, 1);
+  assert.equal(journal[0].scope, 'social');
+  assert.equal(journal[0].stream_cursor, 1);
+  assert.equal(JSON.stringify(journal[0]).includes('PRIVATE_REQUEST_BODY'), false);
+
+  const accepted = social.respondToMessageRequest(
+    { kind: 'user', id: recipient.id },
+    created.request.id,
+    'accept',
+  );
+  assert.equal(accepted.decision, 'accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(live.map(event => event.type), [
+    'social.message_request.created',
+    'social.message_request.accepted',
+  ]);
+  assert.equal(live[1].conversation_id, accepted.conversation_id);
+  assert.equal(storage.getHouseRuntimeEventBounds().latest_cursor, 2);
 });
 
 test('profiles are private by default and discovery shows only opted-in local profiles', async t => {

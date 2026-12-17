@@ -99,6 +99,46 @@ test('durable event bus assigns a global cursor and replays events in journal or
   assert.equal(bus.replayAfter(2).events.length, 0);
 });
 
+test('House event bus persists Social domain events without resident or turn identity', async () => {
+  const rows = [];
+  const storage = {
+    appendHouseRuntimeEvent(value) { rows.push({ ...value, scope: 'runtime' }); return rows.length; },
+    appendHouseSocialEvent(value) { rows.push(value); return rows.length; },
+    getHouseRuntimeEventBounds() {
+      return { oldest_cursor: rows.length ? 1 : null, latest_cursor: rows.length };
+    },
+    listHouseRuntimeEventsAfter(cursor) {
+      return rows.slice(cursor).map((value, index) => ({ ...value, stream_cursor: cursor + index + 1 }));
+    },
+  };
+  const bus = new HouseEventBus({ storage });
+  const received = [];
+  bus.subscribe(value => received.push(value));
+  const social = {
+    schema_version: 1,
+    scope: 'social',
+    event_id: 'social:social.message_request.created:request-1',
+    turn_id: null,
+    resident_id: null,
+    type: 'social.message_request.created',
+    occurred_at: '2026-12-17T04:00:00.000Z',
+    source: { kind: 'house', adapter_id: 'house-social-service' },
+    data: {
+      actor: { kind: 'user', id: 'sender' },
+      target: { kind: 'user', id: 'recipient' },
+      request_id: 'request-1',
+    },
+  };
+  const result = await bus.publish(social);
+  assert.equal(result.stream_cursor, 1);
+  assert.equal(received[0].scope, 'social');
+  assert.equal(received[0].resident_id, null);
+  assert.equal(received[0].turn_id, null);
+  assert.deepEqual(bus.replayAfter(0).events.map(item => item.type), ['social.message_request.created']);
+  await assert.rejects(() => bus.publish({ ...social, type: 'social.unknown' }),
+    /normalized House Social domain events/);
+});
+
 test('durable event bus does not fan out when journal persistence fails', async () => {
   const bus = new HouseEventBus({ storage: { appendHouseRuntimeEvent() { throw new Error('disk unavailable'); } } });
   let delivered = false;
