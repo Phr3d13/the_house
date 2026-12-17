@@ -34,7 +34,10 @@ function freezeRows(rows) {
 }
 
 /**
- * Build a bounded context package for a single resident-owned conversation.
+ * Build a bounded context package for a resident participating in a House chat.
+ * The primary resident keeps the legacy ownership path; a secondary resident
+ * must have accepted membership. Private resident context is always assembled
+ * from the requested resident's own record, never from the primary resident.
  * The caller must pass the current persisted user-message ID so it is not
  * duplicated: the runtime receives that message separately as turn input.
  */
@@ -63,8 +66,16 @@ export function buildHouseResidentContext({
   if (!resident) throw new Error('Cannot assemble context for a missing House resident');
   const modelSelection = resolveResidentModelSelectionDetails(resident);
   const conversation = storage.getConversation(conversationId);
-  if (!conversation || conversation.resident_id !== residentId) {
-    throw new Error('Cannot assemble context from a conversation not owned by this resident');
+  if (!conversation) {
+    throw new Error('Cannot assemble context from a missing conversation');
+  }
+  const isPrimaryResident = conversation.resident_id === residentId;
+  const isAcceptedSecondaryResident = !isPrimaryResident &&
+    conversation.kind !== 'autonomy' &&
+    typeof storage.isConversationParticipant === 'function' &&
+    storage.isConversationParticipant(conversationId, 'resident', residentId) === true;
+  if (!isPrimaryResident && !isAcceptedSecondaryResident) {
+    throw new Error('Cannot assemble context for a resident who is not an accepted conversation participant');
   }
 
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
