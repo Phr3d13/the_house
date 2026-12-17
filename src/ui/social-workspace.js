@@ -98,17 +98,18 @@ export class HouseSocialWorkspace {
     if (this.role !== "user") return;
     void this.refreshNotificationSummary().then(() => {
       if (!this.visible) return;
-      const contactRequestEvent = type === "social.contact_request.created" ||
-        type === "social.contact_request.accepted" ||
-        type === "social.contact_request.declined";
-      const messageRequestEvent = type === "social.message_request.created" ||
-        type === "social.message_request.accepted" ||
-        type === "social.message_request.declined";
+      const contactRequestEvent = type.startsWith("social.contact_request.");
+      const messageRequestEvent = type.startsWith("social.message_request.");
+      const contactRelationshipEvent = type === "social.contact.removed" ||
+        type === "social.actor.blocked" || type === "social.actor.unblocked";
+      const messageDeliveryEvent = type === "social.direct_message.created" ||
+        type === "social.direct_message.queued" ||
+        type === "social.direct_message.delivery_status_changed";
       if (this.section === "notifications" ||
           ((contactRequestEvent || messageRequestEvent) && this.section === "requests") ||
-          ((type === "social.direct_message.created" || type === "social.message_request.accepted") &&
-            this.section === "inbox") ||
-          (type === "social.contact_request.accepted" && this.section === "contacts")) {
+          ((messageDeliveryEvent || type === "social.message_request.accepted") && this.section === "inbox") ||
+          ((type === "social.contact_request.accepted" || contactRelationshipEvent) && this.section === "contacts") ||
+          (contactRelationshipEvent && this.section === "safety")) {
         void this.open(this.section);
       }
     });
