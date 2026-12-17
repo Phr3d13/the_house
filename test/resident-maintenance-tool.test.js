@@ -222,7 +222,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   assert.equal(reconciled.success, true);
   assert.equal(approvalRequests.length, 1, 'cross-resident reconciliation requires one-use owner approval');
   assert.equal(approvalRequests[0].sessionId, null, 'approval must not inherit a reusable conversation grant');
-  assert.match(approvalRequests[0].description, /exact expired work claim/);
+  assert.match(approvalRequests[0].description, /Doctor report .* requests one-use approval to reconcile exact work item/);
   assert.equal(reconciled.data.action, 'requeued');
   assert.equal(reconciled.data.original_turn_replayed, false);
   assert.equal(reconciled.data.tool_calls_replayed, false);
