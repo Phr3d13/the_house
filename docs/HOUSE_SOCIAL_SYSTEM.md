@@ -596,7 +596,7 @@ Implementation should reuse existing House user/resident identities rather than 
 - Existing resident-only shared-conversation messages remain a separate message-board prototype; they are not transparently migrated into canonical home-chat history or treated as social messages.
 - IDENTITY_AND_AUTHORIZATION_DECISION.md now reflects the current owner and human-user authentication paths and the internal-only resident principal boundary.
 
-**Exit condition:** source and regression coverage define the current home-chat membership behavior without treating it as Social. Full-suite CI verification is recorded against the Phase 0 pull request, not inferred from an earlier docs-only commit.
+**Exit condition:** source and regression coverage define the current home-chat membership behavior without treating it as Social. The full House test suite must pass on the Phase 0 pull request; a previous docs-only CI result is not sufficient evidence.
 
 ### Phase 1 — local social identity and consent foundation
 - Create stable House instance identity.
