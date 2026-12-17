@@ -1174,3 +1174,55 @@ test('Social request capability revocation at the claim boundary returns notific
   assert.equal(calls[0].options.work_item.payload.request_id, sent.request.id);
   await scheduler.stop();
 });
+
+
+test('withdrawn Social requests are superseded before resident review rather than failed', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const resident = createResident('social-notification-withdrawal-resident', 'Withdrawal resident');
+  const requester = createUser('social-notification-withdrawal-sender');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const social = new HouseSocialService(storage);
+  const actor = { kind: 'resident', id: resident.id };
+  social.updateMessagePreferences(actor, { message_request_policy: 'open' });
+  const sent = social.sendMessageRequest(
+    { kind: 'user', id: requester.id }, actor, 'WITHDRAW_BEFORE_REVIEW_PRIVATE_TEXT',
+  );
+  assert.equal(sent.created, true);
+  enableSocialAutonomy(storage, resident.id);
+  const eventBus = new HouseEventBus({ storage });
+  const stack = new ResidentWorkStack({ storage });
+  await stack.setMode(resident.id, 'awake', 'test_awake');
+  const originalClaimNext = stack.claimNext.bind(stack);
+  let withdrawnAtClaim = false;
+  stack.claimNext = async (...args) => {
+    const item = await originalClaimNext(...args);
+    if (item?.type === 'social_request' && !withdrawnAtClaim) {
+      withdrawnAtClaim = true;
+      social.withdrawMessageRequest({ kind: 'user', id: requester.id }, sent.request.id);
+    }
+    return item;
+  };
+  const calls = [];
+  const { scheduler } = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls,
+  });
+  scheduler.start();
+  await waitForSocialCondition(
+    () => withdrawnAtClaim &&
+      stack.list(resident.id).items.some(item =>
+        item.type === 'social_request' && item.payload.request_id === sent.request.id &&
+        item.status === 'superseded'),
+    'A request withdrawn after claim must settle as superseded before inference dispatch',
+  );
+  await waitForSocialCondition(
+    () => !scheduler.tickPromise,
+    'The withdrawn request claim should finish settling',
+  );
+  assert.equal(calls.length, 0,
+    'House must not dispatch a resident review for a request that is no longer pending');
+  const settled = stack.list(resident.id).items.find(item =>
+    item.type === 'social_request' && item.payload.request_id === sent.request.id);
+  assert.equal(settled.status, 'superseded');
+  assert.equal(settled.result.reason, 'social_request_no_longer_pending');
+  await scheduler.stop();
+});
