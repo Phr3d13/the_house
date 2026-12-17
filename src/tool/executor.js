@@ -666,11 +666,24 @@ export class ToolExecutor {
           this.providerRecoveryInspector, residentId, args, provenance.turn_id,
         );
       }
+      const doctorSourcePage = provenance.lifecycle_work_item;
+      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work' &&
+          doctorSourcePage?.type === 'doctor_page') {
+        throw markNotExecuted(new Error('A Doctor must submit the inspection-backed owner report before requesting reconciliation. House will create a separate follow-up page after the owner can review that report.'));
+      }
+      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work' &&
+          doctorSourcePage?.type === 'doctor_action' &&
+          (doctorSourcePage.status !== 'claimed' ||
+            typeof doctorSourcePage.payload?.report_id !== 'string' ||
+            doctorSourcePage.payload?.patient_resident_id !== args.resident_id ||
+            doctorSourcePage.payload?.work_item_id !== args.work_item_id)) {
+        throw markNotExecuted(new Error('This Doctor follow-up is bound to a different report, patient, or work item; no action was taken.'));
+      }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
         (capability === 'house_doctor' && args.action === 'reconcile_stale_work');
-      const doctorActionPage = provenance.lifecycle_work_item?.type === 'doctor_action'
-        ? provenance.lifecycle_work_item : null;
+      const doctorActionPage = doctorSourcePage?.type === 'doctor_action'
+        ? doctorSourcePage : null;
       const doctorActionAuditContext = capability === 'house_doctor' &&
         args.action === 'reconcile_stale_work' &&
         doctorActionPage?.status === 'claimed' &&
@@ -2751,8 +2764,8 @@ export class ToolExecutor {
           error?.not_executed === true &&
           doctorActionPage?.type === 'doctor_action' && doctorActionPage.status === 'claimed' &&
           typeof doctorActionPayload.report_id === 'string' &&
-          doctorActionPayload.patient_resident_id === args.resident_id &&
-          doctorActionPayload.work_item_id === args.work_item_id) {
+          typeof doctorActionPayload.patient_resident_id === 'string' &&
+          typeof doctorActionPayload.work_item_id === 'string') {
         try {
           const resultId = `doctor-action-result:${doctorActionPage.id}`;
           if (!this.storage?.getAgencyActivity?.(resultId)) {
