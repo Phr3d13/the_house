@@ -3516,6 +3516,104 @@ export class HouseAPI {
     return { success: true, data: activities, timestamp: new Date().toISOString() };
   }
 
+
+  listDoctorReports({ limit = 25 } = {}) {
+    if (typeof this.storage?.listResidents !== 'function' ||
+        typeof this.storage?.listAgencyActivity !== 'function') {
+      return { success: false, error: 'Doctor report storage is unavailable', timestamp: new Date().toISOString() };
+    }
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 25;
+    const reports = [];
+    const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+    const residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+    const totalPages = Array.isArray(first) ? 1 :
+      (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+        ? first.pagination.total_pages
+        : (Number.isSafeInteger(first?.pagination?.total)
+          ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+    for (let page = 2; page <= totalPages; page += 1) {
+      const next = this.storage.listResidents({ page, perPage: 1000 });
+      const rows = Array.isArray(next) ? next : (next?.data || []);
+      if (!rows.length) break;
+      residents.push(...rows);
+    }
+    for (const doctor of residents) {
+      if (!doctor?.id) continue;
+      const activities = this.storage.listAgencyActivity(doctor.id, { limit: 500, offset: 0 });
+      const dispatches = new Map();
+      const acknowledged = new Set();
+      for (const activity of activities) {
+        const details = activity.details || {};
+        if (activity.activity_type === 'doctor_report_dispatch' && details.report_id) {
+          dispatches.set(details.report_id, details);
+        } else if (activity.activity_type === 'doctor_report_acknowledged' && details.report_id) {
+          acknowledged.add(details.report_id);
+        }
+      }
+      for (const activity of activities) {
+        if (activity.activity_type !== 'doctor_report') continue;
+        const details = activity.details || {};
+        const reportId = details.report_id || activity.id;
+        if (acknowledged.has(reportId)) continue;
+        const dispatch = dispatches.get(reportId) || {};
+        reports.push({
+          report_id: reportId,
+          created_at: details.created_at || activity.created_at || null,
+          doctor_resident_id: doctor.id,
+          doctor_name: details.doctor_name || doctor.name || 'House Doctor',
+          patient_resident_id: details.patient_resident_id || null,
+          patient_name: details.patient_name || details.patient_resident_id || 'Resident',
+          page_id: details.page_id || null,
+          severity: details.severity === 'emergency' ? 'emergency' : 'issue',
+          confidence: details.confidence || 'low',
+          diagnosis: details.diagnosis || '',
+          evidence: Array.isArray(details.evidence) ? details.evidence : [],
+          recommendation: details.recommendation || '',
+          owner_action_required: details.owner_action_required === true,
+          owner_action: details.owner_action || null,
+          approval_required: details.approval_required === true,
+          proposed_action: details.proposed_action || 'none',
+          work_item_id: details.work_item_id || null,
+          action_queue_status: dispatch.action_queue_status || (details.approval_required ? 'requested' : 'not_requested'),
+          action_queue_reason: dispatch.action_queue_reason || null,
+          action_queue_item_id: dispatch.action_queue_item_id || null,
+        });
+      }
+    }
+    reports.sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
+    return { success: true, data: { reports: reports.slice(0, safeLimit), total_unacknowledged: reports.length }, timestamp: new Date().toISOString() };
+  }
+
+  acknowledgeDoctorReport(reportId) {
+    if (typeof reportId !== 'string' || !reportId.trim() ||
+        typeof this.storage?.getAgencyActivity !== 'function' ||
+        typeof this.storage?.listAgencyActivity !== 'function' ||
+        typeof this.storage?.addAgencyActivity !== 'function') {
+      return { success: false, error: 'Doctor report acknowledgement is unavailable', timestamp: new Date().toISOString() };
+    }
+    const report = this.storage.getAgencyActivity(reportId);
+    if (!report || report.activity_type !== 'doctor_report' || !report.details?.report_id) {
+      return { success: false, error: 'Doctor report not found', timestamp: new Date().toISOString() };
+    }
+    const activities = this.storage.listAgencyActivity(report.resident_id, { limit: 500, offset: 0 });
+    const existing = activities.find(activity =>
+      activity.activity_type === 'doctor_report_acknowledged' &&
+      activity.details?.report_id === report.details.report_id);
+    if (existing) {
+      return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: true }, timestamp: new Date().toISOString() };
+    }
+    const acknowledgementId = 'doctor-report-ack-' + createId();
+    this.storage.addAgencyActivity({
+      id: acknowledgementId,
+      resident_id: report.resident_id,
+      activity_type: 'doctor_report_acknowledged',
+      status: 'acknowledged',
+      summary: 'Owner acknowledged a confidential Doctor report',
+      details: { report_id: report.details.report_id, actor: 'house-owner', acknowledged_at: new Date().toISOString() },
+    });
+    return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: false }, timestamp: new Date().toISOString() };
+  }
+
   // ==================== Resident Relationships and Shared Conversations ====================
 
   createRelationship(residentId, body = {}) {

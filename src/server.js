@@ -2889,6 +2889,25 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // Confidential Doctor reports are visible only to the House owner.
+      if (path === 'doctor-reports' && method === 'GET') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        const result = this.api.listDoctorReports({
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 100),
+        });
+        return { statusCode: result.success ? 200 : 503, body: result };
+      }
+      const doctorReportAck = path.match(/^doctor-reports\/([^/]+)\/acknowledge$/);
+      if (doctorReportAck && method === 'POST') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        let reportId;
+        try { reportId = decodeURIComponent(doctorReportAck[1]); } catch {
+          return { statusCode: 400, body: { success: false, error: 'Invalid Doctor report ID' } };
+        }
+        const result = this.api.acknowledgeDoctorReport(reportId);
+        return { statusCode: result.success ? 200 : 404, body: result };
+      }
+
       // House Social is an actor-level API, not resident-home access. Human
       // requests act only as the authenticated House user. Resident requests
       // are performed through trusted, explicitly granted resident tools.
