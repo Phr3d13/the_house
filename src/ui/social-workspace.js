@@ -49,6 +49,7 @@ export class HouseSocialWorkspace {
     this.activeConversationId = null;
     this.messageOffsets = new Map();
     this.ownerMessageOffsets = new Map();
+    this.selfProfile = null;
     this.visible = false;
     this.refreshTimer = null;
     this.content = null;
@@ -227,14 +228,18 @@ export class HouseSocialWorkspace {
       ? this.messageOffsets.get(conversation.conversation_id)
       : Math.max(0, total - 100);
     this.messageOffsets.set(conversation.conversation_id, offset);
-    const messages = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) +
-      "/messages?limit=100&offset=" + offset);
+    const [messages, selfProfile] = await Promise.all([
+      this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) +
+        "/messages?limit=100&offset=" + offset),
+      this.selfProfile ? Promise.resolve(this.selfProfile) : this.api("social/profile"),
+    ]);
+    this.selfProfile = selfProfile;
     const transcript = el("div", "", "house-social-transcript");
     if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
     for (const message of messages) {
       const sender = message.metadata?.sender;
       const bubble = el("article", "", "house-social-message");
-      bubble.classList.toggle("is-own", sender?.kind === "user");
+      bubble.classList.toggle("is-own", sender?.id === this.selfProfile?.actor_id);
       bubble.append(el("strong", sender?.display_name || (message.role === "assistant" ? "Resident" : "Human")));
       bubble.append(el("p", message.content || ""));
       bubble.append(el("time", dateText(message.created_at)));
