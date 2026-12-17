@@ -204,3 +204,27 @@ test('Doctor inspection distinguishes live, expired, and unverifiable work lease
   assert.equal(result.data.summary.work_queue.stale_claims, 1);
   assert.equal(result.data.summary.work_queue.unverifiable_claims, 2);
 });
+
+test('Doctor report cannot be submitted without a same-turn inspection receipt', async () => {
+  const harness = createHarness();
+  const noReceipt = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ inspection_id: 'missing-inspection-receipt' }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(noReceipt.success, false);
+  assert.equal(noReceipt.not_executed, true);
+
+  const inspectionId = await inspectBeforeReport(harness);
+  const differentTurn = { ...harness.provenance, turn_id: 'another-private-turn' };
+  const staleReceipt = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ inspection_id: inspectionId }),
+    createResidentPrincipal('doctor-a'), null, differentTurn,
+  );
+  assert.equal(staleReceipt.success, false);
+  assert.equal(staleReceipt.not_executed, true);
+  assert.equal([...harness.activities.values()].some(row => row.activity_type === 'doctor_report'), false);
+  assert.equal(harness.events.length, 0);
+});
+
