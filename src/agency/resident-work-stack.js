@@ -11,6 +11,7 @@ import { resolveCheckpointSourceTurn } from '../tool/interrupted-work-recovery.j
  */
 const WORK_ITEM_POLICY = Object.freeze({
   owner_message: Object.freeze({ priority: 100, classification: 'external_request', wake: 'interrupt_rest' }),
+  doctor_page: Object.freeze({ priority: 98, classification: 'external_signal', wake: 'interrupt_rest' }),
   safety_event: Object.freeze({ priority: 95, classification: 'external_signal', wake: 'interrupt_rest' }),
   work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'interrupt_rest' }),
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
