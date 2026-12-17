@@ -179,7 +179,11 @@ test('resident caretaker cannot inspect its own resident or reconcile a live lea
   await stack.setOwnerPaused(target.id, true, 'owner_test');
   const api = new HouseAPI(storage, { workStack: stack });
   api.setResidentCapability(actor.id, 'house_maintain_residents', { enabled: true });
-  const executor = new ToolExecutor({ storage, workStack: stack });
+  const executor = new ToolExecutor({
+    storage,
+    workStack: stack,
+    approvalManager: { request: async () => ({ approved: true }) },
+  });
   executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
   const principal = createResidentPrincipal(actor.id);
@@ -262,7 +266,11 @@ test('resident caretaker never treats provider uncertainty as permission to repl
 
   const api = new HouseAPI(storage, { workStack: stack });
   api.setResidentCapability(caretaker.id, 'house_maintain_residents', { enabled: true });
-  const executor = new ToolExecutor({ storage, workStack: stack });
+  const executor = new ToolExecutor({
+    storage,
+    workStack: stack,
+    approvalManager: { request: async () => ({ approved: true }) },
+  });
   executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
   executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
 
