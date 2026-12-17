@@ -950,6 +950,8 @@ Every state needs a machine-readable reason code and a human-readable explanatio
 
 Owner controls should make pause, resume, stop, and recovery consequences clear and safely scoped. The owner should not need to manually drain queues, rerun work, or infer whether a model is still generating. Keep owner-only host diagnostics separate from resident-visible lifecycle context, and preserve existing read-only/audited boundaries for private resident-to-resident messages.
 
+A generic opt-in resident caretaker capability may provide other residents' non-private lifecycle and queue metadata, plus tightly guarded stale-work reconciliation. It must be disabled by default, granted per resident by the owner, and must never expose private conversations, prompts, messages, workspace contents, or memories. Any cross-resident mutation requires one-use owner approval and must preserve pause, provider uncertainty, capability outcome review, and work-run boundaries. A caretaker cannot unpause or impersonate another resident.
+
 ### 15.8 Build a repeatable fleet benchmark and capacity envelope
 
 Create deterministic, database-backed load tests with fake/deterministic providers before live-model testing. Simulate hundreds of resident records where practical, with controlled mixes of enabled, paused, sleeping, queued, active, tool-using, dreaming, and recovering residents. Scale test sizes until an observed bottleneck appears; do not choose a headline number first and declare it supported.
