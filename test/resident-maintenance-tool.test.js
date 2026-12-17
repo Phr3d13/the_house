@@ -107,6 +107,26 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   const grant = api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
   assert.equal(grant.success, true);
   assert.equal(grant.data.enabled, true);
+  const missingContextDenied = await executor.executeResidentCapability(
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal,
+  );
+  assert.equal(missingContextDenied.success, false);
+  assert.match(missingContextDenied.error, /private House work context/i);
+  assert.equal(missingContextDenied.not_executed, true);
+
+  const originalGetConversation = storage.getConversation.bind(storage);
+  storage.getConversation = id => id === 'doctor-patient-social'
+    ? { id, resident_id: null, room_id: null, kind: 'social_direct' }
+    : originalGetConversation(id);
+  const patientSocialDenied = await executor.executeResidentCapability(
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal, null,
+    { conversation_id: 'doctor-patient-social' },
+  );
+  assert.equal(patientSocialDenied.success, false);
+  assert.match(patientSocialDenied.error, /private House work context/i);
+  assert.equal(patientSocialDenied.not_executed, true);
+  storage.getConversation = originalGetConversation;
+
   const sharedRoom = storage.createConversation({
     id: 'doctor-shared-room',
     resident_id: Doctor.id,
