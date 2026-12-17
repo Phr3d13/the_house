@@ -799,7 +799,7 @@ export class DatabaseStorage {
   /**
    * Delete a resident
    * @param {string} id - Resident ID
-   * @returns {boolean} True if deleted, false if not found
+   * @returns {boolean} True if deleted; false if not found or provider recovery is unresolved
    */
   deleteResident(id) {
     const existing = this.getResident(id);
