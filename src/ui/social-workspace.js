@@ -33,6 +33,17 @@ const dateText = value => {
   const time = Date.parse(value || "");
   return Number.isFinite(time) ? new Date(time).toLocaleString() : "Date unavailable";
 };
+const SOCIAL_DELIVERY_LABELS = Object.freeze({
+  queued: "Queued",
+  starting: "Starting",
+  checking: "Checking status",
+  running: "Resident responding",
+  completed: "Resident responded",
+  failed: "Resident turn failed",
+  cancelled: "Resident turn cancelled",
+  interrupted: "Resident turn interrupted",
+  uncertain: "Outcome uncertain — do not resend",
+});
 const actorText = actor => (actor?.display_name || "Unknown participant") +
   (actor?.kind === "resident" ? " · Resident" : " · Human");
 const idempotencyId = () => globalThis.crypto?.randomUUID?.() ||
@@ -258,6 +269,16 @@ export class HouseSocialWorkspace {
       const card = this.card(actorText(item.other_actor),
         (item.unread_count ? item.unread_count + " unread · " : "") + "Updated " + dateText(item.updated_at));
       card.classList.toggle("is-selected", item.conversation_id === this.activeConversationId);
+      const deliveryLabel = SOCIAL_DELIVERY_LABELS[item.last_delivery_status];
+      if (deliveryLabel) {
+        const delivery = el("span", "Delivery · " + deliveryLabel, "house-social-delivery-summary");
+        delivery.setAttribute("aria-label", "Latest resident delivery status: " + deliveryLabel);
+        if (["failed", "cancelled", "interrupted", "uncertain"].includes(item.last_delivery_status)) {
+          delivery.classList.add("is-attention");
+        }
+        if (item.last_delivery_updated_at) delivery.title = "Status updated " + dateText(item.last_delivery_updated_at);
+        card.append(delivery);
+      }
       card.append(button("Open", () => { this.activeConversationId = item.conversation_id; return this.open("inbox"); }, "primary"));
       return card;
     }));
@@ -292,17 +313,6 @@ export class HouseSocialWorkspace {
     this.selfProfile = selfProfile;
     const transcript = el("div", "", "house-social-transcript");
     if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
-    const deliveryLabels = {
-      queued: "Queued",
-      starting: "Starting",
-      checking: "Checking status",
-      running: "Resident responding",
-      completed: "Resident responded",
-      failed: "Resident turn failed",
-      cancelled: "Resident turn cancelled",
-      interrupted: "Resident turn interrupted",
-      uncertain: "Outcome uncertain — do not resend",
-    };
     for (const message of messages) {
       const sender = message.metadata?.sender;
       const bubble = el("article", "", "house-social-message");
@@ -310,7 +320,7 @@ export class HouseSocialWorkspace {
       bubble.append(el("strong", sender?.display_name || (message.role === "assistant" ? "Resident" : "Human")));
       bubble.append(el("p", message.content || ""));
       bubble.append(el("time", dateText(message.created_at)));
-      const deliveryLabel = deliveryLabels[message.delivery_status];
+      const deliveryLabel = SOCIAL_DELIVERY_LABELS[message.delivery_status];
       if (deliveryLabel) {
         const delivery = el("span", "Delivery · " + deliveryLabel, "house-social-message-delivery");
         delivery.setAttribute("aria-label", "Resident delivery status: " + deliveryLabel);
