@@ -1185,9 +1185,9 @@ export class HouseSocialService {
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
         d.pair_first_kind, d.pair_first_id, d.pair_second_kind, d.pair_second_id,
         (SELECT COUNT(*) FROM conversation_messages m
-          WHERE m.conversation_id = c.id) AS message_count,
+          WHERE m.conversation_id = c.id AND m.role IN ('user','assistant')) AS message_count,
         (SELECT COUNT(*) FROM conversation_messages m
-          WHERE m.conversation_id = c.id
+          WHERE m.conversation_id = c.id AND m.role IN ('user','assistant')
             AND (self.last_read_at IS NULL OR datetime(m.created_at) > datetime(self.last_read_at))
             AND NOT (json_extract(m.metadata, '$.sender.kind') = :kind
               AND json_extract(m.metadata, '$.sender.id') = :actor_id)
@@ -1238,7 +1238,20 @@ export class HouseSocialService {
       throw new TypeError('Direct message pagination is invalid');
     }
     this.getDirectCounterpart(actor, conversationId);
-    const messages = this.storage.listConversationMessages(conversationId, { limit, offset });
+    // Social participants see only the shared user/resident transcript.
+    // Tool/system messages belong to the private runtime execution record and
+    // must not be exposed just because they share a Social conversation ID.
+    const rows = this.#db().prepare(`
+      SELECT id, conversation_id, role, content, metadata,
+        datetime(created_at) AS created_at
+      FROM conversation_messages
+      WHERE conversation_id = :conversation_id AND role IN ('user','assistant')
+      ORDER BY created_at ASC, rowid ASC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':conversation_id': conversationId, ':limit': limit, ':offset': offset,
+    });
+    const messages = rows.map(row => this.storage.getConversationMessage(row.id));
     this.storage.markConversationRead(conversationId, actor.kind, actor.id);
     return messages;
   }
