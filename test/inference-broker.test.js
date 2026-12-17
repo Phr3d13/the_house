@@ -433,15 +433,33 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
     'uncertain backend execution remains active in House residency accounting',
   );
 
-  const blockedLease = await broker.requestResidencyLease({
+  const deferredLease = await broker.requestResidencyLease({
     modelKey: 'fake/fake-model',
     residentId: 'another-resident',
     reason: 'Must not mutate a model whose prior provider request is uncertain',
     expectedReturnMs: 5000,
   });
-  assert.equal(blockedLease.granted, false);
-  assert.equal(blockedLease.reason, 'provider_outcome_uncertain');
-  assert.equal(modelRetentionCalls, 0, 'quarantined provider models must not receive keep-alive/load/unload requests');
+  assert.equal(deferredLease.granted, true);
+  assert.equal(deferredLease.retention, 'deferred_until_inference_completes');
+  assert.equal(modelRetentionCalls, 0, 'an active uncertain model must not receive keep-alive/load/unload requests');
+
+  // Simulate a House process restart: in-memory active state is gone, but the
+  // durable provider attempt still prevents a keep-alive or unload operation.
+  const restartedBroker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    residencyManager: new ModelResidencyManager(),
+  });
+  const restartLease = await restartedBroker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'resident-after-restart',
+    reason: 'Provider activity remains uncertain after House restart',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(restartLease.granted, false);
+  assert.equal(restartLease.reason, 'provider_outcome_uncertain');
+  assert.equal(modelRetentionCalls, 0, 'durable quarantine must also block provider lifecycle operations after restart');
 
   await assert.rejects(
     broker.execute(request({ request_id: 'blocked-same-lane' })),
