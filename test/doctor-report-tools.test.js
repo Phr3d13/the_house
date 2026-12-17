@@ -276,3 +276,54 @@ test('Doctor review slices cannot write patient case details into other resident
     JSON.stringify(row.details || {}).includes('confidential diagnosis')),
   false);
 });
+
+test('an owner-approved Doctor action that fails the fresh safety check records a terminal blocked outcome', async () => {
+  const harness = createHarness({
+    patientLifecycle: { owner_paused: false, items: [] },
+  });
+  const actionPage = {
+    id: 'doctor-action:stale-patient',
+    type: 'doctor_action',
+    status: 'claimed',
+    source_id: 'doctor-report:stale-patient',
+    payload: {
+      report_id: 'doctor-report:stale-patient',
+      patient_resident_id: 'patient-a',
+      work_item_id: 'patient-work-1',
+    },
+  };
+  harness.provenance.lifecycle_work_item = actionPage;
+  harness.executor.approvalManager = {
+    async request() { return { approved: true }; },
+  };
+
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a',
+    'house_doctor',
+    {
+      action: 'reconcile_stale_work',
+      resident_id: 'patient-a',
+      work_item_id: 'patient-work-1',
+    },
+    createResidentPrincipal('doctor-a'),
+    null,
+    harness.provenance,
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /must already be owner-paused/);
+  const outcome = [...harness.activities.values()].find(activity =>
+    activity.details?.doctor_record_type === 'action_result');
+  assert.ok(outcome, 'House records the exact refusal instead of forcing another approval cycle');
+  assert.equal(outcome.status, 'blocked');
+  assert.equal(outcome.details.doctor_resident_id, 'doctor-a');
+  assert.equal(outcome.details.report_id, 'doctor-report:stale-patient');
+  assert.equal(outcome.details.action_work_item_id, actionPage.id);
+  assert.equal(outcome.details.patient_resident_id, 'patient-a');
+  assert.equal(outcome.details.target_work_item_id, 'patient-work-1');
+  assert.equal(outcome.details.recovery_action, 'blocked');
+  assert.equal(outcome.details.recovery_classification, 'not_executed');
+  assert.match(outcome.details.reason, /must already be owner-paused/);
+});
+
