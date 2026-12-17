@@ -115,6 +115,10 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_request_model_handoff: HOUSE_MUTATION,
   house_return_to_assigned_model: HOUSE_MUTATION,
   house_dream: HOUSE_MUTATION,
+  // Social profile and contact tools include consent-changing operations;
+  // classify the mixed read/write surface conservatively as a mutation.
+  house_social_profile: HOUSE_MUTATION,
+  house_social_contacts: HOUSE_MUTATION,
 });
 
 // House-managed infrastructure can participate in the same recovery
