@@ -1352,7 +1352,7 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 600000;
+      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
       // A claim must outlive this bounded slice plus transport-drain and
       // scheduler-settlement margin.
       const workLeaseMs = Math.max(120_000,
@@ -1444,6 +1444,17 @@ export class AutonomyScheduler {
       const effectiveSliceTimeoutMs = isWorkRunSlice
         ? Math.max(1000, Math.min(workRun.slice_timeout_ms, claimedRunRemainingMs))
         : defaultSliceTimeoutMs;
+
+      houseDebug.log('autonomy', 'resident_slice_started', {
+        resident_id: resident.id,
+        work_item_id: workItem.id,
+        work_type: workItem.type,
+        attempt: workItem.attempts,
+        timeout_ms: effectiveSliceTimeoutMs,
+        work_run_id: workRun?.id || null,
+        work_run_remaining_ms: Number.isFinite(claimedRunRemainingMs)
+          ? Math.max(0, claimedRunRemainingMs) : null,
+      });
 
       if (this.workStack.list(resident.id).owner_paused === true &&
           this.workStack.list(resident.id).owner_approved_work_item_id !== workItem.id) {
