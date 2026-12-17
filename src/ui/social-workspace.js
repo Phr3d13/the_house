@@ -274,6 +274,7 @@ export class HouseSocialWorkspace {
         });
         const delivery = result?.delivery_status || result?.status || result?.turn?.status || null;
         this.messageOffsets.delete(conversation.conversation_id);
+        await this.open("inbox");
         if (delivery === "queued") {
           this.statusText("House saved the message and queued the resident's turn.");
         } else if (["failed", "interrupted", "cancelled", "uncertain", "provider_outcome_uncertain"].includes(delivery)) {
@@ -282,7 +283,6 @@ export class HouseSocialWorkspace {
         } else {
           this.statusText("Message sent.");
         }
-        await this.open("inbox");
       } catch (error) {
         this.statusText(error.message, true);
         send.disabled = false;
