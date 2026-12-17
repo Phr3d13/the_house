@@ -346,8 +346,15 @@ function renderConversationToolbar() {
         groupTargetResidentId = targetValue;
     }
     conversationInvitationsButton.hidden = currentAccessRole !== "user";
-    addConversationParticipantButton.hidden = !["owner", "user"].includes(currentAccessRole) || !activeConversationId;
-    addConversationParticipantButton.disabled = !conversationParticipants.some(item => item.participant_kind === "resident" && item.status === "accepted");
+    addConversationParticipantButton.hidden = !["owner", "user"].includes(currentAccessRole);
+    const hasInviteableResident = Boolean(activeConversationId) &&
+        conversationParticipants.some(item => item.participant_kind === "resident" && item.status === "accepted");
+    addConversationParticipantButton.disabled = !hasInviteableResident;
+    addConversationParticipantButton.title = !activeConversationId
+        ? "Select a conversation before inviting someone."
+        : hasInviteableResident
+            ? "Invite a House user who already has access to every resident in this conversation."
+            : "This conversation has no accepted resident participants.";
 }
 async function createConversationThread() {
     if (!selectedResidentId) return;
