@@ -1576,7 +1576,7 @@ export class HouseAPI {
     const next = {
       ...current,
       ...body,
-      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 3 } : {}),
+      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 4 } : {}),
     };
     if (next.enabled && providerOutcomeUncertain) {
       // Autonomy preference and execution eligibility are separate. Keep the
@@ -2875,7 +2875,7 @@ export class HouseAPI {
 
     const workItem = options.work_item && typeof options.work_item === 'object'
       ? options.work_item : null;
-    const timeout = body.timeout === undefined ? 600000 : Number(body.timeout);
+    const timeout = body.timeout === undefined ? 1800000 : Number(body.timeout);
     const maxTimeout = 30 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
