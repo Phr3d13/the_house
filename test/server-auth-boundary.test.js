@@ -1352,6 +1352,68 @@ test('Model Space enrollment attempts are rate-limited by remote address', async
 });
 
 
+test('Social event stream delivers request metadata only to the two involved human actors', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const makeUser = (id, displayName) => {
+    const user = server.storage.createHouseUser({ id, login_name: id, display_name: displayName });
+    const credential = createUserApiKey();
+    server.storage.createHouseUserApiKey({
+      user_id: user.id,
+      key_hash: credential.key_hash,
+      key_prefix: credential.key_prefix,
+      label: 'Social SSE isolation test',
+    });
+    return { user, key: credential.key };
+  };
+  const sender = makeUser('social-sse-sender', 'Sender');
+  const recipient = makeUser('social-sse-recipient', 'Recipient');
+  const outsider = makeUser('social-sse-outsider', 'Outsider');
+  server.api.socialService.updateMessagePreferences(
+    { kind: 'user', id: recipient.user.id },
+    { message_request_policy: 'open' },
+  );
+
+  const request = server.api.socialService.sendMessageRequest(
+    { kind: 'user', id: sender.user.id },
+    { kind: 'user', id: recipient.user.id },
+    'PRIVATE_SOCIAL_REQUEST_TEXT',
+  );
+  assert.equal(request.created, true);
+
+  const readStream = async key => {
+    const response = await fetch(baseUrl + '/api/v1/events', {
+      headers: { 'X-API-Key': key, 'Last-Event-ID': '0' },
+    });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    let output = '';
+    try {
+      for (let attempt = 0; attempt < 5 && !output.includes('social.message_request.created'); attempt += 1) {
+        const next = await reader.read();
+        if (next.done) break;
+        output += new TextDecoder().decode(next.value);
+        if (output.includes('id: 1') || output.includes('social.message_request.created')) break;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    return output;
+  };
+
+  const [senderOutput, recipientOutput, outsiderOutput] = await Promise.all([
+    readStream(sender.key),
+    readStream(recipient.key),
+    readStream(outsider.key),
+  ]);
+  for (const output of [senderOutput, recipientOutput]) {
+    assert.match(output, /event: social\.message_request\.created/);
+    assert.match(output, new RegExp(request.request.id));
+    assert.doesNotMatch(output, /PRIVATE_SOCIAL_REQUEST_TEXT/);
+  }
+  assert.doesNotMatch(outsiderOutput, /social\.message_request\.created/);
+  assert.doesNotMatch(outsiderOutput, /PRIVATE_SOCIAL_REQUEST_TEXT/);
+});
+
 test('owner has audited read-only oversight of resident-to-resident Social DMs', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   server.storage.createResident({ id: 'owner-view-http-r1', name: 'Resident One', system_prompt: 'Private', state: {} });
