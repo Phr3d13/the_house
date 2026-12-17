@@ -412,13 +412,12 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
       };
     },
   };
-  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter], storage });
+  const broker = new HouseInferenceBroker({
+    scheduler, adapters: [adapter], storage, idleTimeoutMs: 20,
+  });
 
   await assert.rejects(
-    broker.execute(request({
-      request_id: 'uncertain-lane-request',
-      deadline_at: new Date(Date.now() + 20).toISOString(),
-    })),
+    broker.execute(request({ request_id: 'uncertain-lane-request' })),
     error => error.code === 'inference_cancellation_unconfirmed',
   );
   assert.equal(attempts.get('uncertain-lane-request')?.status, 'uncertain');
