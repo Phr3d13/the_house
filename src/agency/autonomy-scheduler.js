@@ -1300,6 +1300,16 @@ export class AutonomyScheduler {
         try { await this.#retainResidentModel(resident.id, lifecycle.reason || 'resident_awake'); }
         catch (error) { console.warn(`[Autonomy scheduler] Model retention failed for ${resident.id}: ${error.message}`); }
       }
+      const hasBlockedDoctorWork = lifecycle.items.some(item =>
+        ['doctor_page', 'doctor_action'].includes(item.type) &&
+        isRecoverable(item) && !isRunnableWorkItem(item));
+      if (pendingWork.length === 0 && hasBlockedDoctorWork) {
+        // A revoked Doctor appointment is a durable admission hold. Do not
+        // replace its gated page with a generic awake/scheduled work item.
+        this.deferredResidents.delete(resident.id);
+        await this.#releaseResidentModel(resident.id);
+        continue;
+      }
       let hasPendingWork = pendingWork.length > 0;
       // An awake resident remains entitled to resume after a House restart.
       // Do not rely on an old timer or a generated continuation token to
@@ -1357,7 +1367,7 @@ export class AutonomyScheduler {
 
       // Make the resource decision before claiming or creating a work item.
       // Deferral leaves durable queue entries untouched for a later healthy tick.
-      const selectedItem = pendingWork.find(item => !this.#shouldDeferWorkItem(item)) || null;
+      let selectedItem = pendingWork.find(item => !this.#shouldDeferWorkItem(item)) || null;
       if (hasPendingWork && !selectedItem) {
         this.#recordResourceDeferral(resident.id, pendingWork[0]?.type || 'background_work');
         continue;
@@ -1368,12 +1378,17 @@ export class AutonomyScheduler {
       }
 
       if (!hasPendingWork) {
+        const scheduledWorkItemId = `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`;
         await this.workStack.enqueue(resident.id, {
-          id: `scheduled-self-directed:${resident.id}:${settings.next_wake_at}`,
+          id: scheduledWorkItemId,
           type: 'self_directed',
           source_id: `scheduled-wake:${settings.next_wake_at}`,
           payload: { reason: 'scheduled_wake' },
         });
+        const refreshedLifecycle = this.workStack.list(resident.id);
+        selectedItem = refreshedLifecycle.items.find(item =>
+          item.id === scheduledWorkItemId && isRecoverable(item) && isRunnableWorkItem(item)) || null;
+        if (!selectedItem) continue;
       }
       // Explicit long-running work is processed one bounded slice at a time.
       // When ordinary autonomy is disabled, claim only the selected work-run
@@ -1400,11 +1415,19 @@ export class AutonomyScheduler {
         (selectedRun ? Math.min(selectedRun.slice_timeout_ms, selectedRunRemainingMs) : defaultSliceTimeoutMs) + 60_000);
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
-        ...(selectedItem ? { workItemId: selectedItem.id } : {}),
+        workItemId: selectedItem.id,
         ...(ownerApprovedRecoveryId && selectedItem?.id === ownerApprovedRecoveryId
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
+          (!autonomyEnabled ||
+           this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+          reason: 'doctor_capability_revoked_before_dispatch',
+        });
+        continue;
+      }
       if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&

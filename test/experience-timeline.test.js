@@ -327,15 +327,15 @@ test('Doctor experience retrieval omits confidential reports and internal/shared
   });
   storage.addAgencyActivity({
     id: '00000000-0000-4000-8000-000000000909',
-    resident_id: doctor.id, activity_type: 'doctor_report',
+    resident_id: doctor.id, activity_type: 'note',
     summary: 'PRIVATE_PATIENT_DOCTOR_REPORT',
-    details: { report_id: 'report-private', diagnosis: 'PRIVATE_PATIENT_DIAGNOSIS' },
+    details: { doctor_record_type: 'report', report_id: 'report-private', diagnosis: 'PRIVATE_PATIENT_DIAGNOSIS' },
   });
   storage.addAgencyActivity({
     id: '00000000-0000-4000-8000-000000000910',
-    resident_id: doctor.id, activity_type: 'doctor_inspection',
+    resident_id: doctor.id, activity_type: 'note',
     summary: 'PRIVATE_PATIENT_INSPECTION_RECEIPT',
-    details: { snapshot_hash: 'private-hash' },
+    details: { doctor_record_type: 'inspection', snapshot_hash: 'private-hash' },
   });
   storage.addAgencyActivity({
     resident_id: doctor.id, activity_type: 'decision',

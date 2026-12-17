@@ -1821,14 +1821,15 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
   const reportId = 'doctor-report-owner-boundary-item';
   server.storage.addAgencyActivity({
     id: 'doctor-inspection-boundary-receipt', resident_id: doctor.id,
-    activity_type: 'doctor_inspection', status: 'succeeded',
+    activity_type: 'note', status: 'succeeded',
     summary: 'Private Doctor inspection receipt',
-    details: { patient_resident_id: 'doctor-report-patient-boundary', marker: 'CONFIDENTIAL_INSPECTION_RECEIPT' },
+    details: { doctor_record_type: 'inspection', patient_resident_id: 'doctor-report-patient-boundary', marker: 'CONFIDENTIAL_INSPECTION_RECEIPT' },
   });
   server.storage.addAgencyActivity({
-    id: reportId, resident_id: doctor.id, activity_type: 'doctor_report',
+    id: reportId, resident_id: doctor.id, activity_type: 'note',
     status: 'issue', summary: 'Private Doctor report',
     details: {
+      doctor_record_type: 'report',
       report_id: reportId, doctor_name: 'Doctor Report Doctor',
       patient_resident_id: 'doctor-report-patient-boundary',
       patient_name: 'Doctor Report Patient', severity: 'issue',

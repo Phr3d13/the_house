@@ -99,7 +99,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   assert.equal(denied.success, false);
   assert.match(denied.error, /disabled|revoked/i);
 
-  const grant = api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
+  const grant = await api.setResidentCapability(Doctor.id, 'house_doctor', { enabled: true });
   assert.equal(grant.success, true);
   assert.equal(grant.data.enabled, true);
   const missingContextDenied = await executor.executeResidentCapability(

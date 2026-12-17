@@ -1315,6 +1315,7 @@ export class HouseServer {
                   if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: userId }, event)) return false;
                   return true;
                 }
+                if (event.scope === 'owner') return false;
                 return userVisibleEventTypes.has(event.type) &&
                   typeof event.conversation_id === 'string' &&
                   this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, event.conversation_id);

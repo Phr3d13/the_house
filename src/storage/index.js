@@ -2492,7 +2492,8 @@ export class DatabaseStorage {
 
   appendHouseRuntimeEvent(event) {
     if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
-        typeof event.resident_id !== 'string' || (event.scope && event.scope !== 'runtime')) {
+        typeof event.resident_id !== 'string' ||
+        (event.scope && !['runtime', 'owner'].includes(event.scope))) {
       throw new TypeError('A normalized House runtime event is required');
     }
     return this.#appendHouseEvent(event, 'runtime');

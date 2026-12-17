@@ -1,29 +1,38 @@
-const DOCTOR_PRIVATE_ACTIVITY_TYPES = new Set([
-  'doctor_inspection',
-  'doctor_report',
-  'doctor_report_dispatch',
-  'doctor_report_acknowledged',
+const LEGACY_DOCTOR_ACTIVITY_TYPES = new Map([
+  ['doctor_inspection', 'inspection'],
+  ['doctor_report', 'report'],
+  ['doctor_report_dispatch', 'report_dispatch'],
+  ['doctor_report_acknowledged', 'report_acknowledged'],
+]);
+const DOCTOR_RECORD_TYPES = new Set([
+  'inspection',
+  'report',
+  'report_dispatch',
+  'report_acknowledged',
 ]);
 
-/**
- * Doctor confidentiality survives capability revocation while durable Doctor
- * work or records remain. This marker is derived from existing House state;
- * it creates no parallel registry or database schema.
- */
+export function getDoctorPrivateActivityType(activity) {
+  const recordType = activity?.details?.doctor_record_type;
+  if (DOCTOR_RECORD_TYPES.has(recordType)) return recordType;
+  return LEGACY_DOCTOR_ACTIVITY_TYPES.get(activity?.activity_type) || null;
+}
+
+export function isDoctorPrivateActivity(activity) {
+  return getDoctorPrivateActivityType(activity) !== null;
+}
+
+/** Doctor confidentiality remains after capability revocation while records exist. */
 export function hasDoctorConfidentiality(storage, residentId) {
+  const controls = storage?.listResidentCapabilityControls?.(residentId);
+  if (Array.isArray(controls) &&
+      controls.some(control => control?.capability === 'house_doctor')) return true;
   if (storage?.isResidentCapabilityEnabled?.(residentId, 'house_doctor') === true) return true;
   const lifecycle = storage?.getResidentAutonomySettings?.(residentId)?.lifecycle;
   if (Array.isArray(lifecycle?.items) &&
       lifecycle.items.some(item => ['doctor_page', 'doctor_action'].includes(item?.type))) return true;
   if (typeof storage?.listAgencyActivity === 'function') {
     const activities = storage.listAgencyActivity(residentId, { limit: 2000, offset: 0 });
-    if (Array.isArray(activities) &&
-        activities.some(item => DOCTOR_PRIVATE_ACTIVITY_TYPES.has(item?.activity_type))) return true;
+    if (Array.isArray(activities) && activities.some(isDoctorPrivateActivity)) return true;
   }
   return false;
 }
-
-export function isDoctorPrivateActivity(activity) {
-  return DOCTOR_PRIVATE_ACTIVITY_TYPES.has(activity?.activity_type);
-}
-

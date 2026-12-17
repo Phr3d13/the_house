@@ -7,9 +7,10 @@ test('owner Doctor report inbox lists unacknowledged reports and includes gated 
   const patient = { id: 'patient-a', name: 'Patient A', status: 'active' };
   const rows = new Map([['doctor-a', [
     {
-      id: 'report-1', resident_id: 'doctor-a', activity_type: 'doctor_report',
+      id: 'report-1', resident_id: 'doctor-a', activity_type: 'note',
       created_at: '2026-12-17T10:00:00.000Z',
       details: {
+        doctor_record_type: 'report',
         report_id: 'report-1', patient_resident_id: 'patient-a', patient_name: 'Patient A',
         severity: 'emergency', confidence: 'high', diagnosis: 'Evidence-backed concern',
         evidence: ['A durable record is inconsistent.'], recommendation: 'Keep paused.',
@@ -19,18 +20,18 @@ test('owner Doctor report inbox lists unacknowledged reports and includes gated 
     },
     {
       id: 'dispatch-1', resident_id: 'doctor-a', activity_type: 'doctor_report_dispatch',
-      details: { report_id: 'report-1', action_queue_status: 'blocked', action_queue_reason: 'The claim is still live.' },
+      details: { doctor_record_type: 'report_dispatch', report_id: 'report-1', action_queue_status: 'blocked', action_queue_reason: 'The claim is still live.' },
     },
     {
-      id: 'report-acked', resident_id: 'doctor-a', activity_type: 'doctor_report',
+      id: 'report-acked', resident_id: 'doctor-a', activity_type: 'note',
       created_at: '2026-12-17T09:00:00.000Z',
-      details: { report_id: 'report-acked', patient_resident_id: 'patient-a', severity: 'issue' },
+      details: { doctor_record_type: 'report', report_id: 'report-acked', patient_resident_id: 'patient-a', severity: 'issue' },
     },
     {
-      id: 'ack-row', resident_id: 'doctor-a', activity_type: 'doctor_report_acknowledged',
-      details: { report_id: 'report-acked' },
+      id: 'ack-row', resident_id: 'doctor-a', activity_type: 'note',
+      details: { doctor_record_type: 'report_acknowledged', report_id: 'report-acked' },
     },
-  ]]]]);
+  ]]]);
   const storage = {
     listResidents: () => ({ data: [doctor, patient], pagination: { total: 2, total_pages: 1 } }),
     listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
@@ -55,8 +56,8 @@ test('owner Doctor report inbox lists unacknowledged reports and includes gated 
 
 test('Doctor report acknowledgement is idempotent and refuses non-report activity', () => {
   const activities = new Map([['report-1', {
-    id: 'report-1', resident_id: 'doctor-a', activity_type: 'doctor_report',
-    details: { report_id: 'report-1' },
+    id: 'report-1', resident_id: 'doctor-a', activity_type: 'note',
+    details: { doctor_record_type: 'report', report_id: 'report-1' },
   }], ['ordinary-activity', {
     id: 'ordinary-activity', resident_id: 'doctor-a', activity_type: 'decision', details: {},
   }]]);

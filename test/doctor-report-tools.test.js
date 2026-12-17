@@ -115,12 +115,12 @@ test('Doctor report is tied to the exact claimed private page and creates an own
   assert.equal(result.data.patient_resident_id, 'patient-a');
   assert.equal(result.data.patient_unpaused, false);
   assert.equal(result.data.owner_event_published, true);
-  const report = [...harness.activities.values()].find(row => row.activity_type === 'doctor_report');
+  const report = [...harness.activities.values()].find(row => row.details?.doctor_record_type === 'report');
   assert.ok(report);
   assert.equal(report.resident_id, 'doctor-a');
   assert.equal(report.details.inspection_id, inspectionId);
   assert.equal(report.details.inspection_turn_id, 'doctor-turn-1');
-  assert.ok([...harness.activities.values()].some(row => row.activity_type === 'doctor_inspection'));
+  assert.ok([...harness.activities.values()].some(row => row.details?.doctor_record_type === 'inspection'));
   assert.equal(harness.activities.size > 0, true);
   assert.equal(harness.events.length, 1);
   assert.equal(harness.events[0].scope, 'owner');
@@ -139,7 +139,7 @@ test('Doctor cannot submit a report for an arbitrary patient or a different page
 
   assert.equal(result.success, false);
   assert.equal(result.not_executed, true);
-  assert.equal([...harness.activities.values()].some(row => row.activity_type === 'doctor_report'), false);
+  assert.equal([...harness.activities.values()].some(row => row.details?.doctor_record_type === 'report'), false);
   assert.equal(harness.events.length, 0);
 });
 
@@ -172,7 +172,7 @@ test('a Doctor reconciliation proposal queues one separate exact action item but
 test('Doctor inspection distinguishes live, expired, and unverifiable work leases', async () => {
   const future = new Date(Date.now() + 60_000).toISOString();
   const past = new Date(Date.now() - 60_000).toISOString();
-  const harness = createHarness({
+  const harness = createHarness({ patientLifecycle: {
     owner_paused: true,
     items: [
       { id: 'missing-expiry', type: 'intention', status: 'claimed' },
@@ -180,7 +180,7 @@ test('Doctor inspection distinguishes live, expired, and unverifiable work lease
       { id: 'live-expiry', type: 'intention', status: 'claimed', lease_expires_at: future },
       { id: 'expired-expiry', type: 'intention', status: 'claimed', lease_expires_at: past },
     ],
-  });
+  } });
   harness.storage.listResidentConversationTurns = () => [];
   harness.storage.listConversationTurnToolCalls = () => [];
   harness.storage.listProviderAttempts = () => [];
@@ -224,7 +224,7 @@ test('Doctor report cannot be submitted without a same-turn inspection receipt',
   );
   assert.equal(staleReceipt.success, false);
   assert.equal(staleReceipt.not_executed, true);
-  assert.equal([...harness.activities.values()].some(row => row.activity_type === 'doctor_report'), false);
+  assert.equal([...harness.activities.values()].some(row => row.details?.doctor_record_type === 'report'), false);
   assert.equal(harness.events.length, 0);
 });
 

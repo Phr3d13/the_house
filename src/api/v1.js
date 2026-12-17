@@ -28,6 +28,7 @@ import {
 import { getCapabilityExecutionPolicy } from '../tool/idempotency.js';
 import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+import { getDoctorPrivateActivityType, isDoctorPrivateActivity } from '../security/doctor-confidentiality.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
@@ -3559,9 +3560,8 @@ export class HouseAPI {
 
   listAgencyActivity(residentId, query = {}, principal = null) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    const privateDoctorActivity = new Set(['doctor_inspection', 'doctor_report', 'doctor_report_dispatch', 'doctor_report_acknowledged']);
     const visibleActivities = this.storage.listAgencyActivity(residentId, query).filter(activity =>
-      principal?.kind === 'owner' || !privateDoctorActivity.has(activity.activity_type));
+      principal?.kind === 'owner' || !isDoctorPrivateActivity(activity));
     const activities = visibleActivities.map(activity => {
       const turnId = activity.details?.turn_id;
       const turn = turnId && typeof this.storage.getConversationTurn === 'function'
@@ -3615,14 +3615,14 @@ export class HouseAPI {
       const acknowledged = new Set();
       for (const activity of activities) {
         const details = activity.details || {};
-        if (activity.activity_type === 'doctor_report_dispatch' && details.report_id) {
+        if (getDoctorPrivateActivityType(activity) === 'report_dispatch' && details.report_id) {
           dispatches.set(details.report_id, details);
-        } else if (activity.activity_type === 'doctor_report_acknowledged' && details.report_id) {
+        } else if (getDoctorPrivateActivityType(activity) === 'report_acknowledged' && details.report_id) {
           acknowledged.add(details.report_id);
         }
       }
       for (const activity of activities) {
-        if (activity.activity_type !== 'doctor_report') continue;
+        if (getDoctorPrivateActivityType(activity) !== 'report') continue;
         const details = activity.details || {};
         const reportId = details.report_id || activity.id;
         if (acknowledged.has(reportId)) continue;
@@ -3666,13 +3666,13 @@ export class HouseAPI {
       return { success: false, error: 'Doctor report acknowledgement is unavailable', timestamp: new Date().toISOString() };
     }
     const report = this.storage.getAgencyActivity(reportId);
-    if (!report || report.activity_type !== 'doctor_report' || !report.details?.report_id) {
+    if (!report || getDoctorPrivateActivityType(report) !== 'report' || !report.details?.report_id) {
       return { success: false, error: 'Doctor report not found', timestamp: new Date().toISOString() };
     }
     const acknowledgementId = `doctor-report-ack:${report.details.report_id}`;
     const existing = this.storage.getAgencyActivity(acknowledgementId);
     if (existing) {
-      if (existing.activity_type !== 'doctor_report_acknowledged' ||
+      if (getDoctorPrivateActivityType(existing) !== 'report_acknowledged' ||
           existing.details?.report_id !== report.details.report_id ||
           existing.resident_id !== report.resident_id) {
         return { success: false, error: 'Doctor acknowledgement identity conflicts with another activity', timestamp: new Date().toISOString() };
@@ -3682,10 +3682,10 @@ export class HouseAPI {
     this.storage.addAgencyActivity({
       id: acknowledgementId,
       resident_id: report.resident_id,
-      activity_type: 'doctor_report_acknowledged',
+      activity_type: 'note',
       status: 'acknowledged',
       summary: 'Owner acknowledged a confidential Doctor report',
-      details: { report_id: report.details.report_id, actor: 'house-owner', acknowledged_at: new Date().toISOString() },
+      details: { doctor_record_type: 'report_acknowledged', report_id: report.details.report_id, actor: 'house-owner', acknowledged_at: new Date().toISOString() },
     });
     return { success: true, data: { report_id: report.details.report_id, acknowledged: true, duplicate: false }, timestamp: new Date().toISOString() };
   }

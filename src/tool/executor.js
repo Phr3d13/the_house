@@ -1,4 +1,4 @@
-import { hasDoctorConfidentiality } from '../security/doctor-confidentiality.js';
+import { getDoctorPrivateActivityType, hasDoctorConfidentiality } from '../security/doctor-confidentiality.js';
 /**
  * Tool Executor - Executes registered tools
  * Handles the runtime execution of tool calls from residents
@@ -1127,7 +1127,7 @@ export class ToolExecutor {
             const inspectionAt = new Date().toISOString();
             const existingInspection = this.storage.getAgencyActivity?.(inspectionId) || null;
             if (existingInspection && (
-              existingInspection.activity_type !== 'doctor_inspection' ||
+              getDoctorPrivateActivityType(existingInspection) !== 'inspection' ||
               existingInspection.resident_id !== residentId ||
               existingInspection.details?.page_id !== page.id ||
               existingInspection.details?.patient_resident_id !== target.id ||
@@ -1140,10 +1140,11 @@ export class ToolExecutor {
               const savedInspection = this.storage.addAgencyActivity?.({
                 id: inspectionId,
                 resident_id: residentId,
-                activity_type: 'doctor_inspection',
+                activity_type: 'note',
                 status: 'succeeded',
                 summary: `Doctor inspected operational state for ${target.name || target.id}`,
                 details: {
+                  doctor_record_type: 'inspection',
                   inspection_id: inspectionId,
                   doctor_resident_id: residentId,
                   patient_resident_id: target.id,
@@ -1188,7 +1189,7 @@ export class ToolExecutor {
             throw markNotExecuted(new Error('Doctor report fields are invalid or incomplete'));
           }
           const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
-          if (!inspectionReceipt || inspectionReceipt.activity_type !== 'doctor_inspection' ||
+          if (!inspectionReceipt || getDoctorPrivateActivityType(inspectionReceipt) !== 'inspection' ||
               inspectionReceipt.status !== 'succeeded' ||
               inspectionReceipt.resident_id !== residentId ||
               inspectionReceipt.details?.inspection_id !== args.inspection_id ||
@@ -1206,7 +1207,7 @@ export class ToolExecutor {
           const reportId = 'doctor-report-' + createHash('sha256')
             .update(`${residentId}:${page.id}`).digest('hex').slice(0, 32);
           const existing = this.storage.getAgencyActivity(reportId);
-          if (existing && (existing.activity_type !== 'doctor_report' || existing.resident_id !== residentId)) {
+          if (existing && (getDoctorPrivateActivityType(existing) !== 'report' || existing.resident_id !== residentId)) {
             throw markNotExecuted(new Error('The Doctor report identity is already used by another activity'));
           }
           const createdAt = existing?.created_at || new Date().toISOString();
@@ -1238,10 +1239,10 @@ export class ToolExecutor {
             this.storage.addAgencyActivity({
               id: reportId,
               resident_id: residentId,
-              activity_type: 'doctor_report',
+              activity_type: 'note',
               status: args.severity,
               summary: `Doctor report for ${reportDetails.patient_name}: ${args.diagnosis.trim().slice(0, 180)}`,
-              details: reportDetails,
+              details: { ...reportDetails, doctor_record_type: 'report' },
             });
           }
           let actionQueueStatus = args.approval_required ? 'blocked' : 'not_requested';
@@ -1293,12 +1294,13 @@ export class ToolExecutor {
               this.storage.addAgencyActivity({
                 id: dispatchId,
                 resident_id: residentId,
-                activity_type: 'doctor_report_dispatch',
+                activity_type: 'note',
                 status: actionQueueStatus,
                 summary: actionQueueStatus === 'queued'
                   ? 'Doctor requested owner approval for one exact reconciliation'
                   : 'Doctor reconciliation proposal was not queued',
                 details: {
+                  doctor_record_type: 'report_dispatch',
                   report_id: reportId,
                   action_queue_status: actionQueueStatus,
                   action_queue_reason: actionQueueReason,

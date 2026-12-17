@@ -3536,6 +3536,16 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
       capability === 'house_doctor' && capabilityEnabled,
   };
   const stack = new ResidentWorkStack({ storage, now: clock.now });
+  let revokeDuringClaim = false;
+  const originalClaimNext = stack.claimNext.bind(stack);
+  stack.claimNext = async options => {
+    const item = await originalClaimNext('doctor-grant-check', options);
+    if (item && revokeDuringClaim && ['doctor_page', 'doctor_action'].includes(item.type)) {
+      capabilityEnabled = false;
+      revokeDuringClaim = false;
+    }
+    return item;
+  };
   await stack.enqueue('doctor-grant-check', {
     id: 'doctor-page-grant-check',
     type: 'doctor_page',
@@ -3566,6 +3576,12 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
   assert.deepEqual(dispatched, []);
   assert.equal(stack.list('doctor-grant-check').items.find(item => item.id === 'doctor-page-grant-check').status, 'pending');
   assert.equal(stack.list('doctor-grant-check').items.find(item => item.id === 'doctor-action-grant-check').status, 'pending');
+
+  capabilityEnabled = true;
+  revokeDuringClaim = true;
+  await scheduler.tick();
+  assert.deepEqual(dispatched, [], 'revocation during claim must stop dispatch');
+  assert.equal(stack.list('doctor-grant-check').items.find(item => item.status === 'pending').type, 'doctor_page');
 
   capabilityEnabled = true;
   await scheduler.tick();
