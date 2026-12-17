@@ -4362,3 +4362,51 @@ func TestLlamaServerChatCancellationWaitsForExactSlotIdle(t *testing.T) {
 		t.Fatal("confirmed idle slot was not returned to the slot pool")
 	}
 }
+
+
+func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
+	var slotChecks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/slots" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		processing := slotChecks.Add(1) == 1
+		json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 0, "is_processing": processing,
+		}})
+	}))
+	defer srv.Close()
+
+	port := 0
+	if _, err := fmt.Sscanf(strings.TrimPrefix(srv.URL, "http://127.0.0.1:"), "%d", &port); err != nil {
+		t.Fatalf("parse test server port: %v", err)
+	}
+	pool := make(chan int, 1)
+	done := make(chan struct{})
+	runner := &llamaServerRunner{
+		port:            port,
+		done:            done,
+		slotIDs:         pool,
+		slotCount:       1,
+		slotIdleTimeout: 20 * time.Millisecond,
+	}
+
+	runner.reclaimSlotWhenIdle(0)
+	select {
+	case <-pool:
+		t.Fatal("slot was reclaimed while backend still reported it processing")
+	default:
+	}
+
+	select {
+	case slotID := <-pool:
+		if slotID != 0 {
+			t.Fatalf("reclaimed slot = %d, want 0", slotID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("slot was not reclaimed after backend reported it idle")
+	}
+	close(done)
+}

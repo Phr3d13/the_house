@@ -189,9 +189,10 @@ type llamaServerRunner struct {
 	rawEmbeddings bool
 	splitDirs     []string
 
-	sem       *semaphore.Weighted
-	slotIDs   chan int
-	slotCount int
+	sem              *semaphore.Weighted
+	slotIDs          chan int
+	slotCount        int
+	slotIdleTimeout  time.Duration
 
 	launch                  llamaServerLaunchConfig
 	output                  *memoryParsingWriter
@@ -1186,6 +1187,11 @@ func (s *llamaServerRunner) reserveSlot(ctx context.Context, onBackendIdle func(
 		confirmed := !dispatched || s.waitForSlotIdle(slotID)
 		if confirmed {
 			s.slotIDs <- slotID
+		} else {
+			// Keep the slot unavailable while it is still processing, then
+			// reclaim it if it eventually becomes idle. This only restores the
+			// local pool; it does not clear House's durable provider quarantine.
+			s.reclaimSlotWhenIdle(slotID)
 		}
 		if onBackendIdle != nil {
 			onBackendIdle(confirmed)
@@ -1194,13 +1200,19 @@ func (s *llamaServerRunner) reserveSlot(ctx context.Context, onBackendIdle func(
 	return slotID, finish, nil
 }
 
-// waitForSlotIdle polls llama-server's local slot endpoint. Closing the client
-// stream alone is not evidence that model generation has stopped.
-// waitForAllSlotsIdle is used by endpoints that cannot pin work to a
-// specific llama-server slot (currently the embeddings route). Such work
-// holds every runner permit so no chat/completion can overlap it.
+// slotPollTimeout bounds each backend-idle confirmation attempt.
+func (s *llamaServerRunner) slotPollTimeout() time.Duration {
+	if s.slotIdleTimeout > 0 {
+		return s.slotIdleTimeout
+	}
+	return 5 * time.Second
+}
+
+// waitForAllSlotsIdle is used by endpoints that cannot pin work to a specific
+// llama-server slot (currently embeddings). Such work holds every runner
+// permit so no chat/completion can overlap it.
 func (s *llamaServerRunner) waitForAllSlotsIdle() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.slotPollTimeout())
 	defer cancel()
 
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -1248,8 +1260,10 @@ func (s *llamaServerRunner) waitForAllSlotsIdle() bool {
 	}
 }
 
+// waitForSlotIdle polls llama-server's local slot endpoint. Closing the client
+// stream alone is not evidence that model generation has stopped.
 func (s *llamaServerRunner) waitForSlotIdle(slotID int) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.slotPollTimeout())
 	defer cancel()
 
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -1292,6 +1306,44 @@ func (s *llamaServerRunner) waitForSlotIdle(slotID int) bool {
 		case <-ticker.C:
 		}
 	}
+}
+
+
+func (s *llamaServerRunner) reclaimSlotWhenIdle(slotID int) {
+	pool := s.slotIDs
+	done := s.done
+	if pool == nil || done == nil {
+		return
+	}
+
+	go func() {
+		for {
+			select {
+			case <-done:
+				return // this runner process is gone; a new process gets a fresh pool
+			default:
+			}
+
+			if s.waitForSlotIdle(slotID) {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				select {
+				case pool <- slotID:
+				case <-done:
+				}
+				return
+			}
+
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 }
 
 // Load waits for llama-server to finish loading the model. llama-server loads
