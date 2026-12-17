@@ -1261,6 +1261,29 @@ export class ToolExecutor {
               details: { ...reportDetails, doctor_record_type: 'report' },
             });
           }
+          const incidentId = typeof page.payload?.incident_id === 'string' && page.payload.incident_id
+            ? page.payload.incident_id
+            : typeof page.source_id === 'string' && page.source_id ? page.source_id : null;
+          if (incidentId) {
+            const reviewedId = `doctor-incident-reviewed:${incidentId}`;
+            if (!this.storage.getAgencyActivity?.(reviewedId)) {
+              this.storage.addAgencyActivity({
+                id: reviewedId,
+                resident_id: target.id,
+                activity_type: 'note',
+                status: 'reviewed',
+                summary: 'A confidential Doctor completed the owner-pause incident review',
+                details: {
+                  doctor_record_type: 'incident_reviewed',
+                  incident_id: incidentId,
+                  doctor_resident_id: residentId,
+                  report_id: reportId,
+                  page_id: page.id,
+                  patient_resident_id: target.id,
+                },
+              });
+            }
+          }
           let actionQueueStatus = args.approval_required ? 'blocked' : 'not_requested';
           let actionQueueReason = null;
           let actionQueueItemId = null;
