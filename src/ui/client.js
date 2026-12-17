@@ -2375,7 +2375,18 @@ async function updateResidentCapability(residentId, checkbox) {
         });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || "Could not update tool permission");
-        capabilityStatus.textContent = `${checkbox.dataset.capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+        const capability = checkbox.dataset.capability;
+        if (capability === "house_doctor" && checkbox.checked) {
+            if (result.data?.doctor_page_error) {
+                capabilityStatus.textContent = `Doctor appointed, but House could not backfill paused-resident reviews: ${result.data.doctor_page_error}`;
+            } else if (result.data?.doctor_pages_queued > 0) {
+                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for residents already paused.`;
+            } else {
+                capabilityStatus.textContent = "Doctor appointed. No additional reviews were needed for residents already paused."; 
+            }
+        } else {
+            capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
+        }
     } catch (error) {
         checkbox.checked = previous;
         capabilityStatus.textContent = `Permission change failed: ${error.message}`;

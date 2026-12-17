@@ -3115,7 +3115,7 @@ export class HouseAPI {
               'After inspect succeeds, copy its House-issued inspection_id exactly into the report. Submit with house_doctor action=report, the exact PAGE ID above, exact patient resident ID, and inspection_id from this same private work turn. Include severity, confidence, diagnosis, evidence, recommendation, owner_action_required, approval_required, and owner_action when needed.',
               'Do not attempt reconciliation during this review slice. If inspection proves that the only safe next step is reconciliation of one exact expired ordinary work claim, request approval in the report using proposed_action=reconcile_stale_work and the exact work_item_id. House will verify the preconditions again and schedule a separate slice; the existing one-use owner approval wall remains mandatory.',
               'Never request reconciliation for a work run, unverified/missing expiry, live lease, active/queued inference, provider uncertainty, multiple claims, or anything whose exact attempt outcome is not independently verifiable. Never unpause the patient, replay a provider request, replay a tool call, or bypass any safety hold.',
-            ].join('\\n')
+            ].join('\n')
           : workItem.type === 'doctor_action'
             ? [
                 'HOUSE DOCTOR ACTION: Continue one exact, separately approved recovery proposal from your prior Doctor report.',
@@ -3124,7 +3124,7 @@ export class HouseAPI {
                 `EXACT WORK ITEM ID: ${workItem.payload?.work_item_id || 'unknown'}`,
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
-              ].join('\\n')
+              ].join('\n')
           : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',

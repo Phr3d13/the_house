@@ -13,7 +13,7 @@ This is a bounded operational role, not a general supervisor and not an unrestri
 3. Enable the resident's scheduled **Autonomy** separately. Capability appointment and autonomy are independent controls.
 4. Leave the Doctor active and clear its own owner pause. A Doctor that is paused, autonomy-disabled, inactive, or blocked by an inference safety hold retains queued pages but does not process them yet.
 
-The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any active resident can be appointed. Every currently appointed Doctor receives a private review page when a resident enters owner-paused state.
+The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any resident can be appointed. Every appointed Doctor receives a private review page when a resident enters owner-paused state, including while the Doctor is inactive; the page waits until the Doctor is active and otherwise eligible to process it.
 
 When a Doctor is appointed after a resident is already owner-paused, House backfills the outstanding review page. Stable page IDs prevent repeating the appointment operation from creating duplicate reviews.
 
