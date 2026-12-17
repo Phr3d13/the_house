@@ -129,6 +129,11 @@ test('server chat UI supports thread switching, group creation, invitations, and
   assert.match(client, /conversation\.unread_count/);
 });
 
+test('owner and user can add participants from the server chat UI', () => {
+  assert.match(client, /addConversationParticipantButton\\.hidden = !\\["owner", "user"\\]\\.includes\\(currentAccessRole\\) \\|\\| !activeConversationId/);
+  assert.match(client, /async function openAddConversationParticipant\\(\\) \\{\\s*if \\(!\\["owner", "user"\\]\\.includes\\(currentAccessRole\\) \\|\\| !activeConversationId\\) return;/);
+});
+
 test('user conversation sync does not call owner-only runtime recovery APIs', () => {
   assert.match(client, /if \(currentAccessRole !== "user"\) await syncRuntimeRecovery\(residentId\)/);
   assert.match(client, /function startToolApprovalWatch\(\) \{\s*if \(currentAccessRole === "user"\) return;\s*startHostResourceStatusWatch\(\);/);
