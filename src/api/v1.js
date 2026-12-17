@@ -1806,7 +1806,12 @@ export class HouseAPI {
         this.storage.addAgencyActivity?.({
           resident_id: residentId, activity_type: 'error',
           summary: 'House could not complete Doctor incident delivery for an owner pause',
-          details: { reason: doctorPageError, incident_id: incident.incident_id, actor: 'house-pager' },
+          details: {
+            doctor_record_type: 'incident_delivery_failure',
+            ...incident,
+            reason: doctorPageError,
+            actor: 'house-pager',
+          },
         });
       }
     }
