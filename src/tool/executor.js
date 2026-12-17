@@ -624,11 +624,10 @@ export class ToolExecutor {
       (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
     const doctorWorkItem = provenance.lifecycle_work_item;
     if (['doctor_page', 'doctor_action'].includes(doctorWorkItem?.type) &&
-        isMutatingResidentCapabilityInvocation(capability, args) &&
         capability !== 'house_doctor') {
       return {
         success: false,
-        error: 'Doctor review and action slices may only perform their bounded house_doctor operation. Patient case details must not be written to memories, documents, workspace, messages, or other resident records.',
+        error: 'Doctor review and action slices may only perform their bounded house_doctor operation. Patient case details must not be read from or written to conversations, messages, memories, documents, workspace, or other resident records.',
         not_executed: true,
       };
     }
