@@ -512,6 +512,9 @@ test('queued model retention rechecks quarantine before calling the provider', a
   const adapter = {
     providerId: 'fake',
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference() {
+      throw new Error('Inference is not part of the retention-queue test');
+    },
     async retainModel() {
       retentionCalls++;
       if (retentionCalls === 1) {
