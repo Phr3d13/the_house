@@ -141,7 +141,7 @@ function listResidentDoctorIncidents(storage, residentId) {
         typeof details.inspection_turn_id === 'string' && details.inspection_turn_id &&
         typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash &&
         typeof details.page_id === 'string' && details.page_id &&
-        details.doctor_resident_id === activity.resident_id) {
+        (!details.doctor_resident_id || details.doctor_resident_id === activity.resident_id)) {
       verifiedReports.set(details.report_id, { ...details, activity_resident_id: activity.resident_id });
     }
   }
