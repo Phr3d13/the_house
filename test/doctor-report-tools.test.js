@@ -210,6 +210,47 @@ test('Doctor inspection distinguishes live, expired, and unverifiable work lease
   assert.equal(result.data.summary.work_queue.unverifiable_claims, 2);
 });
 
+
+test('Doctor reports require evidence and Emergency cannot be low-confidence', async () => {
+  const harness = createHarness();
+  const inspectionId = await inspectBeforeReport(harness);
+  const noEvidence = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ inspection_id: inspectionId, evidence: [] }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(noEvidence.success, false);
+  assert.equal(noEvidence.not_executed, true);
+
+  const lowConfidenceEmergency = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ inspection_id: inspectionId, severity: 'emergency', confidence: 'low' }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(lowConfidenceEmergency.success, false);
+  assert.equal(lowConfidenceEmergency.not_executed, true);
+  assert.equal([...harness.activities.values()].some(row => row.details?.doctor_record_type === 'report'), false);
+});
+
+test('a duplicate Doctor report cannot replace the durable diagnosis or action proposal', async () => {
+  const harness = createHarness();
+  const inspectionId = await inspectBeforeReport(harness);
+  const first = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor', reportArgs({ inspection_id: inspectionId }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(first.success, true);
+  const conflicting = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    reportArgs({ inspection_id: inspectionId, diagnosis: 'A different diagnosis from the same page.' }),
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(conflicting.success, false);
+  assert.equal(conflicting.not_executed, true);
+  const saved = harness.storage.getAgencyActivity(first.data.report_id);
+  assert.equal(saved.details.diagnosis, 'The resident is paused and has one old ordinary work claim.');
+});
+
 test('Doctor report cannot be submitted without a same-turn inspection receipt', async () => {
   const harness = createHarness();
   const noReceipt = await harness.executor.executeResidentCapability(
@@ -288,11 +329,30 @@ test('an owner-approved Doctor action that fails the fresh safety check records 
     source_id: 'doctor-report:stale-patient',
     payload: {
       report_id: 'doctor-report:stale-patient',
+      source_page_id: 'doctor-page:origin',
       patient_resident_id: 'patient-a',
       work_item_id: 'patient-work-1',
     },
   };
   harness.provenance.lifecycle_work_item = actionPage;
+  harness.activities.set('doctor-report:stale-patient', {
+    id: 'doctor-report:stale-patient',
+    resident_id: 'doctor-a',
+    activity_type: 'note',
+    details: {
+      doctor_record_type: 'report',
+      report_id: 'doctor-report:stale-patient',
+      doctor_resident_id: 'doctor-a',
+      patient_resident_id: 'patient-a',
+      page_id: 'doctor-page:origin',
+      inspection_id: 'inspection:stale-patient',
+      inspection_turn_id: 'turn:stale-patient',
+      inspection_snapshot_hash: 'snapshot:stale-patient',
+      approval_required: true,
+      proposed_action: 'reconcile_stale_work',
+      work_item_id: 'patient-work-1',
+    },
+  });
   harness.executor.approvalManager = {
     async request() { return { approved: true }; },
   };
@@ -355,7 +415,7 @@ test('Doctor cannot reconcile from the review page before publishing the owner r
   );
   assert.equal(result.success, false);
   assert.equal(result.not_executed, true);
-  assert.match(result.error, /submit the inspection-backed owner report/);
+  assert.match(result.error, /exact claimed follow-up page/);
   assert.equal([...harness.activities.values()].some(row =>
     row.details?.doctor_record_type === 'action_approval'), false,
   'no approval prompt is created before the owner can review the diagnosis and evidence');
@@ -369,10 +429,29 @@ test('a Doctor follow-up cannot substitute a different patient work item', async
     status: 'claimed',
     payload: {
       report_id: 'doctor-report:bound',
+      source_page_id: 'doctor-page:origin',
       patient_resident_id: 'patient-a',
       work_item_id: 'patient-work-1',
     },
   };
+  harness.activities.set('doctor-report:bound', {
+    id: 'doctor-report:bound',
+    resident_id: 'doctor-a',
+    activity_type: 'note',
+    details: {
+      doctor_record_type: 'report',
+      report_id: 'doctor-report:bound',
+      doctor_resident_id: 'doctor-a',
+      patient_resident_id: 'patient-a',
+      page_id: 'doctor-page:origin',
+      inspection_id: 'inspection:bound',
+      inspection_turn_id: 'turn:bound',
+      inspection_snapshot_hash: 'snapshot:bound',
+      approval_required: true,
+      proposed_action: 'reconcile_stale_work',
+      work_item_id: 'patient-work-1',
+    },
+  });
   const result = await harness.executor.executeResidentCapability(
     'doctor-a',
     'house_doctor',
@@ -383,7 +462,7 @@ test('a Doctor follow-up cannot substitute a different patient work item', async
   );
   assert.equal(result.success, false);
   assert.equal(result.not_executed, true);
-  assert.match(result.error, /bound to a different report, patient, or work item/);
+  assert.match(result.error, /exact claimed follow-up page/);
   const outcome = [...harness.activities.values()].find(row =>
     row.details?.doctor_record_type === 'action_result');
   assert.ok(outcome, 'the exact follow-up is closed as blocked rather than repeatedly requesting approval');
