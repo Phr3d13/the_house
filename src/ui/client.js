@@ -2153,7 +2153,7 @@ const capabilityDescriptions = {
     house_create_checkpoint: "Save a durable work checkpoint.",
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
     house_manage_interrupted_work: "Review interrupted checkpoints and continue from a fresh bounded work item when House can prove it is safe. Uncertain provider or side-effect outcomes still require owner review.",
-    house_maintain_residents: "Inspect non-private lifecycle and queue health across residents. Reconcile only exact stale work attempts when House can prove they are safe; cannot read conversations or memories, unpause residents, or override uncertainty.",
+    house_doctor: "Inspect non-private lifecycle and queue health across residents. Reconcile only exact stale work attempts when House can prove they are safe; cannot read conversations or memories, unpause residents, or override uncertainty.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
