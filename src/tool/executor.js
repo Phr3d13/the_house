@@ -533,6 +533,7 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    let ownerGuidedDoctorContext = false;
     if (capability === 'house_doctor') {
       const conversationId = provenance.conversation_id;
       const conversation = typeof conversationId === 'string' && conversationId.trim()
@@ -541,7 +542,7 @@ export class ToolExecutor {
           conversation.kind === 'social_direct' || conversation.room_id) {
         return {
           success: false,
-          error: 'Doctor maintenance is available only from the Doctor resident’s private House work context, not patient Social conversations or shared rooms.',
+          error: 'Doctor maintenance is available only from the Doctor resident’s private House work context or a one-to-one private conversation initiated by the authenticated House owner; Social conversations and shared rooms are never permitted.',
           not_executed: true,
         };
       }
@@ -562,15 +563,42 @@ export class ToolExecutor {
           not_executed: true,
         };
       }
-      if (!Array.isArray(participants) || participants.some(participant =>
-        participant?.status === 'accepted' &&
-        !(participant.participant_kind === 'resident' && participant.participant_id === resident.id))) {
+      if (!Array.isArray(participants)) {
         return {
           success: false,
-          error: 'Doctor maintenance cannot run in a conversation with other accepted participants.',
+          error: 'House could not verify private conversation membership for Doctor maintenance; no action was taken.',
           not_executed: true,
         };
       }
+      const sourceMessage = typeof provenance.source_message_id === 'string'
+        ? this.storage.getConversationMessage?.(provenance.source_message_id) : null;
+      const ownerSender = sourceMessage?.conversation_id === conversationId &&
+        sourceMessage.role === 'user' &&
+        sourceMessage.metadata?.sender?.kind === 'owner' &&
+        typeof sourceMessage.metadata?.sender?.id === 'string' &&
+        sourceMessage.metadata.sender.id.trim().length > 0;
+      const acceptedParticipants = participants.filter(participant => participant?.status === 'accepted');
+      const acceptedResidents = acceptedParticipants.filter(participant =>
+        participant.participant_kind === 'resident');
+      const acceptedUsers = acceptedParticipants.filter(participant =>
+        participant.participant_kind === 'user');
+      const onlyDoctorResident = acceptedResidents.length === 1 &&
+        acceptedResidents[0].participant_id === resident.id;
+      const onlyOwnerUser = acceptedUsers.length <= 1 &&
+        acceptedUsers.every(participant => participant.role === 'owner');
+      const ownerGuidedPrivateChat = ownerSender && conversation.kind !== 'autonomy' &&
+        conversation.room_id == null && onlyDoctorResident && onlyOwnerUser;
+      const ordinaryPrivateWorkContext = conversation.kind === 'autonomy' &&
+        acceptedParticipants.every(participant =>
+          participant.participant_kind === 'resident' && participant.participant_id === resident.id);
+      if (!ownerGuidedPrivateChat && !ordinaryPrivateWorkContext) {
+        return {
+          success: false,
+          error: 'Doctor maintenance requires the Doctor’s private House work context or an authenticated House-owner message in a private one-to-one conversation. Other human/resident participants, Social conversations, and shared rooms are not allowed.',
+          not_executed: true,
+        };
+      }
+      ownerGuidedDoctorContext = ownerGuidedPrivateChat;
     }
     const doctorPrivateHistoryCapabilities = new Set([
       'house_list_autonomy_sessions',
