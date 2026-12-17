@@ -25,6 +25,38 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
+// A successful model turn is not proof that a Doctor completed its review.
+// Only a durable report tied to this exact Doctor, page, and patient closes it.
+function hasVerifiedDoctorPageReport(storage, doctorId, workItem) {
+  if (typeof storage?.listAgencyActivity !== 'function') return false;
+  const patientId = workItem?.payload?.patient_resident_id;
+  if (typeof patientId !== 'string' || !patientId) return false;
+  let activities;
+  try {
+    activities = storage.listAgencyActivity(doctorId, { limit: 500, offset: 0 });
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(activities)) return false;
+  return activities.some(activity => {
+    const details = activity?.details || {};
+    return activity?.resident_id === doctorId &&
+      details.doctor_record_type === 'report' &&
+      details.doctor_resident_id === doctorId &&
+      details.page_id === workItem.id &&
+      details.patient_resident_id === patientId &&
+      typeof details.report_id === 'string' && details.report_id.length > 0 &&
+      typeof details.inspection_id === 'string' && details.inspection_id.length > 0 &&
+      typeof details.inspection_turn_id === 'string' && details.inspection_turn_id.length > 0 &&
+      typeof details.inspection_snapshot_hash === 'string' && details.inspection_snapshot_hash.length > 0 &&
+      ['issue', 'emergency'].includes(details.severity) &&
+      ['low', 'medium', 'high'].includes(details.confidence) &&
+      typeof details.diagnosis === 'string' && details.diagnosis.trim().length > 0 &&
+      typeof details.recommendation === 'string' && details.recommendation.trim().length > 0 &&
+      Array.isArray(details.evidence);
+  });
+}
+
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -1573,17 +1605,30 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
-        const cycleStatus = yieldedForHuman ? 'yielded' :
+        let cycleStatus = yieldedForHuman ? 'yielded' :
           result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
             outcomeUncertain ? 'failed' :
               result?.success ? (result.data?.status || 'completed') : 'failed';
-        const cycleError = result?.data?.error || result?.error ||
-          (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
-        const retryScheduled = cycleStatus === 'failed' &&
+        const doctorReportMissing = workItem.type === 'doctor_page' &&
+          cycleStatus === 'completed' &&
+          !hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
+        if (doctorReportMissing) cycleStatus = 'failed';
+        const cycleError = doctorReportMissing
+          ? 'Doctor work cycle ended without a durable, evidence-verified report for this exact page and patient.'
+          : result?.data?.error || result?.error ||
+            (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        // Missing a report is safe to retry: inspection is read-only, and a
+        // durable report (if the tool actually committed it) is detected above.
+        // Keep the page open with bounded exponential backoff instead of silently
+        // treating a narrative-only cycle as a completed examination.
+        const retryScheduled = doctorReportMissing || (cycleStatus === 'failed' &&
           result?.data?.safe_to_retry === true &&
-          workItem.attempts < 3;
+          workItem.attempts < 3);
+        const retryDelayMs = doctorReportMissing
+          ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
+          : Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)));
         const retryAt = retryScheduled
-          ? new Date(this.now().getTime() + Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)))).toISOString()
+          ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           cycleStatus === 'completed' ? 'completed' :
