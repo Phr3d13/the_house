@@ -715,7 +715,8 @@ export class AutonomyScheduler {
         typeof payload.request_id !== 'string' ||
         typeof payload.requester_kind !== 'string' ||
         !['user', 'resident'].includes(payload.requester_kind) ||
-        typeof payload.requester_id !== 'string') return null;
+        typeof payload.requester_id !== 'string' || !payload.requester_id.trim() ||
+        typeof payload.event_id !== 'string' || !payload.event_id.trim()) return null;
     const capability = requestKind === 'contact' ? 'house_social_contacts' : 'house_social_messages';
     const event = {
       scope: 'social',
@@ -1103,8 +1104,10 @@ export class AutonomyScheduler {
         }
         if (item.type === 'social_request') {
           const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
-          return autonomyEnabled && Boolean(socialRequest) &&
-            this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) === true;
+          if (!autonomyEnabled || !socialRequest ||
+              this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
+          return socialRequest.requestKind !== 'message' ||
+            this.api.socialService.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
         }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
