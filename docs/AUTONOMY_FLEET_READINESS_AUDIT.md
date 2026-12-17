@@ -30,10 +30,36 @@ The same helper is used for startup Social-request reconciliation, so that censu
 This correction does not establish a supported resident maximum or a capacity envelope. The following work remains open under Section 15:
 
 - Lifecycle transition inventory across owner pause, resident rest, deactivation, permissions, shutdown, and restart.
-- Cross-resident fairness and starvation bounds under sustained mixed demand.
-- Queue growth, wake storms, synchronized rest expiry, and restart recovery at several population sizes.
+- Full starvation bounds under sustained mixed demand; the deterministic fairness test covers repeated equal-priority sweeps, not long-duration adversarial priority traffic.
+- Queue growth, repeated wake-signal coalescing, synchronized rest expiry, mass unpause, and restart recovery at several population sizes.
 - Polling/tick CPU and database cost at scale.
 - Interactive-versus-background service latency and durable overload deferral.
 - Inference/provider/model concurrency and real-host resource capacity.
 
 The existing in-memory round-robin cursor and purpose-lane aging policy should be stress-tested under mixed workload before changing priorities or concurrency. This slice deliberately does not make those policy changes without measurements.
+
+
+## Deterministic fairness, burst, and queue-bound slice
+
+**Date:** 2026-12-17  
+**Status:** Implemented and covered by the full automated suite; not a hardware capacity certification.
+
+### Finding and correction
+
+The autonomy scheduler visited every eligible resident during a sweep and preserved priority ordering, but its round-robin tie-break cursor was updated to the last resident processed. When a sweep visited the complete, stable resident list, rotating after that last row put the same resident first on the next sweep. Equal-priority residents still received one opportunity per sweep, but the first-admission position and its shorter queue delay were biased toward the same row.
+
+The scheduler now stores the starting resident of each sweep as a separate tie-break anchor. The next sweep begins after that anchor, so equal-priority first admission rotates through the resident list. Higher-priority work still sorts ahead of lower-priority work; only ties rotate. The existing `last_served_resident_id` diagnostic continues to report the actual last resident served.
+
+### Deterministic coverage
+
+- Three equal-priority residents are admitted over three complete sweeps; the first position rotates `A → B → C`, then `B → C → A`, then `C → A → B`.
+- A simultaneous 128-resident owner-message backlog is drained with exactly one dispatch per resident, unique work-item IDs, and one active autonomy slice at a time.
+- A resident work stack with 500 non-terminal pending owner messages rejects the 501st enqueue and preserves all 500 existing records. The fixture uses a non-coalescing work class so the enqueue reaches the actual capacity guard.
+
+The PR Actions run passed **1,169 tests, 0 failures**.
+
+### Limits of the evidence
+
+These are deterministic in-process scheduler/storage tests. They establish the tie-break behavior, serialized burst dispatch, and per-resident queue overflow policy; they do not establish p50/p95/p99 wait times, database/CPU scaling, or a supported maximum fleet size. The 128-resident test is synthetic and uses a fake runtime, not a live provider or hardware profile.
+
+Still open: long-duration mixed-priority starvation bounds, repeated event-signal coalescing during in-flight turns, synchronized rest expiry and mass unpause, restart recovery storms, tick/database cost at 1,000+ residents, and real-provider resource capacity.
