@@ -507,8 +507,14 @@ export class HouseSocialService {
         };
       }
 
+      // A resident must have an owner-granted social capability before
+      // local humans can deliver contact requests to its inbox. The resident's
+      // own request policy is a separate, additional consent decision.
+      const residentCanReceive = recipient.kind !== 'resident' ||
+        (typeof this.storage.isResidentCapabilityEnabled === 'function' &&
+         this.storage.isResidentCapabilityEnabled(recipient.id, 'house_social_contacts'));
       const policy = this.#preferencesRow(recipient)?.request_policy ?? 'closed';
-      if (policy === 'closed' ||
+      if (!residentCanReceive || policy === 'closed' ||
           (policy === 'contacts_only' && !this.#isSecondDegreeContact(requester, recipient))) {
         throw new Error('This contact request is not available');
       }
