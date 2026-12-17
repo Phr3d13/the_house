@@ -1157,6 +1157,10 @@ export class DatabaseStorage {
   addConversationParticipant(conversationId, participantKind, participantId, role = 'member') {
     if (!['user', 'resident'].includes(participantKind)) throw new TypeError('Conversation participant kind must be user or resident');
     if (!['owner', 'member'].includes(role)) throw new TypeError('Conversation participant role must be owner or member');
+    const targetConversation = this.getConversation(conversationId);
+    if (!targetConversation || targetConversation.kind === 'social_direct') {
+      throw new Error('Social direct membership is immutable through home-chat operations');
+    }
     if (participantKind === 'user' && !this.getHouseUser(participantId)) throw new Error('House user not found');
     if (participantKind === 'resident' && !this.getResident(participantId)) throw new Error('Resident not found');
     const conversation = this.getConversation(conversationId);
@@ -1276,6 +1280,8 @@ export class DatabaseStorage {
 
   removeConversationParticipant(conversationId, participantKind, participantId) {
     if (!['user', 'resident'].includes(participantKind)) return false;
+    const conversation = this.getConversation(conversationId);
+    if (!conversation || conversation.kind === 'social_direct') return false;
     const result = this.db.prepare(`
       DELETE FROM house_conversation_participants
       WHERE conversation_id = :conversation_id
@@ -1290,10 +1296,22 @@ export class DatabaseStorage {
     if (!['user', 'resident'].includes(participantKind)) return false;
     const conversation = this.getConversation(conversationId);
     if (!conversation) return false;
-    // Internal autonomy threads are always private to their primary resident,
-    // even if a stale or manually-created participant row exists.
     if (conversation.kind === 'autonomy') {
       return participantKind === 'resident' && conversation.resident_id === participantId;
+    }
+    if (conversation.kind === 'social_direct') {
+      return Boolean(this.db.prepare(`
+        SELECT 1 FROM house_social_direct_pairs d
+        JOIN house_conversation_participants p
+          ON p.conversation_id = d.conversation_id
+         AND p.participant_kind = :kind AND p.participant_id = :participant_id
+         AND p.status = 'accepted'
+        WHERE d.conversation_id = :conversation_id
+          AND ((d.pair_first_kind = :kind AND d.pair_first_id = :participant_id)
+            OR (d.pair_second_kind = :kind AND d.pair_second_id = :participant_id))
+      `).get({
+        ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
+      }));
     }
     const explicit = this.db.prepare(`
       SELECT 1 FROM house_conversation_participants
@@ -1303,8 +1321,7 @@ export class DatabaseStorage {
     `).get({
       ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
     });
-    if (explicit) return true;
-    return participantKind === 'resident' && conversation.resident_id === participantId;
+    return Boolean(explicit) || (participantKind === 'resident' && conversation.resident_id === participantId);
   }
 
   getConversationParticipants(conversationId) {
@@ -1408,17 +1425,22 @@ export class DatabaseStorage {
        AND human.participant_id = :user_id
        AND human.status = 'accepted'
       WHERE c.id = :conversation_id
-        AND c.kind = 'chat'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM house_conversation_participants resident
-          WHERE resident.conversation_id = c.id
-            AND resident.participant_kind = 'resident'
-            AND NOT EXISTS (
-              SELECT 1 FROM house_user_resident_access access
-              WHERE access.user_id = :user_id
-                AND access.resident_id = resident.participant_id
-            )
+        AND (
+          (c.kind = 'social_direct' AND EXISTS (
+            SELECT 1 FROM house_social_direct_pairs d
+            WHERE d.conversation_id = c.id
+              AND ((d.pair_first_kind = 'user' AND d.pair_first_id = :user_id)
+                OR (d.pair_second_kind = 'user' AND d.pair_second_id = :user_id))
+          ))
+          OR (c.kind = 'chat' AND NOT EXISTS (
+            SELECT 1 FROM house_conversation_participants resident
+            WHERE resident.conversation_id = c.id
+              AND resident.participant_kind = 'resident'
+              AND NOT EXISTS (
+                SELECT 1 FROM house_user_resident_access access
+                WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+              )
+          ))
         )
     `).get({ ':user_id': userId, ':conversation_id': conversationId }));
   }
