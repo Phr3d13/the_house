@@ -43,9 +43,9 @@ test('social migration creates a stable House identity and preserves legacy rela
   const residentB = createResident('resident-b', 'Resident B');
 
   const version = storage.db.prepare(
-    "SELECT version FROM schema_version WHERE version = '1.36.0'"
+    "SELECT version FROM schema_version WHERE version = '1.37.0'"
   ).get();
-  assert.ok(version, 'schema 1.36.0 should be recorded');
+  assert.ok(version, 'schema 1.37.0 should be recorded');
   const firstIdentity = social.getInstance();
   assert.match(firstIdentity.instance_uuid, /^[0-9a-f-]{36}$/i);
 
@@ -362,4 +362,103 @@ test('outgoing contact requests are rate-limited per actor across recipients', a
   assert.throws(() => social.sendContactRequest(
     { kind: 'user', id: alice.id }, { kind: 'user', id: carol.id },
   ), /rate limit/i);
+});
+
+test('human direct messages require recipient consent and never grant resident-home access', async t => {
+  const { storage, social, createUser, createResident } = await createFixture(t);
+  const alice = createUser('dm-alice', 'dm-alice', 'Alice');
+  const bob = createUser('dm-bob', 'dm-bob', 'Bob');
+  const outsider = createUser('dm-outsider', 'dm-outsider', 'Outsider');
+  const resident = createResident('dm-resident', 'Resident Home');
+  assert.equal(social.getMessagePreferences({ kind: 'user', id: bob.id }).message_request_policy, 'closed');
+  assert.throws(() => social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Hello'), /not available/i);
+  social.updateMessagePreferences({ kind: 'user', id: bob.id }, { message_request_policy: 'open' });
+  const sent = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Would you like to chat?');
+  assert.equal(sent.created, true);
+  assert.equal(sent.request.status, 'pending');
+  assert.throws(() => social.respondToMessageRequest({ kind: 'user', id: alice.id }, sent.request.id, 'accept'), /Pending message request not found/);
+  const accepted = social.respondToMessageRequest({ kind: 'user', id: bob.id }, sent.request.id, 'accept');
+  const conversation = storage.getConversation(accepted.conversation_id);
+  assert.equal(conversation.kind, 'social_direct');
+  assert.equal(conversation.resident_id, null);
+  assert.equal(conversation.room_id, null);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(alice.id, conversation.id), true);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(bob.id, conversation.id), true);
+  assert.equal(storage.isHouseUserAuthorizedForConversation(outsider.id, conversation.id), false);
+  assert.equal(storage.isHouseUserGrantedResident(alice.id, resident.id), false);
+  assert.equal(storage.isHouseUserGrantedResident(bob.id, resident.id), false);
+  const opener = social.listDirectMessages({ kind: 'user', id: bob.id }, conversation.id);
+  assert.equal(opener.length, 1);
+  assert.equal(opener[0].content, 'Would you like to chat?');
+  assert.equal(opener[0].metadata.sender.id, alice.id);
+  const reply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
+  assert.equal(reply.id, 'dm-reply-1');
+  assert.equal(social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1').id, 'dm-reply-1');
+  assert.equal(social.listDirectMessages({ kind: 'user', id: alice.id }, conversation.id).length, 2);
+  assert.throws(() => social.sendDirectMessage({ kind: 'user', id: outsider.id }, conversation.id, 'Intrusion', 'dm-intrusion'), /Direct conversation not found/);
+  assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+test('message request decline, withdrawal, blocking, and contacts-only policy are enforced', async t => {
+  const { social, createUser } = await createFixture(t);
+  const alice = createUser('dm-flow-alice', 'dm-flow-alice', 'Alice');
+  const bob = createUser('dm-flow-bob', 'dm-flow-bob', 'Bob');
+  const carol = createUser('dm-flow-carol', 'dm-flow-carol', 'Carol');
+  social.updateMessagePreferences({ kind: 'user', id: bob.id }, { message_request_policy: 'open' });
+  social.updateMessagePreferences({ kind: 'user', id: carol.id }, { message_request_policy: 'contacts_only' });
+  const withdrawn = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'First');
+  assert.equal(social.withdrawMessageRequest({ kind: 'user', id: alice.id }, withdrawn.request.id).decision, 'withdrawn');
+  const declined = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Second');
+  assert.equal(social.respondToMessageRequest({ kind: 'user', id: bob.id }, declined.request.id, 'decline').decision, 'decline');
+  assert.throws(() => social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: carol.id }, 'No accepted contact'), /not available/i);
+  const pending = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Third');
+  const blocked = social.blockActor({ kind: 'user', id: bob.id }, { kind: 'user', id: alice.id });
+  assert.equal(blocked.cancelled_pending_message_requests, 1);
+  assert.equal(social.listMessageRequests({ kind: 'user', id: alice.id }, { direction: 'outgoing', status: 'blocked' })[0].id, pending.request.id);
+  assert.throws(() => social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Blocked'), /not available/i);
+});
+
+test('owner can oversee resident-to-resident private DMs without joining or changing read state', async t => {
+  const { storage, social, createResident } = await createFixture(t);
+  const first = createResident('owner-view-r1', 'Resident One');
+  const second = createResident('owner-view-r2', 'Resident Two');
+  const conversationId = 'owner-view-resident-direct';
+  storage.db.prepare("INSERT INTO conversations (id,resident_id,room_id,summary,kind,created_at,updated_at) VALUES (?,NULL,NULL,'Resident private DM','social_direct',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").run(conversationId);
+  for (const resident of [first, second]) {
+    storage.db.prepare("INSERT INTO house_conversation_participants (conversation_id,participant_kind,participant_id,role,status) VALUES (?,'resident',?,'member','accepted')").run(conversationId, resident.id);
+  }
+  storage.db.prepare("INSERT INTO house_social_direct_pairs (conversation_id,pair_first_kind,pair_first_id,pair_second_kind,pair_second_id) VALUES (?,'resident',?,'resident',?)").run(conversationId, first.id, second.id);
+  storage.createConversationMessage({
+    id: 'owner-view-resident-message-1', conversation_id: conversationId, role: 'user',
+    content: 'Resident One: I have been thinking about this.',
+    metadata: { source: 'house_social_direct', sender: { kind: 'resident', id: first.id } },
+  });
+  storage.createConversationMessage({
+    id: 'owner-view-resident-message-2', conversation_id: conversationId, role: 'assistant',
+    content: 'Resident Two: I hear you.',
+    metadata: { source: 'house_social_direct', sender: { kind: 'resident', id: second.id } },
+  });
+  storage.createConversationMessage({
+    id: 'owner-view-resident-tool-message', conversation_id: conversationId, role: 'tool',
+    content: 'Internal tool data is not part of the transcript view.', metadata: {},
+  });
+  const before = storage.getConversationParticipants(conversationId).map(item => item.last_read_at);
+  const inbox = social.listOwnerResidentDirectConversations('house-owner');
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].conversation_id, conversationId);
+  assert.deepEqual(inbox[0].participants.map(item => item.resident_id).sort(), [first.id, second.id].sort());
+  const transcript = social.listOwnerResidentDirectMessages('house-owner', conversationId);
+  assert.deepEqual(transcript.map(item => item.content), [
+    'Resident One: I have been thinking about this.',
+    'Resident Two: I hear you.',
+  ]);
+  assert.deepEqual(transcript.map(item => item.sender_resident_id), [first.id, second.id]);
+  assert.equal(JSON.stringify(transcript).includes('Internal tool data'), false);
+  assert.deepEqual(storage.getConversationParticipants(conversationId).map(item => item.last_read_at), before);
+  assert.equal(storage.getConversationParticipants(conversationId).length, 2, 'owner is not a participant');
+  assert.throws(() => social.listOwnerResidentDirectMessages('not-owner', conversationId), /owner access/i);
+  const audit = social.listOwnerResidentDirectInspectionEvents('house-owner');
+  assert.ok(audit.some(item => item.action === 'listed_resident_direct_conversations'));
+  assert.ok(audit.some(item => item.action === 'viewed_resident_direct_transcript' && item.conversation_id === conversationId));
+  assert.equal(JSON.stringify(audit).includes('I have been thinking'), false);
 });
