@@ -3865,7 +3865,8 @@ export class HouseAPI {
           ? doctorWorkItems.find(item => item.id === dispatch.action_queue_item_id) || null : null;
         let actionQueueStatus = dispatch.action_queue_status ||
           (details.approval_required ? 'requested' : 'not_requested');
-        if (actionResult) actionQueueStatus = 'completed';
+        if (actionResult) actionQueueStatus = ['blocked', 'unverified'].includes(actionResult.recovery_action)
+          ? actionResult.recovery_action : 'completed';
         else if (actionApproval?.approval_status === 'denied') actionQueueStatus = 'denied';
         else if (actionApproval?.approval_status === 'expired') actionQueueStatus = 'approval_expired';
         else if (actionApproval?.approval_status === 'pending') actionQueueStatus = 'approval_pending';
