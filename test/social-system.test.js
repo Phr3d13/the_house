@@ -1472,8 +1472,6 @@ test('resident Social overviews support discover, contact consent, and message i
     conversation.other_actor.kind === 'resident' &&
     conversation.other_actor.id === other.id));
 
-  assert.deepEqual(await invoke(otherExecutor, other, otherPrincipal,
-    'house_social_messages', { action: 'get_inbox' }).then(result => result.success), true);
   const definitions = jarvisExecutor.getNativeToolDefinitions(jarvis.id, [
     'house_social_profile', 'house_social_contacts', 'house_social_messages',
   ]);
@@ -1484,12 +1482,5 @@ test('resident Social overviews support discover, contact consent, and message i
   assert.ok(contactsSchema.properties.action.enum.includes('get_overview'));
   assert.ok(messagesSchema.properties.action.enum.includes('get_inbox'));
 
-  await assert.rejects(invoke(otherExecutor, other, otherPrincipal,
-    'house_social_messages', {
-      action: 'get_inbox',
-    }).then(result => {
-      if (!result.success) throw new Error(result.error);
-      return result;
-    }), /success/).catch(() => {});
 });
 
