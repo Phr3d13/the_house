@@ -144,6 +144,39 @@ test('user conversation API rejects resident IDs outside the current grant set',
   assert.equal(storage.isHouseUserAuthorizedForConversation(user.id, accepted.data.id), true);
 });
 
+test('human users can invite another granted user to an existing chat conversation', async t => {
+  const storage = await createStorage(t);
+  const resident = createResident(storage, 'resident-invite', 'Resident Invite');
+  const { user: inviter } = createUser(storage, 'inviter', 'Inviter');
+  const { user: invitee } = createUser(storage, 'invitee', 'Invitee');
+  storage.grantHouseUserResidentAccess(inviter.id, resident.id);
+  storage.grantHouseUserResidentAccess(invitee.id, resident.id);
+
+  const api = new HouseAPI(storage);
+  const created = api.createUserConversation(inviter.id, {
+    resident_id: resident.id,
+    summary: 'Invitation regression test',
+  });
+  assert.equal(created.success, true, created.error);
+
+  const invitation = api.inviteUserToConversation(inviter.id, created.data.id, invitee.id);
+  assert.equal(invitation.success, true, invitation.error);
+  assert.equal(invitation.data.invited, true);
+  assert.equal(
+    storage.listPendingConversationInvitations(invitee.id)[0]?.conversation_id,
+    created.data.id,
+  );
+
+  const internalConversation = storage.createConversation({
+    id: 'internal-autonomy-thread',
+    resident_id: resident.id,
+    kind: 'autonomy',
+    summary: 'Internal work',
+  });
+  const rejected = api.inviteUserToConversation(inviter.id, internalConversation.id, invitee.id);
+  assert.equal(rejected.success, false, 'internal autonomy conversations must not be inviteable');
+});
+
 test('user principals cannot administer House resources', () => {
   const user = createUserPrincipal('user-a');
   assert.equal(authorize(user, 'resident:read', { hasResidentGrant: true }).allowed, true);

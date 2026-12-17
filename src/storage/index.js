@@ -1158,7 +1158,13 @@ export class DatabaseStorage {
   }
 
   inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId) {
-    const conversation = this.getConversation(conversationId);
+    // getConversation() intentionally omits "kind" for ordinary chat records
+    // to preserve the historical public response shape. Resolve the persisted
+    // kind directly here so valid chat conversations remain inviteable while
+    // internal autonomy conversations stay excluded.
+    const conversation = this.db.prepare(
+      'SELECT kind FROM conversations WHERE id = :conversation_id'
+    ).get({ ':conversation_id': conversationId });
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
     const invitee = this.getHouseUser(inviteeUserId);
     if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
