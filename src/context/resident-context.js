@@ -104,15 +104,38 @@ export function buildHouseResidentContext({
       historicalCycleSources.has(message.metadata?.source) &&
       typeof message.id === 'string')
     .map(message => message.id));
+  const describeVerifiedSender = rawSender => {
+    if (!rawSender || typeof rawSender.id !== 'string' || !rawSender.id.trim()) return null;
+    if (rawSender.kind === 'resident') {
+      // Resident attribution is accepted only when the named resident is an
+      // accepted participant in this exact conversation. Only their public
+      // House display name is added; their private context is never loaded.
+      if (typeof storage.isConversationParticipant !== 'function' ||
+          storage.isConversationParticipant(conversationId, 'resident', rawSender.id) !== true) return null;
+      const participant = storage.getResident?.(rawSender.id);
+      if (!participant) return null;
+      return {
+        kind: 'resident',
+        id: boundedText(rawSender.id, 200),
+        display_name: boundedText(participant.name || 'House resident', 120),
+        verified: true,
+      };
+    }
+    if (['owner', 'user'].includes(rawSender.kind)) {
+      return {
+        kind: rawSender.kind,
+        id: boundedText(rawSender.id, 200),
+        display_name: boundedText(rawSender.display_name || 'House participant', 120),
+        verified: true,
+      };
+    }
+    return null;
+  };
   const currentMessage = typeof storage.getConversationMessage === 'function'
     ? storage.getConversationMessage(currentMessageId) : null;
   const rawCurrentSender = currentMessage?.conversation_id === conversationId &&
     currentMessage.role === 'user' ? currentMessage.metadata?.sender : null;
-  const currentSender = rawCurrentSender && ['owner', 'user'].includes(rawCurrentSender.kind) &&
-    typeof rawCurrentSender.id === 'string'
-    ? { kind: rawCurrentSender.kind, id: boundedText(rawCurrentSender.id, 200),
-        display_name: boundedText(rawCurrentSender.display_name || 'House participant', 120), verified: true }
-    : null;
+  const currentSender = describeVerifiedSender(rawCurrentSender);
   let remainingHistoryChars = historyTotalChars;
   const history = [];
   for (const message of rawHistory || []) {
@@ -124,11 +147,8 @@ export function buildHouseResidentContext({
     if (remainingHistoryChars <= 0) break;
     const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
     if (!content) continue;
-    const rawSender = message.role === 'user' ? message.metadata?.sender : null;
-    const sender = rawSender && ['owner', 'user'].includes(rawSender.kind) && typeof rawSender.id === 'string'
-      ? { kind: rawSender.kind, id: boundedText(rawSender.id, 200),
-          display_name: boundedText(rawSender.display_name || 'House participant', 120), verified: true }
-      : null;
+    const rawSender = message.metadata?.sender;
+    const sender = describeVerifiedSender(rawSender);
     history.push({
       ...(typeof message.id === 'string' ? { id: boundedText(message.id, 200) } : {}),
       role: message.role, content,
