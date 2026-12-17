@@ -378,7 +378,8 @@ test('human direct messages require recipient consent and never grant resident-h
   const sent = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Would you like to chat?');
   assert.equal(sent.created, true);
   assert.equal(sent.request.status, 'pending');
-  assert.throws(() => social.respondToMessageRequest({ kind: 'user', id: alice.id }, sent.request.id, 'accept'), /Pending message request not found/);
+  // Wrong-recipient attempts are intentionally indistinguishable from missing requests.
+  assert.throws(() => social.respondToMessageRequest({ kind: 'user', id: alice.id }, sent.request.id, 'accept'), /Message request not found/);
   const accepted = social.respondToMessageRequest({ kind: 'user', id: bob.id }, sent.request.id, 'accept');
   const conversation = storage.getConversation(accepted.conversation_id);
   assert.equal(conversation.kind, 'social_direct');
@@ -670,6 +671,9 @@ test('resident direct-message context verifies participant identity without impo
   for (const resident of [sender, recipient]) {
     storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
   }
+  social.updateMessagePreferences({ kind: 'resident', id: recipient.id }, {
+    message_request_policy: 'open',
+  });
   const request = social.sendMessageRequest(
     { kind: 'resident', id: sender.id },
     { kind: 'resident', id: recipient.id },
