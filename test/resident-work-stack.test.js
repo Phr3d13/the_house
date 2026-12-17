@@ -1286,10 +1286,10 @@ test('work stack refuses queue overflow without dropping durable pending items',
   const residentId = 'resident-queue-capacity';
   const pending = Array.from({ length: 500 }, (_, index) => ({
     id: `pending-${String(index + 1).padStart(3, '0')}`,
-    type: 'continuation',
-    classification: 'continuation',
-    wake_policy: 'preserve_rest',
-    priority: 60,
+    type: 'owner_message',
+    classification: 'external_request',
+    wake_policy: 'interrupt_rest',
+    priority: 100,
     status: 'pending',
     payload: { sequence: index + 1 },
     created_at: new Date(1_000 + index).toISOString(),
@@ -1312,7 +1312,7 @@ test('work stack refuses queue overflow without dropping durable pending items',
   const stack = new ResidentWorkStack({ storage });
   await assert.rejects(
     stack.enqueue(residentId, {
-      id: 'overflow-item', type: 'continuation', payload: { title: 'Must remain queued outside the full stack.' },
+      id: 'overflow-item', type: 'owner_message', payload: { title: 'Must remain queued outside the full stack.' },
     }),
     /work stack is full \(500 non-terminal items\)/,
   );
