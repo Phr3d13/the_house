@@ -9,6 +9,45 @@ import { ToolExecutor } from '../src/tool/executor.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 
+function createDoctorActionProvenance(storage, doctorId, patientId, workItemId, conversationId) {
+  const reportId = `doctor-report:${doctorId}:${patientId}:${workItemId}`;
+  const sourcePageId = `doctor-review-page:${patientId}:${workItemId}`;
+  storage.addAgencyActivity({
+    id: reportId,
+    resident_id: doctorId,
+    activity_type: 'note',
+    status: 'reported',
+    summary: 'Inspection-backed Doctor report requesting one exact reconciliation',
+    details: {
+      doctor_record_type: 'report',
+      report_id: reportId,
+      doctor_resident_id: doctorId,
+      patient_resident_id: patientId,
+      page_id: sourcePageId,
+      inspection_id: `inspection:${patientId}:${workItemId}`,
+      approval_required: true,
+      proposed_action: 'reconcile_stale_work',
+      work_item_id: workItemId,
+    },
+  });
+  return {
+    conversation_id: conversationId,
+    lifecycle_work_item: {
+      id: `doctor-action:${reportId}`,
+      type: 'doctor_action',
+      status: 'claimed',
+      source_id: reportId,
+      payload: {
+        report_id: reportId,
+        source_page_id: sourcePageId,
+        patient_resident_id: patientId,
+        work_item_id: workItemId,
+        proposed_action: 'reconcile_stale_work',
+      },
+    },
+  };
+}
+
 test('owner can grant a generic Doctor role that exposes metadata and reconciles only a proven stale claim', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-resident-Doctor-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
@@ -178,7 +217,7 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
       resident_id: target.id,
       work_item_id: claimed.id,
     },
-    principal, null, { conversation_id: doctorConversation.id },
+    principal, null, createDoctorActionProvenance(storage, Doctor.id, target.id, claimed.id, doctorConversation.id),
   );
   assert.equal(reconciled.success, true);
   assert.equal(approvalRequests.length, 1, 'cross-resident reconciliation requires one-use owner approval');
@@ -249,7 +288,7 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
   const liveLease = await executor.executeResidentCapability(
     actor.id, 'house_doctor',
     { action: 'reconcile_stale_work', resident_id: target.id, work_item_id: claimed.id },
-    principal, null, { conversation_id: doctorConversation.id },
+    principal, null, createDoctorActionProvenance(storage, actor.id, target.id, claimed.id, doctorConversation.id),
   );
   assert.equal(liveLease.success, false);
   assert.match(liveLease.error, /lease has not expired/);
@@ -338,7 +377,7 @@ test('Doctor role never treats provider uncertainty as permission to replay or u
       work_item_id: claimed.id,
     },
     createResidentPrincipal(Doctor.id), null,
-    { conversation_id: doctorConversation.id },
+    createDoctorActionProvenance(storage, Doctor.id, target.id, claimed.id, doctorConversation.id),
   );
   assert.equal(result.success, true);
   assert.equal(result.data.action, 'blocked');
