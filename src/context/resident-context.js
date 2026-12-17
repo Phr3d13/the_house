@@ -114,9 +114,14 @@ export function buildHouseResidentContext({
           storage.isConversationParticipant(conversationId, 'resident', rawSender.id) !== true) return null;
       const participant = storage.getResident?.(rawSender.id);
       if (!participant) return null;
+       const isDoctor = storage.isResidentCapabilityEnabled?.(rawSender.id, 'house_doctor') === true;
       return {
         kind: 'resident',
-        id: boundedText(rawSender.id, 200),
+         display_name: boundedText(
+           isDoctor ? `${participant.name || 'House resident'} · Doctor` : (participant.name || 'House resident'),
+           120,
+         ),
+         ...(isDoctor ? { role_label: 'Doctor' } : {}),
         display_name: boundedText(participant.name || 'House resident', 120),
         verified: true,
       };
