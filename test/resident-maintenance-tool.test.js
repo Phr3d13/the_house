@@ -122,7 +122,8 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   assert.equal(sharedRoomDenied.not_executed, true);
 
   const overview = await executor.executeResidentCapability(
-    Doctor.id, 'house_doctor', { action: 'overview' }, principal,
+    Doctor.id, 'house_doctor', { action: 'overview' }, principal, null,
+    { conversation_id: doctorConversation.id },
   );
   assert.equal(overview.success, true);
   assert.equal(overview.data.total, 2);
@@ -192,6 +193,11 @@ test('Doctor role cannot inspect its own resident or reconcile a live lease', as
     system_prompt: 'Test',
     state: {},
   });
+  const doctorConversation = storage.createConversation({
+    id: 'doctor-private-guard-context',
+    resident_id: actor.id,
+    summary: 'Private Doctor context',
+  });
   const target = storage.createResident({
     id: 'resident-Doctor-live-target',
     name: 'Live Target',
@@ -254,6 +260,11 @@ test('Doctor role never treats provider uncertainty as permission to replay or u
     name: 'Coordinator',
     system_prompt: 'Test',
     state: {},
+  });
+  const doctorConversation = storage.createConversation({
+    id: 'doctor-private-provider-context',
+    resident_id: 'resident-Doctor-provider-actor',
+    summary: 'Private Doctor context',
   });
   const target = storage.createResident({
     id: 'resident-Doctor-provider-target',
