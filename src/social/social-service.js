@@ -1425,16 +1425,43 @@ export class HouseSocialService {
     // Tool/system messages belong to the private runtime execution record and
     // must not be exposed just because they share a Social conversation ID.
     const rows = this.#db().prepare(`
-      SELECT id, conversation_id, role, content, metadata,
-        datetime(created_at) AS created_at
-      FROM conversation_messages
-      WHERE conversation_id = :conversation_id AND role IN ('user','assistant')
-      ORDER BY created_at ASC, rowid ASC
+      SELECT m.id, m.conversation_id, m.role, m.content, m.metadata,
+        datetime(m.created_at) AS created_at,
+        t.id AS delivery_turn_id,
+        t.status AS delivery_turn_status,
+        t.dispatch_state AS delivery_dispatch_state,
+        t.error AS delivery_turn_error,
+        datetime(t.updated_at) AS delivery_updated_at
+      FROM conversation_messages m
+      LEFT JOIN conversation_turns t ON t.user_message_id = m.id
+      WHERE m.conversation_id = :conversation_id AND m.role IN ('user','assistant')
+      ORDER BY m.created_at ASC, m.rowid ASC
       LIMIT :limit OFFSET :offset
     `).all({
       ':conversation_id': conversationId, ':limit': limit, ':offset': offset,
     });
-    const messages = rows.map(row => this.storage.getConversationMessage(row.id));
+    // A Social message addressed to a resident reuses that resident's durable
+    // House turn. Derive its current state from the persisted turn row so a
+    // reconnect sees the same result as the original live event. Never expose
+    // the runtime's private error text or turn/tool/provider identifiers.
+    const messages = rows.map(row => {
+      const message = this.storage.getConversationMessage(row.id);
+      if (!row.delivery_turn_id) return message;
+
+      let deliveryStatus = row.delivery_turn_status;
+      if (deliveryStatus === 'pending') deliveryStatus = 'queued';
+      else if (deliveryStatus === 'running') {
+        if (row.delivery_turn_error) deliveryStatus = 'uncertain';
+        else if (row.delivery_dispatch_state === 'not_dispatched') deliveryStatus = 'starting';
+        else if (row.delivery_dispatch_state === 'unknown') deliveryStatus = 'checking';
+      }
+
+      return {
+        ...message,
+        delivery_status: deliveryStatus,
+        delivery_updated_at: row.delivery_updated_at,
+      };
+    });
     this.storage.markConversationRead(conversationId, actor.kind, actor.id);
     // Opening a conversation is also an acknowledgement of its direct-message
     // notifications. Keep the notification badge consistent with inbox unread.
