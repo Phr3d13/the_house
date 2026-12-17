@@ -224,11 +224,12 @@ test('Ollama cancellation requires the exact House backend-idle acknowledgement'
   const handle = await adapter.startInference(inferenceRequest);
   const iterator = handle.events[Symbol.asyncIterator]();
   const pending = iterator.next();
+  const pendingRejected = assert.rejects(pending);
   await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(await handle.cancel(), true);
   assert.equal(statusPolls, 2, 'House status must reach a finished, idle-confirmed state');
-  await assert.rejects(pending);
+  await pendingRejected;
   await handle.close();
 });
 
@@ -257,9 +258,10 @@ test('Ollama cancellation remains unconfirmed when House reports that the backen
 
   const handle = await adapter.startInference(inferenceRequest);
   const pending = handle.events[Symbol.asyncIterator]().next();
+  const pendingRejected = assert.rejects(pending);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await handle.cancel(), false);
-  await assert.rejects(pending);
+  await pendingRejected;
   await handle.close();
 });
 
