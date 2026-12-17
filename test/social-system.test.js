@@ -559,6 +559,7 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(storage.isHouseUserGrantedResident(bob.id, resident.id), false);
   const bobInbox = social.listDirectConversations({ kind: 'user', id: bob.id });
   assert.equal(bobInbox[0].unread_count, 1, 'the request opener is unread for the recipient');
+  assert.equal(bobInbox[0].message_count, 1, 'the inbox exposes an authoritative count for bounded transcript paging');
   const aliceInbox = social.listDirectConversations({ kind: 'user', id: alice.id });
   assert.equal(aliceInbox[0].unread_count, 0, 'the request opener is not unread for its sender');
   const opener = social.listDirectMessages({ kind: 'user', id: bob.id }, conversation.id);
@@ -576,6 +577,11 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(aliceMessages[1].id, 'dm-reply-1');
   assert.equal(aliceMessages[1].content, 'Absolutely.');
   assert.equal(aliceMessages[1].metadata.sender.id, bob.id);
+  assert.equal(
+    social.listDirectConversations({ kind: 'user', id: bob.id })[0].message_count,
+    2,
+    'inbox message_count follows the accepted direct transcript',
+  );
   assert.throws(() => social.sendDirectMessage({ kind: 'user', id: outsider.id }, conversation.id, 'Intrusion', 'dm-intrusion'), /Direct conversation not found/);
   assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
 });
