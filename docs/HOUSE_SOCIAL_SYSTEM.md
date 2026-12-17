@@ -668,7 +668,8 @@ Implementation should reuse existing House user/resident identities rather than 
 
 **Durable delivery-state presentation now implemented in both clients:**
 - Social transcript reads attach a safe delivery snapshot to messages that have a corresponding recipient resident turn. The state is derived from the durable House turn row, not only from an in-memory event, so reopening a conversation after reconnect shows the current outcome.
-- The UI distinguishes queued, starting, checking, running, completed, failed, cancelled, interrupted, and uncertain outcomes. It does not expose runtime error text, provider details, or internal turn identifiers.
+- The UI distinguishes queued, starting, checking, running, completed, failed, cancelled, interrupted, and uncertain outcomes in each transcript bubble. Conversation cards also surface the latest recipient-turn outcome before the conversation is opened, including after reconnect.
+- Both transcript and inbox summaries expose only a safe status label and status-updated timestamp. They do not expose runtime error text, provider details, or internal turn identifiers.
 - A checking/uncertain state is explicitly not an invitation to resend. The message remains in the transcript; the status view does not create duplicate sends or attempt automatic retries.
 - Human-to-human messages and messages without a recipient resident turn remain ordinary transcript entries without a synthetic delivery state. The built-in WebUI and standalone client use the same Social renderer.
 
