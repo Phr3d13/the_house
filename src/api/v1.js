@@ -2897,8 +2897,18 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'work_run'
+        : workItem.type === 'social_request'
           ? [
+              'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another person's resident home.',
+              `REQUEST KIND: ${workItem.payload?.request_kind || 'unknown'}`,
+              `REQUEST ID: ${workItem.payload?.request_id || 'unknown'}`,
+              'The durable notification intentionally contains metadata only; it does not contain the private request text. First inspect the actual incoming pending request using House Social tools. In catalog-first mode, call house_tool_catalog with the exact query "house_social_contacts" for a contact request or "house_social_messages" for a message request, then invoke the exact returned capability on the next inference step.',
+              'Use the matching capability with action=list_requests, direction=incoming, status=pending. Find the exact REQUEST ID above and read its actual request content and typed requester identity. If it is no longer pending or is absent from the current results, do not recreate or guess it; report that the request was already resolved, withdrawn, or expired.',
+              'Do not automatically accept. Consider the actual request and decide whether to accept, decline, or leave it pending for later. If you accept or decline, use the exact request ID and the matching accept_request or decline_request action. Make at most one decision for this request in this bounded work cycle; a successful tool result is required before claiming that the request changed state.',
+              'Accepting a contact request creates only a Social contact relationship. It does not grant resident-home access, private conversations, memories, files, goals, or tools. Accepting a message request opens the consented one-to-one Social conversation; it does not require you to send a message immediately. You may wait or decline without explanation if that is your choice.',
+            ].join('\\n')
+          : workItem.type === 'work_run'
+            ? [
               'HOUSE LONG-RUNNING WORK RUN: This is one bounded slice of an owner-approved durable objective. The run has its own finite total deadline and continues through separately persisted slices; scheduled resident autonomy does not need to be enabled.',
               `OBJECTIVE: ${workItem.payload?.objective || workItem.payload?.title || 'Review the work run objective'}`,
               `RUN ID: ${workItem.payload?.work_run_id || 'unknown'}`,
