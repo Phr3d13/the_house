@@ -57,6 +57,41 @@ function hasVerifiedDoctorPageReport(storage, doctorId, workItem) {
   });
 }
 
+function getVerifiedDoctorActionOutcome(storage, doctorId, workItem) {
+  if (typeof storage?.listAgencyActivity !== 'function' ||
+      workItem?.type !== 'doctor_action') return null;
+  const reportId = workItem.payload?.report_id;
+  const patientId = workItem.payload?.patient_resident_id;
+  const targetWorkItemId = workItem.payload?.work_item_id;
+  if (![reportId, patientId, targetWorkItemId].every(value =>
+      typeof value === 'string' && value.length > 0)) return null;
+  let activities;
+  try {
+    activities = storage.listAgencyActivity(doctorId, { limit: 500, offset: 0 });
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(activities)) return null;
+  for (const activity of activities) {
+    const details = activity?.details || {};
+    if (activity?.resident_id !== doctorId ||
+        details.doctor_resident_id !== doctorId ||
+        details.report_id !== reportId ||
+        details.action_work_item_id !== workItem.id ||
+        details.patient_resident_id !== patientId ||
+        details.target_work_item_id !== targetWorkItemId) continue;
+    if (details.doctor_record_type === 'action_result' &&
+        typeof details.recovery_action === 'string' && details.recovery_action.length > 0) {
+      return { kind: 'action_result', recovery_action: details.recovery_action };
+    }
+    if (details.doctor_record_type === 'action_approval' &&
+        ['denied', 'expired'].includes(activity.status)) {
+      return { kind: 'approval_resolved', approval_status: activity.status };
+    }
+  }
+  return null;
+}
+
 
 export class AutonomyScheduler {
   constructor(options = {}) {
@@ -1612,35 +1647,43 @@ export class AutonomyScheduler {
         const doctorPageReportVerified = workItem.type === 'doctor_page' &&
           hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
         const doctorPageNeedsReview = workItem.type === 'doctor_page' && !doctorPageReportVerified;
-        if (doctorPageReportVerified) {
-          // A durable, provenance-checked report is the completion proof even
-          // if the conversational turn was interrupted after the report commit.
+        const doctorActionOutcome = workItem.type === 'doctor_action'
+          ? getVerifiedDoctorActionOutcome(this.storage, resident.id, workItem)
+          : null;
+        const doctorActionNeedsReview = workItem.type === 'doctor_action' && !doctorActionOutcome;
+        const doctorWorkItemNeedsReview = doctorPageNeedsReview || doctorActionNeedsReview;
+        if (doctorPageReportVerified || doctorActionOutcome) {
+          // Durable, provenance-checked House records are the completion proof
+          // even if the conversational turn was interrupted after the commit.
           cycleStatus = 'completed';
-        } else if (doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)) {
-          // Cancellation, a narrative-only response, or a known failure must
-          // never consume a mandatory review page.
+        } else if (doctorWorkItemNeedsReview && !['yielded', 'paused'].includes(cycleStatus)) {
+          // Narrative-only, cancelled, or failed turns must not consume a
+          // mandatory review or an owner-authorized follow-up page.
           cycleStatus = 'failed';
         }
         const cycleError = doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
           ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
-          : result?.data?.error || result?.error ||
-            (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
-        // A page without a verified report stays pending. Known failures retry
-        // with bounded backoff; an uncertain provider outcome leaves it queued
-        // without dispatch until House clears the existing safety hold.
-        const retryScheduled = doctorPageNeedsReview
+          : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+            ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
+            : result?.data?.error || result?.error ||
+              (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        // Doctor pages stay pending until a matching House receipt exists.
+        // Follow-up pages stay pending until an exact action result or an
+        // explicit owner denial/approval expiry is durably recorded.
+        // Unknown provider outcomes never receive an automatic retry deadline.
+        const retryScheduled = doctorWorkItemNeedsReview
           ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
           : cycleStatus === 'failed' &&
             result?.data?.safe_to_retry === true &&
             workItem.attempts < 3;
-        const retryDelayMs = doctorPageNeedsReview
+        const retryDelayMs = doctorWorkItemNeedsReview
           ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
           : Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)));
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
-          doctorPageNeedsReview ? 'pending' :
+          doctorWorkItemNeedsReview ? 'pending' :
             cycleStatus === 'completed' ? 'completed' :
               cycleStatus === 'cancelled' ? 'cancelled' :
                 ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
