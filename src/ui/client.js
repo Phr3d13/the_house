@@ -2138,6 +2138,9 @@ for (const control of Object.values(terminalHudControls)) {
     control?.addEventListener("change", updateTerminalHudPreview);
 }
 
+const capabilityDisplayNames = {
+    house_doctor: "Doctor (confidential role)",
+};
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
     house_system_info: "Read basic House system information.",
@@ -2153,7 +2156,7 @@ const capabilityDescriptions = {
     house_create_checkpoint: "Save a durable work checkpoint.",
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
     house_manage_interrupted_work: "Review interrupted checkpoints and continue from a fresh bounded work item when House can prove it is safe. Uncertain provider or side-effect outcomes still require owner review.",
-    house_doctor: "Inspect non-private lifecycle and queue health across residents. Reconcile only exact stale work attempts when House can prove they are safe; cannot read conversations or memories, unpause residents, or override uncertainty.",
+    house_doctor: "Appoint this resident as a confidential House Doctor. The Doctor can inspect other residents' operational health and queues, but cannot read private conversations, messages, memories, prompts, workspaces, goals, or tasks. One-use owner approval is required for any reconciliation. The role does not grant legal privilege or authority to unpause residents.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
@@ -2180,7 +2183,8 @@ async function loadResidentCapabilities(residentId) {
         label.htmlFor = checkbox.id;
         const name = document.createElement("span");
         name.className = "capability-name";
-        name.textContent = capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+        name.textContent = capabilityDisplayNames[capability.capability] ||
+            capability.capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
         const description = document.createElement("span");
         description.className = "capability-description";
         description.textContent = capabilityDescriptions[capability.capability] || "House-provided resident capability.";
@@ -2189,7 +2193,7 @@ async function loadResidentCapabilities(residentId) {
         capabilityList.appendChild(row);
         checkbox.addEventListener("change", () => updateResidentCapability(residentId, checkbox));
     }
-    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
+    capabilityStatus.textContent = result.data?.length ? "These capabilities are registered for resident sessions. Enabling Doctor appoints this resident to the confidential House Doctor role; the appointment can be revoked here. Enabled permissions are checked again at execution time." : "No House resident capabilities are registered.";
 }
 
 async function updateResidentCapability(residentId, checkbox) {
