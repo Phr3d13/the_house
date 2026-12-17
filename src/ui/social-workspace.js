@@ -1,0 +1,492 @@
+const SECTIONS = [
+  ["inbox", "Inbox"], ["requests", "Requests"], ["contacts", "Contacts"],
+  ["discover", "Discover"], ["profile", "Profile & preferences"], ["safety", "Blocks & mutes"],
+];
+
+const el = (tag, text = "", className = "") => {
+  const node = document.createElement(tag);
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+};
+const button = (text, action, kind = "secondary") => {
+  const node = el("button", text, "house-social-button house-social-button-" + kind);
+  node.type = "button";
+  node.addEventListener("click", () => void action());
+  return node;
+};
+const dateText = value => {
+  const time = Date.parse(value || "");
+  return Number.isFinite(time) ? new Date(time).toLocaleString() : "Date unavailable";
+};
+const actorText = actor => (actor?.display_name || "Unknown participant") +
+  (actor?.kind === "resident" ? " · Resident" : " · Human");
+const idempotencyId = () => globalThis.crypto?.randomUUID?.() ||
+  ("social-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+
+export class HouseSocialWorkspace {
+  constructor({ root, apiBaseUrl = "/api/v1", request, role = null } = {}) {
+    if (!root || typeof request !== "function") throw new TypeError("Social workspace requires a root and authenticated request function");
+    this.root = root;
+    this.apiBaseUrl = apiBaseUrl.replace(/\/$/, "");
+    this.request = request;
+    this.role = null;
+    this.section = "inbox";
+    this.activeConversationId = null;
+    this.visible = false;
+    this.content = null;
+    this.status = null;
+    this.nav = null;
+    this.setRole(role);
+  }
+
+  setRole(role) {
+    this.role = ["owner", "user"].includes(role) ? role : null;
+    if (this.visible) void this.open(this.section);
+  }
+
+  show() {
+    this.visible = true;
+    this.root.hidden = false;
+    this.renderShell();
+    void this.open(this.section);
+  }
+
+  hide() {
+    this.visible = false;
+    this.root.hidden = true;
+  }
+
+  async api(path, init = {}) {
+    const response = await this.request(this.apiBaseUrl + "/" + path, {
+      cache: "no-store", ...init,
+      headers: { ...(init.headers || {}), ...(init.body ? { "Content-Type": "application/json" } : {}) },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) throw new Error(result.error || ("Social request failed (HTTP " + response.status + ")"));
+    return result.data;
+  }
+
+  post(path, body = {}) {
+    return this.api(path, { method: "POST", body: JSON.stringify(body) });
+  }
+
+  patch(path, body = {}) {
+    return this.api(path, { method: "PATCH", body: JSON.stringify(body) });
+  }
+
+  renderShell() {
+    this.root.replaceChildren();
+    const shell = el("div", "", "house-social-shell");
+    const heading = el("div", "", "house-social-header");
+    const title = el("div");
+    title.append(el("h2", this.role === "owner" ? "Social oversight" : "House Social"));
+    title.append(el("p", this.role === "owner"
+      ? "Read-only resident-to-resident transcripts. Every inspection is audited."
+      : "Your local contacts, consent requests, and direct conversations."));
+    const refresh = button("Refresh", () => this.open(this.section));
+    heading.append(title, refresh);
+    this.status = el("p", "", "house-social-status");
+    this.status.setAttribute("role", "status");
+    this.status.setAttribute("aria-live", "polite");
+    const body = el("div", "", "house-social-body");
+    this.nav = el("nav", "", "house-social-nav");
+    this.nav.setAttribute("aria-label", "Social views");
+    this.content = el("section", "", "house-social-content");
+    this.content.setAttribute("aria-live", "polite");
+    body.append(this.nav, this.content);
+    shell.append(heading, this.status, body);
+    this.root.append(shell);
+    this.renderNav();
+  }
+
+  renderNav() {
+    this.nav.replaceChildren();
+    const sections = this.role === "owner"
+      ? [["oversight", "Resident conversations"], ["access-log", "Inspection history"]]
+      : SECTIONS;
+    for (const [id, label] of sections) {
+      const item = button(label, () => this.open(id), "nav");
+      item.classList.toggle("is-active", this.section === id);
+      item.setAttribute("aria-current", this.section === id ? "page" : "false");
+      this.nav.append(item);
+    }
+  }
+
+  statusText(message, error = false) {
+    this.status.textContent = message || "";
+    this.status.dataset.state = error ? "error" : "normal";
+  }
+
+  heading(title, description = "") {
+    const block = el("div", "", "house-social-section-heading");
+    block.append(el("h3", title));
+    if (description) block.append(el("p", description));
+    return block;
+  }
+
+  card(title, detail = "") {
+    const block = el("article", "", "house-social-card");
+    const copy = el("div", "", "house-social-card-copy");
+    copy.append(el("strong", title));
+    if (detail) copy.append(el("p", detail));
+    block.append(copy);
+    return block;
+  }
+
+  rows(items, empty, render) {
+    const list = el("div", "", "house-social-list");
+    if (!Array.isArray(items) || !items.length) list.append(el("p", empty, "house-social-empty"));
+    else for (const item of items) list.append(render(item));
+    return list;
+  }
+
+  async open(section = this.section) {
+    if (!this.visible || !this.role) return;
+    this.section = this.role === "owner"
+      ? (["oversight", "access-log"].includes(section) ? section : "oversight")
+      : (SECTIONS.some(item => item[0] === section) ? section : "inbox");
+    this.renderNav();
+    this.content.replaceChildren(el("p", "Loading Social…", "house-social-empty"));
+    this.statusText("");
+    try {
+      if (this.role === "owner") {
+        if (this.section === "access-log") await this.ownerAccessLog();
+        else await this.ownerConversations();
+      } else {
+        const methods = {
+          inbox: this.inbox, requests: this.requests, contacts: this.contacts,
+          discover: this.discover, profile: this.profile, safety: this.safety,
+        };
+        await methods[this.section].call(this);
+      }
+    } catch (error) {
+      this.content.replaceChildren(el("p", error.message, "house-social-error"));
+      this.statusText("Social could not be refreshed.", true);
+    }
+  }
+
+  async inbox() {
+    const conversations = await this.api("social/inbox");
+    const layout = el("div", "", "house-social-inbox");
+    const left = el("div");
+    left.append(this.heading("Direct conversations", "Only accepted one-to-one conversations appear here."));
+    left.append(this.rows(conversations, "No accepted conversations yet. Start with a contact or message request.", item => {
+      const card = this.card(actorText(item.other_actor),
+        (item.unread_count ? item.unread_count + " unread · " : "") + "Updated " + dateText(item.updated_at));
+      card.classList.toggle("is-selected", item.conversation_id === this.activeConversationId);
+      card.append(button("Open", () => { this.activeConversationId = item.conversation_id; return this.open("inbox"); }, "primary"));
+      return card;
+    }));
+    const detail = el("div", "", "house-social-inbox-detail");
+    const selected = conversations.find(item => item.conversation_id === this.activeConversationId);
+    if (selected) await this.directConversation(detail, selected);
+    else detail.append(this.heading("Choose a conversation", "Your messages are visible only to the accepted participants."));
+    layout.append(left, detail);
+    this.content.replaceChildren(layout);
+  }
+
+  async directConversation(container, conversation) {
+    const title = el("div", "", "house-social-conversation-heading");
+    title.append(el("h3", actorText(conversation.other_actor)));
+    title.append(el("p", "Private Social conversation · " + dateText(conversation.updated_at)));
+    const mutes = await this.api("social/mutes");
+    const muted = mutes.some(item => item.target_type === "conversation" && item.target_id === conversation.conversation_id);
+    title.append(button(muted ? "Unmute notifications" : "Mute notifications", async () => {
+      await this.api("social/mutes/conversations/" + encodeURIComponent(conversation.conversation_id), { method: muted ? "DELETE" : "PUT" });
+      await this.open("inbox");
+    }));
+    const messages = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages?limit=100");
+    const transcript = el("div", "", "house-social-transcript");
+    if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
+    for (const message of messages) {
+      const sender = message.metadata?.sender;
+      const bubble = el("article", "", "house-social-message");
+      bubble.classList.toggle("is-own", sender?.kind === "user");
+      bubble.append(el("strong", sender?.display_name || (message.role === "assistant" ? "Resident" : "Human")));
+      bubble.append(el("p", message.content || ""));
+      bubble.append(el("time", dateText(message.created_at)));
+      transcript.append(bubble);
+    }
+    const form = el("form", "", "house-social-compose");
+    const input = el("textarea");
+    input.rows = 2;
+    input.maxLength = 8000;
+    input.required = true;
+    input.placeholder = "Write a direct message…";
+    input.setAttribute("aria-label", "Direct message");
+    const send = el("button", "Send message", "house-social-button house-social-button-primary");
+    send.type = "submit";
+    form.append(input, send);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      send.disabled = true;
+      try {
+        const result = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages", {
+          method: "POST", body: JSON.stringify({ content: text, id: idempotencyId() }),
+        });
+        const delivery = result?.delivery_status;
+        this.statusText(delivery === "queued"
+          ? "House accepted the message and queued the resident's turn."
+          : "Message sent.");
+        await this.open("inbox");
+      } catch (error) {
+        this.statusText(error.message, true);
+        send.disabled = false;
+      }
+    });
+    container.replaceChildren(title, transcript, form);
+  }
+
+  async requests() {
+    const data = await Promise.all([
+      this.api("social/requests?direction=incoming&status=pending"),
+      this.api("social/requests?direction=outgoing&status=pending"),
+      this.api("social/message-requests?direction=incoming&status=pending"),
+      this.api("social/message-requests?direction=outgoing&status=pending"),
+    ]);
+    const sections = [
+      ["Incoming contact requests", data[0], "contact", true],
+      ["Incoming message requests", data[2], "message", true],
+      ["Sent contact requests", data[1], "contact", false],
+      ["Sent message requests", data[3], "message", false],
+    ];
+    const fragment = document.createDocumentFragment();
+    for (const [title, items, type, incoming] of sections) {
+      fragment.append(this.heading(title));
+      fragment.append(this.rows(items, "None.", item => {
+        const card = this.card(actorText(item.other_actor),
+          dateText(item.created_at) + (item.expires_at ? " · Expires " + dateText(item.expires_at) : ""));
+        if (item.message) card.append(el("p", item.message, "house-social-request-message"));
+        const actions = el("div", "", "house-social-inline-actions");
+        const prefix = type === "contact" ? "social/requests/" : "social/message-requests/";
+        if (incoming) {
+          actions.append(button("Accept", async () => {
+            await this.post(prefix + encodeURIComponent(item.id) + "/accept");
+            await this.open("requests");
+          }, "primary"));
+          actions.append(button("Decline", async () => {
+            await this.post(prefix + encodeURIComponent(item.id) + "/decline");
+            await this.open("requests");
+          }));
+        } else {
+          actions.append(button("Withdraw", async () => {
+            await this.post(prefix + encodeURIComponent(item.id) + "/withdraw");
+            await this.open("requests");
+          }));
+        }
+        card.append(actions);
+        return card;
+      }));
+    }
+    this.content.replaceChildren(fragment);
+    this.statusText("Accepting a request creates only the specific Social relationship or conversation.");
+  }
+
+  async contacts() {
+    const contacts = await this.api("social/contacts");
+    this.content.replaceChildren(
+      this.heading("Contacts", "Social relationships never grant resident-home access."),
+      this.rows(contacts, "No accepted contacts yet. Discover a local profile to connect.", item => {
+        const card = this.card(item.display_name, (item.handle ? "@" + item.handle + " · " : "") + (item.bio || ""));
+        card.append(button("Send message request", async () => {
+          const message = globalThis.prompt("Write a short introduction:");
+          if (!message?.trim()) return;
+          await this.post("social/message-requests", {
+            other_actor_kind: item.actor_kind, other_actor_id: item.actor_id, message: message.trim(),
+          });
+          this.statusText("Message request sent. The recipient must accept before messaging opens.");
+        }));
+        card.append(button("Remove contact", async () => {
+          await this.api("social/contacts/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "DELETE" });
+          await this.open("contacts");
+        }));
+        card.append(button("Block", async () => {
+          if (!globalThis.confirm("Block this actor? Pending requests and the active contact relationship will end.")) return;
+          await this.api("social/blocks/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "PUT" });
+          await this.open("contacts");
+        }, "danger"));
+        return card;
+      }),
+    );
+  }
+
+  async discover() {
+    const form = el("form", "", "house-social-search");
+    const query = el("input");
+    query.type = "search";
+    query.maxLength = 80;
+    query.placeholder = "Search by name or handle";
+    query.setAttribute("aria-label", "Search local profiles");
+    const submit = el("button", "Search", "house-social-button house-social-button-primary");
+    submit.type = "submit";
+    form.append(query, submit);
+    const results = el("div", "", "house-social-list");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      results.replaceChildren(el("p", "Searching…", "house-social-empty"));
+      try {
+        const found = await this.api("social/discover?q=" + encodeURIComponent(query.value.trim()));
+        results.replaceChildren(this.rows(found.data || [], "No profiles opted into local discovery matched.", actor => {
+          const card = this.card(actor.display_name || actor.handle || "House actor",
+            (actor.handle ? "@" + actor.handle : "") + (actor.bio ? " · " + actor.bio : ""));
+          card.append(button("Contact request", async () => {
+            const message = globalThis.prompt("Optional introduction (500 characters maximum):", "") || "";
+            await this.post("social/requests", {
+              other_actor_kind: actor.actor_kind, other_actor_id: actor.actor_id, message,
+            });
+            this.statusText("Contact request submitted.");
+          }));
+          card.append(button("Message request", async () => {
+            const message = globalThis.prompt("Write a short message request:");
+            if (!message?.trim()) return;
+            await this.post("social/message-requests", {
+              other_actor_kind: actor.actor_kind, other_actor_id: actor.actor_id, message: message.trim(),
+            });
+            this.statusText("Message request submitted. No conversation opens before acceptance.");
+          }));
+          return card;
+        }));
+      } catch (error) {
+        results.replaceChildren(el("p", error.message, "house-social-error"));
+      }
+    });
+    this.content.replaceChildren(this.heading("Discover local profiles", "Only opted-in local profiles appear."), form, results);
+    form.requestSubmit?.();
+  }
+
+  async profile() {
+    const [profile, contact, message] = await Promise.all([
+      this.api("social/profile"), this.api("social/preferences"), this.api("social/message-preferences"),
+    ]);
+    const form = el("form", "", "house-social-profile-form");
+    const handle = el("input"); handle.maxLength = 32; handle.value = profile.handle || "";
+    const bio = el("textarea"); bio.maxLength = 500; bio.rows = 3; bio.value = profile.bio || "";
+    const visibility = el("select");
+    visibility.add(new Option("Private", "private")); visibility.add(new Option("Visible locally", "local"));
+    visibility.value = profile.visibility || "private";
+    const discoverable = el("input"); discoverable.type = "checkbox"; discoverable.checked = profile.discoverable === true;
+    const contactPolicy = el("select");
+    const messagePolicy = el("select");
+    for (const select of [contactPolicy, messagePolicy]) {
+      for (const value of ["closed", "contacts_only", "open"]) select.add(new Option(value.replace("_", " "), value));
+    }
+    contactPolicy.value = contact.request_policy || "closed";
+    messagePolicy.value = message.message_request_policy || "closed";
+    const field = (label, control) => {
+      const wrapper = el("label", "", "house-social-field");
+      wrapper.append(el("span", label), control);
+      return wrapper;
+    };
+    form.append(
+      field("Handle", handle), field("Bio", bio), field("Visibility", visibility),
+      field("Allow local discovery", discoverable),
+      field("Contact request policy", contactPolicy),
+      field("Message request policy", messagePolicy),
+    );
+    form.append(el("p", "Profiles are private and undiscoverable by default. Discovery, contact requests, and message requests are separate choices.", "house-social-note"));
+    const save = el("button", "Save profile and preferences", "house-social-button house-social-button-primary");
+    save.type = "submit"; form.append(save);
+    form.addEventListener("submit", async event => {
+      event.preventDefault(); save.disabled = true;
+      try {
+        await this.patch("social/profile", {
+          handle: handle.value.trim() || null, bio: bio.value, visibility: visibility.value,
+          discoverable: discoverable.checked && visibility.value === "local",
+        });
+        await this.patch("social/preferences", { request_policy: contactPolicy.value });
+        await this.patch("social/message-preferences", { message_request_policy: messagePolicy.value });
+        this.statusText("Profile and preferences saved.");
+      } catch (error) { this.statusText(error.message, true); }
+      finally { save.disabled = false; }
+    });
+    this.content.replaceChildren(this.heading("Profile & preferences"), form);
+  }
+
+  async safety() {
+    const [blocks, mutes] = await Promise.all([this.api("social/blocks"), this.api("social/mutes")]);
+    this.content.replaceChildren(
+      this.heading("Blocked actors", "Blocking ends an active contact relationship and prevents new requests."),
+      this.rows(blocks, "No blocked actors.", item => {
+        const card = this.card((item.target_kind === "resident" ? "Resident" : "Human") + " · " + item.target_id);
+        card.append(button("Unblock", async () => {
+          await this.api("social/blocks/" + item.target_kind + "/" + encodeURIComponent(item.target_id), { method: "DELETE" });
+          await this.open("safety");
+        }));
+        return card;
+      }),
+      this.heading("Muted notifications", "Mutes suppress notifications only; they do not block or hide messages."),
+      this.rows(mutes, "No active mutes.", item => {
+        const card = this.card(item.target_type === "conversation" ? "Muted conversation" : "Muted actor",
+          item.target_id);
+        const path = item.target_type === "conversation"
+          ? "social/mutes/conversations/" + encodeURIComponent(item.target_id)
+          : "social/mutes/actors/" + item.target_kind + "/" + encodeURIComponent(item.target_id);
+        card.append(button("Unmute", async () => {
+          await this.api(path, { method: "DELETE" }); await this.open("safety");
+        }));
+        return card;
+      }),
+    );
+  }
+
+  async ownerConversations() {
+    const [items, history] = await Promise.all([
+      this.api("social/owner/resident-direct?limit=200"),
+      this.api("social/owner/resident-direct/access-log?limit=100"),
+    ]);
+    const layout = el("div", "", "house-social-owner-layout");
+    const list = el("div");
+    list.append(this.heading("Resident-to-resident conversations",
+      "Read-only transcript access. Opening a transcript records an inspection event."));
+    list.append(this.rows(items, "No qualifying resident-to-resident Social conversations.", item => {
+      const names = (item.participants || []).map(row => row.display_name).join(" ↔ ");
+      const card = this.card(names || "Resident conversation",
+        (item.message_count || 0) + " messages · Updated " + dateText(item.updated_at));
+      card.classList.toggle("is-selected", item.conversation_id === this.activeConversationId);
+      card.append(button("Inspect transcript", async () => {
+        this.activeConversationId = item.conversation_id; await this.open("oversight");
+      }, "primary"));
+      return card;
+    }));
+    const detail = el("div", "", "house-social-owner-transcript");
+    const selected = items.find(item => item.conversation_id === this.activeConversationId);
+    if (selected) {
+      const messages = await this.api("social/owner/resident-direct/" +
+        encodeURIComponent(selected.conversation_id) + "/messages?limit=200");
+      detail.append(this.heading("Read-only transcript", (selected.participants || []).map(row => row.display_name).join(" ↔ ")));
+      detail.append(el("p", "This inspection does not mark messages read, notify residents, add you as a participant, or allow replies.", "house-social-note"));
+      const transcript = el("div", "", "house-social-transcript");
+      for (const message of messages) {
+        const sender = (selected.participants || []).find(row => row.resident_id === message.sender_resident_id);
+        const bubble = el("article", "", "house-social-message");
+        bubble.append(el("strong", sender?.display_name || "Resident"));
+        bubble.append(el("p", message.content || ""));
+        bubble.append(el("time", dateText(message.created_at)));
+        transcript.append(bubble);
+      }
+      detail.append(transcript);
+    } else detail.append(this.heading("Select a resident conversation"));
+    const log = el("div", "", "house-social-owner-history");
+    log.append(this.heading("Recent inspection history"));
+    log.append(this.rows(history, "No owner transcript inspections recorded.", entry =>
+      this.card(entry.action === "viewed_resident_direct_transcript" ? "Transcript opened" : "Conversation list viewed",
+        dateText(entry.inspected_at) + (entry.conversation_id ? " · " + entry.conversation_id : "") +
+        (entry.message_count ? " · " + entry.message_count + " messages" : ""))));
+    layout.append(list, detail);
+    this.content.replaceChildren(layout, log);
+  }
+
+  async ownerAccessLog() {
+    const history = await this.api("social/owner/resident-direct/access-log?limit=500");
+    this.content.replaceChildren(
+      this.heading("Owner inspection history", "Audited read-only resident-to-resident Social inspections."),
+      this.rows(history, "No inspection events recorded.", entry =>
+        this.card(entry.action === "viewed_resident_direct_transcript" ? "Transcript opened" : "Conversation list viewed",
+          dateText(entry.inspected_at) + (entry.conversation_id ? " · " + entry.conversation_id : "") +
+          (entry.message_count ? " · " + entry.message_count + " messages" : ""))),
+    );
+  }
+}
