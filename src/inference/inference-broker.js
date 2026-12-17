@@ -139,8 +139,12 @@ export class HouseInferenceBroker {
     }
     if (unresolvedCount > 0) quarantine();
 
-    // The exact outstanding request has now received an owner-confirmed idle
-    // review (or no durable hold exists), so discard the transient fast-fail.
+    // The latest owner review has now confirmed every exact request on this
+    // lane is idle. Release residency markers retained solely because their
+    // backend outcomes were previously uncertain.
+    for (const requestId of localHold?.requestIds || []) {
+      this.residencyManager.endInference?.(requestId);
+    }
     this.uncertainProviderModelLanes.delete(laneKey);
   }
 
@@ -178,6 +182,17 @@ export class HouseInferenceBroker {
   async #retainModel(adapter, modelId, keepAlive) {
     if (!adapter || typeof adapter.retainModel !== 'function') {
       return { retained: false, reason: 'provider_retention_unsupported' };
+    }
+    // Retention/load/unload requests are provider operations too. Never issue
+    // one while a previous generation on this provider/model is uncertain.
+    try {
+      this.#assertProviderModelLaneAvailable(adapter.providerId, modelId);
+    } catch (error) {
+      return {
+        retained: false,
+        reason: error?.code === 'inference_provider_model_quarantined'
+          ? 'provider_outcome_uncertain' : 'provider_lane_state_unavailable',
+      };
     }
     const modelKey = `${adapter.providerId}/${modelId}`;
     const previous = this.residencyUpdateQueues.get(modelKey) || Promise.resolve();
@@ -826,7 +841,11 @@ export class HouseInferenceBroker {
         : error?.code === 'inference_cancellation_unconfirmed' || error?.cancellationConfirmed === false
           ? 'uncertain' : !dispatched ? 'not_dispatched' : 'failed';
       if (invocationStatus === 'uncertain') {
-        this.uncertainProviderModelLanes.set(modelKey, { persistenceFailed: true });
+        const previousLaneHold = this.uncertainProviderModelLanes.get(modelKey);
+        this.uncertainProviderModelLanes.set(modelKey, {
+          persistenceFailed: true,
+          requestIds: new Set([...(previousLaneHold?.requestIds || []), normalized.request_id]),
+        });
       }
       errorCode = typeof error?.code === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(error.code)
         ? error.code : null;
@@ -909,11 +928,19 @@ export class HouseInferenceBroker {
               wall_duration_ms:Math.max(0,Date.now()-debugStartedAt),finished_at:finishedAt,
             });
             if (invocationStatus === 'uncertain') {
-              this.uncertainProviderModelLanes.delete(modelKey);
+              const previousLaneHold = this.uncertainProviderModelLanes.get(modelKey);
+              this.uncertainProviderModelLanes.set(modelKey, {
+                persistenceFailed: false,
+                requestIds: new Set([...(previousLaneHold?.requestIds || []), normalized.request_id]),
+              });
             }
           }catch(storageError){
             if (invocationStatus === 'uncertain') {
-              this.uncertainProviderModelLanes.set(modelKey, { persistenceFailed: true });
+              const previousLaneHold = this.uncertainProviderModelLanes.get(modelKey);
+              this.uncertainProviderModelLanes.set(modelKey, {
+                persistenceFailed: true,
+                requestIds: new Set([...(previousLaneHold?.requestIds || []), normalized.request_id]),
+              });
             }
             houseDebug.error('inference','provider_attempt_persistence_failed',storageError,{
               request_id:normalized.request_id,turn_id:normalized.turn_id,resident_id:normalized.resident_id,
@@ -968,10 +995,17 @@ export class HouseInferenceBroker {
         try { await handle.close(); } catch { /* cleanup failure must not mask inference outcome */ }
         reportLifecycle('execution_handle.closed');
       }
-      this.residencyManager.endInference(normalized.request_id);
+      // Local stream closure is not provider-idle confirmation. Keep the model
+      // active in House residency accounting and skip provider keep-alive calls
+      // until the exact uncertain request is owner-reconciled.
+      if (invocationStatus !== 'uncertain') {
+        this.residencyManager.endInference(normalized.request_id);
+      }
       const awakeHolds = this.residencyManager.getResidentHolds?.().filter(hold => hold.model === modelKey) || [];
       const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
-      if (awakeHolds.length) {
+      if (invocationStatus === 'uncertain') {
+        // Deliberately leave provider/model state untouched.
+      } else if (awakeHolds.length) {
         // Re-evaluate the resource policy after generation ends. Under pressure
         // a resident keeps its assigned model preference, but not an indefinite
         // warm allocation.
