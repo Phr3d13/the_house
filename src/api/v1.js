@@ -150,7 +150,7 @@ async function queueDoctorIncidentReview({ storage, workStack, doctor, incident 
       instruction: 'Review the operational state associated with this exact owner-pause incident. The resident may still be paused or may since have resumed; establish the current state from House evidence. Report the historical pause and current findings accurately. Do not unpause the resident or perform recovery without the exact owner approval required by House.',
     },
   });
-  storage?.addAgencyActivity?.({
+  const assignmentRecord = storage?.addAgencyActivity?.({
     id: assignmentId,
     resident_id: incident.patient_resident_id,
     activity_type: 'note',
@@ -165,6 +165,7 @@ async function queueDoctorIncidentReview({ storage, workStack, doctor, incident 
       doctor_page_id: pageId,
     },
   });
+  if (!assignmentRecord) throw new Error('House could not persist the Doctor incident assignment receipt');
   return { ...queued, assigned: true };
 }
 
@@ -1690,7 +1691,7 @@ export class HouseAPI {
           throw new Error('House cannot persist the Doctor review incident');
         }
         if (!this.storage.getAgencyActivity?.(incidentRecordId)) {
-          this.storage.addAgencyActivity({
+          const savedIncident = this.storage.addAgencyActivity({
             id: incidentRecordId,
             resident_id: residentId,
             activity_type: 'note',
@@ -1698,6 +1699,7 @@ export class HouseAPI {
             summary: 'House recorded an owner-pause incident for confidential Doctor review',
             details: { doctor_record_type: 'incident', ...incident },
           });
+          if (!savedIncident) throw new Error('House could not persist the owner-pause Doctor incident');
         }
         if (typeof this.storage.listResidents !== 'function' ||
             typeof this.storage.isResidentCapabilityEnabled !== 'function') {
