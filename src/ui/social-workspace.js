@@ -98,15 +98,17 @@ export class HouseSocialWorkspace {
     if (this.role !== "user") return;
     void this.refreshNotificationSummary().then(() => {
       if (!this.visible) return;
-      const requestEvent = type === "social.contact_request.created" ||
+      const contactRequestEvent = type === "social.contact_request.created" ||
         type === "social.contact_request.accepted" ||
-        type === "social.contact_request.declined" ||
-        type === "social.message_request.created" ||
+        type === "social.contact_request.declined";
+      const messageRequestEvent = type === "social.message_request.created" ||
         type === "social.message_request.accepted" ||
         type === "social.message_request.declined";
       if (this.section === "notifications" ||
-          (requestEvent && this.section === "requests") ||
-          (type === "social.direct_message.created" && this.section === "inbox")) {
+          ((contactRequestEvent || messageRequestEvent) && this.section === "requests") ||
+          ((type === "social.direct_message.created" || type === "social.message_request.accepted") &&
+            this.section === "inbox") ||
+          (type === "social.contact_request.accepted" && this.section === "contacts")) {
         void this.open(this.section);
       }
     });
@@ -350,7 +352,9 @@ export class HouseSocialWorkspace {
   }
 
   async notifications() {
+    const generation = this.roleGeneration;
     const page = await this.api("social/notifications?limit=50&offset=0");
+    if (generation !== this.roleGeneration || this.role !== "user") return;
     this.unreadNotificationCount = Number(page.unread_count) || 0;
     this.updateTabLabel();
     this.renderNav();
