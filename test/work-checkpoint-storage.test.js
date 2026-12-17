@@ -670,17 +670,50 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-        -- Rewind House Social too: migration replay is based on the latest
-    -- recorded schema version, so retaining 1.36 would skip the older
-    -- work-run/checkpoint migrations being exercised above.
+    -- Rewind all Social records and restore the pre-user conversation shape.
+    DROP INDEX IF EXISTS idx_house_social_owner_inspections_created;
+    DROP INDEX IF EXISTS idx_house_social_owner_inspections_conversation;
+    DROP TABLE IF EXISTS house_social_owner_inspections;
+    DROP INDEX IF EXISTS idx_house_social_direct_pairs_first;
+    DROP INDEX IF EXISTS idx_house_social_direct_pairs_second;
+    DROP TABLE IF EXISTS house_social_direct_pairs;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_requester;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_recipient;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_one_pending_pair;
+    DROP TABLE IF EXISTS house_social_message_requests;
+    DROP TABLE IF EXISTS house_social_message_preferences;
+    DROP INDEX IF EXISTS idx_house_social_audit_created;
+    DROP INDEX IF EXISTS idx_house_social_audit_actor;
     DROP TABLE IF EXISTS house_social_audit_events;
+    DROP INDEX IF EXISTS idx_house_social_blocks_target;
     DROP TABLE IF EXISTS house_social_blocks;
+    DROP INDEX IF EXISTS idx_house_social_relationships_first;
+    DROP INDEX IF EXISTS idx_house_social_relationships_second;
+    DROP INDEX IF EXISTS idx_house_social_relationships_one_active_pair;
     DROP TABLE IF EXISTS house_social_relationships;
+    DROP INDEX IF EXISTS idx_house_social_requests_one_pending_pair;
+    DROP INDEX IF EXISTS idx_house_social_requests_requester;
+    DROP INDEX IF EXISTS idx_house_social_requests_recipient;
     DROP TABLE IF EXISTS house_social_contact_requests;
     DROP TABLE IF EXISTS house_social_contact_preferences;
+    DROP INDEX IF EXISTS idx_house_social_profiles_discovery;
     DROP TABLE IF EXISTS house_social_profiles;
     DROP TABLE IF EXISTS house_social_instance;
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0');
+    DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
+    DROP INDEX IF EXISTS idx_conversations_resident_id;
+    CREATE TABLE conversations_legacy (
+      id TEXT PRIMARY KEY NOT NULL, resident_id TEXT NOT NULL, room_id TEXT, summary TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','autonomy')),
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE SET NULL
+    );
+    INSERT INTO conversations_legacy (id,resident_id,room_id,summary,created_at,kind)
+      SELECT id,resident_id,room_id,summary,created_at,kind FROM conversations;
+    DROP TABLE conversations;
+    ALTER TABLE conversations_legacy RENAME TO conversations;
+    CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
+    CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
@@ -1102,17 +1135,51 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP TABLE IF EXISTS model_space_nodes;
     DROP INDEX IF EXISTS idx_house_memory_link_effect_receipts_resident;
     DROP TABLE IF EXISTS house_memory_link_effect_receipts;
-        -- Rewind House Social too: migration replay is based on the latest
-    -- recorded schema version, so retaining 1.36 would skip the older
-    -- work-run/checkpoint migrations being exercised above.
+    -- Rewind all Social records while retaining the 1.30 typed participant columns.
+    DROP INDEX IF EXISTS idx_house_social_owner_inspections_created;
+    DROP INDEX IF EXISTS idx_house_social_owner_inspections_conversation;
+    DROP TABLE IF EXISTS house_social_owner_inspections;
+    DROP INDEX IF EXISTS idx_house_social_direct_pairs_first;
+    DROP INDEX IF EXISTS idx_house_social_direct_pairs_second;
+    DROP TABLE IF EXISTS house_social_direct_pairs;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_requester;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_recipient;
+    DROP INDEX IF EXISTS idx_house_social_message_requests_one_pending_pair;
+    DROP TABLE IF EXISTS house_social_message_requests;
+    DROP TABLE IF EXISTS house_social_message_preferences;
+    DROP INDEX IF EXISTS idx_house_social_audit_created;
+    DROP INDEX IF EXISTS idx_house_social_audit_actor;
     DROP TABLE IF EXISTS house_social_audit_events;
+    DROP INDEX IF EXISTS idx_house_social_blocks_target;
     DROP TABLE IF EXISTS house_social_blocks;
+    DROP INDEX IF EXISTS idx_house_social_relationships_first;
+    DROP INDEX IF EXISTS idx_house_social_relationships_second;
+    DROP INDEX IF EXISTS idx_house_social_relationships_one_active_pair;
     DROP TABLE IF EXISTS house_social_relationships;
+    DROP INDEX IF EXISTS idx_house_social_requests_one_pending_pair;
+    DROP INDEX IF EXISTS idx_house_social_requests_requester;
+    DROP INDEX IF EXISTS idx_house_social_requests_recipient;
     DROP TABLE IF EXISTS house_social_contact_requests;
     DROP TABLE IF EXISTS house_social_contact_preferences;
+    DROP INDEX IF EXISTS idx_house_social_profiles_discovery;
     DROP TABLE IF EXISTS house_social_profiles;
     DROP TABLE IF EXISTS house_social_instance;
-    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0');
+    DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
+    DROP INDEX IF EXISTS idx_conversations_resident_id;
+    CREATE TABLE conversations_legacy (
+      id TEXT PRIMARY KEY NOT NULL, resident_id TEXT NOT NULL, room_id TEXT, summary TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','autonomy')),
+      created_by_user_id TEXT, updated_at TEXT,
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE SET NULL
+    );
+    INSERT INTO conversations_legacy (id,resident_id,room_id,summary,created_at,kind,created_by_user_id,updated_at)
+      SELECT id,resident_id,room_id,summary,created_at,kind,created_by_user_id,updated_at FROM conversations;
+    DROP TABLE conversations;
+    ALTER TABLE conversations_legacy RENAME TO conversations;
+    CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
+    CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
+    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);

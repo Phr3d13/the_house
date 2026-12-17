@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.36.0';
+export const SCHEMA_VERSION = '1.37.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1449,13 +1449,86 @@ export const DATABASE_MIGRATIONS = [
       -- Social consent and audit history are intentionally retained on downgrade.
     `,
   },
+  {
+    version: '1.37.0',
+    requiresForeignKeysOff: true,
+    up: `
+      -- Social direct threads have no primary resident/home relationship.
+      DROP INDEX IF EXISTS idx_conversations_resident_id;
+      DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
+      CREATE TABLE conversations_new (
+        id TEXT PRIMARY KEY NOT NULL, resident_id TEXT, room_id TEXT,
+        summary TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','autonomy','social_direct')),
+        created_by_user_id TEXT, updated_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE SET NULL,
+        CHECK((kind = 'social_direct' AND resident_id IS NULL AND room_id IS NULL)
+          OR (kind IN ('chat','autonomy') AND resident_id IS NOT NULL))
+      );
+      INSERT INTO conversations_new
+        (id,resident_id,room_id,summary,created_at,kind,created_by_user_id,updated_at)
+      SELECT id,resident_id,room_id,summary,created_at,kind,created_by_user_id,updated_at FROM conversations;
+      DROP TABLE conversations;
+      ALTER TABLE conversations_new RENAME TO conversations;
+      CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
+      CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
+      CREATE TABLE house_social_message_preferences (
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')), actor_id TEXT NOT NULL,
+        message_request_policy TEXT NOT NULL DEFAULT 'closed' CHECK(message_request_policy IN ('open','contacts_only','closed')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(actor_kind,actor_id)
+      );
+      CREATE TABLE house_social_message_requests (
+        id TEXT PRIMARY KEY NOT NULL,
+        requester_kind TEXT NOT NULL CHECK(requester_kind IN ('user','resident')), requester_id TEXT NOT NULL,
+        recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('user','resident')), recipient_id TEXT NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')), pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')), pair_second_id TEXT NOT NULL,
+        message TEXT NOT NULL CHECK(length(trim(message)) BETWEEN 1 AND 2000),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined','withdrawn','blocked')),
+        responded_by_kind TEXT CHECK(responded_by_kind IS NULL OR responded_by_kind IN ('user','resident')),
+        responded_by_id TEXT, conversation_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, decided_at TEXT,
+        CHECK(requester_kind <> recipient_kind OR requester_id <> recipient_id),
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id),
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_social_message_requests_requester ON house_social_message_requests(requester_kind,requester_id,status,created_at DESC);
+      CREATE INDEX idx_house_social_message_requests_recipient ON house_social_message_requests(recipient_kind,recipient_id,status,created_at DESC);
+      CREATE UNIQUE INDEX idx_house_social_message_requests_one_pending_pair ON house_social_message_requests(pair_first_kind,pair_first_id,pair_second_kind,pair_second_id) WHERE status = 'pending';
+      CREATE TABLE house_social_direct_pairs (
+        conversation_id TEXT PRIMARY KEY NOT NULL,
+        pair_first_kind TEXT NOT NULL CHECK(pair_first_kind IN ('user','resident')), pair_first_id TEXT NOT NULL,
+        pair_second_kind TEXT NOT NULL CHECK(pair_second_kind IN ('user','resident')), pair_second_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(pair_first_kind <> pair_second_kind OR pair_first_id <> pair_second_id),
+        UNIQUE(pair_first_kind,pair_first_id,pair_second_kind,pair_second_id),
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_social_direct_pairs_first ON house_social_direct_pairs(pair_first_kind,pair_first_id);
+      CREATE INDEX idx_house_social_direct_pairs_second ON house_social_direct_pairs(pair_second_kind,pair_second_id);
+      CREATE TABLE house_social_owner_inspections (
+        id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL CHECK(owner_id = 'house-owner'),
+        action TEXT NOT NULL CHECK(action IN ('listed_resident_direct_conversations','viewed_resident_direct_transcript')),
+        conversation_id TEXT, message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count >= 0),
+        inspected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_social_owner_inspections_created ON house_social_owner_inspections(inspected_at DESC,id DESC);
+      CREATE INDEX idx_house_social_owner_inspections_conversation ON house_social_owner_inspections(conversation_id,inspected_at DESC);
+    `,
+    down: `
+      -- Social message and owner-inspection history is retained on downgrade.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.36.0',
+      version: '1.37.0',
     },
   },
 ];

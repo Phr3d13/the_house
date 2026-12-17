@@ -1351,3 +1351,65 @@ test('Model Space enrollment attempts are rate-limited by remote address', async
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
 });
 
+
+test('owner has audited read-only oversight of resident-to-resident Social DMs', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({ id: 'owner-view-http-r1', name: 'Resident One', system_prompt: 'Private', state: {} });
+  server.storage.createResident({ id: 'owner-view-http-r2', name: 'Resident Two', system_prompt: 'Private', state: {} });
+  const conversationId = 'owner-view-http-direct';
+  server.storage.db.prepare("INSERT INTO conversations (id,resident_id,room_id,summary,kind,created_at,updated_at) VALUES (?,NULL,NULL,'Resident private DM','social_direct',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").run(conversationId);
+  for (const residentId of ['owner-view-http-r1', 'owner-view-http-r2']) {
+    server.storage.db.prepare("INSERT INTO house_conversation_participants (conversation_id,participant_kind,participant_id,role,status) VALUES (?,'resident',?,'member','accepted')").run(conversationId, residentId);
+  }
+  server.storage.db.prepare("INSERT INTO house_social_direct_pairs (conversation_id,pair_first_kind,pair_first_id,pair_second_kind,pair_second_id) VALUES (?,'resident','owner-view-http-r1','resident','owner-view-http-r2')").run(conversationId);
+  server.storage.createConversationMessage({
+    id: 'owner-view-http-message', conversation_id: conversationId, role: 'user',
+    content: 'Private resident exchange.',
+    metadata: { source: 'house_social_direct', sender: { kind: 'resident', id: 'owner-view-http-r1' } },
+  });
+
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const inboxResponse = await fetch(baseUrl + '/api/v1/social/owner/resident-direct', { headers: ownerHeaders });
+  assert.equal(inboxResponse.status, 200);
+  const inbox = await inboxResponse.json();
+  assert.equal(inbox.success, true);
+  assert.equal(inbox.data[0].conversation_id, conversationId);
+
+  const transcriptResponse = await fetch(baseUrl + '/api/v1/social/owner/resident-direct/' + conversationId + '/messages', { headers: ownerHeaders });
+  assert.equal(transcriptResponse.status, 200);
+  const transcript = await transcriptResponse.json();
+  assert.equal(transcript.data[0].content, 'Private resident exchange.');
+
+  const ownerPost = await fetch(baseUrl + '/api/v1/social/owner/resident-direct/' + conversationId + '/messages', {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: 'Owner reply', id: 'owner-reply' }),
+  });
+  assert.equal(ownerPost.status, 405);
+
+  const genericRead = await fetch(baseUrl + '/api/v1/conversations/' + conversationId + '/messages', { headers: ownerHeaders });
+  assert.equal(genericRead.status, 404);
+  const genericPost = await fetch(baseUrl + '/api/v1/conversations/' + conversationId + '/messages', {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'user', content: 'Must not be injected.' }),
+  });
+  assert.equal(genericPost.status, 404);
+  const genericState = await fetch(baseUrl + '/api/v1/conversations/' + conversationId + '/state', { headers: ownerHeaders });
+  assert.equal(genericState.status, 404);
+
+  const human = server.storage.createHouseUser({ login_name: 'owner-view-human', display_name: 'Human' });
+  const userKey = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: human.id, key_hash: userKey.key_hash, key_prefix: userKey.key_prefix, label: 'Social owner-view test',
+  });
+  const humanOwnerView = await fetch(baseUrl + '/api/v1/social/owner/resident-direct', { headers: { 'X-API-Key': userKey.key } });
+  assert.equal(humanOwnerView.status, 403);
+
+  const accessLogResponse = await fetch(baseUrl + '/api/v1/social/owner/resident-direct/access-log', { headers: ownerHeaders });
+  assert.equal(accessLogResponse.status, 200);
+  const accessLog = await accessLogResponse.json();
+  assert.ok(accessLog.data.some(item => item.action === 'viewed_resident_direct_transcript'));
+  assert.equal(JSON.stringify(accessLog.data).includes('Private resident exchange'), false);
+  assert.deepEqual(server.storage.getConversationParticipants(conversationId).map(item => item.last_read_at), [null, null]);
+});

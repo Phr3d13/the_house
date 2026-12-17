@@ -1217,7 +1217,13 @@ export class HouseServer {
               /^social\/requests\/[^/]+\/(accept|decline|withdraw)$/.test(path) && req.method === 'POST' ||
               /^social\/contacts\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
               path === 'social/blocks' && req.method === 'GET' ||
-              /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method);
+              /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method) ||
+              path === 'social/message-preferences' && ['GET', 'PATCH'].includes(req.method) ||
+              path === 'social/message-requests' && ['GET', 'POST'].includes(req.method) ||
+              (path.startsWith('social/message-requests/') && req.method === 'POST' && path.split('/').length === 4) ||
+              path === 'social/inbox' && req.method === 'GET' ||
+              (path.startsWith('social/direct/') && path.endsWith('/messages') &&
+                path.split('/').length === 4 && ['GET', 'POST'].includes(req.method));
             if (!allowed) {
               res.writeHead(403, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ success: false, error: 'This action is not available to a user account' }));
@@ -2827,6 +2833,38 @@ export class HouseServer {
         const result = this.api.getSocialInstance();
         return { statusCode: result.success ? 200 : 503, body: result };
       }
+      // Owner oversight is transcript-only and never creates conversation membership.
+      if (path === 'social/owner/resident-direct' && method === 'GET') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        const result = this.api.listOwnerResidentDirectConversations(principal.subjectId, {
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 200),
+          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        });
+        return { statusCode: result.success ? 200 : 400, body: result };
+      }
+      if (path === 'social/owner/resident-direct' && method !== 'GET') {
+        return { statusCode: 405, headers: { Allow: 'GET' }, body: { success: false, error: 'Resident direct oversight is read-only' } };
+      }
+      if (path === 'social/owner/resident-direct/access-log' && method === 'GET') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        const result = this.api.listOwnerResidentDirectInspectionEvents(principal.subjectId, {
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        });
+        return { statusCode: result.success ? 200 : 400, body: result };
+      }
+      const ownerDirectParts = path.split('/');
+      if (ownerDirectParts.length === 5 && ownerDirectParts[0] === 'social' &&
+          ownerDirectParts[1] === 'owner' && ownerDirectParts[2] === 'resident-direct' &&
+          ownerDirectParts[4] === 'messages') {
+        if (principal?.kind !== 'owner') return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        if (method !== 'GET') return { statusCode: 405, headers: { Allow: 'GET' }, body: { success: false, error: 'Resident direct oversight is read-only' } };
+        const result = this.api.listOwnerResidentDirectMessages(principal.subjectId, ownerDirectParts[3], {
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 200),
+          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        });
+        return { statusCode: result.success ? 200 : 404, body: result };
+      }
       if (path === 'social/audit' && method === 'GET') {
         if (principal?.kind !== 'owner') {
           return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
@@ -2902,6 +2940,50 @@ export class HouseServer {
         }
         if (match && method === 'DELETE') {
           return finish(this.api.unblockSocialActor(actor, match[1], match[2]));
+        }
+        if (path === 'social/message-preferences' && method === 'GET') {
+          return finish(this.api.getSocialMessagePreferences(actor));
+        }
+        if (path === 'social/message-preferences' && method === 'PATCH') {
+          return finish(this.api.updateSocialMessagePreferences(actor, body || {}));
+        }
+        if (path === 'social/message-requests' && method === 'GET') {
+          return finish(this.api.listSocialMessageRequests(actor, {
+            direction: query.direction || 'incoming',
+            status: query.status || 'pending',
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          }));
+        }
+        if (path === 'social/message-requests' && method === 'POST') {
+          const result = this.api.sendSocialMessageRequest(actor, body || {});
+          return finish(result, result.data?.created ? 201 : 200);
+        }
+        const requestParts = path.split('/');
+        if (requestParts.length === 4 && requestParts[0] === 'social' &&
+            requestParts[1] === 'message-requests' && method === 'POST' &&
+            ['accept', 'decline', 'withdraw'].includes(requestParts[3])) {
+          const result = requestParts[3] === 'withdraw'
+            ? this.api.withdrawSocialMessageRequest(actor, requestParts[2])
+            : this.api.respondSocialMessageRequest(actor, requestParts[2], requestParts[3]);
+          return finish(result);
+        }
+        if (path === 'social/inbox' && method === 'GET') {
+          return finish(this.api.listSocialDirectConversations(actor));
+        }
+        const directParts = path.split('/');
+        if (directParts.length === 4 && directParts[0] === 'social' &&
+            directParts[1] === 'direct' && directParts[3] === 'messages') {
+          if (method === 'GET') {
+            return finish(this.api.listSocialDirectMessages(actor, directParts[2], {
+              limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+              offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+            }));
+          }
+          if (method === 'POST') {
+            const result = this.api.sendSocialDirectMessage(actor, directParts[2], body || {});
+            return finish(result, result.success ? 201 : 400);
+          }
         }
       }
 
@@ -3949,6 +4031,9 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/state$/);
         if (match) {
           const conversationId = match[1];
+          if (this.storage.getConversation(conversationId)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           if (principal?.kind === 'user') {
             if (!this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
               return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
@@ -3967,6 +4052,9 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls$/);
         if (match && method === 'GET') {
+          if (this.storage.getConversation(match[1])?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           const result = this.api.listConversationTurnToolCalls(match[1], match[2]);
           return { statusCode: result.success ? 200 : 404, body: result };
         }
@@ -3976,6 +4064,9 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
         if (match && method === 'POST') {
+          if (this.storage.getConversation(match[1])?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           const result = await this.api.recordConversationTurnToolCallReview(
             match[1], match[2], match[3], body,
           );
@@ -3987,6 +4078,9 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
         if (match && method === 'POST') {
+          if (this.storage.getConversation(match[1])?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           if (principal?.kind === 'user' &&
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, match[1])) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
@@ -4002,6 +4096,9 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages\/([^/]+)\/attachments\/([^/]+)$/);
         if (match && method === 'GET') {
           const [, conversationId, messageId, attachmentId] = match;
+          if (this.storage.getConversation(conversationId)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
+          }
           if (principal?.kind === 'user' &&
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
@@ -4026,6 +4123,9 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
+          if (this.storage.getConversation(conversationId)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           if (principal?.kind === 'user' &&
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
@@ -4046,6 +4146,9 @@ export class HouseServer {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
           const conversationId = match[1];
+          if (this.storage.getConversation(conversationId)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           if (principal?.kind === 'user' &&
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
@@ -4101,6 +4204,9 @@ export class HouseServer {
         const participantMatch = path.match(/^conversations\/([^/]+)\/participants$/);
         if (participantMatch && method === 'GET') {
           const conversationId = participantMatch[1];
+          if (this.storage.getConversation(conversationId)?.kind === 'social_direct') {
+            return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
           if (principal?.kind === 'user' &&
               !this.storage.isHouseUserAuthorizedForConversation(principal.subjectId, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };

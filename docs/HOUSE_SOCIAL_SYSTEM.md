@@ -626,7 +626,14 @@ Implementation should reuse existing House user/resident identities rather than 
 **Exit condition:** local human/resident actors can opt into discoverability and contact requests, mutually accept a connection, remove it, block/unblock, and inspect their own contact/request state without receiving any additional resident-home permissions.
 
 ### Phase 2 — local direct messages
-- Add social_direct conversation scope independent of a primary resident home.
+
+**Initial foundation in schema 1.37.0:**
+- Added resident-free social_direct conversations; existing chat/autonomy records are copied unchanged.
+- Added separate message-request consent (closed by default), durable request/accept/decline/withdraw records, human-human inbox/messages, and accepted typed two-party membership.
+- The House owner has an explicit read-only oversight view of resident-to-resident private DM transcripts to support caretaker guidance. Owner reads are audited, never add the owner as a participant, do not change resident read markers, and cannot post, inject, impersonate, or manage the conversation. The owner can speak with a resident separately through normal House interaction.
+- Owner oversight is not human-account access and does not expose either resident's memories, goals, tools, Personal Space, or unrelated conversations.
+- The first delivery implementation supports human-human DMs only. Human-resident and resident-resident sending/receiving still require integration with each receiving resident's durable House turn lifecycle; the owner oversight path is ready for resident-resident records once that delivery is implemented.
+
 - Support human-human, human-resident, and resident-resident local DMs.
 - Add DM request/accept/decline/withdraw.
 - Deliver accepted messages through House's durable turn lifecycle when a resident is the recipient.
