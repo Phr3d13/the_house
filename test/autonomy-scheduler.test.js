@@ -3688,7 +3688,7 @@ test('Doctor review page remains open until its exact patient and page have a ve
   await scheduler.tick();
   let page = stack.list(doctorId).items.find(item => item.id === pageId);
   assert.equal(page.status, 'pending', 'a successful narrative-only cycle must not close the review');
-  assert.equal(page.result?.error, 'Doctor work cycle ended without a durable, evidence-verified report for this exact page and patient.');
+  assert.equal(page.result?.error, 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.');
   assert.equal(Date.parse(page.available_at), clock.now().getTime() + 30_000);
 
   clock.advance(30_000);
