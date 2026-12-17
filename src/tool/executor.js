@@ -589,8 +589,7 @@ export class ToolExecutor {
       const ownerGuidedPrivateChat = ownerSender && conversation.kind !== 'autonomy' &&
         conversation.room_id == null && onlyDoctorResident && onlyOwnerUser;
       const ordinaryPrivateWorkContext = conversation.kind === 'autonomy' &&
-        acceptedParticipants.every(participant =>
-          participant.participant_kind === 'resident' && participant.participant_id === resident.id);
+        acceptedParticipants.length === 0;
       if (!ownerGuidedPrivateChat && !ordinaryPrivateWorkContext) {
         return {
           success: false,
@@ -1228,7 +1227,68 @@ export class ToolExecutor {
                 throw markNotExecuted(new Error('House could not save the Doctor inspection receipt'));
               }
             }
-            data = { ...data, inspection_id: inspectionId, inspection_snapshot_hash: snapshotHash };
+            data = { ...data, inspection_id: inspectionId, inspection_snapshot_hash: snapshotHash, page_id: page.id };
+          } else if (ownerGuidedDoctorContext) {
+            if (typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
+                typeof provenance.call_id !== 'string' || !provenance.call_id ||
+                typeof provenance.source_message_id !== 'string' || !provenance.source_message_id) {
+              throw markNotExecuted(new Error('Owner-guided Doctor inspection requires exact House message, turn, and tool-call provenance'));
+            }
+            const guidedPageId = 'doctor-guided-review-' + createHash('sha256')
+              .update(`${residentId}:${provenance.conversation_id}:${provenance.turn_id}`)
+              .digest('hex').slice(0, 32);
+            const inspectionId = 'doctor-inspection-' + createHash('sha256')
+              .update(`${residentId}:${guidedPageId}:${provenance.turn_id}:${provenance.call_id}`)
+              .digest('hex').slice(0, 32);
+            const snapshotHash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+            const inspectionAt = new Date().toISOString();
+            const existingInspection = this.storage.getAgencyActivity?.(inspectionId) || null;
+            if (existingInspection && (
+              getDoctorPrivateActivityType(existingInspection) !== 'inspection' ||
+              existingInspection.resident_id !== residentId ||
+              existingInspection.details?.owner_guided !== true ||
+              existingInspection.details?.conversation_id !== provenance.conversation_id ||
+              existingInspection.details?.source_message_id !== provenance.source_message_id ||
+              existingInspection.details?.page_id !== guidedPageId ||
+              existingInspection.details?.patient_resident_id !== target.id ||
+              existingInspection.details?.turn_id !== provenance.turn_id ||
+              existingInspection.details?.snapshot_hash !== snapshotHash
+            )) {
+              throw markNotExecuted(new Error('Owner-guided Doctor inspection receipt identity conflicts with prior evidence'));
+            }
+            if (!existingInspection) {
+              const savedInspection = this.storage.addAgencyActivity?.({
+                id: inspectionId,
+                resident_id: residentId,
+                activity_type: 'note',
+                status: 'succeeded',
+                summary: `Doctor inspected operational state for ${target.name || target.id} during an owner-guided review`,
+                details: {
+                  doctor_record_type: 'inspection',
+                  inspection_id: inspectionId,
+                  doctor_resident_id: residentId,
+                  patient_resident_id: target.id,
+                  page_id: guidedPageId,
+                  turn_id: provenance.turn_id,
+                  call_id: provenance.call_id,
+                  snapshot_hash: snapshotHash,
+                  conversation_id: provenance.conversation_id,
+                  source_message_id: provenance.source_message_id,
+                  owner_guided: true,
+                  inspected_at: inspectionAt,
+                },
+              });
+              if (!savedInspection) {
+                throw markNotExecuted(new Error('House could not save the owner-guided Doctor inspection receipt'));
+              }
+            }
+            data = {
+              ...data,
+              inspection_id: inspectionId,
+              inspection_snapshot_hash: snapshotHash,
+              page_id: guidedPageId,
+              review_mode: 'owner_guided_private_chat',
+            };
           }
         } else if (action === 'report') {
           const target = getTarget(args.resident_id);
