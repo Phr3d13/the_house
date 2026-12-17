@@ -64,7 +64,7 @@ test('inference invocation telemetry persists bounded metrics and supports resid
 });
 
 
-test('provider/model lane quarantine survives other lanes and clears only after exact owner idle reviews', async t => {
+test('provider/model lane quarantine survives database restart and clears only after exact owner idle reviews', async t => {
   const storage = await createStorage(t);
   const residentId = 'provider-lane-resident';
   const conversationId = 'provider-lane-conversation';
@@ -100,37 +100,49 @@ test('provider/model lane quarantine survives other lanes and clears only after 
   createUncertainAttempt('lane-uncertain-other-model', 'ollama', 'gemma3:4b');
   createUncertainAttempt('lane-uncertain-other-provider', 'worker', 'qwen3:4b');
 
+  const databasePath = storage.databasePath;
   assert.equal(storage.countUnresolvedProviderModelAttempts({
     provider_id: 'ollama', model_id: 'qwen3:4b',
   }), 2);
-  assert.equal(storage.countUnresolvedProviderModelAttempts({
-    provider_id: 'ollama', model_id: 'gemma3:4b',
-  }), 1);
-  assert.equal(storage.countUnresolvedProviderModelAttempts({
-    provider_id: 'worker', model_id: 'qwen3:4b',
-  }), 1);
+  await storage.close();
 
-  storage.recordProviderRecoveryReview({
-    resident_id: residentId,
-    turn_id: firstTurn.id,
-    request_id: 'lane-uncertain-1',
-    decision: 'confirmed_provider_idle',
-    evidence_note: 'Verified the exact provider request is no longer active.',
-  });
-  assert.equal(storage.countUnresolvedProviderModelAttempts({
-    provider_id: 'ollama', model_id: 'qwen3:4b',
-  }), 1, 'confirming one request must not clear another request on the same lane');
+  const restartedStorage = new DatabaseStorage(databasePath);
+  await restartedStorage.initialize();
+  try {
+    assert.equal(restartedStorage.countUnresolvedProviderModelAttempts({
+      provider_id: 'ollama', model_id: 'qwen3:4b',
+    }), 2, 'unresolved provider/model holds survive a House database reopen');
+    assert.equal(restartedStorage.countUnresolvedProviderModelAttempts({
+      provider_id: 'ollama', model_id: 'gemma3:4b',
+    }), 1);
+    assert.equal(restartedStorage.countUnresolvedProviderModelAttempts({
+      provider_id: 'worker', model_id: 'qwen3:4b',
+    }), 1);
 
-  storage.recordProviderRecoveryReview({
-    resident_id: residentId,
-    turn_id: secondTurn.id,
-    request_id: 'lane-uncertain-2',
-    decision: 'confirmed_provider_idle',
-    evidence_note: 'Verified the second exact provider request is no longer active.',
-  });
-  assert.equal(storage.countUnresolvedProviderModelAttempts({
-    provider_id: 'ollama', model_id: 'qwen3:4b',
-  }), 0);
+    restartedStorage.recordProviderRecoveryReview({
+      resident_id: residentId,
+      turn_id: firstTurn.id,
+      request_id: 'lane-uncertain-1',
+      decision: 'confirmed_provider_idle',
+      evidence_note: 'Verified the exact provider request is no longer active.',
+    });
+    assert.equal(restartedStorage.countUnresolvedProviderModelAttempts({
+      provider_id: 'ollama', model_id: 'qwen3:4b',
+    }), 1, 'confirming one request must not clear another request on the same lane');
+
+    restartedStorage.recordProviderRecoveryReview({
+      resident_id: residentId,
+      turn_id: secondTurn.id,
+      request_id: 'lane-uncertain-2',
+      decision: 'confirmed_provider_idle',
+      evidence_note: 'Verified the second exact provider request is no longer active.',
+    });
+    assert.equal(restartedStorage.countUnresolvedProviderModelAttempts({
+      provider_id: 'ollama', model_id: 'qwen3:4b',
+    }), 0);
+  } finally {
+    await restartedStorage.close();
+  }
 });
 
 test('inference invocation telemetry validates metrics and cascades with resident deletion', async t => {
