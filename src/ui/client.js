@@ -3820,6 +3820,15 @@ async function controlResidentLifecycle(residentId, action) {
         residentLifecycleStates.set(residentId, refreshed.data);
         await refreshResidentWorkRecovery(residentId).catch(error =>
             console.warn("Resident work recovery refresh failed:", error.message));
+        if (action !== "resume") {
+            if (result.data?.doctor_page_error) {
+                showSystemMessage(`Resident paused, but House could not queue Doctor review: ${result.data.doctor_page_error}`);
+            } else if (result.data?.doctor_pages_queued > 0) {
+                showSystemMessage(`Resident paused. House queued a private Doctor review for ${result.data.doctor_pages_queued} appointed Doctor(s).`);
+            } else {
+                showSystemMessage("Resident paused. No Doctor is currently appointed; House will queue the review when a Doctor is appointed.");
+            }
+        }
     } catch (error) {
         window.alert(`Could not ${action} resident: ${error.message}`);
     } finally {

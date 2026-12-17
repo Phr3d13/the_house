@@ -415,6 +415,12 @@ test('live responses are static and already-placed stream bubbles are never move
 });
 
 
+test('owner lifecycle pause UI reports whether a Doctor review was queued or needs appointment', () => {
+  assert.match(source, /doctor_pages_queued > 0/);
+  assert.match(source, /No Doctor is currently appointed/);
+  assert.match(source, /could not queue Doctor review/);
+});
+
 test('owner-only Doctor reports are hydrated from durable state and live events without Social exposure', () => {
   assert.match(source, /source\.addEventListener\("doctor\.page\.created"/);
   assert.match(source, /currentAccessRole !== "owner" \|\| !payload\?\.data/);
