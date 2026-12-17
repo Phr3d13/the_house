@@ -1300,7 +1300,7 @@ export class HouseAPI {
     };
   }
 
-  async setResidentCapability(residentId, capability, body = {}) {
+  setResidentCapability(residentId, capability, body = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return { success: false, error: 'Capability control payload must be an object', timestamp: new Date().toISOString() };
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (!isResidentCapability(capability)) return { success: false, error: 'Unknown resident capability', timestamp: new Date().toISOString() };
@@ -1312,12 +1312,15 @@ export class HouseAPI {
       details: { capability, enabled: body.enabled, actor: 'house-owner' },
     });
 
-    // Appointing a Doctor after a patient was paused must not lose that review.
-    // The deterministic incident/page IDs match the owner-pause creation path,
-    // so enabling a second time never creates duplicate reviews.
-    let doctorPagesQueued = 0;
-    let doctorPageError = null;
-    if (capability === 'house_doctor' && body.enabled === true) {
+    // Preserve the synchronous API contract for every ordinary capability.
+    // Appointing a Doctor is the one case that also needs durable queue work.
+    if (capability !== 'house_doctor' || body.enabled !== true) {
+      return { success: true, data, timestamp: new Date().toISOString() };
+    }
+
+    return (async () => {
+      let doctorPagesQueued = 0;
+      let doctorPageError = null;
       try {
         if (!this.workStack?.enqueue || typeof this.storage.listResidents !== 'function' ||
             typeof this.storage.isResidentCapabilityEnabled !== 'function') {
@@ -1365,8 +1368,12 @@ export class HouseAPI {
           details: { reason: doctorPageError, actor: 'house-pager' },
         });
       }
-    }
-    return { success: true, data: { ...data, doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError }, timestamp: new Date().toISOString() };
+      return {
+        success: true,
+        data: { ...data, doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError },
+        timestamp: new Date().toISOString(),
+      };
+    })();
   }
 
   getResidentVisualIdentity(residentId) {
