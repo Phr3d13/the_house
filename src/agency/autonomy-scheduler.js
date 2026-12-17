@@ -1143,6 +1143,12 @@ export class AutonomyScheduler {
           return socialRequest.requestKind !== 'message' ||
             this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
         }
+        if (item.type === 'doctor_page' || item.type === 'doctor_action') {
+          // Doctor work is sensitive operational authority. Re-check the
+          // explicit grant at dispatch time so revocation leaves pages pending.
+          return autonomyEnabled &&
+            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
+        }
         if (!isWorkRunWorkItem(item)) return autonomyEnabled;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
         return run && ['queued', 'running'].includes(run.status);

@@ -3510,3 +3510,69 @@ test('autonomy scheduler drains a simultaneous 128-resident work burst exactly o
     );
   }
 });
+
+test('Doctor pages and actions remain pending while the explicit Doctor capability is revoked', async () => {
+  const clock = fakeClock('2026-12-17T12:00:00.000Z');
+  let capabilityEnabled = false;
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      mode: 'asleep', phase: 'asleep', reason: 'no_work',
+      owner_paused: false, items: [], desires: [], intentions: [],
+    },
+  };
+  const residents = [{ id: 'doctor-grant-check', status: 'active' }];
+  const storage = {
+    listResidents: () => residents,
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    isResidentCapabilityEnabled: (_id, capability) =>
+      capability === 'house_doctor' && capabilityEnabled,
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('doctor-grant-check', {
+    id: 'doctor-page-grant-check',
+    type: 'doctor_page',
+    source_id: 'owner-pause:patient:one',
+    payload: { page_kind: 'owner_pause_review', patient_resident_id: 'patient' },
+  });
+  await stack.enqueue('doctor-grant-check', {
+    id: 'doctor-action-grant-check',
+    type: 'doctor_action',
+    source_id: 'doctor-report:one',
+    payload: { patient_resident_id: 'patient', work_item_id: 'patient-work' },
+  });
+
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage, workStack: stack, now: clock.now,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item.id);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  assert.deepEqual(dispatched, []);
+  assert.equal(stack.list('doctor-grant-check').items.find(item => item.id === 'doctor-page-grant-check').status, 'pending');
+  assert.equal(stack.list('doctor-grant-check').items.find(item => item.id === 'doctor-action-grant-check').status, 'pending');
+
+  capabilityEnabled = true;
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.deepEqual(dispatched, ['doctor-page-grant-check', 'doctor-action-grant-check']);
+  const items = stack.list('doctor-grant-check').items;
+  assert.equal(items.find(item => item.id === 'doctor-page-grant-check').status, 'completed');
+  assert.equal(items.find(item => item.id === 'doctor-action-grant-check').status, 'completed');
+});

@@ -1340,8 +1340,9 @@ export class HouseAPI {
           if (!patient?.id || patient.id === residentId || (patient.status && patient.status !== 'active')) continue;
           const lifecycle = this.workStack.list(patient.id);
           if (lifecycle.owner_paused !== true) continue;
-          const pausedAt = lifecycle.owner_paused_at || new Date().toISOString();
-          const sourceId = `owner-pause:${patient.id}:${pausedAt}`;
+          const pausedAt = typeof lifecycle.owner_paused_at === 'string' && lifecycle.owner_paused_at
+            ? lifecycle.owner_paused_at : null;
+          const sourceId = `owner-pause:${patient.id}:${pausedAt || 'legacy-owner-paused'}`;
           const queued = await this.workStack.enqueue(residentId, {
             id: `doctor-page:${sourceId}:${residentId}`,
             type: 'doctor_page',
