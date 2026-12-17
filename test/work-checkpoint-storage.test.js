@@ -670,7 +670,9 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE house_work_checkpoints DROP COLUMN source_turn_id;
     ALTER TABLE house_work_checkpoints DROP COLUMN created_by;
     ALTER TABLE house_work_checkpoints DROP COLUMN origin;
-        -- Rewind House Social too: migration replay is based on the latest
+        -- Keep this simulated database internally consistent with the latest
+    -- schema before replaying the historical work migrations.
+    -- Rewind House Social too: migration replay is based on the latest
     -- recorded schema version, so retaining 1.36 would skip the older
     -- work-run/checkpoint migrations being exercised above.
     DROP TABLE IF EXISTS house_social_audit_events;
