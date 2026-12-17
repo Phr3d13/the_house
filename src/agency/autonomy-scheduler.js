@@ -1600,9 +1600,18 @@ export class AutonomyScheduler {
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
         const belongsToCurrentRun = item => !isWorkRunSlice || workRunIdFor(item) === workRun.id;
-        const admittedWorkItem = item => isWorkRunSlice
-          ? belongsToCurrentRun(item)
-          : autonomyEnabled;
+        const admittedWorkItem = item => {
+          if (isWorkRunSlice) return belongsToCurrentRun(item);
+          if (!autonomyEnabled) return false;
+          if (item.type === 'social_request') {
+            const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
+            if (!socialRequest ||
+                this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
+            return socialRequest.requestKind !== 'message' ||
+              this.api.socialService.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
+          }
+          return true;
+        };
         let moreWork = !residentChoseRest && afterDream.items.some(item =>
           admittedWorkItem(item) && item.status === 'pending' &&
           (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
