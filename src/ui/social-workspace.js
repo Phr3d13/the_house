@@ -54,6 +54,7 @@ export class HouseSocialWorkspace {
     this.selfProfile = null;
     this.visible = false;
     this.unreadNotificationCount = 0;
+    this.notificationRequestGeneration = 0;
     this.content = null;
     this.status = null;
     this.nav = null;
@@ -78,10 +79,12 @@ export class HouseSocialWorkspace {
 
   async refreshNotificationSummary() {
     if (this.role !== "user") return null;
-    const generation = this.roleGeneration;
+    const roleGeneration = this.roleGeneration;
+    const requestGeneration = ++this.notificationRequestGeneration;
     try {
       const summary = await this.api("social/notifications?limit=1");
-      if (generation !== this.roleGeneration || this.role !== "user") return null;
+      if (roleGeneration !== this.roleGeneration || requestGeneration !== this.notificationRequestGeneration ||
+          this.role !== "user") return null;
       this.unreadNotificationCount = Number(summary.unread_count) || 0;
       this.updateTabLabel();
       if (this.nav) this.renderNav();
