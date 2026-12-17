@@ -1610,8 +1610,8 @@ export class HouseTextResidentRuntime {
                   ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
                   onDispatch: () => {
                     if (inferenceInvocations === 0 && taskIndex === 0) {
-                      active.dispatched = true;
                       executionContext.markDispatched();
+                      active.dispatched = true;
                     }
                     if (typeof request.event_reporter === 'function') {
                       // Progress is observational and must not delay the final
@@ -1808,8 +1808,8 @@ export class HouseTextResidentRuntime {
           },
           onDispatch: () => {
             if (inferenceInvocations === 0) {
-              active.dispatched = true;
               executionContext.markDispatched();
+              active.dispatched = true;
             }
             if (typeof request.event_reporter === 'function') {
               void reportEvent('turn.progress', {
