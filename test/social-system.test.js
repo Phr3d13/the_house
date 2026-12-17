@@ -1160,6 +1160,10 @@ test('Social request capability revocation at the claim boundary returns notific
         item.status === 'pending'),
     'A revoked Social capability must return the claimed notification to pending',
   );
+  await waitForSocialCondition(
+    () => !scheduler.tickPromise,
+    'The revoked claim must settle before the capability is granted again',
+  );
   assert.equal(calls.length, 0,
     'House must recheck the explicit capability grant after claiming and before starting inference');
 
