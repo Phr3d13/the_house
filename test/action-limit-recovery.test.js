@@ -34,6 +34,17 @@ test('read-only management listing actions do not consume the mutation budget', 
   assert.equal(isMutatingResidentCapabilityInvocation(
     'house_manage_intention', { action: 'list' },
   ), false);
+  for (const action of ['get_preferences', 'list_requests', 'list_conversations', 'list_messages']) {
+    assert.equal(isMutatingResidentCapabilityInvocation(
+      'house_social_messages', { action },
+    ), false, action + ' is a read action');
+  }
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_social_messages', { action: 'send_message' },
+  ), true);
+  assert.equal(isMutatingResidentCapabilityInvocation(
+    'house_social_messages', { action: 'send_request' },
+  ), true);
   assert.equal(isMutatingResidentCapabilityInvocation(
     'house_save_memory', {},
   ), true);
