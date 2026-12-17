@@ -391,9 +391,15 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
       invocationRows.push(row);
     },
   };
+  const residencyManager = new ModelResidencyManager();
+  let modelRetentionCalls = 0;
   const adapter = {
     providerId: 'fake',
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async retainModel() {
+      modelRetentionCalls++;
+      return { retained: true };
+    },
     async startInference(req) {
       starts++;
       if (req.request_id === 'uncertain-lane-request') {
@@ -413,7 +419,7 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
     },
   };
   const broker = new HouseInferenceBroker({
-    scheduler, adapters: [adapter], storage, idleTimeoutMs: 20,
+    scheduler, adapters: [adapter], storage, residencyManager, idleTimeoutMs: 20,
   });
 
   await assert.rejects(
@@ -421,6 +427,21 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
     error => error.code === 'inference_cancellation_unconfirmed',
   );
   assert.equal(attempts.get('uncertain-lane-request')?.status, 'uncertain');
+  assert.equal(
+    residencyManager.isModelActive('fake/fake-model'),
+    true,
+    'uncertain backend execution remains active in House residency accounting',
+  );
+
+  const blockedLease = await broker.requestResidencyLease({
+    modelKey: 'fake/fake-model',
+    residentId: 'another-resident',
+    reason: 'Must not mutate a model whose prior provider request is uncertain',
+    expectedReturnMs: 5000,
+  });
+  assert.equal(blockedLease.granted, false);
+  assert.equal(blockedLease.reason, 'provider_outcome_uncertain');
+  assert.equal(modelRetentionCalls, 0, 'quarantined provider models must not receive keep-alive/load/unload requests');
 
   await assert.rejects(
     broker.execute(request({ request_id: 'blocked-same-lane' })),
@@ -444,6 +465,8 @@ test('broker quarantines only the uncertain provider/model lane until exact owne
   assert.equal(resumed.status, 'completed');
   assert.equal(starts, 3, 'the exact provider/model lane reopens after owner confirmation');
   assert.equal(scheduler.getStats().active, 0);
+  assert.equal(residencyManager.isModelActive('fake/fake-model'), false,
+    'the retained residency marker clears after exact idle confirmation and a new terminal request');
 });
 
 test('broker rechecks provider/model quarantine after an awaited dispatch observer', async () => {
