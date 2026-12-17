@@ -550,7 +550,7 @@ export class ToolExecutor {
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
-      (capability === 'house_maintain_residents' && ['overview', 'inspect'].includes(args.action)) ||
+      (capability === 'house_doctor' && ['overview', 'inspect'].includes(args.action)) ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
       (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
       (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
@@ -591,7 +591,7 @@ export class ToolExecutor {
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
-        (capability === 'house_maintain_residents' && args.action === 'reconcile_stale_work');
+        (capability === 'house_doctor' && args.action === 'reconcile_stale_work');
       if (requiresOwnerApproval) {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing this protected tool execution.');
@@ -605,7 +605,7 @@ export class ToolExecutor {
           // provider/capability operation. Do not inherit or create a
           // conversation-scoped session grant for these tools.
           sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability) ||
-             (capability === 'house_maintain_residents' && args.action === 'reconcile_stale_work')
+             (capability === 'house_doctor' && args.action === 'reconcile_stale_work')
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
@@ -892,17 +892,17 @@ export class ToolExecutor {
           capability: data.memory?.metadata?.capability || null,
           assessment: data.memory?.metadata?.assessment || null,
         });
-      } else if (capability === 'house_maintain_residents') {
+      } else if (capability === 'house_doctor') {
         const action = args.action;
         if (!['overview', 'inspect', 'reconcile_stale_work'].includes(action)) {
-          throw markNotExecuted(new Error('Caretaker action must be overview, inspect, or reconcile_stale_work'));
+          throw markNotExecuted(new Error('Doctor action must be overview, inspect, or reconcile_stale_work'));
         }
         if (action !== 'overview') {
           if (typeof args.resident_id !== 'string' || !args.resident_id.trim()) {
             throw markNotExecuted(new Error('resident_id is required for inspect and reconcile actions'));
           }
           if (args.resident_id === residentId) {
-            throw markNotExecuted(new Error('This caretaker capability is for maintaining other residents, not the calling resident'));
+            throw markNotExecuted(new Error('This Doctor capability is for maintaining other residents, not the calling resident'));
           }
         }
         const readLifecycle = targetId =>
@@ -1050,7 +1050,7 @@ export class ToolExecutor {
           }
           const item = claimedItems[0];
           if (item.type === 'work_run' || item.payload?.work_run_id) {
-            throw markNotExecuted(new Error('Long-running work slices use dedicated work-run recovery and are not changed by this caretaker action'));
+            throw markNotExecuted(new Error('Long-running work slices use dedicated work-run recovery and are not changed by this Doctor action'));
           }
           const expiresAt = Date.parse(item.lease_expires_at || '');
           if (!Number.isFinite(expiresAt)) {
@@ -1075,14 +1075,14 @@ export class ToolExecutor {
               ...settings,
               next_wake_at: null,
               last_status: 'blocked_uncertain',
-              last_error: recovery.message || 'Caretaker reconciliation could not establish a safe outcome.',
+              last_error: recovery.message || 'Doctor reconciliation could not establish a safe outcome.',
             });
           }
           this.storage.addAgencyActivity?.({
             resident_id: residentId,
             activity_type: 'decision',
             status: recovery.action,
-            summary: 'Caretaker reconciled another resident work attempt',
+            summary: 'Doctor reconciled another resident work attempt',
             details: {
               target_resident_id: target.id,
               work_item_id: item.id,
@@ -1095,9 +1095,9 @@ export class ToolExecutor {
             resident_id: target.id,
             activity_type: 'decision',
             status: recovery.action,
-            summary: 'A caretaker checked a stale resident work attempt',
+            summary: 'A Doctor checked a stale resident work attempt',
             details: {
-              caretaker_resident_id: residentId,
+              Doctor_resident_id: residentId,
               work_item_id: item.id,
               recovery_action: recovery.action,
               recovery_classification: recovery.classification,
@@ -1985,7 +1985,7 @@ export class ToolExecutor {
                 exposed ? 'available' :
                   discoverable ? 'discoverable' : 'not_exposed_to_this_turn',
               request_via: discoverable && !exposed ? HOUSE_TOOL_CATALOG_NAME : registeredCapability,
-              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability) || registeredCapability === 'house_maintain_residents',
+              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability) || registeredCapability === 'house_doctor',
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: false,
                 image_handling: 'Text files only. For PNG, JPEG, or WebP files, use house_workspace_read_image.',
@@ -2593,7 +2593,7 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_maintain_residents', 'Caretaker tools for other active House residents. Start with action=overview to see lifecycle, queue, and recovery counts; use action=inspect with resident_id for safe operational metadata. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim, but only when the target is owner-paused, has no active/queued inference, has exactly one claimed item, and House can prove its exact attempt outcome. It never replays provider requests or capability calls, never resumes work, never unpauses a resident, and never exposes conversations, messages, prompts, workspace files, or memories. This capability is owner-granted per resident and disabled by default.', {
+      ['house_doctor', 'Doctor tools for other active House residents. Start with action=overview to see lifecycle, queue, and recovery counts; use action=inspect with resident_id for safe operational metadata. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim, but only when the target is owner-paused, has no active/queued inference, has exactly one claimed item, and House can prove its exact attempt outcome. It never replays provider requests or capability calls, never resumes work, never unpauses a resident, and never exposes conversations, messages, prompts, workspace files, or memories. This capability is owner-granted per resident and disabled by default.', {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['overview', 'inspect', 'reconcile_stale_work'] },
