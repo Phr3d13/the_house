@@ -3292,6 +3292,26 @@ test('owner-approved recovery runs exactly one bounded slice while general auton
     api: {
       async runAgencyCycle(_residentId, _body, options) {
         dispatched.push(options.work_item.id);
+        if (options.work_item.type === 'doctor_page') {
+          activities.push({
+            resident_id: _residentId,
+            details: {
+              doctor_record_type: 'report',
+              doctor_resident_id: _residentId,
+              report_id: 'doctor-report:grant-check',
+              page_id: options.work_item.id,
+              patient_resident_id: options.work_item.payload.patient_resident_id,
+              inspection_id: 'inspection:grant-check',
+              inspection_turn_id: 'turn:grant-check',
+              inspection_snapshot_hash: 'snapshot-hash',
+              severity: 'issue',
+              confidence: 'medium',
+              diagnosis: 'The private operational inspection completed.',
+              evidence: ['House inspection receipt verified.'],
+              recommendation: 'No further action is required.',
+            },
+          });
+        }
         return { success: true, data: { status: 'completed' } };
       },
     },
@@ -3525,6 +3545,7 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
     },
   };
   const residents = [{ id: 'doctor-grant-check', status: 'active' }];
+  const activities = [];
   const storage = {
     listResidents: () => residents,
     getResidentAutonomySettings: () => structuredClone(settings),
@@ -3532,6 +3553,7 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
       settings = structuredClone(value);
       return structuredClone(settings);
     },
+    listAgencyActivity: residentId => activities.filter(activity => activity.resident_id === residentId),
     isResidentCapabilityEnabled: (_id, capability) =>
       capability === 'house_doctor' && capabilityEnabled,
   };
@@ -3592,3 +3614,94 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
   assert.equal(items.find(item => item.id === 'doctor-page-grant-check').status, 'completed');
   assert.equal(items.find(item => item.id === 'doctor-action-grant-check').status, 'completed');
 });
+
+test('Doctor review page remains open until its exact patient and page have a verified durable report', async () => {
+  const clock = fakeClock('2026-12-17T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      mode: 'asleep', phase: 'asleep', reason: 'no_work',
+      owner_paused: false, items: [], desires: [], intentions: [],
+    },
+  };
+  const doctorId = 'doctor-report-gate';
+  const patientId = 'patient-report-gate';
+  const pageId = 'doctor-page-report-gate';
+  const activities = [];
+  const storage = {
+    listResidents: () => [{ id: doctorId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_doctor',
+    listAgencyActivity: residentId => activities.filter(activity => activity.resident_id === residentId),
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(doctorId, {
+    id: pageId,
+    type: 'doctor_page',
+    source_id: 'owner-pause:patient-report-gate:one',
+    payload: { page_kind: 'owner_pause_review', patient_resident_id: patientId },
+  });
+
+  let cycles = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        cycles += 1;
+        if (cycles === 2 || cycles === 3) {
+          activities.push({
+            resident_id: doctorId,
+            details: {
+              doctor_record_type: 'report',
+              doctor_resident_id: doctorId,
+              report_id: `doctor-report-gate:${cycles}`,
+              page_id: cycles === 2 ? 'a-different-page' : pageId,
+              patient_resident_id: patientId,
+              inspection_id: 'inspection:report-gate',
+              inspection_turn_id: 'turn:report-gate',
+              inspection_snapshot_hash: 'snapshot-hash',
+              severity: 'issue',
+              confidence: 'high',
+              diagnosis: 'The operational review completed.',
+              evidence: ['The inspection receipt is durable.'],
+              recommendation: 'No additional action is required.',
+            },
+          });
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let page = stack.list(doctorId).items.find(item => item.id === pageId);
+  assert.equal(page.status, 'pending', 'a successful narrative-only cycle must not close the review');
+  assert.equal(page.result?.error, 'Doctor work cycle ended without a durable, evidence-verified report for this exact page and patient.');
+  assert.equal(Date.parse(page.available_at), clock.now().getTime() + 30_000);
+
+  clock.advance(30_000);
+  await scheduler.tick();
+  page = stack.list(doctorId).items.find(item => item.id === pageId);
+  assert.equal(page.status, 'pending', 'a report for a different page must not close this review');
+  assert.equal(Date.parse(page.available_at), clock.now().getTime() + 60_000);
+
+  clock.advance(60_000);
+  await scheduler.tick();
+  await scheduler.stop();
+  page = stack.list(doctorId).items.find(item => item.id === pageId);
+  assert.equal(cycles, 3);
+  assert.equal(page.status, 'completed', 'only the exact same-page, same-patient report with inspection provenance closes the review');
+});
+
