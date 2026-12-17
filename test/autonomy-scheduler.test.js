@@ -38,8 +38,24 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   const listedDefaults = api.listResidents();
   assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
   assert.equal(defaults.data.interval_minutes, 360);
-  assert.equal(defaults.data.timeout_ms, 600000);
-  assert.equal(defaults.data.timeout_policy_version, 3);
+  assert.equal(defaults.data.timeout_ms, 1800000,
+    'a new resident receives the full thirty-minute bounded autonomy slice');
+  assert.equal(defaults.data.timeout_policy_version, 4);
+
+  storage.updateResidentAutonomySettings('resident-autonomy', {
+    enabled: false, interval_minutes: 360, timeout_ms: 600000, timeout_policy_version: 3,
+  });
+  const upgradedLegacyDefault = api.getResidentAutonomy('resident-autonomy');
+  assert.equal(upgradedLegacyDefault.data.timeout_ms, 1800000,
+    'the previous ten-minute default is upgraded for existing residents');
+  assert.equal(upgradedLegacyDefault.data.timeout_policy_version, 4);
+
+  const explicitTenMinuteChoice = api.updateResidentAutonomy('resident-autonomy', {
+    timeout_ms: 600000,
+  });
+  assert.equal(explicitTenMinuteChoice.data.timeout_ms, 600000,
+    'an explicit owner-selected ten-minute timeout remains available');
+  assert.equal(explicitTenMinuteChoice.data.timeout_policy_version, 4);
   assert.equal(defaults.data.next_wake_at, null);
 
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
