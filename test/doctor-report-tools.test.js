@@ -327,3 +327,19 @@ test('an owner-approved Doctor action that fails the fresh safety check records 
   assert.match(outcome.details.reason, /must already be owner-paused/);
 });
 
+test('Doctor review and follow-up pages cannot read ordinary Social or workspace capabilities', async () => {
+  for (const [capability, args] of [
+    ['house_social_messages', { action: 'list_conversations' }],
+    ['house_workspace_list', {}],
+    ['house_search_memories', { query: 'patient case notes' }],
+  ]) {
+    const harness = createHarness();
+    const result = await harness.executor.executeResidentCapability(
+      'doctor-a', capability, args, createResidentPrincipal('doctor-a'), null, harness.provenance,
+    );
+    assert.equal(result.success, false, `${capability} is outside the bounded Doctor review capability`);
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, /may only perform their bounded house_doctor operation/);
+  }
+});
+
