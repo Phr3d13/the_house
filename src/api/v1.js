@@ -100,8 +100,9 @@ function listResidentDoctorIncidents(storage, residentId) {
   for (let offset = 0; ; offset += 500) {
     const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
     if (!Array.isArray(page) || page.length === 0) break;
-    if (page[0]?.id && page[0].id === previousPatientPageFirstId) break;
-    previousPatientPageFirstId = page[0]?.id || null;
+    const firstKey = page[0]?.id || JSON.stringify(page[0]);
+    if (firstKey && firstKey === previousPatientPageFirstId) break;
+    previousPatientPageFirstId = firstKey || null;
     activities.push(...page);
     if (page.length < 500) break;
   }
@@ -133,8 +134,9 @@ function listResidentDoctorIncidents(storage, residentId) {
       if (!Array.isArray(page) || page.length === 0) break;
       // Defensive against adapters/mocks that ignore offset and repeat a full
       // page forever. Real storage pages have unique activity IDs.
-      if (page[0]?.id && page[0].id === previousDoctorPageFirstId) break;
-      previousDoctorPageFirstId = page[0]?.id || null;
+      const firstKey = page[0]?.id || JSON.stringify(page[0]);
+      if (firstKey && firstKey === previousDoctorPageFirstId) break;
+      previousDoctorPageFirstId = firstKey || null;
       reportRecords.push(...page.filter(activity => getDoctorPrivateActivityType(activity) === 'report'));
       if (page.length < 500) break;
     }
