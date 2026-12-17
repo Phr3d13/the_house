@@ -5969,6 +5969,15 @@ function connectHouseEventStream() {
         "social.message_request.created",
         "social.message_request.accepted",
         "social.message_request.declined",
+        "social.contact_request.withdrawn",
+        "social.contact_request.expired",
+        "social.contact.removed",
+        "social.actor.blocked",
+        "social.actor.unblocked",
+        "social.message_request.withdrawn",
+        "social.message_request.expired",
+        "social.direct_message.queued",
+        "social.direct_message.delivery_status_changed",
         "social.direct_message.created",
     ];
     for (const type of socialWorkspaceEventTypes) {
