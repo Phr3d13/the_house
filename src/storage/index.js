@@ -1769,6 +1769,10 @@ export class DatabaseStorage {
     const { limit = 50, offset = 0 } = options;
     const params = { ':conversation_id': conversation_id, ':limit': limit, ':offset': offset };
     let cursorClause = '';
+    if (typeof options.before_message_id === 'string' && options.before_message_id) {
+      params[':before_message_id'] = options.before_message_id;
+      cursorClause += ' AND rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)';
+    }
     const hasCursor = typeof options.after_occurred_at === 'string' &&
       Number.isFinite(Date.parse(options.after_occurred_at));
     if (hasCursor) {
@@ -1796,6 +1800,10 @@ export class DatabaseStorage {
   countConversationMessages(conversation_id, options = {}) {
     const params = { ':conversation_id': conversation_id };
     let cursorClause = '';
+    if (typeof options.before_message_id === 'string' && options.before_message_id) {
+      params[':before_message_id'] = options.before_message_id;
+      cursorClause += ' AND rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)';
+    }
     if (typeof options.after_occurred_at === 'string' && Number.isFinite(Date.parse(options.after_occurred_at))) {
       params[':after_occurred_at'] = options.after_occurred_at;
       if (typeof options.after_event_id === 'string' && options.after_event_id) {
