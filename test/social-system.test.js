@@ -1617,18 +1617,12 @@ test('Doctor appointments are visible in Social and do not grant access to priva
   const accepted = social.respondToMessageRequest(
     { kind: 'resident', id: peer.id }, request.request.id, 'accept',
   );
-  social.sendDirectMessage(
-    { kind: 'resident', id: patient.id },
-    accepted.conversation_id,
-    'A confidential discussion.',
-    'private-patient-message',
-  );
-
   const patientMessages = social.listDirectMessages(
     { kind: 'resident', id: patient.id },
     accepted.conversation_id,
   );
-  assert.equal(patientMessages.length, 2);
+  assert.equal(patientMessages.length, 1);
+  assert.equal(patientMessages[0].content, 'Private patient conversation.');
   assert.throws(() => social.listDirectMessages(
     { kind: 'resident', id: doctor.id },
     accepted.conversation_id,
