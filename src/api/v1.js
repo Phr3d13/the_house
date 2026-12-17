@@ -231,22 +231,37 @@ function listResidentDoctorIncidents(storage, residentId) {
   // ordinary owner-control audit entry. Match those one-to-one by reason and
   // nearby timestamps so the compatibility pass never creates a second page.
   const journalIncidents = [...incidentById.values()];
-  const matchedJournalIds = new Set();
-  for (const legacy of legacyTransitions) {
-    const legacyTime = Date.parse(legacy.paused_at);
-    const match = journalIncidents
-      .filter(incident => !matchedJournalIds.has(incident.incident_id) &&
-        (incident.pause_reason || 'owner_pause') === legacy.pause_reason &&
-        Number.isFinite(Date.parse(incident.paused_at)) &&
-        Math.abs(Date.parse(incident.paused_at) - legacyTime) <= 5 * 60_000)
-      .sort((left, right) =>
-        Math.abs(Date.parse(left.paused_at) - legacyTime) -
-        Math.abs(Date.parse(right.paused_at) - legacyTime))[0];
-    if (match) {
-      matchedJournalIds.add(match.incident_id);
-      continue;
+  const possibleMatches = [];
+  for (const journal of journalIncidents) {
+    const journalTime = Date.parse(journal.paused_at);
+    if (!Number.isFinite(journalTime)) continue;
+    for (const legacy of legacyTransitions) {
+      if ((journal.pause_reason || 'owner_pause') !== legacy.pause_reason) continue;
+      const distanceMs = Math.abs(journalTime - Date.parse(legacy.paused_at));
+      if (distanceMs <= 5 * 60_000) {
+        possibleMatches.push({
+          journal_id: journal.incident_id,
+          legacy_id: legacy.incident_id,
+          distance_ms: distanceMs,
+        });
+      }
     }
-    incidentById.set(legacy.incident_id, legacy);
+  }
+  // Resolve closest pairs first, one-to-one. This avoids an older pause event
+  // consuming a journal record that belongs to a later, nearer pause event.
+  possibleMatches.sort((left, right) =>
+    left.distance_ms - right.distance_ms ||
+    left.journal_id.localeCompare(right.journal_id) ||
+    left.legacy_id.localeCompare(right.legacy_id));
+  const matchedJournalIds = new Set();
+  const matchedLegacyIds = new Set();
+  for (const pair of possibleMatches) {
+    if (matchedJournalIds.has(pair.journal_id) || matchedLegacyIds.has(pair.legacy_id)) continue;
+    matchedJournalIds.add(pair.journal_id);
+    matchedLegacyIds.add(pair.legacy_id);
+  }
+  for (const legacy of legacyTransitions) {
+    if (!matchedLegacyIds.has(legacy.incident_id)) incidentById.set(legacy.incident_id, legacy);
   }
   const incidents = [...incidentById.values()];
   return {
