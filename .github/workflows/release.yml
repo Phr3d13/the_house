@@ -14,8 +14,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-inference-runtime:
+    name: Build House-managed Ollama runtime
+    uses: ./.github/workflows/build-house-inference-runtime.yml
+
   release:
-    name: Test and publish source release
+    name: Test and publish House release
+    needs: build-inference-runtime
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -61,6 +66,12 @@ jobs:
       - name: Run the full test suite
         run: npm test
 
+      - name: Download House inference runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: house-inference-runtime-linux-amd64-cuda13
+          path: inference-runtime-assets
+
       - name: Publish GitHub source release
         shell: bash
         env:
@@ -78,5 +89,10 @@ jobs:
               --generate-notes
           fi
 
-          echo "GitHub provides the tagged source as ZIP and tar.gz archives."
-          echo "The House is released as source; this workflow does not create platform binaries."
+          gh release upload "$RELEASE_TAG" \
+            inference-runtime-assets/house-inference-linux-amd64-cuda13.tar.zst \
+            inference-runtime-assets/house-inference-linux-amd64-cuda13.tar.zst.sha256 \
+            inference-runtime-assets/HOUSE_INFERENCE_RUNTIME.json \
+            --clobber
+
+          echo "Published the House source release and the checksummed Linux amd64 CPU/CUDA 13 inference runtime."

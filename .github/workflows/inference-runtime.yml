@@ -1,0 +1,27 @@
+name: House inference runtime
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/build-house-inference-runtime.yml"
+      - ".github/workflows/inference-runtime.yml"
+      - "inference/daemon/**"
+  pull_request:
+    paths:
+      - ".github/workflows/build-house-inference-runtime.yml"
+      - ".github/workflows/inference-runtime.yml"
+      - "inference/daemon/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: house-inference-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-house-inference-runtime.yml

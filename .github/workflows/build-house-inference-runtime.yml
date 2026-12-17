@@ -1,0 +1,87 @@
+name: Build House inference runtime
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-amd64-cuda13:
+    name: Build Linux amd64 runtime (CPU + CUDA 13)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set runtime version
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          runtime_version="house-${GITHUB_SHA:0:12}"
+          goflags="'-ldflags=-w -s \"-X=github.com/ollama/ollama/version.Version=${runtime_version}\" \"-X=github.com/ollama/ollama/server.mode=release\"'"
+          echo "HOUSE_RUNTIME_VERSION=${runtime_version}" >> "$GITHUB_ENV"
+          echo "GOFLAGS=${goflags}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build managed Ollama runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: ./inference/daemon
+          file: ./inference/daemon/Dockerfile
+          platforms: linux/amd64
+          target: house-runtime-linux-amd64-cuda13
+          outputs: type=local,dest=./runtime-dist
+          build-args: |
+            GOFLAGS=${{ env.GOFLAGS }}
+          cache-from: type=gha,scope=house-inference-linux-amd64-cuda13
+          cache-to: type=gha,mode=max,scope=house-inference-linux-amd64-cuda13
+
+      - name: Install archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+
+      - name: Package and checksum the runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -x runtime-dist/ollama
+          test -x runtime-dist/lib/ollama/llama-server
+          test -f runtime-dist/lib/ollama/cuda_v13/libggml-cuda.so
+
+          printf '{"version":"%s","house_commit":"%s","platform":"linux/amd64","backends":["cpu","cuda_v13"],"llama_cpp":"%s"}\n' \
+            "$HOUSE_RUNTIME_VERSION" "$GITHUB_SHA" "$(cat inference/daemon/LLAMA_CPP_VERSION)" \
+            > runtime-dist/HOUSE_INFERENCE_RUNTIME.json
+
+          archive="house-inference-linux-amd64-cuda13.tar.zst"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C runtime-dist -cf - ollama lib HOUSE_INFERENCE_RUNTIME.json \
+            | zstd -T0 -10 -o "runtime-dist/$archive"
+          (
+            cd runtime-dist
+            sha256sum "$archive" > "$archive.sha256"
+          )
+
+          size="$(stat -c '%s' "runtime-dist/$archive")"
+          limit=2147483648
+          if (( size > limit )); then
+            echo "::error::Runtime archive exceeds GitHub's 2 GiB release asset limit ($size bytes)."
+            exit 1
+          fi
+          ls -lh runtime-dist/"$archive" runtime-dist/"$archive.sha256" runtime-dist/HOUSE_INFERENCE_RUNTIME.json
+
+      - name: Upload runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: house-inference-runtime-linux-amd64-cuda13
+          path: |
+            runtime-dist/house-inference-linux-amd64-cuda13.tar.zst
+            runtime-dist/house-inference-linux-amd64-cuda13.tar.zst.sha256
+            runtime-dist/HOUSE_INFERENCE_RUNTIME.json
+          if-no-files-found: error
+          retention-days: 14

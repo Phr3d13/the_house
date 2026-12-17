@@ -4,11 +4,7 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - ".github/workflows/ci.yml"
   pull_request:
-    paths-ignore:
-      - ".github/workflows/ci.yml"
 
 permissions:
   contents: read
@@ -38,3 +34,22 @@ jobs:
 
       - name: Run the full test suite
         run: npm test
+
+  inference-go-test:
+    name: Run vendored inference daemon Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: inference/daemon/go.mod
+          cache-dependency-path: inference/daemon/go.sum
+
+      - name: Run the full inference daemon test suite
+        working-directory: inference/daemon
+        run: go test ./...

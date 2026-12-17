@@ -325,7 +325,11 @@ export class OllamaInferenceAdapter {
     });
     const responsePromise = this.fetch(`${this.baseUrl}/api/chat`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/x-ndjson',
+        'X-House-Inference-ID': request.request_id,
+      },
       signal: controller.signal,
       dispatcher: this.dispatcher,
       body: JSON.stringify(body),
@@ -523,6 +527,52 @@ export class OllamaInferenceAdapter {
     })();
 
     let transportClosePromise = null;
+    const confirmBackendIdle = async () => {
+      const deadline = Date.now() + this.cancelDrainTimeoutMs;
+      while (Date.now() < deadline) {
+        const remaining = deadline - Date.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(1000, remaining));
+        try {
+          const response = await this.fetch(
+            `${this.baseUrl}/api/house/inference/${encodeURIComponent(request.request_id)}/status`,
+            {
+              method: 'GET',
+              headers: { accept: 'application/json' },
+              signal: controller.signal,
+              dispatcher: this.dispatcher,
+            },
+          );
+          if (response.status === 404) {
+            // The request may not have reached the local handler yet. Keep
+            // polling within the same bounded cancellation window.
+            await response.body?.cancel?.();
+          } else if (!response.ok) {
+            reportLifecycle('backend_idle_unconfirmed', { status_code: response.status });
+            return false;
+          } else {
+            const status = await response.json();
+            if (status?.request_id !== request.request_id) return false;
+            if (status.finished === true) {
+              const confirmed = status.backend_idle_confirmed === true;
+              reportLifecycle(confirmed ? 'backend_idle_confirmed' : 'backend_idle_unconfirmed');
+              return confirmed;
+            }
+          }
+        } catch (error) {
+          reportLifecycle('backend_idle_status_error', {
+            error_name: typeof error?.name === 'string' ? error.name.slice(0, 80) : null,
+          });
+          return false;
+        } finally {
+          clearTimeout(timer);
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))));
+      }
+      reportLifecycle('backend_idle_unconfirmed', { timeout_ms: this.cancelDrainTimeoutMs });
+      return false;
+    };
+
     const waitForTransportClose = () => {
       if (transportClosePromise) return transportClosePromise;
       transportClosePromise = (async () => {
@@ -594,10 +644,9 @@ export class OllamaInferenceAdapter {
       events,
       async cancel() {
         if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
-        await waitForTransportClose();
-        // Ollama exposes no backend cancellation acknowledgement. Even a
-        // drained local socket cannot prove that backend generation stopped.
-        return false;
+        const transportClosed = await waitForTransportClose();
+        if (!transportClosed) return false;
+        return confirmBackendIdle();
       },
       async close() {
         if (closed) return false;

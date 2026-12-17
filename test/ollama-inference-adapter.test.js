@@ -168,6 +168,7 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   let markStarted;
   const started = new Promise(resolve => { markStarted = resolve; });
   const adapter = new OllamaInferenceAdapter({
+    cancelDrainTimeoutMs: 1_000,
     fetchImpl: async (_url, { signal }) => {
       signal.addEventListener('abort', () => { abortSeen = true; }, { once: true });
       markStarted();
@@ -187,6 +188,77 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
   // cancel() must not return until the in-flight iterator has unwound. The
   // broker holds its admission permit until this local transport cleanup ends.
   assert.equal(iteratorSettled, true);
+  await assert.rejects(pending);
+  await handle.close();
+});
+
+
+test('Ollama cancellation requires the exact House backend-idle acknowledgement', async () => {
+  const inferenceRequest = request({ request_id: 'req-cancel-ack' });
+  let statusPolls = 0;
+  const adapter = new OllamaInferenceAdapter({
+    cancelDrainTimeoutMs: 1_000,
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/chat')) {
+        assert.equal(options.headers['X-House-Inference-ID'], inferenceRequest.request_id);
+        return await new Promise((resolve, reject) => {
+          const abort = () => reject(new Error('local Ollama request aborted'));
+          if (options.signal.aborted) abort();
+          else options.signal.addEventListener('abort', abort, { once: true });
+        });
+      }
+      assert.match(url, /\/api\/house\/inference\/req-cancel-ack\/status$/);
+      statusPolls++;
+      const confirmed = statusPolls > 1;
+      return new Response(JSON.stringify({
+        request_id: inferenceRequest.request_id,
+        finished: confirmed,
+        backend_idle_confirmed: confirmed,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  const handle = await adapter.startInference(inferenceRequest);
+  const iterator = handle.events[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(await handle.cancel(), true);
+  assert.equal(statusPolls, 2, 'House status must reach a finished, idle-confirmed state');
+  await assert.rejects(pending);
+  await handle.close();
+});
+
+test('Ollama cancellation remains unconfirmed when House reports that the backend is not idle', async () => {
+  const inferenceRequest = request({ request_id: 'req-cancel-not-idle' });
+  const adapter = new OllamaInferenceAdapter({
+    cancelDrainTimeoutMs: 1_000,
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/chat')) {
+        return await new Promise((resolve, reject) => {
+          const abort = () => reject(new Error('local Ollama request aborted'));
+          if (options.signal.aborted) abort();
+          else options.signal.addEventListener('abort', abort, { once: true });
+        });
+      }
+      return new Response(JSON.stringify({
+        request_id: inferenceRequest.request_id,
+        finished: true,
+        backend_idle_confirmed: false,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  const handle = await adapter.startInference(inferenceRequest);
+  const pending = handle.events[Symbol.asyncIterator]().next();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await handle.cancel(), false);
   await assert.rejects(pending);
   await handle.close();
 });
