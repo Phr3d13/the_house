@@ -1074,6 +1074,54 @@ export class ToolExecutor {
             },
             privacy: 'No private conversation, message, prompt, workspace, or memory content is returned.',
           };
+          const page = provenance.lifecycle_work_item;
+          if (page?.type === 'doctor_page') {
+            if (page.status !== 'claimed' || page.payload?.page_kind !== 'owner_pause_review' ||
+                page.payload?.patient_resident_id !== target.id ||
+                typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
+                typeof provenance.call_id !== 'string' || !provenance.call_id) {
+              throw markNotExecuted(new Error('Doctor inspection receipt requires the exact claimed private review page and House turn/call identity'));
+            }
+            const inspectionId = 'doctor-inspection-' + createHash('sha256')
+              .update(`${residentId}:${page.id}:${provenance.turn_id}:${provenance.call_id}`)
+              .digest('hex').slice(0, 32);
+            const snapshotHash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+            const inspectionAt = new Date().toISOString();
+            const existingInspection = this.storage.getAgencyActivity?.(inspectionId) || null;
+            if (existingInspection && (
+              existingInspection.activity_type !== 'doctor_inspection' ||
+              existingInspection.resident_id !== residentId ||
+              existingInspection.details?.page_id !== page.id ||
+              existingInspection.details?.patient_resident_id !== target.id ||
+              existingInspection.details?.turn_id !== provenance.turn_id ||
+              existingInspection.details?.snapshot_hash !== snapshotHash
+            )) {
+              throw markNotExecuted(new Error('Doctor inspection receipt identity conflicts with prior evidence'));
+            }
+            if (!existingInspection) {
+              const savedInspection = this.storage.addAgencyActivity?.({
+                id: inspectionId,
+                resident_id: residentId,
+                activity_type: 'doctor_inspection',
+                status: 'succeeded',
+                summary: `Doctor inspected operational state for ${target.name || target.id}`,
+                details: {
+                  inspection_id: inspectionId,
+                  doctor_resident_id: residentId,
+                  patient_resident_id: target.id,
+                  page_id: page.id,
+                  turn_id: provenance.turn_id,
+                  call_id: provenance.call_id,
+                  snapshot_hash: snapshotHash,
+                  inspected_at: inspectionAt,
+                },
+              });
+              if (!savedInspection) {
+                throw markNotExecuted(new Error('House could not save the Doctor inspection receipt'));
+              }
+            }
+            data = { ...data, inspection_id: inspectionId, inspection_snapshot_hash: snapshotHash };
+          }
         } else if (action === 'report') {
           const target = getTarget(args.resident_id);
           const page = provenance.lifecycle_work_item;
@@ -1082,6 +1130,9 @@ export class ToolExecutor {
               page.payload?.page_kind !== 'owner_pause_review' ||
               page.payload?.patient_resident_id !== target.id) {
             throw markNotExecuted(new Error('A Doctor report must be tied to the exact claimed private review page for this patient'));
+          }
+          if (typeof args.inspection_id !== 'string' || !args.inspection_id.trim()) {
+            throw markNotExecuted(new Error('A successful House inspection receipt is required before submitting a Doctor report'));
           }
           if (!['issue', 'emergency'].includes(args.severity) ||
               !['low', 'medium', 'high'].includes(args.confidence) ||
@@ -1097,6 +1148,18 @@ export class ToolExecutor {
                 typeof args.work_item_id !== 'string' || !args.work_item_id.trim())) ||
               (!args.approval_required && args.proposed_action === 'reconcile_stale_work')) {
             throw markNotExecuted(new Error('Doctor report fields are invalid or incomplete'));
+          }
+          const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
+          if (!inspectionReceipt || inspectionReceipt.activity_type !== 'doctor_inspection' ||
+              inspectionReceipt.status !== 'succeeded' ||
+              inspectionReceipt.resident_id !== residentId ||
+              inspectionReceipt.details?.inspection_id !== args.inspection_id ||
+              inspectionReceipt.details?.doctor_resident_id !== residentId ||
+              inspectionReceipt.details?.patient_resident_id !== target.id ||
+              inspectionReceipt.details?.page_id !== page.id ||
+              inspectionReceipt.details?.turn_id !== provenance.turn_id ||
+              typeof inspectionReceipt.details?.snapshot_hash !== 'string') {
+            throw markNotExecuted(new Error('Doctor report requires a successful House inspection receipt for this exact patient and page in the same private work turn'));
           }
           if (typeof this.storage?.addAgencyActivity !== 'function' ||
               typeof this.storage?.getAgencyActivity !== 'function') {
@@ -1118,6 +1181,9 @@ export class ToolExecutor {
             patient_name: target.name || target.id,
             page_id: page.id,
             incident_id: page.source_id || page.id,
+            inspection_id: args.inspection_id,
+            inspection_turn_id: inspectionReceipt.details.turn_id,
+            inspection_snapshot_hash: inspectionReceipt.details.snapshot_hash,
             severity: args.severity,
             confidence: args.confidence,
             diagnosis: args.diagnosis.trim(),
@@ -2816,6 +2882,7 @@ export class ToolExecutor {
           resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect, report, and reconcile_stale_work; omit for overview.' },
           work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed patient work item ID. Required for reconcile_stale_work and for a report proposing that action.' },
           page_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed Doctor page ID; required for report.' },
+          inspection_id: { type: 'string', minLength: 1, maxLength: 200, description: 'House-issued receipt from a successful inspect of this exact page in the same private work turn; required for report.' },
           severity: { type: 'string', enum: ['issue', 'emergency'] },
           confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
           diagnosis: { type: 'string', minLength: 1, maxLength: 2000 },

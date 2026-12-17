@@ -34,6 +34,11 @@ function createHarness({ patientLifecycle = null } = {}) {
       id, resident_id: 'doctor-a', kind: 'chat', room_id: null,
     } : null,
     getConversationParticipants: () => [],
+    listResidentConversationTurns: () => [],
+    listConversationTurnToolCalls: () => [],
+    listProviderAttempts: () => [],
+    listProviderRecoveryReviews: () => [],
+    listWorkCheckpoints: () => [],
     addAgencyActivity(input) {
       const row = {
         id: input.id || `activity-${activities.size + 1}`,
@@ -65,6 +70,7 @@ function createHarness({ patientLifecycle = null } = {}) {
   const provenance = {
     conversation_id: 'doctor-private',
     turn_id: 'doctor-turn-1',
+    call_id: 'doctor-inspect-call-1',
     lifecycle_work_item: doctorPage,
   };
   return { executor, storage, activities, events, queued, provenance, doctorPage };
@@ -85,10 +91,22 @@ const reportArgs = overrides => ({
   ...overrides,
 });
 
+async function inspectBeforeReport(harness) {
+  const inspection = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_doctor',
+    { action: 'inspect', resident_id: 'patient-a' },
+    createResidentPrincipal('doctor-a'), null, harness.provenance,
+  );
+  assert.equal(inspection.success, true);
+  assert.equal(typeof inspection.data.inspection_id, 'string');
+  return inspection.data.inspection_id;
+}
+
 test('Doctor report is tied to the exact claimed private page and creates an owner-only durable event', async () => {
   const harness = createHarness();
+  const inspectionId = await inspectBeforeReport(harness);
   const result = await harness.executor.executeResidentCapability(
-    'doctor-a', 'house_doctor', reportArgs({ severity: 'emergency' }),
+    'doctor-a', 'house_doctor', reportArgs({ severity: 'emergency', inspection_id: inspectionId }),
     createResidentPrincipal('doctor-a'), null, harness.provenance,
   );
 
@@ -100,6 +118,9 @@ test('Doctor report is tied to the exact claimed private page and creates an own
   const report = [...harness.activities.values()].find(row => row.activity_type === 'doctor_report');
   assert.ok(report);
   assert.equal(report.resident_id, 'doctor-a');
+  assert.equal(report.details.inspection_id, inspectionId);
+  assert.equal(report.details.inspection_turn_id, 'doctor-turn-1');
+  assert.ok([...harness.activities.values()].some(row => row.activity_type === 'doctor_inspection'));
   assert.equal(harness.activities.size > 0, true);
   assert.equal(harness.events.length, 1);
   assert.equal(harness.events[0].scope, 'owner');
@@ -124,9 +145,11 @@ test('Doctor cannot submit a report for an arbitrary patient or a different page
 
 test('a Doctor reconciliation proposal queues one separate exact action item but does not execute it', async () => {
   const harness = createHarness();
+  const inspectionId = await inspectBeforeReport(harness);
   const result = await harness.executor.executeResidentCapability(
     'doctor-a', 'house_doctor',
     reportArgs({
+      inspection_id: inspectionId,
       owner_action_required: true,
       owner_action: 'Approve reconciliation of patient-work-1 after reviewing the evidence.',
       approval_required: true,
