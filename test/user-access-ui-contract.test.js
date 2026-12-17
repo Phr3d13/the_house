@@ -130,8 +130,8 @@ test('server chat UI supports thread switching, group creation, invitations, and
 });
 
 test('owner and user can add participants from the server chat UI', () => {
-  assert.match(client, /addConversationParticipantButton\\.hidden = !\\["owner", "user"\\]\\.includes\\(currentAccessRole\\) \\|\\| !activeConversationId/);
-  assert.match(client, /async function openAddConversationParticipant\\(\\) \\{\\s*if \\(!\\["owner", "user"\\]\\.includes\\(currentAccessRole\\) \\|\\| !activeConversationId\\) return;/);
+  assert.ok(client.includes('addConversationParticipantButton.hidden = !["owner", "user"].includes(currentAccessRole) || !activeConversationId;'));
+  assert.ok(client.includes('if (!["owner", "user"].includes(currentAccessRole) || !activeConversationId) return;'));
 });
 
 test('user conversation sync does not call owner-only runtime recovery APIs', () => {
