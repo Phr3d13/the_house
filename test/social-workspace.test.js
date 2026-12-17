@@ -26,7 +26,11 @@ test("built-in WebUI exposes a separate Social workspace without mixing it into 
 });
 
 test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {
-  const source = await read("src/ui/social-workspace.js");
+  const [source, html] = await Promise.all([
+    read("src/ui/social-workspace.js"),
+    read("index.html"),
+  ]);
+  assert.ok(html.includes(".house-social-message-delivery"), "delivery status labels have a compact transcript style");
   for (const path of [
     "social/inbox",
     "social/notifications?limit=",
@@ -50,6 +54,10 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
   assert.ok(source.includes("sender?.id === this.selfProfile?.actor_id"), "message alignment follows the authenticated sender identity");
   assert.ok(source.includes('resident turn ended as " + delivery'), "failed recipient turns are not reported as sent");
+  assert.ok(source.includes("message.delivery_status"), "transcript messages render the durable recipient-turn status");
+  assert.ok(source.includes("Outcome uncertain — do not resend"), "uncertain outcomes explicitly prevent blind resend");
+  assert.ok(source.includes("message.delivery_updated_at"), "status timestamps survive reconnects with transcript snapshots");
+  assert.ok(source.includes("house-social-message-delivery"), "delivery state has its own accessible label");
   assert.ok(source.includes('["notifications", "Notifications"]'), "human navigation includes a notification center");
   assert.ok(source.includes("handleSocialEvent(type)"), "Social events trigger canonical unread reconciliation");
   assert.ok(source.includes("handleReplayReset()"), "expired event cursors trigger canonical notification reconciliation");

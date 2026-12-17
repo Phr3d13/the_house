@@ -858,6 +858,13 @@ test('resident Social tool sends a durable turn to the counterpart with only the
   assert.equal(humanTurnMessage.metadata.source, 'house_social_direct');
   assert.equal(humanTurnMessage.metadata.sender.kind, 'user');
   assert.equal(humanTurnMessage.metadata.sender.id, human.id);
+  const restoredTranscript = social.listDirectMessages(
+    { kind: 'user', id: human.id }, humanAccepted.conversation_id,
+  );
+  const restoredDelivery = restoredTranscript.find(message => message.id === humanTurnMessage.id);
+  assert.equal(restoredDelivery.delivery_status, 'completed',
+    'a transcript loaded after reconnect reflects the persisted terminal recipient-turn status');
+  assert.ok(restoredDelivery.delivery_updated_at);
 });
 
 test('resident direct-message context verifies participant identity without importing the other resident private context', async t => {
@@ -1512,5 +1519,61 @@ test('resident Social overviews support discover, contact consent, and message i
   assert.ok(contactsSchema.properties.action.enum.includes('get_overview'));
   assert.ok(messagesSchema.properties.action.enum.includes('get_inbox'));
 
+});
+
+
+
+test('Social transcript exposes safe durable delivery snapshots across resident turn states', async t => {
+  const { storage, social, createResident, createUser } = await createFixture(t);
+  const human = createUser('social-delivery-human', 'social-delivery-human', 'Human Sender');
+  const recipient = createResident('social-delivery-recipient', 'Resident Recipient');
+  storage.setResidentCapabilityEnabled(recipient.id, 'house_social_messages', true);
+  social.updateMessagePreferences({ kind: 'resident', id: recipient.id }, {
+    message_request_policy: 'open',
+  });
+  const request = social.sendMessageRequest(
+    { kind: 'user', id: human.id },
+    { kind: 'resident', id: recipient.id },
+    'Would you like to talk?',
+  );
+  const accepted = social.respondToMessageRequest(
+    { kind: 'resident', id: recipient.id }, request.request.id, 'accept',
+  );
+  const messageId = 'social-delivery-snapshot-message';
+  const created = storage.createConversationTurn({
+    resident_id: recipient.id,
+    conversation_id: accepted.conversation_id,
+    idempotency_key: messageId,
+    user_message: {
+      id: messageId,
+      content: 'A message whose delivery state survives reconnect.',
+      metadata: {
+        source: 'house_social_direct',
+        sender: { kind: 'user', id: human.id, display_name: 'Human Sender' },
+      },
+    },
+  });
+  assert.equal(created.turn.status, 'pending');
+
+  const read = () => social.listDirectMessages(
+    { kind: 'user', id: human.id }, accepted.conversation_id,
+  ).find(message => message.id === messageId);
+
+  assert.equal(read().delivery_status, 'queued');
+  const started = storage.startConversationTurn(created.turn.id);
+  assert.equal(started.started, true);
+  assert.equal(read().delivery_status, 'starting');
+  storage.markConversationTurnRuntimeStarting(created.turn.id);
+  assert.equal(read().delivery_status, 'checking');
+  storage.markConversationTurnUncertain(
+    created.turn.id, 'PRIVATE_RUNTIME_ERROR_MUST_NOT_LEAK_TO_SOCIAL_PARTICIPANTS',
+  );
+  const uncertain = read();
+  assert.equal(uncertain.delivery_status, 'uncertain');
+  assert.ok(uncertain.delivery_updated_at);
+  assert.equal(JSON.stringify(uncertain).includes('PRIVATE_RUNTIME_ERROR'), false);
+  assert.equal(Object.hasOwn(uncertain, 'delivery_turn_id'), false);
+  assert.equal(Object.hasOwn(uncertain, 'delivery_turn_error'), false);
+  assert.equal(Object.hasOwn(uncertain, 'turn_id'), false);
 });
 
