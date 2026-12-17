@@ -56,17 +56,12 @@ test('owner can grant a generic Doctor role that exposes metadata and reconciles
   assert.equal(claimed.id, queued.item.id);
   await stack.setOwnerPaused(target.id, true, 'owner_test');
 
-  storage.createWorkCheckpoint({
-    id: 'private-checkpoint',
-    resident_id: target.id,
+  const checkpoint = storage.getWorkCheckpoint(claimed.checkpoint_id);
+  assert.ok(checkpoint, 'claim should create its durable work checkpoint');
+  storage.updateWorkCheckpoint(checkpoint.id, {
     intent: 'PRIVATE CHECKPOINT INTENT',
     next_action: 'PRIVATE CHECKPOINT NEXT ACTION',
     status: 'interrupted',
-    work_item_id: claimed.id,
-    associated_attempt_key: claimed.active_attempt_key,
-    active_attempt_key: claimed.active_attempt_key,
-    origin: 'house_work_stack',
-    created_by: 'house',
   });
 
   const api = new HouseAPI(storage, { workStack: stack });
