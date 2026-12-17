@@ -359,6 +359,94 @@ test('broker reports dispatched cancellation as uncertain when backend does not 
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('broker quarantines only the uncertain provider/model lane until exact owner idle review', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const attempts = new Map();
+  const reviews = new Map();
+  const invocationRows = [];
+  let starts = 0;
+  const storage = {
+    beginProviderAttempt(row) {
+      attempts.set(row.request_id, { ...row, status: 'dispatching' });
+    },
+    markProviderAttemptRunning(requestId) {
+      const row = attempts.get(requestId);
+      if (row) row.status = 'running';
+    },
+    finishProviderAttempt(row) {
+      const attempt = attempts.get(row.request_id);
+      if (!attempt) throw new Error('missing provider attempt');
+      attempt.status = row.status;
+      attempt.error_code = row.error_code;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(attempt =>
+        attempt.provider_id === provider_id &&
+        attempt.model_id === model_id &&
+        attempt.status === 'uncertain' &&
+        reviews.get(attempt.request_id) !== 'confirmed_provider_idle'
+      ).length;
+    },
+    recordInferenceInvocation(row) {
+      invocationRows.push(row);
+    },
+  };
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      starts++;
+      if (req.request_id === 'uncertain-lane-request') {
+        return {
+          events: (async function* () { await new Promise(() => {}); })(),
+          async cancel() { return false; },
+          async close() { return true; },
+        };
+      }
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter], storage });
+
+  await assert.rejects(
+    broker.execute(request({
+      request_id: 'uncertain-lane-request',
+      deadline_at: new Date(Date.now() + 20).toISOString(),
+    })),
+    error => error.code === 'inference_cancellation_unconfirmed',
+  );
+  assert.equal(attempts.get('uncertain-lane-request')?.status, 'uncertain');
+
+  await assert.rejects(
+    broker.execute(request({ request_id: 'blocked-same-lane' })),
+    error => error.code === 'inference_provider_model_quarantined',
+  );
+  assert.equal(starts, 1, 'a quarantined lane must not reach the provider');
+  assert.equal(
+    invocationRows.find(row => row.request_id === 'blocked-same-lane')?.status,
+    'not_dispatched',
+  );
+
+  const otherModel = await broker.execute(request({
+    request_id: 'other-model-remains-available',
+    model: { provider_id: 'fake', model_id: 'other-model' },
+  }));
+  assert.equal(otherModel.status, 'completed');
+  assert.equal(starts, 2, 'a different model lane remains eligible');
+
+  reviews.set('uncertain-lane-request', 'confirmed_provider_idle');
+  const resumed = await broker.execute(request({ request_id: 'same-lane-after-review' }));
+  assert.equal(resumed.status, 'completed');
+  assert.equal(starts, 3, 'the exact provider/model lane reopens after owner confirmation');
+  assert.equal(scheduler.getStats().active, 0);
+});
+
 test('broker borrows coordinator admission without acquiring a second scheduler permit', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new (await import('../src/turn/turn-coordinator.js')).HouseTurnCoordinator({ inferenceScheduler: scheduler });
