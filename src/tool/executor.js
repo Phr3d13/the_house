@@ -913,7 +913,7 @@ export class ToolExecutor {
           const staleClaims = items.filter(item => {
             if (item.status !== 'claimed') return false;
             const expiresAt = Date.parse(item.lease_expires_at || '');
-            return !Number.isFinite(expiresAt) || expiresAt <= now;
+            return Number.isFinite(expiresAt) && expiresAt <= now;
           });
           const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
           const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
@@ -960,9 +960,11 @@ export class ToolExecutor {
           const residents = (Array.isArray(residentsPage) ? residentsPage : residentsPage?.data || [])
             .map(buildSnapshot);
           const total = residentsPage?.pagination?.total ?? residents.length;
-          const nextOffset = offset + residents.length < total ? offset + residents.length : null;
+          const pageStart = offset % limit;
+          const pageResidents = pageStart ? residents.slice(pageStart) : residents;
+          const nextOffset = offset + pageResidents.length < total ? offset + pageResidents.length : null;
           data = {
-            residents,
+            residents: pageResidents,
             total,
             offset,
             next_offset: nextOffset,
@@ -1049,7 +1051,10 @@ export class ToolExecutor {
             throw markNotExecuted(new Error('Long-running work slices use dedicated work-run recovery and are not changed by this caretaker action'));
           }
           const expiresAt = Date.parse(item.lease_expires_at || '');
-          if (Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+          if (!Number.isFinite(expiresAt)) {
+            throw markNotExecuted(new Error('The selected work lease has no verifiable expiry; no maintenance action was taken'));
+          }
+          if (expiresAt > Date.now()) {
             throw markNotExecuted(new Error('The selected work lease has not expired; no maintenance action was taken'));
           }
           const recovery = await recoverClaimedWorkItemAttempt({
