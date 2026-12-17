@@ -269,12 +269,17 @@ test('appointing a Doctor does not recreate an incident that already has a verif
         paused_at: '2026-12-17T10:00:00.000Z',
       },
     }],
-    ['reviewed-a', {
-      id: 'reviewed-a', resident_id: 'patient-a',
+    ['report-a', {
+      id: 'report-a', resident_id: 'doctor-a',
       details: {
-        doctor_record_type: 'incident_reviewed',
-        incident_id: 'owner-pause:patient-a:2026-12-17T10:00:00.000Z',
+        doctor_record_type: 'report',
         report_id: 'doctor-report-a',
+        incident_id: 'owner-pause:patient-a:2026-12-17T10:00:00.000Z',
+        page_id: 'doctor-page-a',
+        patient_resident_id: 'patient-a',
+        inspection_id: 'inspection-a',
+        inspection_turn_id: 'doctor-turn-a',
+        inspection_snapshot_hash: 'verified-snapshot-hash',
       },
     }],
   ]);
