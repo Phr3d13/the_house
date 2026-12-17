@@ -667,17 +667,28 @@ export class ToolExecutor {
         );
       }
       const doctorSourcePage = provenance.lifecycle_work_item;
-      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work' &&
-          doctorSourcePage?.type === 'doctor_page') {
-        throw markNotExecuted(new Error('A Doctor must submit the inspection-backed owner report before requesting reconciliation. House will create a separate follow-up page after the owner can review that report.'));
-      }
-      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work' &&
-          doctorSourcePage?.type === 'doctor_action' &&
-          (doctorSourcePage.status !== 'claimed' ||
-            typeof doctorSourcePage.payload?.report_id !== 'string' ||
-            doctorSourcePage.payload?.patient_resident_id !== args.resident_id ||
-            doctorSourcePage.payload?.work_item_id !== args.work_item_id)) {
-        throw markNotExecuted(new Error('This Doctor follow-up is bound to a different report, patient, or work item; no action was taken.'));
+      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work') {
+        const page = doctorSourcePage;
+        const reportId = page?.payload?.report_id;
+        const report = typeof reportId === 'string'
+          ? this.storage?.getAgencyActivity?.(reportId) : null;
+        const reportDetails = report?.details || {};
+        if (page?.type !== 'doctor_action' || page.status !== 'claimed' ||
+            typeof reportId !== 'string' || !reportId ||
+            page.payload?.patient_resident_id !== args.resident_id ||
+            page.payload?.work_item_id !== args.work_item_id ||
+            page.payload?.proposed_action !== 'reconcile_stale_work' ||
+            getDoctorPrivateActivityType(report) !== 'report' ||
+            report.resident_id !== residentId ||
+            reportDetails.report_id !== reportId ||
+            reportDetails.doctor_resident_id !== residentId ||
+            reportDetails.patient_resident_id !== args.resident_id ||
+            typeof reportDetails.page_id !== 'string' || !reportDetails.page_id ||
+            reportDetails.approval_required !== true ||
+            reportDetails.proposed_action !== 'reconcile_stale_work' ||
+            reportDetails.work_item_id !== args.work_item_id) {
+          throw markNotExecuted(new Error('Doctor reconciliation requires the exact claimed follow-up page created from a durable, inspection-backed owner report for this patient and work item. Generic conversations and review pages cannot request reconciliation.'));
+        }
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
         (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
@@ -1207,8 +1218,9 @@ export class ToolExecutor {
               !['low', 'medium', 'high'].includes(args.confidence) ||
               typeof args.diagnosis !== 'string' || !args.diagnosis.trim() || args.diagnosis.length > 2000 ||
               typeof args.recommendation !== 'string' || !args.recommendation.trim() || args.recommendation.length > 2000 ||
-              !Array.isArray(args.evidence) || args.evidence.length > 8 ||
+              !Array.isArray(args.evidence) || args.evidence.length < 1 || args.evidence.length > 8 ||
               args.evidence.some(entry => typeof entry !== 'string' || !entry.trim() || entry.length > 500) ||
+              (args.severity === 'emergency' && args.confidence === 'low') ||
               typeof args.owner_action_required !== 'boolean' ||
               typeof args.approval_required !== 'boolean' ||
               (args.owner_action_required && (typeof args.owner_action !== 'string' || !args.owner_action.trim() || args.owner_action.length > 1000)) ||
