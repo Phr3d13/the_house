@@ -27,17 +27,32 @@ function isWorkRunWorkItem(item) {
 
 // A successful model turn is not proof that a Doctor completed its review.
 // Only a durable report tied to this exact Doctor, page, and patient closes it.
+function listAllAgencyActivity(storage, residentId) {
+  if (typeof storage?.listAgencyActivity !== 'function') return null;
+  const activities = [];
+  let previousFirstId = null;
+  try {
+    for (let offset = 0; ; offset += 500) {
+      const page = storage.listAgencyActivity(residentId, { limit: 500, offset });
+      if (!Array.isArray(page)) return null;
+      if (page.length === 0) break;
+      if (page[0]?.id && page[0].id === previousFirstId) break;
+      previousFirstId = page[0]?.id || null;
+      activities.push(...page);
+      if (page.length < 500) break;
+    }
+  } catch {
+    return null;
+  }
+  return activities;
+}
+
 function hasVerifiedDoctorPageReport(storage, doctorId, workItem) {
   if (typeof storage?.listAgencyActivity !== 'function') return false;
   const patientId = workItem?.payload?.patient_resident_id;
   if (typeof patientId !== 'string' || !patientId) return false;
-  let activities;
-  try {
-    activities = storage.listAgencyActivity(doctorId, { limit: 500, offset: 0 });
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(activities)) return false;
+  const activities = listAllAgencyActivity(storage, doctorId);
+  if (!activities) return false;
   return activities.some(activity => {
     const details = activity?.details || {};
     return activity?.resident_id === doctorId &&
@@ -65,13 +80,8 @@ function getVerifiedDoctorActionOutcome(storage, doctorId, workItem) {
   const targetWorkItemId = workItem.payload?.work_item_id;
   if (![reportId, patientId, targetWorkItemId].every(value =>
       typeof value === 'string' && value.length > 0)) return null;
-  let activities;
-  try {
-    activities = storage.listAgencyActivity(doctorId, { limit: 500, offset: 0 });
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(activities)) return null;
+  const activities = listAllAgencyActivity(storage, doctorId);
+  if (!activities) return null;
   for (const activity of activities) {
     const details = activity?.details || {};
     if (activity?.resident_id !== doctorId ||
