@@ -590,7 +590,8 @@ export class ToolExecutor {
         );
       }
       const requiresOwnerApproval = OWNER_APPROVAL_CAPABILITIES.has(capability) ||
-        (capability === 'house_manage_interrupted_work' && args.action === 'resume');
+        (capability === 'house_manage_interrupted_work' && args.action === 'resume') ||
+        (capability === 'house_maintain_residents' && args.action === 'reconcile_stale_work');
       if (requiresOwnerApproval) {
         if (!this.approvalManager || typeof this.approvalManager.request !== 'function') {
           throw new Error('Owner approval is unavailable; refusing this protected tool execution.');
@@ -603,7 +604,8 @@ export class ToolExecutor {
           // Recovery decisions are owner attestations about one exact
           // provider/capability operation. Do not inherit or create a
           // conversation-scoped session grant for these tools.
-          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability)
+          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability) ||
+             (capability === 'house_maintain_residents' && args.action === 'reconcile_stale_work')
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
             ? 'Modify files inside the configured workspace. Review the operation, target path, and proposed content carefully. This approval applies to this one invocation only.'
@@ -1983,7 +1985,7 @@ export class ToolExecutor {
                 exposed ? 'available' :
                   discoverable ? 'discoverable' : 'not_exposed_to_this_turn',
               request_via: discoverable && !exposed ? HOUSE_TOOL_CATALOG_NAME : registeredCapability,
-              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability),
+              requires_owner_approval: OWNER_APPROVAL_CAPABILITIES.has(registeredCapability) || registeredCapability === 'house_maintain_residents',
               ...(registeredCapability === 'house_workspace_read' ? {
                 supports_images: false,
                 image_handling: 'Text files only. For PNG, JPEG, or WebP files, use house_workspace_read_image.',
