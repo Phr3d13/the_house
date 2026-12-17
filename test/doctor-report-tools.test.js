@@ -252,3 +252,22 @@ test('appointed Doctor cannot read private autonomy or tool history from a Socia
   assert.match(result.error, /confidentiality/);
 });
 
+
+test('Doctor review slices cannot write patient case details into other resident records', async () => {
+  const harness = createHarness();
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a',
+    'house_save_memory',
+    { type: 'working_note', content: 'Patient A confidential diagnosis and case notes.' },
+    createResidentPrincipal('doctor-a'),
+    null,
+    harness.provenance,
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /Doctor review and action slices/);
+  assert.equal([...harness.activities.values()].some(row =>
+    row.activity_type === 'memory' ||
+    JSON.stringify(row.details || {}).includes('confidential diagnosis')),
+  false);
+});

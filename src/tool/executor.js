@@ -622,6 +622,16 @@ export class ToolExecutor {
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
       (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
       (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
+    const doctorWorkItem = provenance.lifecycle_work_item;
+    if (['doctor_page', 'doctor_action'].includes(doctorWorkItem?.type) &&
+        isMutatingResidentCapabilityInvocation(capability, args) &&
+        capability !== 'house_doctor') {
+      return {
+        success: false,
+        error: 'Doctor review and action slices may only perform their bounded house_doctor operation. Patient case details must not be written to memories, documents, workspace, messages, or other resident records.',
+        not_executed: true,
+      };
+    }
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
