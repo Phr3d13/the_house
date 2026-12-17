@@ -1207,7 +1207,17 @@ export class HouseServer {
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(path) && req.method === 'POST' ||
               /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(path) && req.method === 'POST' ||
-              /^conversations\/[^/]+\/invitations$/.test(path) && req.method === 'POST';
+              /^conversations\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
+              path === 'social/instance' && req.method === 'GET' ||
+              path === 'social/profile' && ['GET', 'PATCH'].includes(req.method) ||
+              path === 'social/preferences' && ['GET', 'PATCH'].includes(req.method) ||
+              path === 'social/discover' && req.method === 'GET' ||
+              path === 'social/contacts' && req.method === 'GET' ||
+              path === 'social/requests' && ['GET', 'POST'].includes(req.method) ||
+              /^social\/requests\/[^/]+\/(accept|decline|withdraw)$/.test(path) && req.method === 'POST' ||
+              /^social\/contacts\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
+              path === 'social/blocks' && req.method === 'GET' ||
+              /^social\/blocks\/(user|resident)\/[^/]+$/.test(path) && ['PUT', 'DELETE'].includes(req.method);
             if (!allowed) {
               res.writeHead(403, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ success: false, error: 'This action is not available to a user account' }));
@@ -2810,6 +2820,89 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // House Social is an actor-level API, not resident-home access. Human
+      // requests act only as the authenticated House user. Resident requests
+      // are performed through trusted, explicitly granted resident tools.
+      if (path === 'social/instance' && method === 'GET') {
+        const result = this.api.getSocialInstance();
+        return { statusCode: result.success ? 200 : 503, body: result };
+      }
+      if (path === 'social/audit' && method === 'GET') {
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        }
+        const result = this.api.listSocialAuditEvents({
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        });
+        return { statusCode: result.success ? 200 : 400, body: result };
+      }
+      if (path.startsWith('social/')) {
+        if (principal?.kind !== 'user') {
+          return { statusCode: 403, body: { success: false, error: 'House Social actions require an authenticated human or trusted resident capability' } };
+        }
+        const actor = { kind: 'user', id: principal.subjectId };
+        const finish = (result, successStatus = 200) => ({
+          statusCode: result.success ? successStatus : 400,
+          body: result,
+        });
+
+        if (path === 'social/profile' && method === 'GET') {
+          return finish(this.api.getSocialProfile(actor));
+        }
+        if (path === 'social/profile' && method === 'PATCH') {
+          return finish(this.api.updateSocialProfile(actor, body || {}));
+        }
+        if (path === 'social/preferences' && method === 'GET') {
+          return finish(this.api.getSocialContactPreferences(actor));
+        }
+        if (path === 'social/preferences' && method === 'PATCH') {
+          return finish(this.api.updateSocialContactPreferences(actor, body || {}));
+        }
+        if (path === 'social/discover' && method === 'GET') {
+          return finish(this.api.discoverSocialActors(actor, {
+            query: query.q || '',
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 20, 1), 50),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          }));
+        }
+        if (path === 'social/contacts' && method === 'GET') {
+          return finish(this.api.listSocialContacts(actor));
+        }
+        if (path === 'social/requests' && method === 'GET') {
+          return finish(this.api.listSocialContactRequests(actor, {
+            direction: query.direction || 'incoming',
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          }));
+        }
+        if (path === 'social/requests' && method === 'POST') {
+          const result = this.api.sendSocialContactRequest(actor, body || {});
+          return finish(result, result.data?.created ? 201 : 200);
+        }
+        let match = path.match(/^social\/requests\/([^/]+)\/(accept|decline|withdraw)$/);
+        if (match && method === 'POST') {
+          const [, requestId, action] = match;
+          const result = action === 'withdraw'
+            ? this.api.withdrawSocialContactRequest(actor, requestId)
+            : this.api.respondSocialContactRequest(actor, requestId, action);
+          return finish(result);
+        }
+        match = path.match(/^social\/contacts\/(user|resident)\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          return finish(this.api.removeSocialContact(actor, match[1], match[2]));
+        }
+        if (path === 'social/blocks' && method === 'GET') {
+          return finish(this.api.listSocialBlocks(actor));
+        }
+        match = path.match(/^social\/blocks\/(user|resident)\/([^/]+)$/);
+        if (match && method === 'PUT') {
+          return finish(this.api.blockSocialActor(actor, match[1], match[2]));
+        }
+        if (match && method === 'DELETE') {
+          return finish(this.api.unblockSocialActor(actor, match[1], match[2]));
+        }
+      }
 
       // The only unauthenticated API v1 paths are the explicit worker protocol.
       // Enrollment keys are single-use; heartbeats require a node-scoped token.
