@@ -33,6 +33,8 @@ The review runs as a private bounded House work cycle. The Doctor is instructed 
 
 House records an inspection receipt containing the exact Doctor, patient, page, turn and tool-call identity, plus a hash of the inspected operational snapshot. A report is accepted only when it references a successful receipt for the same patient, page and private work turn. A Doctor's narrative alone is not accepted as proof that House inspection occurred.
 
+House also verifies the durable report after the model turn ends. A page is not marked complete merely because the Doctor produced a successful-looking response: the persisted report must match the exact Doctor, page and patient and carry its inspection provenance. If a cycle ends without that record, House keeps the page pending and retries with bounded exponential backoff (30 seconds up to 15 minutes). The review remains open rather than being silently counted as examined.
+
 ### Severity
 
 - **Issue** is the default classification. A pause, a stale-looking queue entry, an unavailable probe, or uncertainty alone is not an emergency.
@@ -75,6 +77,7 @@ This is an in-House access and handling policy, **not legal doctor-patient privi
 |---|---|
 | A paused resident has no Doctor page | Confirm a Doctor capability is enabled. If it was enabled after the pause, the capability appointment path should backfill the page. Check the lifecycle response for a paging error. |
 | The page exists but the Doctor does not process it | Confirm the Doctor is active, autonomy-enabled, not owner-paused, and not under provider/capability uncertainty. The page remains pending while a gate is closed. |
+| The Doctor cycle ran but no report appeared | House leaves the page open unless a matching, inspection-verified report is durable. Check the Doctor's private work/activity history and inference errors; House retries the page with bounded backoff. |
 | A Doctor report is rejected | Confirm the Doctor used `inspect` for the patient in the same private work cycle and submitted the exact returned `inspection_id` and page ID. |
 | A proposed recovery is blocked | Read the exact reason in the owner report. House deliberately refuses unverifiable leases, live claims, multiple claims, work runs, and active/uncertain inference. |
 | The owner inbox is empty after a report | Refresh the owner workspace to reload durable reports. If it remains empty, inspect the Doctor activity and server logs for the recorded event/dispatch error. |
