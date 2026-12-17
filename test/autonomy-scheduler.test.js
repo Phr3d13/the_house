@@ -3353,3 +3353,48 @@ test('human interaction leases defer autonomy and the final release resumes queu
   assert.equal(calls[0].id, 'resident-attended');
   assert.equal(settings.get('resident-attended').last_status, 'completed');
 });
+
+
+test('autonomy scheduler scans residents beyond the first thousand', async () => {
+  const residents = Array.from({ length: 1003 }, (_, index) => ({
+    id: `fleet-resident-${String(index + 1).padStart(4, '0')}`,
+    status: index === 1002 ? 'active' : 'deactivated',
+  }));
+  const requestedPages = [];
+  const evaluatedResidents = [];
+  const storage = {
+    listResidents({ page = 1, perPage = 20 } = {}) {
+      requestedPages.push(page);
+      const totalPages = Math.ceil(residents.length / perPage);
+      return {
+        data: residents.slice((page - 1) * perPage, page * perPage),
+        pagination: { page, per_page: perPage, total: residents.length, total_pages: totalPages },
+      };
+    },
+    getResidentAutonomySettings() {
+      return { enabled: false };
+    },
+  };
+  const workStack = {
+    getAdmissionPriority() { return 0; },
+    list(residentId) {
+      evaluatedResidents.push(residentId);
+      return { mode: 'asleep', reason: 'idle', items: [], owner_paused: false };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack,
+    api: {},
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.ok(requestedPages.includes(2), 'the scheduler must fetch the second resident page');
+  assert.ok(evaluatedResidents.includes('fleet-resident-1003'),
+    'an active resident beyond the first 1,000 records must be evaluated');
+});
