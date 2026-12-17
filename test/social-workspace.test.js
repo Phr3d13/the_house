@@ -35,6 +35,7 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.match(source, /Decline/);
   assert.match(source, /Withdraw/);
   assert.match(source, /Send message/);
+  assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
 });
 
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
@@ -48,6 +49,7 @@ test("owner inspector uses only dedicated audited GET endpoints and renders no c
   assert.ok(ownerView.includes("Recent inspection history"));
   assert.equal(ownerView.includes("this.post("), false);
   assert.equal(ownerView.includes("method: \"POST\""), false);
+  assert.ok(ownerView.includes("/messages?limit=200&offset="), "owner transcripts are paginated");
 });
 
 test("Social browser content uses textContent and is served and fingerprinted as a first-party asset", async () => {
