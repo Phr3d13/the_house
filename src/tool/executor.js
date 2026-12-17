@@ -2742,6 +2742,48 @@ export class ToolExecutor {
         ...(ephemeralImages.length ? { ephemeral_images: ephemeralImages } : {}),
       };
     } catch (error) {
+      // Once the owner has approved a Doctor follow-up, a fresh House
+      // preflight may still refuse it because the patient or exact claim
+      // changed while approval was pending. Persist that exact refusal as a
+      // terminal, non-mutating result so the Doctor does not ask repeatedly.
+      const doctorActionPage = provenance?.lifecycle_work_item;
+      const doctorActionPayload = doctorActionPage?.payload || {};
+      if (capability === 'house_doctor' && args.action === 'reconcile_stale_work' &&
+          error?.not_executed === true &&
+          doctorActionPage?.type === 'doctor_action' && doctorActionPage.status === 'claimed' &&
+          typeof doctorActionPayload.report_id === 'string' &&
+          doctorActionPayload.patient_resident_id === args.resident_id &&
+          doctorActionPayload.work_item_id === args.work_item_id) {
+        try {
+          const resultId = `doctor-action-result:${doctorActionPage.id}`;
+          if (!this.storage?.getAgencyActivity?.(resultId)) {
+            this.storage?.addAgencyActivity?.({
+              id: resultId,
+              resident_id: residentId,
+              activity_type: 'decision',
+              status: 'blocked',
+              summary: 'House refused the exact Doctor follow-up during post-approval safety verification',
+              details: {
+                doctor_record_type: 'action_result',
+                doctor_resident_id: residentId,
+                report_id: doctorActionPayload.report_id,
+                action_work_item_id: doctorActionPage.id,
+                patient_resident_id: doctorActionPayload.patient_resident_id,
+                target_work_item_id: doctorActionPayload.work_item_id,
+                recovery_action: 'blocked',
+                recovery_classification: 'not_executed',
+                reason: String(error.message || 'House safety verification refused the action').slice(0, 1000),
+              },
+            });
+          }
+        } catch (auditError) {
+          houseDebug.log(capabilityDebugCategory, 'doctor_action_block_audit_failed', {
+            resident_id: residentId,
+            work_item_id: doctorActionPage.id,
+            error: auditError.message,
+          });
+        }
+      }
       houseDebug.error(capabilityDebugCategory, 'capability_failed', error, { capability, resident_id: residentId, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
       return {
