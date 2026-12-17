@@ -1025,9 +1025,7 @@ test('scheduler startup reconciles pending resident requests and preserves muted
 
   const eventBus = new HouseEventBus({ storage });
   const stack = new ResidentWorkStack({ storage });
-  await stack.setMode(resident.id, 'asleep', 'resident_rest', {
-    allowPending: true, residentChoice: true,
-  });
+  await stack.setMode(resident.id, 'awake', 'test_awake');
   const calls = [];
   const { scheduler } = createSocialRequestScheduler({
     storage, social, eventBus, stack, calls,
