@@ -367,11 +367,34 @@ function renderDoctorReports() {
         if (report.approval_required) {
             const approval = document.createElement("p");
             approval.className = "doctor-report-approval";
-            approval.textContent = report.action_queue_status === "queued"
-                ? "A Doctor follow-up is queued. It will request one-use owner approval for this exact action before proceeding."
-                : report.action_queue_status === "blocked"
-                    ? `Approval was not queued: ${report.action_queue_reason || "House could not verify the required safety conditions."}`
-                    : "The Doctor requested owner approval for a specific action.";
+            const actionStatus = report.action_queue_status || "requested";
+            const actionResult = report.action_queue_result || null;
+            if (actionStatus === "queued") {
+                approval.textContent = "A Doctor follow-up is queued. It will request one-use owner approval for this exact action before proceeding.";
+            } else if (actionStatus === "blocked") {
+                approval.textContent = `Approval was not queued: ${report.action_queue_reason || "House could not verify the required safety conditions."}`;
+            } else if (actionStatus === "approval_pending") {
+                approval.textContent = "The Doctor's exact follow-up is waiting for your one-use approval.";
+            } else if (actionStatus === "approval_approved") {
+                approval.textContent = "One-use approval was granted. House is checking the exact recovery outcome; the patient remains owner-paused.";
+            } else if (actionStatus === "denied") {
+                approval.textContent = "The follow-up was denied. No recovery action was performed.";
+            } else if (actionStatus === "approval_expired") {
+                approval.textContent = "The one-use approval request expired before a decision. No recovery action was performed.";
+            } else if (actionStatus === "completed") {
+                const outcome = actionResult?.recovery_action || "completed";
+                approval.textContent = outcome === "blocked"
+                    ? `The approved follow-up was inspected, but House retained the safety hold: ${actionResult?.reason || report.action_queue_reason || "the outcome could not be safely reconciled."} The patient remains owner-paused.`
+                    : `The approved follow-up reached a verified House outcome (${outcome}). The patient remains owner-paused.`;
+            } else if (actionStatus === "failed") {
+                approval.textContent = `The Doctor follow-up failed before a verified action result: ${report.action_queue_reason || "House recorded no successful reconciliation."} The patient remains owner-paused.`;
+            } else if (actionStatus === "unverified") {
+                approval.textContent = "House has no verified outcome for this follow-up. The action remains unverified and the patient remains owner-paused.";
+            } else if (actionStatus === "in_progress") {
+                approval.textContent = "The Doctor is processing the owner-authorized follow-up. The patient remains owner-paused.";
+            } else {
+                approval.textContent = "The Doctor requested owner approval for a specific action.";
+            }
             card.appendChild(approval);
         }
         const actions = document.createElement("div");
