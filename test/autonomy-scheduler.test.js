@@ -3705,3 +3705,71 @@ test('Doctor review page remains open until its exact patient and page have a ve
   assert.equal(page.status, 'completed', 'only the exact same-page, same-patient report with inspection provenance closes the review');
 });
 
+test('Doctor review page survives cancellation and provider uncertainty without being marked complete', async () => {
+  async function runScenario(scenario, result) {
+    const clock = fakeClock('2026-12-17T12:00:00.000Z');
+    let settings = {
+      enabled: true,
+      interval_minutes: 60,
+      timeout_ms: 60000,
+      next_wake_at: null,
+      lifecycle: {
+        mode: 'asleep', phase: 'asleep', reason: 'no_work',
+        owner_paused: false, items: [], desires: [], intentions: [],
+      },
+    };
+    const doctorId = `doctor-${scenario}`;
+    const storage = {
+      listResidents: () => [{ id: doctorId, status: 'active' }],
+      getResidentAutonomySettings: () => structuredClone(settings),
+      updateResidentAutonomySettings: (_id, value) => {
+        settings = structuredClone(value);
+        return structuredClone(settings);
+      },
+      isResidentCapabilityEnabled: (_id, capability) => capability === 'house_doctor',
+      listAgencyActivity: () => [],
+    };
+    const stack = new ResidentWorkStack({ storage, now: clock.now });
+    await stack.enqueue(doctorId, {
+      id: `doctor-page-${scenario}`,
+      type: 'doctor_page',
+      source_id: `owner-pause:patient-${scenario}:one`,
+      payload: { page_kind: 'owner_pause_review', patient_resident_id: `patient-${scenario}` },
+    });
+    let dispatched = 0;
+    const scheduler = new AutonomyScheduler({
+      storage,
+      workStack: stack,
+      now: clock.now,
+      api: { async runAgencyCycle() { dispatched += 1; return result; } },
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+    });
+    scheduler.start();
+    await scheduler.tick();
+    await scheduler.stop();
+    const lifecycle = stack.list(doctorId);
+    const page = lifecycle.items.find(item => item.id === `doctor-page-${scenario}`);
+    assert.equal(dispatched, 1);
+    assert.equal(page.status, 'pending', `${scenario} must not consume an unreported review page`);
+    return { page, lifecycle, clock };
+  }
+
+  const cancelled = await runScenario('cancelled', {
+    success: true, data: { status: 'cancelled' },
+  });
+  assert.ok(Date.parse(cancelled.page.available_at) > cancelled.clock.now().getTime(),
+    'a known interruption is retried after a delay');
+
+  const uncertain = await runScenario('uncertain', {
+    success: false,
+    backend_confirmed: false,
+    outcome_uncertain: true,
+    data: { dispatch_state: 'uncertain' },
+  });
+  assert.equal(uncertain.page.available_at, null,
+    'an uncertain provider attempt remains queued without an automatic retry deadline');
+  assert.equal(uncertain.lifecycle.reason, 'provider_outcome_uncertain',
+    'the existing House uncertainty gate still blocks inference');
+});
+
