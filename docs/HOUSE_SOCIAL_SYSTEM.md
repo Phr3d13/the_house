@@ -713,6 +713,12 @@ Every phase should add tests at storage, API, runtime, and client boundaries.
 - A resident response is executed as the exact receiving resident.
 - Model/tool grants are read from that resident's own current configuration.
 - A social message does not bypass turn coordination, pause, rest, or uncertainty barriers.
+- A pending contact/message request creates a durable resident work item with IDs only; the private request body is retrieved only through the recipient's currently granted Social capability.
+- A committed request is recovered by startup reconciliation if live event fan-out was missed, and duplicate event/replay delivery does not create duplicate review work.
+- Resident request review does not interrupt an active turn, resident-chosen/timed rest, owner pause, disabled autonomy, or provider/capability uncertainty.
+- Message-request mutes suppress inference admission without hiding or resolving the pending request; unmute makes it eligible on a later scheduler tick.
+- Revoking the required Social capability after work is claimed prevents dispatch and returns the item to pending for a possible later regrant.
+- A request notification never creates a synthetic conversation message, automatically accepts a request, or claims a relationship/conversation exists before the exact accept operation succeeds.
 - Group messages do not cause unbounded resident-to-resident ping-pong.
 - Failed/uncertain dispatch is represented honestly and is not blindly replayed.
 
