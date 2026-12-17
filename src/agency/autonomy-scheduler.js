@@ -642,11 +642,38 @@ export class AutonomyScheduler {
     return !queued.duplicate;
   }
 
+  #listAllResidents() {
+    // listResidents() is paginated. A single 1,000-row request silently hid
+    // every older resident from admission and startup event reconciliation.
+    // Keep the common case to one query while walking every reported page.
+    const perPage = 1000;
+    const firstPage = this.storage.listResidents({ page: 1, perPage });
+    if (Array.isArray(firstPage)) return firstPage;
+
+    const residents = Array.isArray(firstPage?.data) ? [...firstPage.data] : [];
+    const reportedPages = Number(firstPage?.pagination?.total_pages);
+    const reportedTotal = Number(firstPage?.pagination?.total);
+    const totalPages = Number.isSafeInteger(reportedPages) && reportedPages >= 1
+      ? reportedPages
+      : Number.isSafeInteger(reportedTotal) && reportedTotal >= 0
+        ? Math.ceil(reportedTotal / perPage)
+        : 1;
+
+    for (let page = 2; page <= totalPages; page += 1) {
+      const result = this.storage.listResidents({ page, perPage });
+      const rows = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.data) ? result.data : [];
+      if (!rows.length) break;
+      residents.push(...rows);
+    }
+    return residents;
+  }
+
   async #reconcilePendingSocialRequests() {
     const socialService = this.api.socialService;
     if (!socialService || typeof this.storage.listResidents !== 'function') return 0;
-    const listed = this.storage.listResidents({ perPage: 1000 });
-    const residents = Array.isArray(listed) ? listed : (listed?.data || []);
+    const residents = this.#listAllResidents();
     let queuedCount = 0;
     const sources = [
       {
@@ -905,8 +932,7 @@ export class AutonomyScheduler {
   }
 
   async #runDueResidents() {
-    const listed = this.storage.listResidents({ perPage: 1000 });
-    const residents = Array.isArray(listed) ? listed : (listed?.data || []);
+    const residents = this.#listAllResidents();
     this.pendingWakeResidents.clear();
     const now = this.now();
     const nowMs = now.getTime();

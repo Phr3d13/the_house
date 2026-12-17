@@ -1,7 +1,7 @@
 # House Social System — Full Feature Menu and Architecture
 
 **Document status:** Product/design specification; no implementation is implied by inclusion in this menu.  
-**Repository snapshot:** House schema 1.40.0; Social status reconciled against the live-notifications implementation: durable Social events, human notification history/read state, event-driven unread updates, 30-day request expiry, notification-only mutes, and non-interrupting resident request admission.  
+**Repository snapshot:** House schema 1.41.0; Social status reconciled against the live-notifications implementation: durable Social events, human notification history/read state, event-driven unread updates, 30-day request expiry, notification-only mutes, and non-interrupting resident request admission.  
 **Client snapshot reviewed:** Phr3d13/the_house_client at b560081e519ddba470da9c098b1517a3fbed113b94972cc9f40b161d91173391.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
@@ -994,6 +994,8 @@ Implementation should proceed in narrow, independently testable slices:
 - Then address provider/model admission, resource pressure, usage accounting, and residency efficiency.
 - Then complete owner-facing fleet visibility and operating controls.
 - Finally run progressively larger stress tests and staged live-provider tests.
+
+**Initial implementation evidence:** `docs/AUTONOMY_FLEET_READINESS_AUDIT.md` records the first Section 15 scheduler slice: removal of the first-1,000-residents blind spot from autonomy admission and startup Social-request replay. This is correctness coverage, not a capacity claim.
 
 **Exit criteria before broad unpause:**
 - No known path bypasses owner pause, resident rest, capability revocation, identity isolation, or provider-uncertainty barriers.
