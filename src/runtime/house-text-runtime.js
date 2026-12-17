@@ -139,7 +139,9 @@ export const HOUSE_CONVERSATION_CONTINUITY_GUIDANCE = [
 
 export function buildHouseTurnClosureGuidance(availableCapabilities = []) {
   const available = new Set(Array.isArray(availableCapabilities) ? availableCapabilities : []);
-  const canSearchMemories = available.has('house_search_memories') || available.has('house_list_memories');
+  const canSearchMemoryRecords = available.has('house_search_memories');
+  const canListMemories = available.has('house_list_memories');
+  const canSearchMemories = canSearchMemoryRecords || canListMemories;
   const canSearchExperiences = available.has('house_search_experiences');
   const canSaveMemory = available.has('house_save_memory');
   const guidance = [
@@ -148,21 +150,42 @@ export function buildHouseTurnClosureGuidance(availableCapabilities = []) {
   ];
 
   if (canSearchMemories || canSearchExperiences) {
-    guidance.push(
-      'When prior knowledge or an earlier interaction matters, use the House tool catalog to discover the enabled memory or experience retrieval capability that matches the question. An empty result from one record source says nothing about a different source. Never claim you searched a source unless you actually invoked its retrieval tool.'
+    const retrievalGuidance = [
+      'CATALOG-FIRST RETRIEVAL: In catalog mode, memory and experience retrieval functions are intentionally omitted from the initial callable-function list. Their absence from that first list is expected, not evidence that retrieval is unavailable. Do not tell the owner that no retrieval tool is loaded or that you cannot check until you have searched house_tool_catalog.',
+    ];
+    if (canSearchMemoryRecords) {
+      retrievalGuidance.push(
+        'For saved durable-memory lookups, first call house_tool_catalog with query="house_search_memories". Do not substitute an experience search or a document search for saved-memory retrieval.'
+      );
+    }
+    if (canListMemories) {
+      retrievalGuidance.push(
+        'When browsing saved memory entries rather than searching for a specific fact, first call house_tool_catalog with query="house_list_memories".'
+      );
+    }
+    if (canSearchExperiences) {
+      retrievalGuidance.push(
+        'For prior conversations, autonomy activity, or what happened in an earlier interaction, first call house_tool_catalog with query="house_search_experiences". This is distinct from saved-memory retrieval.'
+      );
+    }
+    retrievalGuidance.push(
+      'When catalog discovery returns a matching function definition, House supplies that full definition on the next inference step. On that next step, invoke the exact returned retrieval function and inspect its actual result; the catalog call itself is not a search of the records. If discovery returns no matching enabled function or the retrieval call fails, report that precise outcome. An empty result from one record source says nothing about a different source. Never claim you searched a source unless you actually invoked its retrieval tool.'
     );
+    guidance.push(...retrievalGuidance);
   } else {
     guidance.push(
-      'When prior knowledge or an earlier interaction matters, check the House tool catalog for an enabled retrieval capability. If none is available, say that you could not search the relevant House records; do not claim no record exists.'
+      'When prior knowledge or an earlier interaction matters, check house_tool_catalog for an enabled retrieval capability. Only after discovery returns no matching enabled function may you say you could not search the relevant House records; do not claim that no record exists.'
     );
   }
 
   if (canSaveMemory) {
     guidance.push(
       'MEMORY CHECKPOINT: Before ending a meaningful turn or yielding a work slice, review whether it produced durable, reliable, novel knowledge that is likely to help in a future interaction. Explicit requests to remember something take priority. Save only a concise takeaway with its reason and type; skip routine chatter, temporary details, speculation, duplicates, and sensitive personal information unless explicitly permitted.',
-      canSearchMemories
+      canSearchMemoryRecords
         ? 'Before saving, search existing memories for the same fact or a newer/conflicting version and update your understanding rather than creating a duplicate.'
-        : 'A memory-search capability is not enabled for this turn. Do not claim you checked for duplicates or conflicting versions.',
+        : canListMemories
+          ? 'Before saving, browse the available saved-memory entries for an obvious duplicate or newer/conflicting version when feasible; do not describe this as a focused memory search.'
+          : 'A memory-search capability is not enabled for this turn. Do not claim you checked for duplicates or conflicting versions.',
       'Use house_save_memory only when something merits retention. Include source_experience_ids only when you have exact supporting experience IDs; never invent provenance. A successful save result is required before saying something was remembered.'
     );
   } else {
