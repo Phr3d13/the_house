@@ -1841,11 +1841,38 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
       owner_action_required: false, approval_required: false,
     },
   });
+  const patient = server.storage.getResident('doctor-report-patient-boundary');
+  server.storage.addAgencyActivity({
+    id: 'doctor-incident-boundary',
+    resident_id: patient.id,
+    activity_type: 'note',
+    status: 'open',
+    summary: 'Confidential Doctor incident marker',
+    details: {
+      doctor_record_type: 'incident',
+      incident_id: 'owner-pause:doctor-report-patient-boundary:one',
+      marker: 'CONFIDENTIAL_OWNER_PAUSE_INCIDENT',
+    },
+  });
+  server.storage.addAgencyActivity({
+    id: 'doctor-incident-assignment-boundary',
+    resident_id: patient.id,
+    activity_type: 'note',
+    status: 'queued',
+    summary: 'Confidential Doctor assignment marker',
+    details: {
+      doctor_record_type: 'incident_assignment',
+      incident_id: 'owner-pause:doctor-report-patient-boundary:one',
+      assignment_id: 'assignment-boundary',
+      marker: 'CONFIDENTIAL_DOCTOR_ASSIGNMENT',
+    },
+  });
   const user = server.storage.createHouseUser({
     login_name: 'doctor-report-boundary-user',
     display_name: 'Doctor Report Boundary User',
   });
   server.storage.grantHouseUserResidentAccess(user.id, doctor.id);
+  server.storage.grantHouseUserResidentAccess(user.id, patient.id);
   const credential = createUserApiKey();
   server.storage.createHouseUserApiKey({
     user_id: user.id, key_hash: credential.key_hash, key_prefix: credential.key_prefix,
@@ -1879,6 +1906,12 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
     headers: { 'X-API-Key': ungrantedCredential.key },
   });
   assert.equal(ungrantedActivity.status, 404, 'resident activity remains scoped to explicit resident grants');
+  const patientActivity = await fetch(`${baseUrl}/api/v1/residents/${patient.id}/activity`, {
+    headers: userHeaders,
+  });
+  assert.equal(patientActivity.status, 200);
+  assert.doesNotMatch(JSON.stringify(await patientActivity.json()),
+    /CONFIDENTIAL_OWNER_PAUSE_INCIDENT|CONFIDENTIAL_DOCTOR_ASSIGNMENT|owner-pause:doctor-report-patient-boundary/);
 
   const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
   assert.equal(ownerList.status, 200);
