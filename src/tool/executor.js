@@ -1,3 +1,4 @@
+import { hasDoctorConfidentiality } from '../security/doctor-confidentiality.js';
 /**
  * Tool Executor - Executes registered tools
  * Handles the runtime execution of tool calls from residents
@@ -567,6 +568,33 @@ export class ToolExecutor {
         return {
           success: false,
           error: 'Doctor maintenance cannot run in a conversation with other accepted participants.',
+          not_executed: true,
+        };
+      }
+    }
+    const doctorPrivateHistoryCapabilities = new Set([
+      'house_list_autonomy_sessions',
+      'house_read_autonomy_session',
+      'house_list_tool_history',
+      'house_read_tool_call',
+    ]);
+    if (doctorPrivateHistoryCapabilities.has(capability) &&
+        hasDoctorConfidentiality(this.storage, residentId)) {
+      const conversationId = provenance.conversation_id;
+      const conversation = typeof conversationId === 'string'
+        ? this.storage.getConversation?.(conversationId) : null;
+      let participants = null;
+      if (conversation && typeof this.storage.getConversationParticipants === 'function') {
+        try { participants = this.storage.getConversationParticipants(conversationId); } catch { participants = null; }
+      }
+      if (!conversation || conversation.resident_id !== residentId ||
+          conversation.kind !== 'autonomy' || conversation.room_id ||
+          !Array.isArray(participants) || participants.some(participant =>
+            participant?.status === 'accepted' &&
+            !(participant.participant_kind === 'resident' && participant.participant_id === residentId))) {
+        return {
+          success: false,
+          error: 'House Doctor confidentiality prevents access to private autonomy-session and tool history outside the Doctor’s private House work context.',
           not_executed: true,
         };
       }
@@ -2875,7 +2903,7 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential: do not repeat them to other residents or in shared rooms. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=report is allowed only while processing the exact claimed private doctor_page work item, requires a successful House inspection receipt from the same patient/page/turn, and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
+      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential in every context, not only when using this tool. Never repeat patient identity, case details, diagnoses, evidence, page IDs, or reports to other residents or users in direct messages, shared rooms, documents, memories, workspace content, or any other channel. Do not save patient-specific findings to long-term memory, scratch, documents, or shared House content; the durable owner-only Doctor report is the official record. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=report is allowed only while processing the exact claimed private doctor_page work item, requires a successful House inspection receipt from the same patient/page/turn, and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['overview', 'inspect', 'report', 'reconcile_stale_work'] },

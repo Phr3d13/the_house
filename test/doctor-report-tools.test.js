@@ -228,3 +228,27 @@ test('Doctor report cannot be submitted without a same-turn inspection receipt',
   assert.equal(harness.events.length, 0);
 });
 
+
+test('appointed Doctor cannot read private autonomy or tool history from a Social conversation', async () => {
+  const harness = createHarness();
+  harness.storage.getConversation = id => id === 'doctor-social'
+    ? { id, resident_id: 'doctor-a', kind: 'social_direct', room_id: null }
+    : id === 'doctor-private'
+      ? { id, resident_id: 'doctor-a', kind: 'autonomy', room_id: null }
+      : null;
+  harness.storage.getConversationParticipants = id => id === 'doctor-social'
+    ? [
+        { participant_kind: 'resident', participant_id: 'doctor-a', status: 'accepted' },
+        { participant_kind: 'resident', participant_id: 'patient-a', status: 'accepted' },
+      ]
+    : [{ participant_kind: 'resident', participant_id: 'doctor-a', status: 'accepted' }];
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_read_autonomy_session', { turn_id: 'confidential-review-turn' },
+    createResidentPrincipal('doctor-a'), null,
+    { conversation_id: 'doctor-social' },
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /confidentiality/);
+});
+

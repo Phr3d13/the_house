@@ -279,3 +279,83 @@ test('cursor paging reads the earliest unseen messages instead of the newest bou
   assert.equal(secondMessages.at(-1).source_id, 'new-119');
 });
 
+
+test('Doctor experience retrieval omits confidential reports and internal/shared conversations', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-doctor-experience-privacy-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const doctor = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000901',
+    name: 'Confidential Doctor', system_prompt: 'Test', state: {},
+  });
+  const patient = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000902',
+    name: 'Other Resident', system_prompt: 'Test', state: {},
+  });
+  storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', true);
+
+  const privateChat = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000903',
+    resident_id: doctor.id, summary: 'Ordinary private conversation',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000904',
+    conversation_id: privateChat.id, role: 'assistant',
+    content: 'Ordinary private conversation content.',
+  });
+  const autonomy = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000905',
+    resident_id: doctor.id, summary: 'Confidential Doctor review work',
+    kind: 'autonomy',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000906',
+    conversation_id: autonomy.id, role: 'user',
+    content: 'PRIVATE_PATIENT_AUTONOMY_PAGE',
+  });
+  const shared = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000907',
+    resident_id: doctor.id, summary: 'Shared Doctor conversation',
+    participant_resident_ids: [patient.id],
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000908',
+    conversation_id: shared.id, role: 'user',
+    content: 'PRIVATE_PATIENT_SHARED_CONTENT',
+  });
+  storage.addAgencyActivity({
+    id: '00000000-0000-4000-8000-000000000909',
+    resident_id: doctor.id, activity_type: 'doctor_report',
+    summary: 'PRIVATE_PATIENT_DOCTOR_REPORT',
+    details: { report_id: 'report-private', diagnosis: 'PRIVATE_PATIENT_DIAGNOSIS' },
+  });
+  storage.addAgencyActivity({
+    id: '00000000-0000-4000-8000-000000000910',
+    resident_id: doctor.id, activity_type: 'doctor_inspection',
+    summary: 'PRIVATE_PATIENT_INSPECTION_RECEIPT',
+    details: { snapshot_hash: 'private-hash' },
+  });
+  storage.addAgencyActivity({
+    resident_id: doctor.id, activity_type: 'decision',
+    summary: 'Non-confidential Doctor activity',
+  });
+
+  const api = new HouseAPI(storage);
+  const response = api.listExperiences(doctor.id, { limit: 100 });
+  assert.equal(response.success, true);
+  const serialized = JSON.stringify(response.data.events);
+  assert.doesNotMatch(serialized, /PRIVATE_PATIENT_AUTONOMY_PAGE|PRIVATE_PATIENT_SHARED_CONTENT|PRIVATE_PATIENT_DOCTOR_REPORT|PRIVATE_PATIENT_DIAGNOSIS|PRIVATE_PATIENT_INSPECTION_RECEIPT/);
+  assert.match(serialized, /Ordinary private conversation content/);
+  assert.match(serialized, /Non-confidential Doctor activity/);
+
+  const executor = new ToolExecutor({ storage });
+  const search = await executor.executeResidentCapability(
+    doctor.id, 'house_search_experiences', { query: 'PRIVATE_PATIENT', limit: 20 },
+    createResidentPrincipal(doctor.id),
+  );
+  assert.equal(search.success, true);
+  assert.equal(search.data.matches.length, 0);
+});
+
