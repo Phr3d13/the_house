@@ -736,6 +736,13 @@ export class HouseInferenceBroker {
         providerAttemptStarted=true;
       }
       await onDispatch?.();
+      // The dispatch observer may await durable House work. Re-check after it
+      // so an uncertainty discovered during that wait cannot slip past the
+      // provider/model quarantine.
+      this.#assertProviderModelLaneAvailable(
+        normalized.model.provider_id,
+        normalized.model.model_id,
+      );
       dispatched = true;
       reportLifecycle('provider.dispatch_started', { thinking_mode: thinkingMode });
       houseDebug.log('inference', 'provider_dispatch', { request_id: normalized.request_id, turn_id: normalized.turn_id, resident_id: normalized.resident_id, model: modelKey, thinking_mode: thinkingMode });
