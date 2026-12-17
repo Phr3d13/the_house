@@ -5,7 +5,7 @@
  * it advances durable resident-owned work while preserving one inference at a
  * time. Inference slices are bounded; a resident's waking period is not.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ResidentWorkStack } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import {
@@ -80,7 +80,126 @@ export class AutonomyScheduler {
   }
 
 
-  async #blockResidentRecovery(residentId, reason, message) {
+  async #pageAppointedDoctors(residentId, reason, incident = {}) {
+    const patient = this.storage.getResident?.(residentId) || null;
+    const incidentKey = incident.incident_id || incident.attempt_key ||
+      incident.work_item_id || incident.work_run_id || incident.turn_id || reason;
+    const pageId = createHash('sha256')
+      .update(`${residentId}\\0${reason}\\0${incidentKey}`)
+      .digest('hex')
+      .slice(0, 32);
+    const page = {
+      page_id: pageId,
+      severity: 'urgent',
+      page_type: 'recovery_safety_hold',
+      created_at: this.now().toISOString(),
+      patient_resident_id: residentId,
+      patient_name: patient?.name || 'Unknown resident',
+      reason: String(reason || 'recovery_blocked').slice(0, 120),
+      work_item_id: typeof incident.work_item_id === 'string' ? incident.work_item_id : null,
+      work_run_id: typeof incident.work_run_id === 'string' ? incident.work_run_id : null,
+      turn_id: typeof incident.turn_id === 'string' ? incident.turn_id : null,
+      title: 'House Doctor page: recovery safety hold',
+      summary: 'House placed another resident on a recovery safety hold because it could not establish a safe work-attempt outcome.',
+      next_action: 'Inspect this resident with house_doctor action=inspect. Diagnose from operational metadata only; do not access private conversations or alter patient work without the exact one-use owner approval.',
+    };
+
+    let residents;
+    try {
+      residents = this.#listAllResidents();
+    } catch (error) {
+      houseDebug.log('doctor_pager', 'doctor_page_recipient_scan_failed', {
+        patient_resident_id: residentId,
+        page_id: pageId,
+        error: error.message,
+      });
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'doctor_page',
+        status: 'undelivered',
+        summary: 'House could not identify an appointed Doctor for an operational page.',
+        details: { page_id: pageId, reason: page.reason },
+      });
+      return { page_id: pageId, queued: 0, woken: 0 };
+    }
+
+    const doctors = residents.filter(candidate =>
+      candidate?.id && candidate.id !== residentId &&
+      (!candidate.status || candidate.status === 'active') &&
+      this.storage.isResidentCapabilityEnabled?.(candidate.id, 'house_doctor') === true
+    );
+    let queuedCount = 0;
+    let wakeCount = 0;
+    for (const doctor of doctors) {
+      const sourceId = `doctor-page:${pageId}`;
+      try {
+        const queued = await this.workStack.enqueue(doctor.id, {
+          id: sourceId,
+          type: 'doctor_page',
+          source_id: sourceId,
+          payload: page,
+        });
+        if (queued.duplicate) {
+          if (queued.item?.status === 'pending' &&
+              this.wakeResident(doctor.id, { externalEvent: true })) wakeCount += 1;
+          continue;
+        }
+        queuedCount += 1;
+        const woke = this.wakeResident(doctor.id, { externalEvent: true });
+        if (woke) wakeCount += 1;
+        this.storage.addAgencyActivity?.({
+          resident_id: doctor.id,
+          activity_type: 'doctor_page',
+          status: woke ? 'paged' : 'queued',
+          summary: `House sent an operational recovery page concerning ${page.patient_name}.`,
+          details: page,
+        });
+      } catch (error) {
+        houseDebug.log('doctor_pager', 'doctor_page_enqueue_failed', {
+          doctor_resident_id: doctor.id,
+          patient_resident_id: residentId,
+          page_id: pageId,
+          error: error.message,
+        });
+      }
+    }
+
+    if (!doctors.length) {
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'doctor_page',
+        status: 'unassigned',
+        summary: 'House could not page a Doctor because no other active resident currently holds the Doctor appointment.',
+        details: { page_id: pageId, reason: page.reason },
+      });
+    } else if (queuedCount > 0 || wakeCount > 0) {
+      this.storage.addAgencyActivity?.({
+        resident_id: residentId,
+        activity_type: 'doctor_page',
+        status: wakeCount > 0 ? 'paged' : 'queued',
+        summary: wakeCount > 0
+          ? `House paged ${wakeCount} appointed Doctor resident(s) about a recovery safety hold.`
+          : `House queued a recovery page for ${doctors.length} appointed Doctor resident(s); their admission gates remain authoritative.`,
+        details: {
+          page_id: pageId,
+          reason: page.reason,
+          doctor_resident_ids: doctors.map(doctor => doctor.id),
+          queued_count: queuedCount,
+          wake_count: wakeCount,
+        },
+      });
+    }
+    houseDebug.log('doctor_pager', 'doctor_page_created', {
+      page_id: pageId,
+      patient_resident_id: residentId,
+      doctor_resident_ids: doctors.map(doctor => doctor.id),
+      queued_count: queuedCount,
+      wake_count: wakeCount,
+    });
+    return { page_id: pageId, queued: queuedCount, woken: wakeCount };
+  }
+
+  async #blockResidentRecovery(residentId, reason, message, incident = {}) {
     await this.workStack.setMode(residentId, 'asleep', reason, { allowPending: true });
     const current = this.storage.getResidentAutonomySettings(residentId) || {};
     this.storage.updateResidentAutonomySettings(residentId, {
@@ -92,6 +211,17 @@ export class AutonomyScheduler {
     houseDebug.log('autonomy', 'stale_work_recovery_blocked', {
       resident_id: residentId, reason, message,
     });
+    try {
+      await this.#pageAppointedDoctors(residentId, reason, incident);
+    } catch (error) {
+      // Paging is a secondary escalation channel. It must never weaken or undo
+      // the patient's durable recovery hold if delivery itself fails.
+      houseDebug.log('doctor_pager', 'doctor_page_failed', {
+        patient_resident_id: residentId,
+        reason,
+        error: error.message,
+      });
+    }
   }
 
   async #reconcileStaleResidentWork(residentId) {
@@ -120,6 +250,11 @@ export class AutonomyScheduler {
         residentId,
         recovery.reason || 'provider_outcome_uncertain',
         recovery.message || 'The expired resident-work attempt could not be safely reconciled.',
+        {
+          incident_id: item.active_attempt_key || item.last_attempt_key || item.id,
+          work_item_id: item.id,
+          turn_id: recovery.turn?.id || null,
+        },
       );
       return;
     }
@@ -141,7 +276,11 @@ export class AutonomyScheduler {
           error: message,
           recovery_requires_owner_attestation: true,
         });
-        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message);
+        await this.#blockResidentRecovery(residentId, 'provider_outcome_uncertain', message, {
+          incident_id: `work-run:${run.id}`,
+          work_run_id: run.id,
+          turn_id: run.last_turn_id || null,
+        });
         lifecycle = this.workStack.list(residentId);
       };
 
@@ -227,6 +366,12 @@ export class AutonomyScheduler {
             residentId,
             recovery.reason || 'provider_outcome_uncertain',
             recovery.message || 'The work slice has an unresolved provider or capability outcome.',
+            {
+              incident_id: stale.active_attempt_key || stale.last_attempt_key || stale.id,
+              work_item_id: stale.id,
+              work_run_id: run.id,
+              turn_id: recovery.turn?.id || null,
+            },
           );
           lifecycle = this.workStack.list(residentId);
         } else {
@@ -252,7 +397,11 @@ export class AutonomyScheduler {
             ? 'The previous work-run slice has an unresolved provider outcome; owner confirmation is required before any resident inference.'
             : `The previous work-run slice has ${outcomes.unresolvedToolCalls.length} capability side effect(s) requiring owner evidence before any resident inference.`;
           this.storage.updateWorkRun(run.id, { status: 'blocked_uncertain', error: message });
-          await this.#blockResidentRecovery(residentId, reason, message);
+          await this.#blockResidentRecovery(residentId, reason, message, {
+            incident_id: previousTurn.id,
+            work_run_id: run.id,
+            turn_id: previousTurn.id,
+          });
           lifecycle = this.workStack.list(residentId);
           continue;
         }
@@ -996,6 +1145,7 @@ export class AutonomyScheduler {
             resident.id,
             'provider_outcome_uncertain',
             'A structurally uncertain work run still requires explicit owner recovery review.',
+            { incident_id: structurallyBlockedRun.id, work_run_id: structurallyBlockedRun.id },
           );
         }
         this.deferredResidents.delete(resident.id);
@@ -1025,9 +1175,12 @@ export class AutonomyScheduler {
         return run && ['queued', 'running'].includes(run.status);
       });
       const autonomyEnabled = settings?.enabled === true;
+      const hasDoctorPage = admissionLifecycle.items.some(item =>
+        item.type === 'doctor_page' && ['pending', 'claimed'].includes(item.status)
+      ) && this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
       const queuedOwnerRecoveryId = typeof settings?.lifecycle?.owner_approved_work_item_id === 'string'
         ? settings.lifecycle.owner_approved_work_item_id : null;
-      if (!autonomyEnabled && !hasRunnableWorkRun && !queuedOwnerRecoveryId) {
+      if (!autonomyEnabled && !hasRunnableWorkRun && !queuedOwnerRecoveryId && !hasDoctorPage) {
         this.deferredResidents.delete(resident.id);
         await this.#releaseResidentModel(resident.id);
         continue;
@@ -1073,7 +1226,7 @@ export class AutonomyScheduler {
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
         if (Number.isFinite(restUntil) && restUntil > nowMs &&
-            !hasRunnableWorkRun && !ownerApprovedRecoveryId) {
+            !hasRunnableWorkRun && !ownerApprovedRecoveryId && !hasDoctorPage) {
           await this.#releaseResidentModel(resident.id);
           continue;
         }
@@ -1089,7 +1242,7 @@ export class AutonomyScheduler {
       // dreaming cannot override it; only a new external House event wakes them.
       if (lifecycle.mode === 'asleep' &&
           (lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest') &&
-          !hasRunnableWorkRun) {
+          !hasRunnableWorkRun && !hasDoctorPage) {
         // Explicit owner-authorized work runs carry the work-stack policy
         // wake=interrupt_rest. Preserve resident rest for ordinary background
         // work, but do not silently strand an already-approved work run.
@@ -1135,6 +1288,9 @@ export class AutonomyScheduler {
         if (ownerApprovedRecoveryId && item.id === ownerApprovedRecoveryId) {
           return item.type === 'continuation' &&
             typeof item.payload?.recovery_checkpoint_id === 'string';
+        }
+        if (item.type === 'doctor_page') {
+          return this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
         }
         if (item.type === 'social_request') {
           const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
@@ -1399,6 +1555,13 @@ export class AutonomyScheduler {
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      if (workItem.type === 'doctor_page' &&
+          this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+          reason: 'doctor_capability_revoked_before_dispatch',
+        });
+        continue;
+      }
       if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&
@@ -1506,7 +1669,7 @@ export class AutonomyScheduler {
       } else {
         this.storage.updateResidentAutonomySettings(resident.id, {
           ...this.storage.getResidentAutonomySettings(resident.id),
-          last_status: 'work_run_starting',
+          last_status: workItem.type === 'doctor_page' ? 'doctor_page_starting' : 'work_run_starting',
           last_error: null,
         });
       }
@@ -1519,7 +1682,7 @@ export class AutonomyScheduler {
           { timeout: effectiveSliceTimeoutMs },
           {
             idempotency_key: idempotencyKey,
-            source: isWorkRunSlice ? 'work_run' : 'autonomy',
+            source: isWorkRunSlice ? 'work_run' : workItem.type === 'doctor_page' ? 'doctor_page' : 'autonomy',
             wake_reason: isWorkRunSlice ? `work_run:${workRun.id}` :
               workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
             work_item: workItem,
@@ -1637,6 +1800,9 @@ export class AutonomyScheduler {
         const belongsToCurrentRun = item => !isWorkRunSlice || workRunIdFor(item) === workRun.id;
         const admittedWorkItem = item => {
           if (isWorkRunSlice) return belongsToCurrentRun(item);
+          if (item.type === 'doctor_page') {
+            return this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
+          }
           if (!autonomyEnabled) return false;
           if (item.type === 'social_request') {
             const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
