@@ -548,7 +548,8 @@ export class ToolExecutor {
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
       (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
-      (capability === 'house_social_contacts' && ['list_contacts', 'list_requests', 'list_blocks'].includes(args.action));
+      (capability === 'house_social_contacts' && ['list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
+      (capability === 'house_social_messages' && ['get_preferences', 'list_requests', 'list_conversations', 'list_messages'].includes(args.action));
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
@@ -2012,6 +2013,75 @@ export class ToolExecutor {
           default:
             throw new Error('Unsupported House social contacts action');
         }
+      } else if (capability === 'house_social_messages') {
+        if (!this.socialService) throw new Error('House social service is unavailable');
+        const actor = { kind: 'resident', id: residentId };
+        const target = () => {
+          if (!['user', 'resident'].includes(args.other_actor_kind) ||
+              typeof args.other_actor_id !== 'string' || !args.other_actor_id.trim()) {
+            throw new Error('A target actor kind and ID are required');
+          }
+          return { kind: args.other_actor_kind, id: args.other_actor_id };
+        };
+        switch (args.action) {
+          case 'get_preferences':
+            data = this.socialService.getMessagePreferences(actor);
+            break;
+          case 'set_preferences':
+            data = this.socialService.updateMessagePreferences(actor, {
+              message_request_policy: args.message_request_policy,
+            });
+            break;
+          case 'list_requests':
+            data = this.socialService.listMessageRequests(actor, {
+              direction: args.direction || 'incoming',
+              status: args.status || 'pending',
+              limit: args.limit ?? 50,
+              offset: args.offset ?? 0,
+            });
+            break;
+          case 'send_request':
+            data = this.socialService.sendMessageRequest(actor, target(), args.message || '');
+            break;
+          case 'accept_request':
+            data = this.socialService.respondToMessageRequest(actor, args.request_id, 'accept');
+            break;
+          case 'decline_request':
+            data = this.socialService.respondToMessageRequest(actor, args.request_id, 'decline');
+            break;
+          case 'withdraw_request':
+            data = this.socialService.withdrawMessageRequest(actor, args.request_id);
+            break;
+          case 'list_conversations':
+            data = this.socialService.listDirectConversations(actor);
+            break;
+          case 'list_messages':
+            data = this.socialService.listDirectMessages(actor, args.conversation_id, {
+              limit: args.limit ?? 50,
+              offset: args.offset ?? 0,
+            });
+            break;
+          case 'send_message': {
+            const messageId = typeof args.message_id === 'string' && args.message_id.trim()
+              ? args.message_id : provenance.call_id;
+            if (typeof messageId !== 'string' || !messageId.trim()) {
+              throw new Error('A stable message ID is required for retry-safe direct messaging');
+            }
+            const houseApi = this.storage.getServerInstance?.()?.api;
+            if (typeof houseApi?.sendSocialDirectMessage !== 'function') {
+              throw new Error('House durable direct-message delivery is unavailable');
+            }
+            const result = await houseApi.sendSocialDirectMessage(actor, args.conversation_id, {
+              content: args.content,
+              id: messageId,
+            });
+            if (!result?.success) throw new Error(result?.error || 'House direct-message delivery failed');
+            data = result.data;
+            break;
+          }
+          default:
+            throw new Error('Unsupported House social messages action');
+        }
       } else if (capability === 'house_propose_color_palette') {
         data = proposeResidentPalette(this.storage, residentId, args);
       } else if (capability === 'house_propose_tool') {
@@ -2549,6 +2619,27 @@ export class ToolExecutor {
           direction: { type: 'string', enum: ['incoming', 'outgoing'] },
           status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'] },
           request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_social_messages', 'Manage consent-based House direct messages. This is separate from social contacts and from every resident home. Your owner must explicitly grant this capability; message requests are closed by default until each recipient changes their own policy. Only accepted one-to-one direct conversations can be messaged. Messages to a resident are delivered through House turns to that recipient, with the recipient receiving their own private context plus the shared direct transcript.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'get_preferences', 'set_preferences', 'list_requests', 'send_request',
+            'accept_request', 'decline_request', 'withdraw_request',
+            'list_conversations', 'list_messages', 'send_message',
+          ] },
+          other_actor_kind: { type: 'string', enum: ['user', 'resident'] },
+          other_actor_id: { type: 'string', minLength: 1, maxLength: 200 },
+          request_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message: { type: 'string', maxLength: 2000 },
+          message_request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          direction: { type: 'string', enum: ['incoming', 'outgoing', 'all'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'] },
+          conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message_id: { type: 'string', minLength: 1, maxLength: 200 },
+          content: { type: 'string', minLength: 1, maxLength: 8000 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],

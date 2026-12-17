@@ -99,10 +99,11 @@ export class HouseSocialService {
     return normalized;
   }
 
-  #normalizeHumanActor(actorInput) {
+  #normalizeMessageActor(actorInput) {
     const actor = this.#normalizeActor(actorInput);
-    if (actor.kind !== 'user') {
-      throw new Error('This direct-message delivery path currently supports human actors only');
+    if (actor.kind === 'resident' &&
+        this.storage.isResidentCapabilityEnabled?.(actor.id, 'house_social_messages') !== true) {
+      throw new Error('House resident social messaging is not available');
     }
     return actor;
   }
@@ -400,7 +401,7 @@ export class HouseSocialService {
   }
 
   getMessagePreferences(actorInput) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     const row = this.#messagePreferencesRow(actor);
     return {
       actor_kind: actor.kind,
@@ -412,7 +413,7 @@ export class HouseSocialService {
   }
 
   updateMessagePreferences(actorInput, input = {}) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
         Object.keys(input).length !== 1 ||
         !Object.hasOwn(input, 'message_request_policy') ||
@@ -420,7 +421,7 @@ export class HouseSocialService {
       throw new TypeError('message_request_policy must be open, contacts_only, or closed');
     }
     return this.#transaction(() => {
-      this.#normalizeHumanActor(actor);
+      this.#normalizeMessageActor(actor);
       this.#db().prepare(`
         INSERT INTO house_social_message_preferences
           (actor_kind, actor_id, message_request_policy, created_at, updated_at)
@@ -745,16 +746,16 @@ export class HouseSocialService {
   }
 
   sendMessageRequest(actorInput, targetInput, message = '') {
-    const requester = this.#normalizeHumanActor(actorInput);
-    const recipient = this.#normalizeHumanActor(targetInput);
-    if (requester.id === recipient.id) throw new Error('An actor cannot message itself');
+    const requester = this.#normalizeMessageActor(actorInput);
+    const recipient = this.#normalizeMessageActor(targetInput);
+    if (requester.kind === recipient.kind && requester.id === recipient.id) throw new Error('An actor cannot message itself');
     if (typeof message !== 'string' || message.trim().length < 1 || message.length > 2000) {
       throw new TypeError('Message request text must contain 1-2000 characters');
     }
     const pair = this.#pairParams(requester, recipient);
     return this.#transaction(() => {
-      this.#normalizeHumanActor(requester);
-      this.#normalizeHumanActor(recipient);
+      this.#normalizeMessageActor(requester);
+      this.#normalizeMessageActor(recipient);
       if (this.#findPairBlock(requester, recipient)) throw new Error('This message request is not available');
       const existingConversation = this.#db().prepare(`
         SELECT conversation_id FROM house_social_direct_pairs
@@ -764,9 +765,7 @@ export class HouseSocialService {
         ':first_kind': pair.pair_first_kind, ':first_id': pair.pair_first_id,
         ':second_kind': pair.pair_second_kind, ':second_id': pair.pair_second_id,
       });
-      if (existingConversation) {
-        return { created: false, reason: 'conversation_exists', conversation_id: existingConversation.conversation_id };
-      }
+      if (existingConversation) return { created: false, reason: 'conversation_exists', conversation_id: existingConversation.conversation_id };
       const pending = this.#db().prepare(`
         SELECT * FROM house_social_message_requests
         WHERE pair_first_kind = :first_kind AND pair_first_id = :first_id
@@ -776,14 +775,12 @@ export class HouseSocialService {
         ':first_kind': pair.pair_first_kind, ':first_id': pair.pair_first_id,
         ':second_kind': pair.pair_second_kind, ':second_id': pair.pair_second_id,
       });
-      if (pending) {
-        return {
-          created: false,
-          reason: pending.requester_kind === requester.kind && pending.requester_id === requester.id
-            ? 'already_pending' : 'incoming_request_pending',
-          request: this.#messageRequestView(pending, requester),
-        };
-      }
+      if (pending) return {
+        created: false,
+        reason: pending.requester_kind === requester.kind && pending.requester_id === requester.id
+          ? 'already_pending' : 'incoming_request_pending',
+        request: this.#messageRequestView(pending, requester),
+      };
       const policy = this.#messagePreferencesRow(recipient)?.message_request_policy ?? 'closed';
       const connected = Boolean(this.#findActiveRelationship(requester, recipient));
       if (policy === 'closed' || (policy === 'contacts_only' && !connected)) {
@@ -791,11 +788,10 @@ export class HouseSocialService {
       }
       const recentCount = this.#db().prepare(`
         SELECT COUNT(*) AS count FROM house_social_message_requests
-        WHERE requester_kind = 'user' AND requester_id = :id
+        WHERE requester_kind = :kind AND requester_id = :id
           AND datetime(created_at) >= datetime('now', '-1 hour')
-      `).get({ ':id': requester.id })?.count || 0;
+      `).get({ ':kind': requester.kind, ':id': requester.id })?.count || 0;
       if (recentCount >= this.maxRequestsPerHour) throw new Error('Message request rate limit reached; try again later');
-
       const id = this.createId();
       const now = this.now();
       this.#db().prepare(`
@@ -803,61 +799,55 @@ export class HouseSocialService {
           (id, requester_kind, requester_id, recipient_kind, recipient_id,
            pair_first_kind, pair_first_id, pair_second_kind, pair_second_id,
            message, status, created_at, updated_at)
-        VALUES (:id, 'user', :requester_id, 'user', :recipient_id,
-          :pair_first_kind, :pair_first_id, :pair_second_kind, :pair_second_id,
-          :message, 'pending', :now, :now)
+        VALUES (:id, :requester_kind, :requester_id, :recipient_kind, :recipient_id,
+           :pair_first_kind, :pair_first_id, :pair_second_kind, :pair_second_id,
+           :message, 'pending', :now, :now)
       `).run({
-        ':id': id, ':requester_id': requester.id, ':recipient_id': recipient.id,
+        ':id': id, ':requester_kind': requester.kind, ':requester_id': requester.id,
+        ':recipient_kind': recipient.kind, ':recipient_id': recipient.id,
         ':pair_first_kind': pair.pair_first_kind, ':pair_first_id': pair.pair_first_id,
         ':pair_second_kind': pair.pair_second_kind, ':pair_second_id': pair.pair_second_id,
         ':message': message.trim(), ':now': now,
       });
       this.#recordAudit(requester, 'message_request_sent', recipient, {}, id);
-      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id')
-        .get({ ':id': id });
+      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': id });
       return { created: true, request: this.#messageRequestView(row, requester) };
     });
   }
 
   listMessageRequests(actorInput, { direction = 'incoming', status = 'pending', limit = 50, offset = 0 } = {}) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     if (!['incoming', 'outgoing', 'all'].includes(direction)) throw new TypeError('Message request direction is invalid');
-    if (!['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'].includes(status)) {
-      throw new TypeError('Message request status is invalid');
-    }
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+    if (!['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'all'].includes(status)) throw new TypeError('Message request status is invalid');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
       throw new TypeError('Message request pagination is invalid');
     }
     const clauses = [];
-    const params = { ':id': actor.id, ':limit': limit, ':offset': offset };
-    if (direction === 'incoming') clauses.push("recipient_kind = 'user' AND recipient_id = :id");
-    else if (direction === 'outgoing') clauses.push("requester_kind = 'user' AND requester_id = :id");
-    else clauses.push("((requester_kind = 'user' AND requester_id = :id) OR (recipient_kind = 'user' AND recipient_id = :id))");
-    if (status !== 'all') {
-      clauses.push('status = :status');
-      params[':status'] = status;
-    }
+    const params = { ':kind': actor.kind, ':id': actor.id, ':limit': limit, ':offset': offset };
+    if (direction === 'incoming') clauses.push('recipient_kind = :kind AND recipient_id = :id');
+    else if (direction === 'outgoing') clauses.push('requester_kind = :kind AND requester_id = :id');
+    else clauses.push('((requester_kind = :kind AND requester_id = :id) OR (recipient_kind = :kind AND recipient_id = :id))');
+    if (status !== 'all') { clauses.push('status = :status'); params[':status'] = status; }
     const rows = this.#db().prepare(`
-      SELECT * FROM house_social_message_requests
-      WHERE ${clauses.join(' AND ')}
+      SELECT * FROM house_social_message_requests WHERE ${clauses.join(' AND ')}
       ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
     `).all(params);
     return rows.map(row => this.#messageRequestView(row, actor));
   }
 
   respondToMessageRequest(actorInput, requestId, decision) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
     if (!['accept', 'decline'].includes(decision)) throw new TypeError('Decision must be accept or decline');
     return this.#transaction(() => {
-      this.#normalizeHumanActor(actor);
-      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id')
-        .get({ ':id': requestId });
-      if (!row || row.recipient_kind !== 'user' || row.recipient_id !== actor.id || row.status !== 'pending') {
-        throw new Error('Pending message request not found');
+      this.#normalizeMessageActor(actor);
+      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': requestId });
+      if (!row || row.recipient_kind !== actor.kind || row.recipient_id !== actor.id) throw new Error('Message request not found');
+      if (row.status === 'accepted' && decision === 'accept' && row.conversation_id) {
+        return { decision: 'accept', request_id: requestId, conversation_id: row.conversation_id, request_message: row.message, duplicate: true };
       }
-      const requester = this.#normalizeHumanActor({ kind: row.requester_kind, id: row.requester_id });
+      if (row.status !== 'pending') throw new Error('Pending message request not found');
+      const requester = this.#normalizeMessageActor({ kind: row.requester_kind, id: row.requester_id });
       if (this.#findPairBlock(actor, requester)) throw new Error('This message request is not available');
       const now = this.now();
       let conversationId = null;
@@ -873,182 +863,189 @@ export class HouseSocialService {
         });
         if (prior) throw new Error('A direct conversation already exists for these actors');
         conversationId = this.createId();
+        const createdByUserId = requester.kind === 'user' ? requester.id : actor.kind === 'user' ? actor.id : null;
         this.#db().prepare(`
-          INSERT INTO conversations
-            (id, resident_id, room_id, summary, created_at, kind, created_by_user_id, updated_at)
+          INSERT INTO conversations (id, resident_id, room_id, summary, created_at, kind, created_by_user_id, updated_at)
           VALUES (:id, NULL, NULL, 'Direct message', :now, 'social_direct', :created_by, :now)
-        `).run({ ':id': conversationId, ':now': now, ':created_by': requester.id });
+        `).run({ ':id': conversationId, ':now': now, ':created_by': createdByUserId });
         const addParticipant = this.#db().prepare(`
           INSERT INTO house_conversation_participants
             (conversation_id, participant_kind, participant_id, role, joined_at, status, invited_by_user_id)
-          VALUES (:conversation_id, 'user', :user_id, :role, :now, 'accepted', :invited_by)
+          VALUES (:conversation_id, :kind, :actor_id, 'member', :now, 'accepted', :invited_by)
         `);
-        addParticipant.run({
-          ':conversation_id': conversationId, ':user_id': requester.id,
-          ':role': 'owner', ':now': now, ':invited_by': null,
-        });
-        addParticipant.run({
-          ':conversation_id': conversationId, ':user_id': actor.id,
-          ':role': 'member', ':now': now, ':invited_by': requester.id,
-        });
+        addParticipant.run({ ':conversation_id': conversationId, ':kind': requester.kind, ':actor_id': requester.id, ':now': now, ':invited_by': createdByUserId });
+        addParticipant.run({ ':conversation_id': conversationId, ':kind': actor.kind, ':actor_id': actor.id, ':now': now, ':invited_by': createdByUserId });
         this.#db().prepare(`
           INSERT INTO house_social_direct_pairs
             (conversation_id, pair_first_kind, pair_first_id, pair_second_kind, pair_second_id, created_at)
           VALUES (:conversation_id, :first_kind, :first_id, :second_kind, :second_id, :now)
         `).run({
-          ':conversation_id': conversationId,
-          ':first_kind': pair.pair_first_kind, ':first_id': pair.pair_first_id,
-          ':second_kind': pair.pair_second_kind, ':second_id': pair.pair_second_id,
-          ':now': now,
+          ':conversation_id': conversationId, ':first_kind': pair.pair_first_kind, ':first_id': pair.pair_first_id,
+          ':second_kind': pair.pair_second_kind, ':second_id': pair.pair_second_id, ':now': now,
         });
         this.storage.createConversationMessage({
-          id: this.createId(),
-          conversation_id: conversationId,
-          role: 'user',
+          id: this.createId(), conversation_id: conversationId,
+          role: requester.kind === 'resident' && actor.kind === 'user' ? 'assistant' : 'user',
           content: row.message,
-          metadata: {
-            source: 'house_social_direct',
-            request_id: row.id,
-            sender: { kind: 'user', id: requester.id, display_name: this.#actorDisplayName(requester) },
-          },
+          metadata: { source: 'house_social_direct', request_id: row.id,
+            sender: { kind: requester.kind, id: requester.id, display_name: this.#actorDisplayName(requester) } },
         });
       }
       this.#db().prepare(`
         UPDATE house_social_message_requests
-        SET status = :status, responded_by_kind = 'user', responded_by_id = :actor_id,
+        SET status = :status, responded_by_kind = :kind, responded_by_id = :actor_id,
             conversation_id = :conversation_id, decided_at = :now, updated_at = :now
         WHERE id = :id AND status = 'pending'
       `).run({
         ':status': decision === 'accept' ? 'accepted' : 'declined',
-        ':actor_id': actor.id, ':conversation_id': conversationId,
-        ':now': now, ':id': requestId,
+        ':kind': actor.kind, ':actor_id': actor.id, ':conversation_id': conversationId, ':now': now, ':id': requestId,
       });
-      this.#recordAudit(actor,
-        decision === 'accept' ? 'message_request_accepted' : 'message_request_declined',
+      this.#recordAudit(actor, decision === 'accept' ? 'message_request_accepted' : 'message_request_declined',
         requester, { conversation_id: conversationId }, requestId);
-      return { decision, request_id: requestId, conversation_id: conversationId };
+      return { decision, request_id: requestId, conversation_id: conversationId, request_message: decision === 'accept' ? row.message : null };
     });
   }
 
   withdrawMessageRequest(actorInput, requestId) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     if (typeof requestId !== 'string' || !requestId.trim()) throw new TypeError('A message request ID is required');
     return this.#transaction(() => {
-      this.#normalizeHumanActor(actor);
-      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id')
-        .get({ ':id': requestId });
-      if (!row || row.requester_kind !== 'user' || row.requester_id !== actor.id || row.status !== 'pending') {
+      this.#normalizeMessageActor(actor);
+      const row = this.#db().prepare('SELECT * FROM house_social_message_requests WHERE id = :id').get({ ':id': requestId });
+      if (!row || row.requester_kind !== actor.kind || row.requester_id !== actor.id || row.status !== 'pending') {
         throw new Error('Pending message request not found');
       }
-      const recipient = this.#normalizeHumanActor({ kind: row.recipient_kind, id: row.recipient_id });
+      const recipient = this.#normalizeMessageActor({ kind: row.recipient_kind, id: row.recipient_id });
       const now = this.now();
       this.#db().prepare(`
         UPDATE house_social_message_requests
-        SET status = 'withdrawn', responded_by_kind = 'user', responded_by_id = :actor_id,
-            decided_at = :now, updated_at = :now
-        WHERE id = :id AND status = 'pending'
-      `).run({ ':actor_id': actor.id, ':now': now, ':id': requestId });
+        SET status = 'withdrawn', responded_by_kind = :kind, responded_by_id = :actor_id,
+            decided_at = :now, updated_at = :now WHERE id = :id AND status = 'pending'
+      `).run({ ':kind': actor.kind, ':actor_id': actor.id, ':now': now, ':id': requestId });
       this.#recordAudit(actor, 'message_request_withdrawn', recipient, {}, requestId);
       return { request_id: requestId, decision: 'withdrawn' };
     });
   }
 
   listDirectConversations(actorInput) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     const rows = this.#db().prepare(`
-      SELECT c.id AS conversation_id, c.summary,
-        datetime(c.created_at) AS created_at,
+      SELECT c.id AS conversation_id, c.summary, datetime(c.created_at) AS created_at,
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
-        d.pair_first_id, d.pair_second_id,
+        d.pair_first_kind, d.pair_first_id, d.pair_second_kind, d.pair_second_id,
         (SELECT COUNT(*) FROM conversation_messages m
           WHERE m.conversation_id = c.id
             AND (self.last_read_at IS NULL OR datetime(m.created_at) > datetime(self.last_read_at))
-            AND (json_extract(m.metadata, '$.sender.id') IS NULL
-              OR json_extract(m.metadata, '$.sender.id') <> :actor_id)
+            AND NOT (json_extract(m.metadata, '$.sender.kind') = :kind
+              AND json_extract(m.metadata, '$.sender.id') = :actor_id)
         ) AS unread_count
       FROM house_social_direct_pairs d
       JOIN conversations c ON c.id = d.conversation_id AND c.kind = 'social_direct'
       JOIN house_conversation_participants self
-        ON self.conversation_id = c.id
-       AND self.participant_kind = 'user' AND self.participant_id = :actor_id
-       AND self.status = 'accepted'
-      WHERE (d.pair_first_kind = 'user' AND d.pair_first_id = :actor_id)
-         OR (d.pair_second_kind = 'user' AND d.pair_second_id = :actor_id)
+        ON self.conversation_id = c.id AND self.participant_kind = :kind
+       AND self.participant_id = :actor_id AND self.status = 'accepted'
+      WHERE (d.pair_first_kind = :kind AND d.pair_first_id = :actor_id)
+         OR (d.pair_second_kind = :kind AND d.pair_second_id = :actor_id)
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.id DESC
-    `).all({ ':actor_id': actor.id });
+    `).all({ ':kind': actor.kind, ':actor_id': actor.id });
     return rows.flatMap(row => {
-      const otherId = row.pair_first_id === actor.id ? row.pair_second_id : row.pair_first_id;
-      const other = { kind: 'user', id: otherId };
+      const other = row.pair_first_kind === actor.kind && row.pair_first_id === actor.id
+        ? { kind: row.pair_second_kind, id: row.pair_second_id }
+        : { kind: row.pair_first_kind, id: row.pair_first_id };
       if (this.#findPairBlock(actor, other)) return [];
-      try { this.#normalizeHumanActor(other); } catch { return []; }
+      try { this.#normalizeMessageActor(other); } catch { return []; }
       return [{
-        conversation_id: row.conversation_id,
-        summary: row.summary,
-        other_actor: { kind: 'user', id: otherId, display_name: this.#actorDisplayName(other) },
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        unread_count: Number(row.unread_count) || 0,
+        conversation_id: row.conversation_id, summary: row.summary,
+        other_actor: { kind: other.kind, id: other.id, display_name: this.#actorDisplayName(other) },
+        created_at: row.created_at, updated_at: row.updated_at, unread_count: Number(row.unread_count) || 0,
       }];
     });
   }
 
-  listDirectMessages(actorInput, conversationId, { limit = 50, offset = 0 } = {}) {
-    const actor = this.#normalizeHumanActor(actorInput);
-    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
-      throw new TypeError('Direct message pagination is invalid');
-    }
-    const pair = this.#db().prepare('SELECT * FROM house_social_direct_pairs WHERE conversation_id = :id')
-      .get({ ':id': conversationId });
-    if (!pair || !this.storage.isConversationParticipant(conversationId, 'user', actor.id)) {
+  getDirectCounterpart(actorInput, conversationId) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const pair = this.#db().prepare('SELECT * FROM house_social_direct_pairs WHERE conversation_id = :id').get({ ':id': conversationId });
+    if (!pair || !this.storage.isConversationParticipant(conversationId, actor.kind, actor.id)) {
       throw new Error('Direct conversation not found');
     }
-    const otherId = pair.pair_first_id === actor.id ? pair.pair_second_id : pair.pair_first_id;
-    const other = this.#normalizeHumanActor({ kind: 'user', id: otherId });
+    const other = pair.pair_first_kind === actor.kind && pair.pair_first_id === actor.id
+      ? { kind: pair.pair_second_kind, id: pair.pair_second_id }
+      : { kind: pair.pair_first_kind, id: pair.pair_first_id };
+    this.#normalizeMessageActor(other);
     if (this.#findPairBlock(actor, other)) throw new Error('Direct conversation is not available');
+    return { ...other, display_name: this.#actorDisplayName(other) };
+  }
+
+  listDirectMessages(actorInput, conversationId, { limit = 50, offset = 0 } = {}) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Direct message pagination is invalid');
+    }
+    this.getDirectCounterpart(actor, conversationId);
     const messages = this.storage.listConversationMessages(conversationId, { limit, offset });
-    this.storage.markConversationRead(conversationId, 'user', actor.id);
+    this.storage.markConversationRead(conversationId, actor.kind, actor.id);
     return messages;
   }
 
   sendDirectMessage(actorInput, conversationId, content, messageId = null) {
-    const actor = this.#normalizeHumanActor(actorInput);
+    const actor = this.#normalizeMessageActor(actorInput);
     if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
-    if (typeof content !== 'string' || !content.trim() || content.length > 8000) {
-      throw new TypeError('Direct message content must contain 1-8000 characters');
+    if (typeof content !== 'string' || !content.trim() || content.length > 8000) throw new TypeError('Direct message content must contain 1-8000 characters');
+    if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) throw new TypeError('A stable direct message ID is required');
+    const recipient = this.getDirectCounterpart(actor, conversationId);
+    const existing = this.storage.getConversationMessage(messageId);
+    if (existing) {
+      if (existing.conversation_id === conversationId && existing.content === content.trim() &&
+          existing.metadata?.sender?.kind === actor.kind && existing.metadata?.sender?.id === actor.id) {
+        return { duplicate: true, message: existing, recipient, conversation_id: conversationId };
+      }
+      throw new Error('Direct message ID was already used for different content');
     }
-    if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) {
-      throw new TypeError('A stable direct message ID is required');
+    if (recipient.kind === 'resident') {
+      return {
+        requires_turn_delivery: true, duplicate: false, conversation_id: conversationId,
+        message_id: messageId, content: content.trim(),
+        sender: { kind: actor.kind, id: actor.id, display_name: this.#actorDisplayName(actor) },
+        recipient,
+      };
     }
     return this.#transaction(() => {
-      this.#normalizeHumanActor(actor);
-      const pair = this.#db().prepare('SELECT * FROM house_social_direct_pairs WHERE conversation_id = :id')
-        .get({ ':id': conversationId });
-      if (!pair || !this.storage.isConversationParticipant(conversationId, 'user', actor.id)) {
-        throw new Error('Direct conversation not found');
-      }
-      const otherId = pair.pair_first_id === actor.id ? pair.pair_second_id : pair.pair_first_id;
-      const other = this.#normalizeHumanActor({ kind: 'user', id: otherId });
-      if (this.#findPairBlock(actor, other)) throw new Error('Direct conversation is not available');
-      const existing = this.storage.getConversationMessage(messageId);
-      if (existing) {
-        if (existing.conversation_id === conversationId && existing.content === content.trim() &&
-            existing.metadata?.sender?.kind === 'user' && existing.metadata?.sender?.id === actor.id) {
-          this.storage.markConversationRead(conversationId, 'user', actor.id);
-          return existing;
+      this.#normalizeMessageActor(actor);
+      const again = this.getDirectCounterpart(actor, conversationId);
+      if (again.kind !== 'user' || again.id !== recipient.id) throw new Error('Direct conversation changed while sending');
+      const duplicate = this.storage.getConversationMessage(messageId);
+      if (duplicate) {
+        if (duplicate.conversation_id === conversationId && duplicate.content === content.trim() &&
+            duplicate.metadata?.sender?.kind === actor.kind && duplicate.metadata?.sender?.id === actor.id) {
+          return { duplicate: true, message: duplicate, recipient, conversation_id: conversationId };
         }
         throw new Error('Direct message ID was already used for different content');
       }
       const message = this.storage.createConversationMessage({
-        id: messageId, conversation_id: conversationId, role: 'user', content: content.trim(),
-        metadata: { source: 'house_social_direct',
-          sender: { kind: 'user', id: actor.id, display_name: this.#actorDisplayName(actor) } },
+        id: messageId, conversation_id: conversationId, role: actor.kind === 'resident' ? 'assistant' : 'user',
+        content: content.trim(), metadata: { source: 'house_social_direct',
+          sender: { kind: actor.kind, id: actor.id, display_name: this.#actorDisplayName(actor) } },
       });
-      this.#recordAudit(actor, 'direct_message_sent', other, { conversation_id: conversationId });
-      this.storage.markConversationRead(conversationId, 'user', actor.id);
-      return message;
+      this.#recordAudit(actor, 'direct_message_sent', recipient, { conversation_id: conversationId, message_id: messageId });
+      this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+      return { duplicate: false, message, recipient, conversation_id: conversationId };
     });
+  }
+
+  recordDirectMessageTurnQueued(actorInput, recipientInput, conversationId, messageId) {
+    const actor = this.#normalizeMessageActor(actorInput);
+    const recipient = this.#normalizeMessageActor(recipientInput);
+    if (!this.storage.isConversationParticipant(conversationId, actor.kind, actor.id) ||
+        !this.storage.isConversationParticipant(conversationId, recipient.kind, recipient.id)) {
+      throw new Error('Direct conversation not found');
+    }
+    if (this.#findPairBlock(actor, recipient)) throw new Error('Direct conversation is not available');
+    this.#recordAudit(actor, 'direct_message_sent', recipient, {
+      conversation_id: conversationId, message_id: messageId, delivery: 'house_turn',
+    });
+    this.storage.markConversationRead(conversationId, actor.kind, actor.id);
+    return true;
   }
 
   removeContact(actorInput, targetInput) {

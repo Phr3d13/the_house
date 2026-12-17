@@ -16,7 +16,7 @@ import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
-import { createResidentPrincipal } from '../security/authorization.js';
+import { createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
   isCheckpointCurrentWorkAttempt,
@@ -305,8 +305,94 @@ export class HouseAPI {
     return this.#socialResponse(() => this.socialService.listDirectMessages(actor, conversationId, query));
   }
 
-  sendSocialDirectMessage(actor, conversationId, input = {}) {
-    return this.#socialResponse(() => this.socialService.sendDirectMessage(actor, conversationId, input.content, input.id));
+  async sendSocialDirectMessage(actor, conversationId, input = {}) {
+    try {
+      const plan = this.socialService.sendDirectMessage(
+        actor, conversationId, input.content, input.id,
+      );
+      if (!plan.requires_turn_delivery) {
+        return { success: true, data: plan, timestamp: new Date().toISOString() };
+      }
+
+      const { recipient, sender, content, message_id: messageId } = plan;
+      if (recipient?.kind !== 'resident' || typeof recipient.id !== 'string' || !recipient.id) {
+        throw new Error('A resident recipient is required for House turn delivery');
+      }
+      const principal = actor?.kind === 'resident'
+        ? createResidentPrincipal(actor.id)
+        : actor?.kind === 'user'
+          ? createUserPrincipal(actor.id)
+          : null;
+      if (!principal) throw new Error('Direct messages can only be sent by an accepted human or resident participant');
+
+      // addConversationMessage persists its user message and durable House turn
+      // synchronously before its first runtime await. This lets a resident
+      // sender enqueue the recipient's turn without waiting while the sender's
+      // own inference slot is still occupied.
+      const deliveryPromise = this.addConversationMessage(conversationId, {
+        id: messageId,
+        role: 'user',
+        content,
+        metadata: { source: 'house_social_direct', sender },
+      }, {
+        actor: principal,
+        targetResidentId: recipient.id,
+        idempotency_key: messageId,
+      });
+      const turn = this.storage.getConversationTurnByIdempotencyKey(recipient.id, messageId);
+      if (!turn || turn.conversation_id !== conversationId) {
+        const result = await deliveryPromise;
+        if (!result?.success) return result;
+        throw new Error('House did not persist the recipient direct-message turn');
+      }
+
+      const userMessage = this.storage.getConversationMessage(turn.user_message_id);
+      if (actor.kind === 'resident') {
+        void deliveryPromise.then(result => {
+          if (!result?.success || ['failed', 'cancelled', 'interrupted'].includes(result.data?.status)) {
+            console.warn('[House Social] Resident direct-message turn did not complete normally', {
+              conversation_id: conversationId,
+              turn_id: turn.id,
+              status: result?.data?.status || null,
+              error: result?.error || result?.data?.error || null,
+            });
+          }
+        }).catch(error => {
+          console.warn('[House Social] Resident direct-message turn failed after queueing', {
+            conversation_id: conversationId,
+            turn_id: turn.id,
+            error: error?.message || String(error),
+          });
+        });
+        this.socialService.recordDirectMessageTurnQueued(
+          actor, recipient, conversationId, messageId,
+        );
+        return {
+          success: true,
+          data: {
+            conversation_id: conversationId,
+            message: userMessage,
+            turn,
+            delivery_status: 'queued',
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      const result = await deliveryPromise;
+      if (result?.success) {
+        this.socialService.recordDirectMessageTurnQueued(
+          actor, recipient, conversationId, messageId,
+        );
+      }
+      return result;
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'House direct-message delivery failed',
+        timestamp: new Date().toISOString(),
+      };
+    }
   }
 
   listOwnerResidentDirectConversations(ownerId, query) {
@@ -4037,18 +4123,52 @@ export class HouseAPI {
     }
 
     const actor = options.actor || null;
-    if (actor?.kind === 'user' && role !== 'user') {
-      return ApiResponseSchema.parse({ success: false, error: 'Human users may only add their own messages', timestamp });
-    }
-    if (actor?.kind === 'user' &&
-        !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
-      return ApiResponseSchema.parse({ success: false, error: 'Conversation access is not available to this user', timestamp });
+    const isSocialDirect = conversation.kind === 'social_direct';
+    let socialSender = null;
+    if (isSocialDirect) {
+      if (role !== 'user' || !isHousePrincipal(actor) || !['user', 'resident'].includes(actor.kind)) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Social direct messages require an authenticated accepted participant',
+          timestamp,
+        });
+      }
+      socialSender = { kind: actor.kind, id: actor.subjectId };
+      if (!this.storage.isConversationParticipant(conversation_id, socialSender.kind, socialSender.id)) {
+        return ApiResponseSchema.parse({ success: false, error: 'Direct conversation membership is not available', timestamp });
+      }
+      if (socialSender.kind === 'resident' &&
+          this.storage.isResidentCapabilityEnabled?.(socialSender.id, 'house_social_messages') !== true) {
+        return ApiResponseSchema.parse({ success: false, error: 'House resident social messaging is not available', timestamp });
+      }
+      if (socialSender.kind === 'user' &&
+          !this.storage.isHouseUserAuthorizedForConversation(socialSender.id, conversation_id)) {
+        return ApiResponseSchema.parse({ success: false, error: 'Direct conversation access is not available to this user', timestamp });
+      }
+    } else {
+      if (actor?.kind === 'user' && role !== 'user') {
+        return ApiResponseSchema.parse({ success: false, error: 'Human users may only add their own messages', timestamp });
+      }
+      if (actor?.kind === 'user' &&
+          !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
+        return ApiResponseSchema.parse({ success: false, error: 'Conversation access is not available to this user', timestamp });
+      }
     }
     const residentId = options.targetResidentId || body.target_resident_id || conversation.resident_id;
     if (!this.storage.isConversationParticipant(conversation_id, 'resident', residentId)) {
       return ApiResponseSchema.parse({ success: false, error: 'The selected resident is not a participant in this conversation', timestamp });
     }
-    if (actor?.kind === 'user' && !this.storage.isHouseUserGrantedResident(actor.subjectId, residentId)) {
+    if (isSocialDirect) {
+      let counterpart;
+      try {
+        counterpart = this.socialService.getDirectCounterpart(socialSender, conversation_id);
+      } catch (error) {
+        return ApiResponseSchema.parse({ success: false, error: error.message, timestamp });
+      }
+      if (counterpart.kind !== 'resident' || counterpart.id !== residentId) {
+        return ApiResponseSchema.parse({ success: false, error: 'The selected recipient is not the direct conversation counterpart', timestamp });
+      }
+    } else if (actor?.kind === 'user' && !this.storage.isHouseUserGrantedResident(actor.subjectId, residentId)) {
       return ApiResponseSchema.parse({ success: false, error: 'You do not have access to this resident', timestamp });
     }
     const conversationResident = this.storage.getResident(residentId);
@@ -4068,7 +4188,7 @@ export class HouseAPI {
     }
 
     // Owner diagnostics are intercepted before persistence or inference.
-    if (role === 'user' && options.internalDebugTrace !== true && actor?.kind !== 'user') {
+    if (!isSocialDirect && role === 'user' && options.internalDebugTrace !== true && actor?.kind !== 'user') {
       const command = parseOwnerChatDebugCommand(content);
       if (command) {
         const debugMessage = (textContent, extra = {}) => ({
@@ -4231,8 +4351,17 @@ export class HouseAPI {
               byte_size: attachment.data.length,
               delivery: 'persistent',
             })) } : {}),
-            source: actor?.kind === 'user' ? 'human_user' : (metadata?.source || 'house_api'),
-            ...(actor?.kind === 'user' ? {
+            source: isSocialDirect ? 'house_social_direct'
+              : actor?.kind === 'user' ? 'human_user' : (metadata?.source || 'house_api'),
+            ...(isSocialDirect && socialSender ? {
+              sender: {
+                kind: socialSender.kind,
+                id: socialSender.id,
+                display_name: socialSender.kind === 'user'
+                  ? this.storage.getHouseUser(socialSender.id)?.display_name || 'User'
+                  : this.storage.getResident(socialSender.id)?.name || 'House resident',
+              },
+            } : actor?.kind === 'user' ? {
               sender: { kind: 'user', id: actor.subjectId, display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User' },
             } : actor?.kind === 'owner' ? {
               sender: { kind: 'owner', id: actor.subjectId || 'house-owner', display_name: 'House owner' },
@@ -4267,7 +4396,7 @@ export class HouseAPI {
       targetTurn.conversation_id === conversation_id &&
       ['pending', 'running'].includes(targetTurn.status)
     );
-    const cooperativeYieldRequested = role === 'user' &&
+    const cooperativeYieldRequested = !isSocialDirect && role === 'user' &&
       options.runtime_options?.agencyCycle !== true &&
       (interjectionTargetTurnId
         ? targetBelongsToConversation &&
@@ -4292,7 +4421,7 @@ export class HouseAPI {
     // the durable owner interaction; manufacturing a follow-through job for an
     // otherwise idle resident creates a redundant inference cycle.
     let ownerWorkItem = null;
-    if (this.workStack && interruptedWorkItemId && !cooperativeYieldRequested &&
+    if (!isSocialDirect && this.workStack && interruptedWorkItemId && !cooperativeYieldRequested &&
         !this.humanInteractionRegistry?.hasActiveForResident?.(residentId) &&
         actor?.kind !== 'user' && options.runtime_options?.agencyCycle !== true &&
         this.storage.getResidentAutonomySettings?.(residentId)?.enabled === true) {
@@ -4703,8 +4832,8 @@ export class HouseAPI {
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
             inferenceLane: inferenceLane || 'interactive',
-            cooperativeYieldable: runtimeOptions.agencyCycle === true ||
-              (role === 'user' && actor?.kind !== 'resident'),
+            cooperativeYieldable: !isSocialDirect && (runtimeOptions.agencyCycle === true ||
+              (role === 'user' && actor?.kind !== 'resident')),
             cooperativeYieldOnHumanInteraction: runtimeOptions.agencyCycle === true,
             onPhase: async phase => {
               const status = phase === 'resident_queue'
@@ -4726,6 +4855,9 @@ export class HouseAPI {
         content: runtimeReply.content,
         metadata: {
           source: 'house_runtime',
+          ...(isSocialDirect ? {
+            sender: { kind: 'resident', id: residentId, display_name: conversationResident.name || 'House resident' },
+          } : {}),
           reply_to_message_id: userMessage.id,
           runtime: {
             adapter: this.runtime?.adapterId || 'unspecified',
@@ -4736,7 +4868,7 @@ export class HouseAPI {
       });
 
       const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
-      const isDirectOwnerTurn = actor?.kind !== 'user' &&
+      const isDirectOwnerTurn = !isSocialDirect && actor?.kind !== 'user' &&
         options.runtime_options?.agencyCycle !== true;
       if (ownerWorkItem && this.workStack) {
         // Queue the continuation first. If the process stops between these

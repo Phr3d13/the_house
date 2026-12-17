@@ -7,6 +7,8 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseSocialService } from '../src/social/social-service.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { buildHouseResidentContext } from '../src/context/resident-context.js';
 
 async function createFixture(t, options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'house-social-'));
@@ -376,7 +378,8 @@ test('human direct messages require recipient consent and never grant resident-h
   const sent = social.sendMessageRequest({ kind: 'user', id: alice.id }, { kind: 'user', id: bob.id }, 'Would you like to chat?');
   assert.equal(sent.created, true);
   assert.equal(sent.request.status, 'pending');
-  assert.throws(() => social.respondToMessageRequest({ kind: 'user', id: alice.id }, sent.request.id, 'accept'), /Pending message request not found/);
+  // Wrong-recipient attempts are intentionally indistinguishable from missing requests.
+  assert.throws(() => social.respondToMessageRequest({ kind: 'user', id: alice.id }, sent.request.id, 'accept'), /Message request not found/);
   const accepted = social.respondToMessageRequest({ kind: 'user', id: bob.id }, sent.request.id, 'accept');
   const conversation = storage.getConversation(accepted.conversation_id);
   assert.equal(conversation.kind, 'social_direct');
@@ -396,9 +399,16 @@ test('human direct messages require recipient consent and never grant resident-h
   assert.equal(opener[0].content, 'Would you like to chat?');
   assert.equal(opener[0].metadata.sender.id, alice.id);
   const reply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
-  assert.equal(reply.id, 'dm-reply-1');
-  assert.equal(social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1').id, 'dm-reply-1');
-  assert.equal(social.listDirectMessages({ kind: 'user', id: alice.id }, conversation.id).length, 2);
+  assert.equal(reply.duplicate, false);
+  assert.equal(reply.message.id, 'dm-reply-1');
+  const duplicateReply = social.sendDirectMessage({ kind: 'user', id: bob.id }, conversation.id, 'Absolutely.', 'dm-reply-1');
+  assert.equal(duplicateReply.duplicate, true);
+  assert.equal(duplicateReply.message.id, 'dm-reply-1');
+  const aliceMessages = social.listDirectMessages({ kind: 'user', id: alice.id }, conversation.id);
+  assert.equal(aliceMessages.length, 2);
+  assert.equal(aliceMessages[1].id, 'dm-reply-1');
+  assert.equal(aliceMessages[1].content, 'Absolutely.');
+  assert.equal(aliceMessages[1].metadata.sender.id, bob.id);
   assert.throws(() => social.sendDirectMessage({ kind: 'user', id: outsider.id }, conversation.id, 'Intrusion', 'dm-intrusion'), /Direct conversation not found/);
   assert.deepEqual(storage.db.prepare('PRAGMA foreign_key_check').all(), []);
 });
@@ -465,4 +475,245 @@ test('owner can oversee resident-to-resident private DMs without joining or chan
   assert.ok(audit.some(item => item.action === 'listed_resident_direct_conversations'));
   assert.ok(audit.some(item => item.action === 'viewed_resident_direct_transcript' && item.conversation_id === conversationId));
   assert.equal(JSON.stringify(audit).includes('I have been thinking'), false);
+});
+
+
+test('resident direct-message consent requires the explicit messaging capability on both residents', async t => {
+  const { storage, social, createResident } = await createFixture(t);
+  const sender = createResident('dm-cap-sender', 'Sender Resident');
+  const recipient = createResident('dm-cap-recipient', 'Recipient Resident');
+
+  assert.equal(storage.isResidentCapabilityEnabled(sender.id, 'house_social_messages'), false);
+  assert.throws(() => social.sendMessageRequest(
+    { kind: 'resident', id: sender.id },
+    { kind: 'resident', id: recipient.id },
+    'Hello privately',
+  ), /social messaging is not available/i);
+
+  storage.setResidentCapabilityEnabled(sender.id, 'house_social_messages', true);
+  assert.throws(() => social.sendMessageRequest(
+    { kind: 'resident', id: sender.id },
+    { kind: 'resident', id: recipient.id },
+    'Hello privately',
+  ), /social messaging is not available/i);
+
+  storage.setResidentCapabilityEnabled(recipient.id, 'house_social_messages', true);
+  social.updateMessagePreferences(
+    { kind: 'resident', id: recipient.id },
+    { message_request_policy: 'open' },
+  );
+  const sent = social.sendMessageRequest(
+    { kind: 'resident', id: sender.id },
+    { kind: 'resident', id: recipient.id },
+    'Hello privately',
+  );
+  assert.equal(sent.created, true);
+  assert.equal(sent.request.requester_kind, 'resident');
+  assert.equal(sent.request.recipient_kind, 'resident');
+
+  const incoming = social.listMessageRequests({ kind: 'resident', id: recipient.id });
+  assert.equal(incoming.length, 1);
+  assert.equal(incoming[0].other_actor.id, sender.id);
+  const accepted = social.respondToMessageRequest(
+    { kind: 'resident', id: recipient.id },
+    sent.request.id,
+    'accept',
+  );
+  assert.equal(accepted.decision, 'accept');
+  const conversation = storage.getConversation(accepted.conversation_id);
+  assert.equal(conversation.kind, 'social_direct');
+  assert.equal(conversation.resident_id, null);
+  assert.equal(storage.isConversationParticipant(conversation.id, 'resident', sender.id), true);
+  assert.equal(storage.isConversationParticipant(conversation.id, 'resident', recipient.id), true);
+
+  const sendPlan = social.sendDirectMessage(
+    { kind: 'resident', id: sender.id },
+    conversation.id,
+    'This must go through the recipient turn pipeline.',
+    'resident-direct-plan-1',
+  );
+  assert.equal(sendPlan.requires_turn_delivery, true);
+  assert.equal(sendPlan.recipient.id, recipient.id);
+  assert.equal(storage.getConversationMessage('resident-direct-plan-1'), null,
+    'service planning must not persist a message without a House recipient turn');
+});
+
+test('resident Social tool sends a durable turn to the counterpart with only the recipient private context', async t => {
+  const { storage, social, createResident, createUser } = await createFixture(t);
+  const sender = createResident('dm-turn-sender', 'Resident Sender');
+  const recipient = createResident('dm-turn-recipient', 'Resident Recipient');
+  const human = createUser('dm-turn-human', 'dm-turn-human', 'Human Sender');
+  for (const resident of [sender, recipient]) {
+    storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  }
+  storage.createGoal({
+    id: 'dm-sender-private-goal',
+    resident_id: sender.id,
+    title: 'Sender private goal',
+    description: 'Only the sender should know this goal.',
+  });
+  storage.createGoal({
+    id: 'dm-recipient-private-goal',
+    resident_id: recipient.id,
+    title: 'Recipient private goal',
+    description: 'Only the recipient should know this goal.',
+  });
+  social.updateMessagePreferences({ kind: 'resident', id: recipient.id }, {
+    message_request_policy: 'open',
+  });
+
+  const residentRequest = social.sendMessageRequest(
+    { kind: 'resident', id: sender.id },
+    { kind: 'resident', id: recipient.id },
+    'Can we talk?',
+  );
+  const residentAccepted = social.respondToMessageRequest(
+    { kind: 'resident', id: recipient.id }, residentRequest.request.id, 'accept',
+  );
+  const residentConversationId = residentAccepted.conversation_id;
+
+  // A House-native runtime stub keeps the test about House turn/context
+  // ownership. Its active session avoids provisioning or starting an external runtime.
+  const runtimeRequests = [];
+  const runtime = {
+    adapterId: 'test-social-runtime',
+    activeSessions: new Map([[sender.id, {}], [recipient.id, {}]]),
+    requiresHouseContext: true,
+    async executeTurn(request) {
+      runtimeRequests.push(request);
+      return { content: 'Recipient resident reply.' };
+    },
+  };
+  const api = new HouseAPI(storage, { socialService: social, runtime });
+  storage.setServerInstance({ api });
+  const executor = new ToolExecutor({ storage, socialService: social });
+  const principal = createResidentPrincipal(sender.id);
+
+  assert.deepEqual(executor.getNativeToolDefinitions(sender.id, ['house_social_messages'])
+    .map(item => item.function.name), ['house_social_messages']);
+  const forged = await api.addConversationMessage(residentConversationId, {
+    role: 'user',
+    content: 'A fabricated resident identity must not be accepted.',
+  }, {
+    actor: { kind: 'resident', subjectId: sender.id },
+    targetResidentId: recipient.id,
+  });
+  assert.equal(forged.success, false, 'plain actor objects are not trusted principals');
+
+  const toolResult = await executor.executeResidentCapability(
+    sender.id,
+    'house_social_messages',
+    {
+      action: 'send_message',
+      conversation_id: residentConversationId,
+      content: 'Here is the important part of my thought.',
+      message_id: 'resident-tool-message-1',
+    },
+    principal,
+    null,
+    { call_id: 'resident-tool-call-1' },
+  );
+  assert.equal(toolResult.success, true);
+  assert.equal(toolResult.data.delivery_status, 'queued');
+  const recipientTurn = storage.getConversationTurnByIdempotencyKey(
+    recipient.id, 'resident-tool-message-1',
+  );
+  assert.ok(recipientTurn);
+  assert.equal(recipientTurn.conversation_id, residentConversationId);
+  assert.equal(recipientTurn.resident_id, recipient.id);
+
+  let terminal = recipientTurn;
+  for (let attempt = 0; attempt < 40 && ['pending', 'running'].includes(terminal.status); attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    terminal = storage.getConversationTurn(recipientTurn.id);
+  }
+  assert.equal(terminal.status, 'completed');
+  const recipientRuntimeRequest = runtimeRequests.find(item => item.turn_id === recipientTurn.id);
+  assert.ok(recipientRuntimeRequest);
+  assert.equal(recipientRuntimeRequest.resident_id, recipient.id);
+  assert.equal(recipientRuntimeRequest.house_context.current_speaker.kind, 'resident');
+  assert.equal(recipientRuntimeRequest.house_context.current_speaker.id, sender.id);
+  assert.deepEqual(recipientRuntimeRequest.house_context.goals.map(goal => goal.title), ['Recipient private goal']);
+  assert.equal(JSON.stringify(recipientRuntimeRequest.house_context).includes('Sender private goal'), false);
+  assert.equal(JSON.stringify(recipientRuntimeRequest.house_context).includes('Only the sender should know'), false);
+  const reply = storage.getConversationMessage(terminal.assistant_message_id);
+  assert.equal(reply.metadata.sender.kind, 'resident');
+  assert.equal(reply.metadata.sender.id, recipient.id);
+  const ownerTranscript = social.listOwnerResidentDirectMessages('house-owner', residentConversationId);
+  assert.ok(ownerTranscript.some(message =>
+    message.sender_resident_id === sender.id &&
+    message.content === 'Here is the important part of my thought.'));
+  assert.ok(ownerTranscript.some(message =>
+    message.sender_resident_id === recipient.id &&
+    message.content === 'Recipient resident reply.'));
+
+  // A human can also message the resident without receiving any resident-home grant.
+  const humanRequest = social.sendMessageRequest(
+    { kind: 'user', id: human.id },
+    { kind: 'resident', id: recipient.id },
+    'A separate human-to-resident message.',
+  );
+  const humanAccepted = social.respondToMessageRequest(
+    { kind: 'resident', id: recipient.id }, humanRequest.request.id, 'accept',
+  );
+  const humanDirectResult = await api.sendSocialDirectMessage(
+    { kind: 'user', id: human.id },
+    humanAccepted.conversation_id,
+    { content: 'Please consider this note.', id: 'human-to-resident-1' },
+  );
+  assert.equal(humanDirectResult.success, true);
+  assert.equal(humanDirectResult.data.status, 'completed');
+  assert.equal(humanDirectResult.data.turn.resident_id, recipient.id);
+  assert.equal(storage.isHouseUserGrantedResident(human.id, recipient.id), false);
+  const humanTurnMessage = storage.getConversationMessage(humanDirectResult.data.user_message.id);
+  assert.equal(humanTurnMessage.metadata.source, 'house_social_direct');
+  assert.equal(humanTurnMessage.metadata.sender.kind, 'user');
+  assert.equal(humanTurnMessage.metadata.sender.id, human.id);
+});
+
+test('resident direct-message context verifies participant identity without importing the other resident private context', async t => {
+  const { storage, social, createResident } = await createFixture(t);
+  const sender = createResident('dm-context-sender', 'Context Sender');
+  const recipient = createResident('dm-context-recipient', 'Context Recipient');
+  for (const resident of [sender, recipient]) {
+    storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  }
+  social.updateMessagePreferences({ kind: 'resident', id: recipient.id }, {
+    message_request_policy: 'open',
+  });
+  const request = social.sendMessageRequest(
+    { kind: 'resident', id: sender.id },
+    { kind: 'resident', id: recipient.id },
+    'Context opener',
+  );
+  const accepted = social.respondToMessageRequest(
+    { kind: 'resident', id: recipient.id }, request.request.id, 'accept',
+  );
+  const conversationId = accepted.conversation_id;
+  const current = storage.createConversationMessage({
+    id: 'dm-context-current-message',
+    conversation_id: conversationId,
+    role: 'user',
+    content: 'Current resident-to-resident message.',
+    metadata: {
+      source: 'house_social_direct',
+      sender: { kind: 'resident', id: sender.id, display_name: sender.name },
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: recipient.id,
+    conversationId,
+    currentMessageId: current.id,
+  });
+  assert.equal(context.current_speaker.kind, 'resident');
+  assert.equal(context.current_speaker.id, sender.id);
+  assert.equal(context.current_speaker.display_name, sender.name);
+  assert.deepEqual(context.goals.map(goal => goal.title), []);
+  assert.ok(context.conversation_history.some(message =>
+    message.sender?.kind === 'resident' && message.sender.id === sender.id &&
+    message.content === 'Context opener'));
+  assert.equal(JSON.stringify(context).includes(sender.system_prompt), false);
+  assert.equal(context.resident.system_prompt, recipient.system_prompt,
+    'the recipient receives its own private system context');
 });

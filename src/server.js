@@ -2981,7 +2981,7 @@ export class HouseServer {
             }));
           }
           if (method === 'POST') {
-            const result = this.api.sendSocialDirectMessage(actor, directParts[2], body || {});
+            const result = await this.api.sendSocialDirectMessage(actor, directParts[2], body || {});
             return finish(result, result.success ? 201 : 400);
           }
         }

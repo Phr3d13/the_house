@@ -1413,3 +1413,90 @@ test('owner has audited read-only oversight of resident-to-resident Social DMs',
   assert.equal(JSON.stringify(accessLog.data).includes('Private resident exchange'), false);
   assert.deepEqual(server.storage.getConversationParticipants(conversationId).map(item => item.last_read_at), [null, null]);
 });
+
+
+test('authenticated human can send a Social DM to a resident without resident-home access', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'http-social-dm-resident',
+    name: 'Social DM Resident',
+    system_prompt: 'Private resident prompt.',
+    state: {},
+  });
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  server.api.socialService.updateMessagePreferences(
+    { kind: 'resident', id: resident.id },
+    { message_request_policy: 'open' },
+  );
+
+  const human = server.storage.createHouseUser({
+    id: 'http-social-dm-human',
+    login_name: 'http-social-dm-human',
+    display_name: 'Social DM Human',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: human.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Social direct-message test key',
+  });
+
+  const request = server.api.socialService.sendMessageRequest(
+    { kind: 'user', id: human.id },
+    { kind: 'resident', id: resident.id },
+    'Would you be open to a private conversation?',
+  );
+  const accepted = server.api.socialService.respondToMessageRequest(
+    { kind: 'resident', id: resident.id },
+    request.request.id,
+    'accept',
+  );
+  assert.equal(server.storage.isHouseUserGrantedResident(human.id, resident.id), false);
+
+  const directResponse = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    {
+      method: 'POST',
+      headers: {
+        'X-API-Key': credential.key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: 'http-social-direct-message-1',
+        content: 'A direct message that should become a House turn.',
+      }),
+    },
+  );
+  assert.equal(directResponse.status, 201);
+  const directResult = await directResponse.json();
+  assert.equal(directResult.success, true);
+  // This HTTP fixture deliberately has no attached runtime. The message and
+  // recipient turn must still be durable, with the honest failed delivery state.
+  assert.equal(directResult.data.status, 'failed');
+  assert.match(directResult.data.error, /No runtime is currently attached/i);
+  assert.equal(directResult.data.turn.resident_id, resident.id);
+
+  const persisted = server.storage.getConversationMessage('http-social-direct-message-1');
+  assert.equal(persisted.content, 'A direct message that should become a House turn.');
+  assert.equal(persisted.metadata.source, 'house_social_direct');
+  assert.deepEqual(persisted.metadata.sender, {
+    kind: 'user', id: human.id, display_name: 'Social DM Human',
+  });
+  assert.equal(server.storage.isHouseUserGrantedResident(human.id, resident.id), false);
+
+  const genericRead = await fetch(
+    baseUrl + '/api/v1/conversations/' + accepted.conversation_id + '/messages',
+    { headers: { 'X-API-Key': credential.key } },
+  );
+  assert.equal(genericRead.status, 404);
+  const genericWrite = await fetch(
+    baseUrl + '/api/v1/conversations/' + accepted.conversation_id + '/messages',
+    {
+      method: 'POST',
+      headers: { 'X-API-Key': credential.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'user', content: 'Generic API bypass attempt.' }),
+    },
+  );
+  assert.equal(genericWrite.status, 404);
+});

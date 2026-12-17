@@ -119,6 +119,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   // classify the mixed read/write surface conservatively as a mutation.
   house_social_profile: HOUSE_MUTATION,
   house_social_contacts: HOUSE_MUTATION,
+  house_social_messages: HOUSE_MUTATION,
 });
 
 // House-managed infrastructure can participate in the same recovery

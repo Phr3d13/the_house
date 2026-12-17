@@ -12,6 +12,7 @@ const READ_ONLY_MUTATION_ACTIONS = new Map([
   ['house_manage_memory_tags', new Set(['list'])],
   ['house_social_profile', new Set(['get', 'discover'])],
   ['house_social_contacts', new Set(['list_contacts', 'list_requests', 'list_blocks'])],
+  ['house_social_messages', new Set(['get_preferences', 'list_requests', 'list_conversations', 'list_messages'])],
 ]);
 
 /**
