@@ -2872,6 +2872,7 @@ export class HouseServer {
         if (path === 'social/requests' && method === 'GET') {
           return finish(this.api.listSocialContactRequests(actor, {
             direction: query.direction || 'incoming',
+            status: query.status || 'pending',
             limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
             offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
           }));
