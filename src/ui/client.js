@@ -368,7 +368,7 @@ function renderDoctorReports() {
             const approval = document.createElement("p");
             approval.className = "doctor-report-approval";
             approval.textContent = report.action_queue_status === "queued"
-                ? "A separate owner approval request is queued for the exact proposed action."
+                ? "A Doctor follow-up is queued. It will request one-use owner approval for this exact action before proceeding."
                 : report.action_queue_status === "blocked"
                     ? `Approval was not queued: ${report.action_queue_reason || "House could not verify the required safety conditions."}`
                     : "The Doctor requested owner approval for a specific action.";
