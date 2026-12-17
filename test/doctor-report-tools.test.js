@@ -422,6 +422,27 @@ test('Doctor cannot reconcile from the review page before publishing the owner r
   'no approval prompt is created before the owner can review the diagnosis and evidence');
 });
 
+test('a generic private Doctor conversation cannot request reconciliation', async () => {
+  const harness = createHarness();
+  harness.provenance.lifecycle_work_item = null;
+  harness.executor.approvalManager = {
+    async request() { throw new Error('generic Doctor conversation must not open an approval prompt'); },
+  };
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a',
+    'house_doctor',
+    { action: 'reconcile_stale_work', resident_id: 'patient-a', work_item_id: 'patient-work-1' },
+    createResidentPrincipal('doctor-a'),
+    null,
+    harness.provenance,
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /exact claimed follow-up page/);
+  assert.equal([...harness.activities.values()].some(row =>
+    row.details?.doctor_record_type === 'action_approval'), false);
+});
+
 test('a Doctor follow-up cannot substitute a different patient work item', async () => {
   const harness = createHarness();
   harness.provenance.lifecycle_work_item = {
