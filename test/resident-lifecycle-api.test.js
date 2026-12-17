@@ -51,7 +51,7 @@ test('owner pause queues a durable private review page for appointed Doctors', a
   const storage = {
     getResident: id => residents.find(row => row.id === id) || null,
     listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
-    isResidentCapabilityEnabled: (id, capability) => id === 'doctor-a' && capability === 'house_doctor',
+    isResidentCapabilityEnabled: (id, capability) => ['doctor-a', 'doctor-paused'].includes(id) && capability === 'house_doctor',
     getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
     updateResidentAutonomySettings: (id, value) => { settings.set(id, structuredClone(value)); return structuredClone(value); },
   };
@@ -59,7 +59,7 @@ test('owner pause queues a durable private review page for appointed Doctors', a
   api.autonomyScheduler = { activeResidents: new Set(), tick: async () => {} };
   const response = await api.controlResidentLifecycle('patient-a', { action: 'pause', reason: 'owner requested a health check' });
   assert.equal(response.success, true);
-  assert.equal(response.data.doctor_pages_queued, 1);
+  assert.equal(response.data.doctor_pages_queued, 2);
   assert.equal(response.data.doctor_page_error, null);
   const page = api.workStack.list('doctor-a').items[0];
   assert.equal(page.type, 'doctor_page');
@@ -67,7 +67,8 @@ test('owner pause queues a durable private review page for appointed Doctors', a
   assert.equal(page.payload.severity, 'issue');
   assert.equal(page.payload.patient_resident_id, 'patient-a');
   assert.match(page.payload.instruction, /Do not unpause/);
-  assert.equal(api.workStack.list('doctor-paused').items.length, 0);
+  assert.equal(api.workStack.list('doctor-paused').items.length, 1);
+  assert.equal(api.workStack.list('doctor-paused').owner_paused, true);
   assert.equal(api.workStack.list('patient-a').owner_paused, true);
 });
 
