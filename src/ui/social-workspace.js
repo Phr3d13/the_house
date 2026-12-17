@@ -174,7 +174,7 @@ export class HouseSocialWorkspace {
       ? "Read-only resident-to-resident transcripts. Every inspection is audited."
       : "Your local contacts, consent requests, and direct conversations."));
     title.append(el("p",
-      "House Doctor appointments are identified in Social. Direct Doctor-patient conversations are private to their accepted participants. The Doctor role grants no access to other residents' private messages or memories; House owner retains separate, audited read-only oversight. This is an in-House confidentiality policy, not legal doctor-patient privilege.",
+      "House Doctor appointments are identified in Social. Direct Doctor-patient Social conversations are participant-only. The Doctor role grants no access to other residents' private messages or memories; House owner retains separate, audited read-only oversight. This is an in-House confidentiality policy, not legal doctor-patient privilege.",
       "house-social-note"));
     const refresh = button("Refresh", async () => {
       await this.refreshNotificationSummary();
