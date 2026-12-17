@@ -50,6 +50,9 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("roleGeneration !== this.roleGeneration"), "late requests cannot leak unread state across account changes");
   assert.ok(source.includes("requestGeneration !== this.notificationRequestGeneration"), "older unread responses cannot replace newer snapshots");
   assert.equal(source.includes("setInterval("), false, "Social view no longer polls on a timer");
+  assert.ok(source.includes('type === "social.message_request.accepted"'), "accepted message requests refresh an open inbox");
+  assert.ok(source.includes('type === "social.contact_request.accepted" && this.section === "contacts"'), "accepted contact requests refresh an open contact list");
+  assert.ok(source.includes('this.role !== "user") return;'), "notifications UI discards results after a role change");
 });
 
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
