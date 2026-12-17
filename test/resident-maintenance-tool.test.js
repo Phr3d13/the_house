@@ -1,0 +1,199 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseAPI } from '../src/api/v1.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+
+test('owner can grant a generic resident caretaker that exposes metadata and reconciles only a proven stale claim', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const caretaker = storage.createResident({
+    id: 'resident-caretaker-test',
+    name: 'Care Coordinator',
+    system_prompt: 'The caretaker has its own identity and prompt.',
+    state: {},
+  });
+  const target = storage.createResident({
+    id: 'resident-maintenance-target',
+    name: 'Maintenance Target',
+    system_prompt: 'PRIVATE TARGET SYSTEM PROMPT',
+    state: {},
+  });
+
+  // An old injected clock makes the lease expired relative to the real
+  // execution clock, while preserving the exact work-attempt identity.
+  const stack = new ResidentWorkStack({
+    storage,
+    now: () => new Date(Date.now() - 5 * 60_000),
+    leaseMs: 1_000,
+  });
+  const queued = await stack.enqueue(target.id, {
+    id: 'stale-ordinary-work-item',
+    type: 'intention',
+    source_id: 'stale-ordinary-work-source',
+    payload: {
+      title: 'PRIVATE TASK TITLE',
+      next_action: 'PRIVATE TASK DETAILS',
+    },
+  });
+  const claimed = await stack.claimNext(target.id);
+  assert.equal(claimed.id, queued.item.id);
+  await stack.setOwnerPaused(target.id, true, 'owner_test');
+
+  storage.createWorkCheckpoint({
+    id: 'private-checkpoint',
+    resident_id: target.id,
+    intent: 'PRIVATE CHECKPOINT INTENT',
+    next_action: 'PRIVATE CHECKPOINT NEXT ACTION',
+    status: 'interrupted',
+    work_item_id: claimed.id,
+    associated_attempt_key: claimed.active_attempt_key,
+    active_attempt_key: claimed.active_attempt_key,
+    origin: 'house_work_stack',
+    created_by: 'house',
+  });
+
+  const api = new HouseAPI(storage, { workStack: stack });
+  const capabilityState = api.listResidentCapabilities(caretaker.id);
+  assert.equal(capabilityState.success, true);
+  assert.equal(
+    capabilityState.data.find(item => item.capability === 'house_maintain_residents').enabled,
+    false,
+    'cross-resident maintenance must be disabled by default',
+  );
+  assert.equal(
+    storage.isResidentCapabilityEnabled(caretaker.id, 'house_maintain_residents'),
+    false,
+  );
+
+  const executor = new ToolExecutor({ storage, workStack: stack });
+  executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
+  executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
+  const principal = createResidentPrincipal(caretaker.id);
+
+  const denied = await executor.executeResidentCapability(
+    caretaker.id, 'house_maintain_residents', { action: 'overview' }, principal,
+  );
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /disabled|revoked/i);
+
+  const grant = api.setResidentCapability(caretaker.id, 'house_maintain_residents', { enabled: true });
+  assert.equal(grant.success, true);
+  assert.equal(grant.data.enabled, true);
+
+  const overview = await executor.executeResidentCapability(
+    caretaker.id, 'house_maintain_residents', { action: 'overview' }, principal,
+  );
+  assert.equal(overview.success, true);
+  assert.equal(overview.data.total, 2);
+  assert.ok(overview.data.residents.some(item => item.resident_id === target.id));
+  assert.equal(
+    JSON.stringify(overview.data).includes('PRIVATE TARGET SYSTEM PROMPT'),
+    false,
+    'overview must not expose the target prompt',
+  );
+
+  const inspection = await executor.executeResidentCapability(
+    caretaker.id, 'house_maintain_residents',
+    { action: 'inspect', resident_id: target.id },
+    principal,
+  );
+  assert.equal(inspection.success, true);
+  assert.equal(inspection.data.summary.owner_paused, true);
+  assert.equal(inspection.data.work_items[0].id, claimed.id);
+  const inspectionText = JSON.stringify(inspection.data);
+  for (const privateContent of [
+    'PRIVATE TARGET SYSTEM PROMPT',
+    'PRIVATE TASK TITLE',
+    'PRIVATE TASK DETAILS',
+    'PRIVATE CHECKPOINT INTENT',
+    'PRIVATE CHECKPOINT NEXT ACTION',
+  ]) {
+    assert.equal(inspectionText.includes(privateContent), false,
+      `caretaker inspection must not expose ${privateContent}`);
+  }
+
+  const reconciled = await executor.executeResidentCapability(
+    caretaker.id,
+    'house_maintain_residents',
+    {
+      action: 'reconcile_stale_work',
+      resident_id: target.id,
+      work_item_id: claimed.id,
+    },
+    principal,
+  );
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.data.action, 'requeued');
+  assert.equal(reconciled.data.original_turn_replayed, false);
+  assert.equal(reconciled.data.tool_calls_replayed, false);
+  assert.equal(reconciled.data.resident_unpaused, false);
+  const after = stack.list(target.id);
+  assert.equal(after.owner_paused, true);
+  assert.equal(after.items.find(item => item.id === claimed.id).status, 'pending');
+});
+
+test('resident caretaker cannot inspect its own resident or reconcile a live lease', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-caretaker-guards-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const actor = storage.createResident({
+    id: 'resident-caretaker-guard',
+    name: 'Coordinator',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const target = storage.createResident({
+    id: 'resident-caretaker-live-target',
+    name: 'Live Target',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const stack = new ResidentWorkStack({ storage, leaseMs: 60_000 });
+  await stack.enqueue(target.id, {
+    id: 'live-work-item',
+    type: 'intention',
+    payload: { title: 'Safe target task' },
+  });
+  const claimed = await stack.claimNext(target.id);
+  await stack.setOwnerPaused(target.id, true, 'owner_test');
+  const api = new HouseAPI(storage, { workStack: stack });
+  api.setResidentCapability(actor.id, 'house_maintain_residents', { enabled: true });
+  const executor = new ToolExecutor({ storage, workStack: stack });
+  executor.turnCoordinator = { getResidentStats: () => ({ active: 0, queued: 0 }) };
+  executor.autonomyScheduler = { getStats: () => ({ active_residents: [] }) };
+  const principal = createResidentPrincipal(actor.id);
+
+  const selfInspect = await executor.executeResidentCapability(
+    actor.id, 'house_maintain_residents',
+    { action: 'inspect', resident_id: actor.id },
+    principal,
+  );
+  assert.equal(selfInspect.success, false);
+  assert.match(selfInspect.error, /other residents/);
+
+  const liveLease = await executor.executeResidentCapability(
+    actor.id, 'house_maintain_residents',
+    { action: 'reconcile_stale_work', resident_id: target.id, work_item_id: claimed.id },
+    principal,
+  );
+  assert.equal(liveLease.success, false);
+  assert.match(liveLease.error, /lease has not expired/);
+  assert.equal(stack.list(target.id).items.find(item => item.id === claimed.id).status, 'claimed');
+});
