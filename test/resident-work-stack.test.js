@@ -1279,3 +1279,48 @@ test('cooperative yield retains a resumable checkpoint without entering interrup
   assert.notEqual(resumed.active_attempt_key, first.active_attempt_key);
   assert.equal(checkpoints.get(resumed.checkpoint_id).status, 'active');
 });
+
+
+test('work stack refuses queue overflow without dropping durable pending items', async () => {
+  const storage = createStorage();
+  const residentId = 'resident-queue-capacity';
+  const pending = Array.from({ length: 500 }, (_, index) => ({
+    id: `pending-${String(index + 1).padStart(3, '0')}`,
+    type: 'continuation',
+    classification: 'continuation',
+    wake_policy: 'preserve_rest',
+    priority: 60,
+    status: 'pending',
+    payload: { sequence: index + 1 },
+    created_at: new Date(1_000 + index).toISOString(),
+    updated_at: new Date(1_000 + index).toISOString(),
+    attempts: 0,
+    active_attempt_key: null,
+    last_attempt_key: null,
+    available_at: null,
+    lease_id: null,
+    lease_expires_at: null,
+    source_id: null,
+  }));
+  storage.updateResidentAutonomySettings(residentId, {
+    enabled: true,
+    lifecycle: {
+      version: 1, mode: 'awake', phase: 'considering', reason: 'load_test',
+      session_slices: 0, desires: [], intentions: [], items: pending,
+    },
+  });
+  const stack = new ResidentWorkStack({ storage });
+  await assert.rejects(
+    stack.enqueue(residentId, {
+      id: 'overflow-item', type: 'continuation', payload: { title: 'Must remain queued outside the full stack.' },
+    }),
+    /work stack is full \(500 non-terminal items\)/,
+  );
+
+  const after = stack.list(residentId);
+  assert.equal(after.items.length, 500);
+  assert.equal(after.items.every(item => item.status === 'pending'), true);
+  assert.equal(after.items.some(item => item.id === 'overflow-item'), false);
+  assert.equal(after.items[0].id, 'pending-001');
+  assert.equal(after.items.at(-1).id, 'pending-500');
+});
