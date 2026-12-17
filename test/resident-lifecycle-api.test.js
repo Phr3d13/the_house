@@ -185,6 +185,173 @@ test('appointing a Doctor backfills owner-paused residents without paging the Do
   assert.equal(api.workStack.list('doctor-a').items.length, 1);
 });
 
+test('Doctor appointment reconstructs pre-pager pause transitions from owner lifecycle history after resume', async () => {
+  const settings = new Map([
+    ['patient-a', { enabled: true, lifecycle: {
+      mode: 'awake', reason: 'working', owner_paused: false,
+      items: [], desires: [], intentions: [],
+    } }],
+    ['doctor-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'resident_rest', owner_paused: false,
+      items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const residents = [
+    { id: 'patient-a', name: 'Patient A', status: 'active' },
+    { id: 'doctor-a', name: 'Doctor A', status: 'active' },
+  ];
+  const activities = new Map([
+    ['legacy-pause', {
+      id: 'legacy-pause', resident_id: 'patient-a', activity_type: 'decision',
+      created_at: '2026-12-17T10:00:00.000Z',
+      details: { action: 'pause', reason: 'legacy interrupted work', actor: 'house-owner' },
+    }],
+    ['repeated-pause', {
+      id: 'repeated-pause', resident_id: 'patient-a', activity_type: 'decision',
+      created_at: '2026-12-17T10:01:00.000Z',
+      details: { action: 'pause', reason: 'legacy interrupted work', actor: 'house-owner' },
+    }],
+    ['legacy-resume', {
+      id: 'legacy-resume', resident_id: 'patient-a', activity_type: 'decision',
+      created_at: '2026-12-17T10:05:00.000Z',
+      details: { action: 'resume', reason: 'legacy interrupted work', actor: 'house-owner' },
+    }],
+  ]);
+  const capabilities = new Set();
+  const storage = {
+    getResident: id => residents.find(row => row.id === id) || null,
+    listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
+    setResidentCapabilityEnabled: (id, capability, enabled) => {
+      const key = `${id}:${capability}`;
+      if (enabled) capabilities.add(key); else capabilities.delete(key);
+      return { resident_id: id, capability, enabled };
+    },
+    isResidentCapabilityEnabled: (id, capability) => capabilities.has(`${id}:${capability}`),
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = {
+        id: input.id || `activity:${activities.size + 1}`,
+        ...structuredClone(input),
+        details: structuredClone(input.details || {}),
+        created_at: new Date().toISOString(),
+      };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+  };
+  const api = new HouseAPI(storage);
+  api.workStack = {
+    list: id => structuredClone(settings.get(id)?.lifecycle || { items: [] }),
+    async enqueue(id, item) {
+      const state = settings.get(id)?.lifecycle || { items: [] };
+      const existing = state.items.find(entry => entry.id === item.id);
+      if (existing) return { duplicate: true, item: existing };
+      state.items.push({ ...structuredClone(item), status: 'pending' });
+      settings.set(id, { ...(settings.get(id) || {}), lifecycle: state });
+      return { duplicate: false, item };
+    },
+  };
+
+  const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(appointed.success, true);
+  assert.equal(appointed.data.doctor_pages_queued, 1);
+  assert.equal(appointed.data.doctor_page_error, null);
+  const page = api.workStack.list('doctor-a').items.find(item => item.type === 'doctor_page');
+  assert.ok(page, 'the legacy owner-pause transition is delivered after the patient resumes');
+  assert.equal(page.payload.incident_id, 'owner-pause:patient-a:legacy:legacy-pause');
+  assert.equal(page.payload.pause_reason, 'legacy interrupted work');
+  assert.equal(api.workStack.list('patient-a').owner_paused, false);
+});
+
+test('legacy pause history matching a journaled incident does not create a duplicate Doctor page', async () => {
+  const incidentId = 'owner-pause:patient-a:modern-incident';
+  const settings = new Map([
+    ['patient-a', { enabled: true, lifecycle: {
+      mode: 'awake', reason: 'working', owner_paused: false,
+      items: [], desires: [], intentions: [],
+    } }],
+    ['doctor-a', { enabled: true, lifecycle: {
+      mode: 'asleep', reason: 'resident_rest', owner_paused: false,
+      items: [], desires: [], intentions: [],
+    } }],
+  ]);
+  const residents = [
+    { id: 'patient-a', name: 'Patient A', status: 'active' },
+    { id: 'doctor-a', name: 'Doctor A', status: 'active' },
+  ];
+  const activities = new Map([
+    ['modern-incident', {
+      id: 'modern-incident', resident_id: 'patient-a', activity_type: 'note',
+      created_at: '2026-12-17T10:00:00.000Z',
+      details: {
+        doctor_record_type: 'incident', incident_id: incidentId,
+        patient_name: 'Patient A', pause_reason: 'manual inspection',
+        paused_at: '2026-12-17T10:00:00.000Z',
+      },
+    }],
+    ['modern-pause-decision', {
+      id: 'modern-pause-decision', resident_id: 'patient-a', activity_type: 'decision',
+      created_at: '2026-12-17T10:00:00.250Z',
+      details: { action: 'pause', reason: 'manual inspection', actor: 'house-owner' },
+    }],
+  ]);
+  const capabilities = new Set();
+  const storage = {
+    getResident: id => residents.find(row => row.id === id) || null,
+    listResidents: () => ({ data: residents, pagination: { total: residents.length, total_pages: 1 } }),
+    setResidentCapabilityEnabled: (id, capability, enabled) => {
+      const key = `${id}:${capability}`;
+      if (enabled) capabilities.add(key); else capabilities.delete(key);
+      return { resident_id: id, capability, enabled };
+    },
+    isResidentCapabilityEnabled: (id, capability) => capabilities.has(`${id}:${capability}`),
+    getAgencyActivity: id => structuredClone(activities.get(id) || null),
+    listAgencyActivity: (id, { limit = 100, offset = 0 } = {}) =>
+      [...activities.values()].filter(row => row.resident_id === id).slice(offset, offset + limit),
+    addAgencyActivity(input) {
+      const row = {
+        id: input.id || `activity:${activities.size + 1}`,
+        ...structuredClone(input),
+        details: structuredClone(input.details || {}),
+        created_at: new Date().toISOString(),
+      };
+      activities.set(row.id, row);
+      return structuredClone(row);
+    },
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+  };
+  const api = new HouseAPI(storage);
+  api.workStack = {
+    list: id => structuredClone(settings.get(id)?.lifecycle || { items: [] }),
+    async enqueue(id, item) {
+      const state = settings.get(id)?.lifecycle || { items: [] };
+      const existing = state.items.find(entry => entry.id === item.id);
+      if (existing) return { duplicate: true, item: existing };
+      state.items.push({ ...structuredClone(item), status: 'pending' });
+      settings.set(id, { ...(settings.get(id) || {}), lifecycle: state });
+      return { duplicate: false, item };
+    },
+  };
+
+  const appointed = await api.setResidentCapability('doctor-a', 'house_doctor', { enabled: true });
+  assert.equal(appointed.success, true);
+  assert.equal(appointed.data.doctor_pages_queued, 1);
+  const pages = api.workStack.list('doctor-a').items.filter(item => item.type === 'doctor_page');
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].id, `doctor-page:${incidentId}:doctor-a`);
+});
+
 test('an unassigned pause incident is retained and backfilled after the patient resumes', async () => {
   const settings = new Map([
     ['patient-a', { enabled: true, lifecycle: {
