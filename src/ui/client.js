@@ -7246,11 +7246,7 @@ async function init() {
     window.setInterval(() => {
         if (document.hidden) return;
         void fetchResidents({ quiet: true });
-        if (currentAccessRole === "owner" && [...doctorReports.values()].some(report =>
-            report.approval_required &&
-            ["queued", "approval_pending", "approval_approved", "in_progress", "unverified", "failed"].includes(report.action_queue_status))) {
-            void loadDoctorReports();
-        }
+        if (currentAccessRole === "owner") void loadDoctorReports();
     }, 30_000);
     document.addEventListener("visibilitychange", () => {
         setHumanInteractionPageActive();
