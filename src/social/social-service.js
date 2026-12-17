@@ -236,7 +236,7 @@ export class HouseSocialService {
         id: other.id,
         display_name: this.#actorDisplayName(other),
       },
-      message: incoming ? row.message : undefined,
+      message: row.message,
       status: row.status,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -444,10 +444,15 @@ export class HouseSocialService {
       });
   }
 
-  listContactRequests(actorInput, { direction = 'incoming', limit = 50, offset = 0 } = {}) {
+  listContactRequests(actorInput, {
+    direction = 'incoming', status = 'pending', limit = 50, offset = 0,
+  } = {}) {
     const actor = this.#normalizeActor(actorInput);
     if (!['incoming', 'outgoing'].includes(direction)) {
       throw new TypeError('Request direction must be incoming or outgoing');
+    }
+    if (status !== 'all' && !REQUEST_STATUSES.has(status)) {
+      throw new TypeError('Request status filter is invalid');
     }
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
@@ -455,16 +460,19 @@ export class HouseSocialService {
     }
     const fieldKind = direction === 'incoming' ? 'recipient_kind' : 'requester_kind';
     const fieldId = direction === 'incoming' ? 'recipient_id' : 'requester_id';
+    const statusClause = status === 'all' ? '' : 'AND status = :status';
     const rows = this.#db().prepare(`
       SELECT id, requester_kind, requester_id, recipient_kind, recipient_id,
         message, status, created_at, updated_at, decided_at
       FROM house_social_contact_requests
-      WHERE status = 'pending'
-        AND ${fieldKind} = :kind AND ${fieldId} = :id
+      WHERE ${fieldKind} = :kind AND ${fieldId} = :id
+        ${statusClause}
       ORDER BY created_at DESC, id DESC
       LIMIT :limit OFFSET :offset
     `).all({
-      ':kind': actor.kind, ':id': actor.id, ':limit': limit, ':offset': offset,
+      ':kind': actor.kind, ':id': actor.id,
+      ...(status === 'all' ? {} : { ':status': status }),
+      ':limit': limit, ':offset': offset,
     });
     return rows.map(row => this.#requestView(row, actor));
   }
