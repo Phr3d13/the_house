@@ -3549,9 +3549,12 @@ export class HouseAPI {
     };
   }
 
-  listAgencyActivity(residentId, query = {}) {
+  listAgencyActivity(residentId, query = {}, principal = null) {
     if (!this.storage.getResident(residentId)) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
-    const activities = this.storage.listAgencyActivity(residentId, query).map(activity => {
+    const privateDoctorActivity = new Set(['doctor_report', 'doctor_report_dispatch', 'doctor_report_acknowledged']);
+    const visibleActivities = this.storage.listAgencyActivity(residentId, query).filter(activity =>
+      principal?.kind === 'owner' || !privateDoctorActivity.has(activity.activity_type));
+    const activities = visibleActivities.map(activity => {
       const turnId = activity.details?.turn_id;
       const turn = turnId && typeof this.storage.getConversationTurn === 'function'
         ? this.storage.getConversationTurn(turnId)

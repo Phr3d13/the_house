@@ -1808,6 +1808,7 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
     login_name: 'doctor-report-boundary-user',
     display_name: 'Doctor Report Boundary User',
   });
+  server.storage.grantHouseUserResidentAccess(user.id, doctor.id);
   const credential = createUserApiKey();
   server.storage.createHouseUserApiKey({
     user_id: user.id, key_hash: credential.key_hash, key_prefix: credential.key_prefix,
@@ -1821,6 +1822,11 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
     method: 'POST', headers: userHeaders,
   });
   assert.equal(userAcknowledge.status, 403);
+  const userActivity = await fetch(`${baseUrl}/api/v1/residents/${doctor.id}/activity`, {
+    headers: userHeaders,
+  });
+  assert.equal(userActivity.status, 200);
+  assert.doesNotMatch(JSON.stringify(await userActivity.json()), /Private Doctor report|A bounded test diagnosis|Test evidence/);
 
   const ownerList = await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders });
   assert.equal(ownerList.status, 200);

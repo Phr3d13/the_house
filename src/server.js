@@ -3822,7 +3822,7 @@ export class HouseServer {
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
-            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions) };
+            return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions, principal) };
           }
         }
 
