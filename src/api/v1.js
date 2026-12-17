@@ -1492,7 +1492,56 @@ export class HouseAPI {
     const paused = action !== 'resume';
     const reason = typeof body.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 500) : `owner_${action}`;
-    await this.workStack.setOwnerPaused(residentId, paused, reason);
+    const pauseResult = await this.workStack.setOwnerPaused(residentId, paused, reason);
+    let doctorPagesQueued = 0;
+    let doctorPageError = null;
+    // Every transition into owner-paused state receives a private Doctor review page.
+    // This is durable Doctor work; it does not bypass the Doctor's own admission gates.
+    if (paused && lifecycleBeforeControl.owner_paused !== true) {
+      try {
+        if (typeof this.storage.listResidents !== 'function' || typeof this.storage.isResidentCapabilityEnabled !== 'function') {
+          throw new Error('House cannot enumerate appointed Doctors');
+        }
+        const first = this.storage.listResidents({ page: 1, perPage: 1000 });
+        let residents = Array.isArray(first) ? [...first] : [...(first?.data || [])];
+        const totalPages = Array.isArray(first) ? 1 :
+          (Number.isSafeInteger(first?.pagination?.total_pages) && first.pagination.total_pages >= 1
+            ? first.pagination.total_pages
+            : (Number.isSafeInteger(first?.pagination?.total) ? Math.max(1, Math.ceil(first.pagination.total / 1000)) : 1));
+        for (let page = 2; page <= totalPages; page += 1) {
+          const next = this.storage.listResidents({ page, perPage: 1000 });
+          const rows = Array.isArray(next) ? next : (next?.data || []);
+          if (!rows.length) break;
+          residents.push(...rows);
+        }
+        const patient = this.storage.getResident(residentId);
+        const patientName = typeof patient?.name === 'string' ? patient.name : residentId;
+        const pausedAt = pauseResult.state.owner_paused_at || new Date().toISOString();
+        const sourceId = 'owner-pause:' + residentId + ':' + pausedAt;
+        for (const doctor of residents) {
+          if (!doctor?.id || doctor.id === residentId || (doctor.status && doctor.status !== 'active') ||
+              this.storage.isResidentCapabilityEnabled(doctor.id, 'house_doctor') !== true) continue;
+          const queued = await this.workStack.enqueue(doctor.id, {
+            id: 'doctor-page:' + sourceId + ':' + doctor.id,
+            type: 'doctor_page',
+            source_id: sourceId,
+            payload: {
+              page_kind: 'owner_pause_review', severity: 'issue',
+              patient_resident_id: residentId, patient_name: patientName,
+              pause_reason: reason, paused_at: pausedAt,
+              instruction: 'Examine this paused resident using house_doctor. Every owner pause requires review. Report findings and whether owner attention or approval is needed. Do not unpause the resident or perform recovery without the exact owner approval required by House.'
+            }
+          });
+          if (!queued.duplicate) doctorPagesQueued += 1;
+        }
+      } catch (error) {
+        // Paging failure must never undo or misreport the owner's pause.
+        doctorPageError = error.message;
+        this.storage.addAgencyActivity?.({ resident_id: residentId, activity_type: 'error',
+          summary: 'House could not queue the Doctor review page for an owner pause',
+          details: { reason: doctorPageError, actor: 'house-pager' } });
+      }
+    }
     const settings = this.storage.getResidentAutonomySettings(residentId) || {};
     this.storage.updateResidentAutonomySettings(residentId, {
       ...settings,
@@ -1569,7 +1618,7 @@ export class HouseAPI {
     });
     return {
       success: true,
-      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId) },
+      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId), doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError },
       timestamp: new Date().toISOString(),
     };
   }
