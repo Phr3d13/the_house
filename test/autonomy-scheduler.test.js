@@ -3553,7 +3553,8 @@ test('Doctor pages and actions remain pending while the explicit Doctor capabili
       settings = structuredClone(value);
       return structuredClone(settings);
     },
-    listAgencyActivity: residentId => activities.filter(activity => activity.resident_id === residentId),
+    listAgencyActivity: (residentId, { limit = 500, offset = 0 } = {}) =>
+      activities.filter(activity => activity.resident_id === residentId).slice(offset, offset + limit),
     isResidentCapabilityEnabled: (_id, capability) =>
       capability === 'house_doctor' && capabilityEnabled,
   };
@@ -3692,6 +3693,15 @@ test('Doctor review page remains open until its exact patient and page have a ve
       async runAgencyCycle() {
         cycles += 1;
         if (cycles === 2 || cycles === 3) {
+          if (cycles === 3) {
+            for (let index = 0; index < 500; index += 1) {
+              activities.push({
+                id: `doctor-report-gate-noise:${index}`,
+                resident_id: doctorId,
+                details: { doctor_record_type: 'unrelated_activity', index },
+              });
+            }
+          }
           activities.push({
             resident_id: doctorId,
             details: {
