@@ -3899,7 +3899,7 @@ export class HouseServer {
 
       // Owner-only long-running work run inspection and lifecycle controls.
       {
-        const isWorkRunRoute = /^residents\/[^/]+\/work-runs(?:\/[^/]+(?:\/interjections)?)?$/.test(path);
+        const isWorkRunRoute = /^residents\/[^/]+\/work-runs(?:\/[^/]+(?:\/(?:interjections|recovery))?)?$/.test(path);
         if (isWorkRunRoute && principal?.kind !== 'owner') {
           return { statusCode: 403, body: { success: false, error: 'House owner access is required for long-running work oversight' } };
         }
