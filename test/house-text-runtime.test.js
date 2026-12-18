@@ -1268,6 +1268,87 @@ test('native runtime supports sequential bounded capability calls across continu
 });
 
 
+test('native runtime has no hidden 100-capability-call ceiling for a single logical turn', async () => {
+  let executions = 0;
+  const requests = [];
+  const broker = {
+    async getModelContextWindow() { return null; },
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      const index = requests.length;
+      if (index <= 101) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: `long-call-${index}`, name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The extended task is complete.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-over-one-hundred-tools',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'Complete this long multi-step task.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: `result-${executions}` };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(executions, 101);
+  assert.equal(requests.length, 102);
+  assert.equal(result.content, 'The extended task is complete.');
+  assert.equal(result.adapter_metadata.inference_invocations, 102);
+  assert.equal(result.adapter_metadata.tool_calls.length, 101);
+  await runtime.stop();
+});
+
+test('native runtime still honors an explicitly configured capability-call ceiling', async () => {
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id: 'explicit-limit-call', name: 'house_datetime', arguments: {} },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-explicit-tool-limit',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'Check the time repeatedly.' },
+    options: { max_capability_calls: 2 },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => ({ success: true, data: 'ok' }),
+    execution_context: execution.context,
+  }), /bounded limit of 2 capability calls/);
+  await runtime.stop();
+});
+
 test('native runtime executes multiple tool calls from one model response in order', async () => {
   const executed = [];
   const broker = {
