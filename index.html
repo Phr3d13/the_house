@@ -2149,6 +2149,12 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                         <input type="checkbox" id="editResidentAutonomy">
                         <span>Enable scheduled autonomy</span>
                     </label>
+                    <div class="form-group">
+                        <label class="form-label" for="editResidentAutonomyTimeoutMinutes">Autonomous turn budget (minutes)</label>
+                        <input class="form-input" type="number" id="editResidentAutonomyTimeoutMinutes" min="1" max="720" step="1" value="30" disabled>
+                        <p class="resident-editor-section-description">Maximum time for one autonomous turn. Set up to 720 minutes (12 hours) for extended work. House still requires exact backend-idle confirmation before reusing an interrupted provider lane.</p>
+                        <div class="capability-status" id="editResidentAutonomyTimeoutStatus" role="status" aria-live="polite"></div>
+                    </div>
                     <div class="capability-status" id="editResidentAutonomyStatus" role="status" aria-live="polite"></div>
                 </section>
                 <section class="resident-editor-section" aria-labelledby="residentToolsHeading">

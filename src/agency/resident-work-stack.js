@@ -847,6 +847,28 @@ export class ResidentWorkStack {
     });
   }
 
+  renewClaim(residentId, itemId, leaseId, { leaseMs = this.leaseMs } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        typeof leaseId !== 'string' || !leaseId.trim()) {
+      throw new TypeError('Work-item lease renewal requires exact item and lease IDs');
+    }
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1_000) {
+      throw new TypeError('Work-item lease duration must be at least 1000ms');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      const now = this.now();
+      const expiresAt = Date.parse(item?.lease_expires_at || '');
+      if (!item || item.status !== 'claimed' || item.lease_id !== leaseId ||
+          !Number.isFinite(expiresAt) || expiresAt <= now.getTime()) return null;
+      item.lease_expires_at = new Date(now.getTime() + leaseMs).toISOString();
+      item.updated_at = now.toISOString();
+      this.#write(residentId, settings, state);
+      return JSON.parse(JSON.stringify(item));
+    });
+  }
+
   settle(residentId, itemId, leaseId, outcome = 'completed', details = {}) {
     if (!['completed', 'pending', 'cancelled', 'failed'].includes(outcome)) {
       throw new TypeError('Unsupported work item outcome');

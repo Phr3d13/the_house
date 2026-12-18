@@ -609,6 +609,7 @@ export class OllamaInferenceAdapter {
     })();
 
     let transportClosePromise = null;
+    const cancelDrainTimeoutMs = this.cancelDrainTimeoutMs;
     const confirmBackendIdle = async () => {
       const confirmed = await this.waitForBackendIdle(request.request_id, {
         timeoutMs: this.cancelDrainTimeoutMs,
@@ -701,7 +702,7 @@ export class OllamaInferenceAdapter {
         ]);
         if (!transportClosed) {
           reportLifecycle('transport_close_unconfirmed', {
-            timeout_ms: this.cancelDrainTimeoutMs,
+            timeout_ms: cancelDrainTimeoutMs,
             stream_started: streamStarted,
           });
         }

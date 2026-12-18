@@ -1226,6 +1226,8 @@ const editNameInput = document.getElementById("editResidentName");
 const editPromptInput = document.getElementById("editResidentPrompt");
 const editModelSelect = document.getElementById("editResidentModel");
 const editAutonomyCheckbox = document.getElementById("editResidentAutonomy");
+const editAutonomyTimeoutInput = document.getElementById("editResidentAutonomyTimeoutMinutes");
+const editAutonomyTimeoutStatus = document.getElementById("editResidentAutonomyTimeoutStatus");
 const editAutonomyStatus = document.getElementById("editResidentAutonomyStatus");
 const editResidentBody = document.getElementById("residentEditorBody");
 let residentEditorOriginal = null;
@@ -2590,6 +2592,11 @@ async function openResidentEditor() {
 
     editAutonomyCheckbox.disabled = true;
     editAutonomyCheckbox.checked = false;
+    if (editAutonomyTimeoutInput) {
+        editAutonomyTimeoutInput.disabled = true;
+        editAutonomyTimeoutInput.value = "30";
+    }
+    if (editAutonomyTimeoutStatus) editAutonomyTimeoutStatus.textContent = "Loading turn budget…";
     editAutonomyStatus.textContent = "Loading autonomy settings…";
     editModal.classList.remove("hidden");
     editResidentBody.scrollTop = 0;
@@ -2608,6 +2615,13 @@ async function openResidentEditor() {
         }
         resident.autonomy = autonomyResult.data;
         editAutonomyCheckbox.checked = autonomyResult.data?.enabled === true;
+        if (editAutonomyTimeoutInput) {
+            editAutonomyTimeoutInput.value = String(Math.max(1, Math.round((autonomyResult.data?.timeout_ms ?? 1800000) / 60000)));
+            editAutonomyTimeoutInput.disabled = false;
+        }
+        if (editAutonomyTimeoutStatus) {
+            editAutonomyTimeoutStatus.textContent = "One autonomous turn may run for up to 12 hours. Long turns still require backend cancellation confirmation before House can safely start another request.";
+        }
         editAutonomyStatus.textContent =
             "Changes save immediately. Disabling pauses future scheduled autonomy cycles; it does not erase history or memories.";
     } catch (error) {
@@ -2654,6 +2668,40 @@ async function updateResidentAutonomy() {
 }
 
 editAutonomyCheckbox?.addEventListener("change", updateResidentAutonomy);
+
+async function updateResidentAutonomyTimeout() {
+    const resident = residents.find(item => item.id === selectedResidentId);
+    if (!resident || !editAutonomyTimeoutInput || !editAutonomyTimeoutStatus) return;
+    const minutes = Number(editAutonomyTimeoutInput.value);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) {
+        editAutonomyTimeoutStatus.textContent = "Choose a whole number of minutes between 1 and 720 (12 hours).";
+        editAutonomyTimeoutInput.value = String(Math.max(1, Math.min(720,
+            Math.round((resident.autonomy?.timeout_ms ?? 1800000) / 60000))));
+        return;
+    }
+    editAutonomyTimeoutInput.disabled = true;
+    editAutonomyTimeoutStatus.textContent = "Saving autonomous turn budget…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/residents/" + encodeURIComponent(resident.id) + "/autonomy", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ timeout_ms: minutes * 60_000 }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not update the turn budget");
+        resident.autonomy = result.data;
+        editAutonomyTimeoutInput.value = String(Math.round(result.data.timeout_ms / 60000));
+        editAutonomyTimeoutStatus.textContent = "Saved. Each autonomous turn may run for up to " +
+            Math.round(result.data.timeout_ms / 60000) + " minutes. This does not override provider safety checks.";
+    } catch (error) {
+        editAutonomyTimeoutInput.value = String(Math.max(1, Math.round((resident.autonomy?.timeout_ms ?? 1800000) / 60000)));
+        editAutonomyTimeoutStatus.textContent = "Turn budget change failed: " + error.message;
+    } finally {
+        editAutonomyTimeoutInput.disabled = false;
+    }
+}
+
+editAutonomyTimeoutInput?.addEventListener("change", updateResidentAutonomyTimeout);
 
 async function saveSettings() {
     const turnMinutes = Number(conversationTurnTimeoutInput.value);

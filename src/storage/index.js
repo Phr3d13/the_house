@@ -523,8 +523,12 @@ export class DatabaseStorage {
       stored = { ...stored, timeout_ms: 600000, timeout_policy_version: 3 };
       timeoutPolicyChanged = true;
     }
-    if (row && stored.timeout_policy_version !== 3) {
-      stored.timeout_policy_version = 3;
+    if (row && stored.timeout_ms === 600000 && (stored.timeout_policy_version ?? 0) < 4) {
+      stored = { ...stored, timeout_ms: 1800000, timeout_policy_version: 4 };
+      timeoutPolicyChanged = true;
+    }
+    if (row && stored.timeout_policy_version !== 4) {
+      stored.timeout_policy_version = 4;
       timeoutPolicyChanged = true;
     }
     if (row && timeoutPolicyChanged) {
@@ -538,8 +542,8 @@ export class DatabaseStorage {
     return {
       enabled: false,
       interval_minutes: 360,
-      timeout_ms: stored.timeout_ms ?? 600000,
-      timeout_policy_version: 3,
+      timeout_ms: stored.timeout_ms ?? 1800000,
+      timeout_policy_version: 4,
       last_wake_at: null,
       next_wake_at: null,
       last_status: null,
