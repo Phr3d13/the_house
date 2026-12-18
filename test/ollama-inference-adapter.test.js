@@ -193,7 +193,7 @@ test('Ollama cancellation does not claim backend confirmation', async () => {
 });
 
 
-test('Ollama cancellation requires the exact House backend-idle acknowledgement', async () => {
+test('Ollama cancellation waits for delayed exact House backend-idle acknowledgement', async () => {
   const inferenceRequest = request({ request_id: 'req-cancel-ack' });
   let statusPolls = 0;
   const adapter = new OllamaInferenceAdapter({
@@ -212,7 +212,9 @@ test('Ollama cancellation requires the exact House backend-idle acknowledgement'
       const confirmed = statusPolls > 1;
       return new Response(JSON.stringify({
         request_id: inferenceRequest.request_id,
-        finished: confirmed,
+        // Cancellation may finish the HTTP response before the runner's
+        // exact slot drains. A later status poll must observe the upgrade.
+        finished: true,
         backend_idle_confirmed: confirmed,
       }), {
         status: 200,
