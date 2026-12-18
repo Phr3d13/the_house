@@ -2250,6 +2250,10 @@ export class HouseAPI {
     return refreshed;
   }
 
+  refreshResidentOutcomeHold(residentId) {
+    return this.#refreshResidentOutcomeHold(residentId);
+  }
+
   async #refreshResidentOutcomeHold(residentId) {
     const providers = this.#listResidentProviderRecovery(residentId);
     const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);

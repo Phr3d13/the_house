@@ -1998,6 +1998,45 @@ export class DatabaseStorage {
     } catch(error) {try{this.db.exec('ROLLBACK');}catch{}throw error;}
   }
 
+  confirmProviderAttemptBackendIdle(requestId) {
+    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 512) {
+      throw new TypeError('Provider request ID must be non-empty text of at most 512 characters');
+    }
+    const confirmedAt = new Date().toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.getProviderAttempt(requestId);
+      if (!current) throw new Error('Provider attempt was not found for late idle confirmation');
+      if (current.status === 'cancelled' && current.error_code === 'backend_idle_confirmed') {
+        this.db.exec('COMMIT');
+        return current;
+      }
+      if (!['dispatching', 'running', 'uncertain'].includes(current.status)) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      this.db.prepare(`
+        UPDATE house_provider_attempts
+        SET status='cancelled', error_code='backend_idle_confirmed', finished_at=:confirmed_at
+        WHERE request_id=:request_id AND status IN ('dispatching','running','uncertain')
+      `).run({ ':request_id': requestId, ':confirmed_at': confirmedAt });
+      this.db.prepare(`
+        UPDATE conversation_turns SET dispatch_state='settled', updated_at=CURRENT_TIMESTAMP
+        WHERE id=:turn_id AND last_inference_request_id=:request_id
+      `).run({ ':turn_id': current.turn_id, ':request_id': requestId });
+      this.db.prepare(`
+        UPDATE inference_invocations
+        SET status='cancelled', error_code='backend_idle_confirmed', finished_at=:confirmed_at
+        WHERE request_id=:request_id AND status='uncertain'
+      `).run({ ':request_id': requestId, ':confirmed_at': confirmedAt });
+      this.db.exec('COMMIT');
+      return this.getProviderAttempt(requestId);
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
   getProviderAttempt(requestId) {
     return this.db.prepare('SELECT * FROM house_provider_attempts WHERE request_id=:request_id').get({':request_id':requestId})||null;
   }

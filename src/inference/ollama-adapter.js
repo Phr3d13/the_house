@@ -124,6 +124,88 @@ export class OllamaInferenceAdapter {
     this.visionCapabilityCache = new Map();
   }
 
+  /**
+   * Poll House's exact request-status endpoint independently of the stream
+   * transport. Ollama's llama-server slot reclaimer may confirm idle well after
+   * the HTTP client has stopped consuming the response.
+   */
+  async waitForBackendIdle(requestId, {
+    signal,
+    timeoutMs = 24 * 60 * 60 * 1000,
+    initialDelayMs = 250,
+    maxDelayMs = 5_000,
+  } = {}) {
+    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128) {
+      throw new TypeError('Ollama backend-idle polling requires an exact request ID');
+    }
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 24 * 60 * 60 * 1000) {
+      throw new TypeError('Ollama backend-idle polling timeout must be between 1000ms and 24 hours');
+    }
+    const deadline = Date.now() + timeoutMs;
+    const url = `${this.baseUrl}/api/house/inference/${encodeURIComponent(requestId)}/status`;
+    let delayMs = Math.max(50, initialDelayMs);
+    let notFoundSince = null;
+
+    const pause = ms => new Promise(resolve => {
+      if (signal?.aborted) return resolve(false);
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(true);
+      }, ms);
+      const abort = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        resolve(false);
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+
+    while (Date.now() < deadline) {
+      if (signal?.aborted) return false;
+      const remaining = Math.max(1, deadline - Date.now());
+      const controller = new AbortController();
+      const abortFromWatcher = () => controller.abort(signal.reason ?? new Error('Backend-idle observation stopped'));
+      signal?.addEventListener('abort', abortFromWatcher, { once: true });
+      const timer = setTimeout(() => controller.abort(new Error('Ollama status request timed out')),
+        Math.min(1_500, remaining));
+      try {
+        const response = await this.fetch(url, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          signal: controller.signal,
+          dispatcher: this.dispatcher,
+        });
+        if (response.status === 404) {
+          await response.body?.cancel?.();
+          notFoundSince ??= Date.now();
+          // A missing request record is expected briefly before dispatch
+          // reaches Ollama, but a persistent 404 means this daemon cannot
+          // prove the exact request's backend state.
+          if (Date.now() - notFoundSince >= 30_000) return false;
+        } else if (response.ok) {
+          const status = await response.json();
+          if (status?.request_id !== requestId) return false;
+          notFoundSince = null;
+          if (status.finished === true && status.backend_idle_confirmed === true) return true;
+        } else {
+          notFoundSince = null;
+          try { await response.body?.cancel?.(); } catch {}
+        }
+      } catch (error) {
+        if (signal?.aborted) return false;
+        // The status endpoint is an observation channel. Transient socket
+        // errors must not erase uncertainty; retry until the bounded deadline.
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abortFromWatcher);
+      }
+      const waited = await pause(Math.min(delayMs, Math.max(1, deadline - Date.now())));
+      if (!waited) return false;
+      delayMs = Math.min(maxDelayMs, Math.ceil(delayMs * 1.6));
+    }
+    return false;
+  }
+
   // Close only the connection pool created by this adapter. A dispatcher
   // supplied by an embedding caller remains under that caller's ownership.
   async close() {
@@ -528,55 +610,15 @@ export class OllamaInferenceAdapter {
 
     let transportClosePromise = null;
     const confirmBackendIdle = async () => {
-      const deadline = Date.now() + this.cancelDrainTimeoutMs;
-      let pendingStatusReported = false;
-      while (Date.now() < deadline) {
-        const remaining = deadline - Date.now();
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), Math.min(1000, remaining));
-        try {
-          const response = await this.fetch(
-            `${this.baseUrl}/api/house/inference/${encodeURIComponent(request.request_id)}/status`,
-            {
-              method: 'GET',
-              headers: { accept: 'application/json' },
-              signal: controller.signal,
-              dispatcher: this.dispatcher,
-            },
-          );
-          if (response.status === 404) {
-            // The request may not have reached the local handler yet. Keep
-            // polling within the same bounded cancellation window.
-            await response.body?.cancel?.();
-          } else if (!response.ok) {
-            reportLifecycle('backend_idle_unconfirmed', { status_code: response.status });
-            return false;
-          } else {
-            const status = await response.json();
-            if (status?.request_id !== request.request_id) return false;
-            if (status.finished === true && status.backend_idle_confirmed === true) {
-              reportLifecycle('backend_idle_confirmed');
-              return true;
-            }
-            if (status.finished === true && !pendingStatusReported) {
-              // The HTTP response can finish before cancellation drains the
-              // exact llama-server slot. Keep polling within this bounded window.
-              reportLifecycle('backend_idle_pending');
-              pendingStatusReported = true;
-            }
-          }
-        } catch (error) {
-          reportLifecycle('backend_idle_status_error', {
-            error_name: typeof error?.name === 'string' ? error.name.slice(0, 80) : null,
-          });
-          return false;
-        } finally {
-          clearTimeout(timer);
-        }
-        await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))));
-      }
-      reportLifecycle('backend_idle_unconfirmed', { timeout_ms: this.cancelDrainTimeoutMs });
-      return false;
+      const confirmed = await this.waitForBackendIdle(request.request_id, {
+        timeoutMs: this.cancelDrainTimeoutMs,
+        initialDelayMs: 100,
+        maxDelayMs: 500,
+      });
+      reportLifecycle(confirmed ? 'backend_idle_confirmed' : 'backend_idle_unconfirmed', {
+        timeout_ms: this.cancelDrainTimeoutMs,
+      });
+      return confirmed;
     };
 
     const waitForTransportClose = () => {
@@ -650,10 +692,22 @@ export class OllamaInferenceAdapter {
       events,
       async cancel() {
         if (!controller.signal.aborted) controller.abort(new Error('Ollama stream transport interrupted'));
-        const transportClosed = await waitForTransportClose();
-        if (!transportClosed) return false;
-        return confirmBackendIdle();
+        // The exact-slot status endpoint is independent of the response body.
+        // Observe both concurrently: a hung local reader must not prevent House
+        // from receiving positive proof that llama-server has stopped.
+        const [transportClosed, backendIdle] = await Promise.all([
+          waitForTransportClose(),
+          confirmBackendIdle(),
+        ]);
+        if (!transportClosed) {
+          reportLifecycle('transport_close_unconfirmed', {
+            timeout_ms: this.cancelDrainTimeoutMs,
+            stream_started: streamStarted,
+          });
+        }
+        return backendIdle;
       },
+      waitForBackendIdle: options => this.waitForBackendIdle(request.request_id, options),
       async close() {
         if (closed) return false;
         closed = true;

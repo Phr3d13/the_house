@@ -650,6 +650,12 @@ export class HouseServer {
 
       // Pass runtime to API for attach/detach operations.
       this.api.runtime = this.runtime;
+      this.runtime?.broker?.setProviderIdleConfirmedHandler?.(({ resident_id }) =>
+        this.api.refreshResidentOutcomeHold(resident_id));
+      const lateProviderWatchers = this.runtime?.broker?.reconcileUncertainProviderAttempts?.() || 0;
+      if (lateProviderWatchers > 0) {
+        houseDebug.log('server', 'late_provider_idle_watchers_started', { count: lateProviderWatchers });
+      }
       this.toolExecutor.setResidencyBroker?.(this.runtime?.broker || null);
 
       // The native runtime exposes House's shared inference broker and selected
