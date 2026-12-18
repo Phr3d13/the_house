@@ -2986,7 +2986,7 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
   assert.deepEqual(journal[2].result.data.picked_up_tools, ['house_web_search']);
   assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.ok(calls[2].messages.some(message => message.role === 'system' &&
-    message.content.includes('automatically put down these one-use tools: house_web_search')));
+    message.content.includes('automatically put down these one-use tools after their execution: house_web_search')));
   assert.ok(calls[1].messages.some(message =>
     message.role === 'tool' && message.tool_call_id === 'catalog-call-1' &&
     message.content.includes('house_web_search')
