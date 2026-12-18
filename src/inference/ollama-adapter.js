@@ -529,6 +529,7 @@ export class OllamaInferenceAdapter {
     let transportClosePromise = null;
     const confirmBackendIdle = async () => {
       const deadline = Date.now() + this.cancelDrainTimeoutMs;
+      let pendingStatusReported = false;
       while (Date.now() < deadline) {
         const remaining = deadline - Date.now();
         const controller = new AbortController();
@@ -553,10 +554,15 @@ export class OllamaInferenceAdapter {
           } else {
             const status = await response.json();
             if (status?.request_id !== request.request_id) return false;
-            if (status.finished === true) {
-              const confirmed = status.backend_idle_confirmed === true;
-              reportLifecycle(confirmed ? 'backend_idle_confirmed' : 'backend_idle_unconfirmed');
-              return confirmed;
+            if (status.finished === true && status.backend_idle_confirmed === true) {
+              reportLifecycle('backend_idle_confirmed');
+              return true;
+            }
+            if (status.finished === true && !pendingStatusReported) {
+              // The HTTP response can finish before cancellation drains the
+              // exact llama-server slot. Keep polling within this bounded window.
+              reportLifecycle('backend_idle_pending');
+              pendingStatusReported = true;
             }
           }
         } catch (error) {
