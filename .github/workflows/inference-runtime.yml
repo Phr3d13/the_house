@@ -1,7 +1,13 @@
-name: House inference runtime
+name: House inference runtime (opt-in cloud build)
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_cloud_build:
+        description: "Authorize a potentially lengthy, billable CUDA runtime build on GitHub-hosted runners."
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,4 +18,5 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.confirm_cloud_build == true
     uses: ./.github/workflows/build-house-inference-runtime.yml
