@@ -38,14 +38,14 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   const listedDefaults = api.listResidents();
   assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
   assert.equal(defaults.data.interval_minutes, 360);
-  assert.equal(defaults.data.timeout_ms, 600000);
-  assert.equal(defaults.data.timeout_policy_version, 3);
+  assert.equal(defaults.data.timeout_ms, 1800000);
+  assert.equal(defaults.data.timeout_policy_version, 4);
   assert.equal(defaults.data.next_wake_at, null);
 
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
-  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 1800001 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 43200001 }).success, false);
 
   const enabled = api.updateResidentAutonomy('resident-autonomy', {
     enabled: true, interval_minutes: 120, timeout_ms: 1800000,
@@ -61,10 +61,10 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
 
   const tooLongCycle = await new HouseAPI(storage, {
     runtime: { isInitialized: true },
-  }).runAgencyCycle('resident-autonomy', { timeout: 1800001 });
+  }).runAgencyCycle('resident-autonomy', { timeout: 43200001 });
   assert.equal(tooLongCycle.success, false);
-  assert.match(tooLongCycle.error, /1800000 milliseconds/,
-    'the cycle API accepts no deadline beyond thirty minutes');
+  assert.match(tooLongCycle.error, /43200000 milliseconds/,
+    'the cycle API accepts no deadline beyond twelve hours');
 
   const reopened = new DatabaseStorage(join(directory, 'house.db'));
   await storage.close();
@@ -3188,20 +3188,20 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
   const previousDefault = storage.getResidentAutonomySettings('previous-default');
   const custom = storage.getResidentAutonomySettings('custom-timeout');
   const explicitThreeMinute = storage.getResidentAutonomySettings('explicit-three-minute-timeout');
-  assert.equal(legacy.timeout_ms, 600000);
-  assert.equal(previousDefault.timeout_ms, 600000);
+  assert.equal(legacy.timeout_ms, 1800000);
+  assert.equal(previousDefault.timeout_ms, 1800000);
   assert.equal(custom.timeout_ms, 300000);
   assert.equal(explicitThreeMinute.timeout_ms, 180000,
-    'an explicitly selected value under the current policy is not mistaken for the old default');
-  assert.equal(legacy.timeout_policy_version, 3);
-  assert.equal(previousDefault.timeout_policy_version, 3);
-  assert.equal(custom.timeout_policy_version, 3);
-  assert.equal(explicitThreeMinute.timeout_policy_version, 3);
+    'an explicitly selected value under the previous policy is not mistaken for the old default');
+  assert.equal(legacy.timeout_policy_version, 4);
+  assert.equal(previousDefault.timeout_policy_version, 4);
+  assert.equal(custom.timeout_policy_version, 4);
+  assert.equal(explicitThreeMinute.timeout_policy_version, 4);
 
   const persisted = JSON.parse(storage.db.prepare(
     'SELECT value FROM house_settings WHERE key = :key',
   ).get({ ':key': 'resident_autonomy:previous-default' }).value);
-  assert.equal(persisted.timeout_ms, 600000,
+  assert.equal(persisted.timeout_ms, 1800000,
     'the upgraded policy is persisted instead of being recomputed on every read');
 });
 

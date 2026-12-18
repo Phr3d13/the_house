@@ -68,6 +68,29 @@ test('work stack deduplicates source events and rejects stale lease settlement',
   assert.equal((await stack.settle('resident-a', claimed.id, claimed.lease_id)).success, true);
 });
 
+test('active work-item leases can be renewed without changing the attempt identity', async () => {
+  const storage = createStorage();
+  let now = new Date('2026-12-11T07:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-lease-renewal', { id: 'long-running-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-lease-renewal');
+  const originalExpiry = Date.parse(claimed.lease_expires_at);
+  now = new Date('2026-12-11T07:00:00.500Z');
+  const renewed = await stack.renewClaim(
+    'resident-lease-renewal', claimed.id, claimed.lease_id, { leaseMs: 2000 },
+  );
+  assert.equal(renewed.lease_id, claimed.lease_id);
+  assert.equal(renewed.active_attempt_key, claimed.active_attempt_key);
+  assert.equal(Date.parse(renewed.lease_expires_at), now.getTime() + 2000);
+  assert.ok(Date.parse(renewed.lease_expires_at) > originalExpiry);
+  now = new Date('2026-12-11T07:00:01.100Z');
+  assert.equal(await stack.claimNext('resident-lease-renewal'), null,
+    'a lease heartbeat prevents another worker from reclaiming a live multi-hour attempt');
+  assert.equal((await stack.settle('resident-lease-renewal', claimed.id, claimed.lease_id)).success, true);
+  assert.equal(await stack.renewClaim('resident-lease-renewal', claimed.id, claimed.lease_id), null,
+    'a settled lease cannot be renewed');
+});
+
 test('expired work leases are recovered after a process interruption', async () => {
   const storage = createStorage();
   let now = new Date('2026-12-11T07:00:00.000Z');
@@ -1523,6 +1546,25 @@ test('resident tool inventory persists across stack instances until tools are ex
 
   await restarted.updateToolBench('resident-tool-bench', { action: 'put_down_all' });
   assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, []);
+});
+
+test('resident tool inventory reserves one provider schema slot for the catalog', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const residentId = 'resident-tool-bench-capacity';
+  const names = Array.from({ length: 63 }, (_value, index) => `house_test_tool_${index}`);
+  const pickedUp = await stack.updateToolBench(residentId, { action: 'pick_up', tools: names });
+  assert.equal(pickedUp.tool_count, 63);
+  assert.throws(
+    () => stack.updateToolBench(residentId, { action: 'pick_up', tools: [...names, 'house_one_too_many'] }),
+    /up to 63 exact House capability names/,
+  );
+  await assert.rejects(
+    stack.updateToolBench(residentId, { action: 'pick_up', tools: ['house_one_too_many'] }),
+    error => error.message.includes('inventory is full (63 tools)'),
+  );
+  assert.equal(stack.getToolBench(residentId).tools.length, 63);
+  const cleared = await stack.updateToolBench(residentId, { action: 'put_down_all' });
+  assert.equal(cleared.tool_count, 0);
 });
 
 test('resident tool inventory rejects unknown actions and malformed capability names without changing state', async () => {

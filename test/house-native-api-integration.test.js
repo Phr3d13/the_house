@@ -54,10 +54,10 @@ test('House API persists multi-turn conversations through the native runtime and
   const storage = new DatabaseStorage(join(dataDir, 'house.db'));
   await storage.initialize();
 
-  assert.equal(storage.getResidentAutonomySettings('timeout-default').timeout_ms, 600000);
+  assert.equal(storage.getResidentAutonomySettings('timeout-default').timeout_ms, 1800000);
   storage.updateResidentAutonomySettings('timeout-legacy', { enabled: false, timeout_ms: 60000 });
-  assert.equal(storage.getResidentAutonomySettings('timeout-legacy').timeout_ms, 600000,
-    'legacy default timeout is migrated to the current ten-minute budget');
+  assert.equal(storage.getResidentAutonomySettings('timeout-legacy').timeout_ms, 1800000,
+    'legacy default timeout is migrated to the current thirty-minute budget');
   storage.updateResidentAutonomySettings('timeout-explicit', {
     enabled: false, timeout_ms: 60000, timeout_policy_version: 2,
   });

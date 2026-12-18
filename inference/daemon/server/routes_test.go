@@ -2694,3 +2694,77 @@ func TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence(t *testi
 		t.Fatalf("unknown request status code = %d, want 404", missing.Code)
 	}
 }
+
+
+func TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart(t *testing.T) {
+	now := time.Now()
+	s := &Server{
+		inferenceStatuses: map[string]inferenceRequestStatus{
+			"confirmed-eleven-minutes-ago": {
+				finished: true, backendIdleConfirmed: true, updatedAt: now.Add(-11 * time.Minute),
+			},
+			"confirmed-eight-days-ago": {
+				finished: true, backendIdleConfirmed: true, updatedAt: now.Add(-8 * 24 * time.Hour),
+			},
+			"still-unconfirmed": {
+				finished: true, backendIdleConfirmed: false, updatedAt: now.Add(-8 * 24 * time.Hour),
+			},
+		},
+	}
+
+	if finish := s.trackHouseInferenceRequest("new-request"); finish == nil {
+		t.Fatal("new valid request was not tracked")
+	}
+	if _, ok := s.inferenceStatuses["confirmed-eleven-minutes-ago"]; !ok {
+		t.Fatal("confirmed exact-request evidence expired before the seven-day restart window")
+	}
+	retained := httptest.NewRecorder()
+	retainedContext, _ := gin.CreateTestContext(retained)
+	retainedContext.Params = gin.Params{{Key: "requestID", Value: "confirmed-eleven-minutes-ago"}}
+	s.HouseInferenceRequestStatusHandler(retainedContext)
+	var retainedStatus struct {
+		RequestID            string `json:"request_id"`
+		Finished             bool   `json:"finished"`
+		BackendIdleConfirmed bool   `json:"backend_idle_confirmed"`
+	}
+	if err := json.Unmarshal(retained.Body.Bytes(), &retainedStatus); err != nil {
+		t.Fatal(err)
+	}
+	if retained.Code != http.StatusOK || retainedStatus.RequestID != "confirmed-eleven-minutes-ago" ||
+		!retainedStatus.Finished || !retainedStatus.BackendIdleConfirmed {
+		t.Fatalf("retained backend-idle status = %+v (HTTP %d), want exact confirmed status",
+			retainedStatus, retained.Code)
+	}
+	if _, ok := s.inferenceStatuses["confirmed-eight-days-ago"]; ok {
+		t.Fatal("confirmed diagnostic history older than the retention window was not removed")
+	}
+	if _, ok := s.inferenceStatuses["still-unconfirmed"]; !ok {
+		t.Fatal("unconfirmed exact-slot evidence was removed during cleanup")
+	}
+}
+
+func TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests(t *testing.T) {
+	now := time.Now()
+	statuses := make(map[string]inferenceRequestStatus, maxHouseInferenceRequestStatuses)
+	for i := 0; i < maxHouseInferenceRequestStatuses; i++ {
+		statuses[fmt.Sprintf("unconfirmed-%d", i)] = inferenceRequestStatus{
+			finished: true,
+			backendIdleConfirmed: false,
+			updatedAt: now.Add(-time.Duration(i) * time.Second),
+		}
+	}
+	s := &Server{inferenceStatuses: statuses}
+
+	if finish := s.trackHouseInferenceRequest("request-when-full"); finish != nil {
+		t.Fatal("request tracking should fail closed when the cache is full of unconfirmed operations")
+	}
+	if len(s.inferenceStatuses) != maxHouseInferenceRequestStatuses {
+		t.Fatalf("status cache length = %d, want %d", len(s.inferenceStatuses), maxHouseInferenceRequestStatuses)
+	}
+	if _, ok := s.inferenceStatuses["unconfirmed-4095"]; !ok {
+		t.Fatal("the oldest unconfirmed request was evicted")
+	}
+	if _, ok := s.inferenceStatuses["request-when-full"]; ok {
+		t.Fatal("new request replaced unconfirmed evidence at capacity")
+	}
+}

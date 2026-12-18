@@ -86,6 +86,10 @@ export class HouseInferenceBroker {
     this.knownUnloadedModels = new Map();
     // Only used to fail closed if durable uncertainty could not be persisted.
     this.uncertainProviderModelLanes = new Map();
+    this.pendingBackendConfirmations = new Map();
+    this.backendConfirmationWatchTimeoutMs = 24 * 60 * 60 * 1000;
+    this.backendConfirmationCloseGraceMs = 5_000;
+    this.onProviderIdleConfirmed = null;
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
     if (resourceGovernor) this.setResourceGovernor(resourceGovernor);
@@ -146,6 +150,121 @@ export class HouseInferenceBroker {
       this.residencyManager.endInference?.(requestId);
     }
     this.uncertainProviderModelLanes.delete(laneKey);
+  }
+
+  setProviderIdleConfirmedHandler(handler) {
+    this.onProviderIdleConfirmed = typeof handler === 'function' ? handler : null;
+  }
+
+  #watchLateBackendConfirmation(handle, attempt) {
+    if (!handle || typeof handle.waitForBackendIdle !== 'function' ||
+        typeof this.storage?.confirmProviderAttemptBackendIdle !== 'function' ||
+        typeof attempt?.request_id !== 'string') return false;
+    if (this.pendingBackendConfirmations.has(attempt.request_id)) return false;
+
+    const controller = new AbortController();
+    const watcher = { controller, started_at: new Date().toISOString() };
+    this.pendingBackendConfirmations.set(attempt.request_id, watcher);
+    void (async () => {
+      const confirmed = await handle.waitForBackendIdle({
+        signal: controller.signal,
+        timeoutMs: this.backendConfirmationWatchTimeoutMs,
+        initialDelayMs: 500,
+        maxDelayMs: 5_000,
+      });
+      if (!confirmed || controller.signal.aborted) return;
+
+      // Persist exact backend evidence before releasing any House-side hold.
+      // SQLite may be briefly busy while a turn/checkpoint transaction settles;
+      // retry the exact idempotent confirmation rather than abandoning the
+      // only late proof we have received from the provider.
+      let updated = null;
+      let persistenceError = null;
+      for (let retry = 0; retry < 5; retry += 1) {
+        try {
+          updated = this.storage.confirmProviderAttemptBackendIdle(attempt.request_id);
+          if (updated) break;
+        } catch (error) {
+          persistenceError = error;
+        }
+        if (controller.signal.aborted) return;
+        if (retry < 4) await new Promise(resolve => setTimeout(resolve, 200 * (2 ** retry)));
+      }
+      if (updated?.status !== 'cancelled' || updated?.error_code !== 'backend_idle_confirmed') {
+        houseDebug.error('inference', 'late_backend_idle_confirmation_persistence_failed',
+          persistenceError || new Error('Ollama confirmed the exact request idle, but House could not persist the confirmation'), {
+            request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+            provider_id: attempt.provider_id, model_id: attempt.model_id,
+          });
+        return;
+      }
+
+      this.residencyManager.endInference(attempt.request_id);
+      const laneKey = `${attempt.provider_id}/${attempt.model_id}`;
+      const localHold = this.uncertainProviderModelLanes.get(laneKey);
+      if (localHold) {
+        localHold.requestIds.delete(attempt.request_id);
+        if (localHold.requestIds.size === 0) this.uncertainProviderModelLanes.delete(laneKey);
+      }
+      houseDebug.log('inference', 'late_backend_idle_confirmation_recorded', {
+        request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+        provider_id: attempt.provider_id, model_id: attempt.model_id,
+      });
+      try {
+        await this.onProviderIdleConfirmed?.({
+          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+          provider_id: attempt.provider_id, model_id: attempt.model_id,
+        });
+      } catch (error) {
+        houseDebug.error('inference', 'late_backend_idle_house_reconciliation_failed', error, {
+          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+        });
+      }
+    })().catch(error => {
+      if (!controller.signal.aborted) {
+        houseDebug.error('inference', 'late_backend_idle_watcher_failed', error, {
+          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+        });
+      }
+    }).finally(() => {
+      if (this.pendingBackendConfirmations.get(attempt.request_id) === watcher) {
+        this.pendingBackendConfirmations.delete(attempt.request_id);
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Reattach observers to durable uncertain requests after a House restart.
+   * A missing status record is not proof of idleness; it simply leaves the
+   * original recovery hold intact.
+   */
+  reconcileUncertainProviderAttempts() {
+    if (typeof this.storage?.listProviderAttempts !== 'function') return 0;
+    let attempts;
+    try { attempts = this.storage.listProviderAttempts({ limit: 2000 }) || []; }
+    catch (error) {
+      houseDebug.error('inference', 'provider_confirmation_reconciliation_failed', error);
+      return 0;
+    }
+    let started = 0;
+    for (const attempt of attempts) {
+      if (!['uncertain', 'dispatching', 'running'].includes(attempt.status)) continue;
+      if (attempt.status !== 'uncertain') {
+        // After a clean runtime startup House has already marked unfinished
+        // turns interrupted. A pre-existing dispatching/running journal row
+        // can now be watched, but never while its House turn is still active.
+        const turn = this.storage.getConversationTurn?.(attempt.turn_id);
+        if (!turn || !['failed', 'interrupted', 'cancelled'].includes(turn.status)) continue;
+      }
+      const adapter = this.adapters.get(attempt.provider_id);
+      if (typeof adapter?.waitForBackendIdle !== 'function') continue;
+      const handle = {
+        waitForBackendIdle: options => adapter.waitForBackendIdle(attempt.request_id, options),
+      };
+      if (this.#watchLateBackendConfirmation(handle, attempt)) started += 1;
+    }
+    return started;
   }
 
   setResourceGovernor(governor) {
@@ -1000,6 +1119,18 @@ export class HouseInferenceBroker {
           });
         }
       }
+      if (invocationStatus === 'uncertain' && providerAttemptStarted) {
+        const attempt = this.storage?.getProviderAttempt?.(normalized.request_id) || {
+          request_id: normalized.request_id,
+          turn_id: normalized.turn_id,
+          resident_id: normalized.resident_id,
+          provider_id: normalized.model.provider_id,
+          model_id: normalized.model.model_id,
+        };
+        if (['uncertain', 'dispatching', 'running'].includes(attempt.status)) {
+          this.#watchLateBackendConfirmation(handle, attempt);
+        }
+      }
       houseDebug.log('inference', 'request_cleanup', { request_id: normalized.request_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt });
       if (deadlineTimer) clearTimeout(deadlineTimer);
       externalSignal?.removeEventListener('abort', abortFromExternal);
@@ -1076,6 +1207,18 @@ export class HouseInferenceBroker {
     if (this.closePromise) return this.closePromise;
     this.closed = true;
     const operation = (async () => {
+      // Allow late exact-slot confirmation a short shutdown window while the
+      // database is still open. Anything not proven idle remains durably
+      // uncertain and is re-observed on the next runtime startup.
+      const confirmationDeadline = Date.now() + this.backendConfirmationCloseGraceMs;
+      while (this.pendingBackendConfirmations.size > 0 && Date.now() < confirmationDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      for (const watcher of this.pendingBackendConfirmations.values()) {
+        watcher.controller.abort(new Error('Inference broker is closing'));
+      }
+      this.pendingBackendConfirmations.clear();
+
       const entries = [...this.adapters.entries()];
       const outcomes = await Promise.all(entries.map(async ([providerId, adapter]) => {
         try {
@@ -1106,6 +1249,7 @@ export class HouseInferenceBroker {
     return Object.freeze({
       closed: this.closed,
       registered_providers: this.adapters.size,
+      pending_backend_confirmations: this.pendingBackendConfirmations.size,
       scheduler: this.scheduler.getStats?.() ?? null,
       residency: this.residencyManager.getStatus(),
     });

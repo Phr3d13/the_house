@@ -64,6 +64,62 @@ test('inference invocation telemetry persists bounded metrics and supports resid
 });
 
 
+test('late exact backend-idle confirmation durably settles an uncertain provider attempt', async t => {
+  const storage = await createStorage(t);
+  const residentId = 'late-idle-resident';
+  const conversationId = 'late-idle-conversation';
+  const requestId = 'late-idle-request';
+  storage.createResident({ id: residentId, name: 'Late Idle Resident', system_prompt: 'Test', state: {} });
+  storage.createConversation({ id: conversationId, resident_id: residentId, kind: 'chat' });
+  const created = storage.createConversationTurn({
+    resident_id: residentId,
+    conversation_id: conversationId,
+    idempotency_key: requestId,
+    user_message: { id: requestId, content: 'Run a long task.' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.beginProviderAttempt({
+    request_id: requestId,
+    turn_id: created.turn.id,
+    resident_id: residentId,
+    provider_id: 'ollama',
+    model_id: 'qwen4:35b-a3b-bf16',
+  });
+  storage.markProviderAttemptRunning(requestId);
+  storage.finishProviderAttempt({
+    request_id: requestId,
+    status: 'uncertain',
+    error_code: 'inference_cancellation_unconfirmed',
+    wall_duration_ms: 600000,
+  });
+  storage.recordInferenceInvocation({
+    request_id: requestId,
+    turn_id: created.turn.id,
+    resident_id: residentId,
+    provider_id: 'ollama',
+    model_id: 'qwen4:35b-a3b-bf16',
+    status: 'uncertain',
+    error_code: 'inference_cancellation_unconfirmed',
+    wall_duration_ms: 600000,
+    started_at: '2026-12-18T21:00:00.000Z',
+    dispatched_at: '2026-12-18T21:00:00.010Z',
+    finished_at: '2026-12-18T21:10:00.000Z',
+  });
+
+  const confirmed = storage.confirmProviderAttemptBackendIdle(requestId);
+  assert.equal(confirmed.status, 'cancelled');
+  assert.equal(confirmed.error_code, 'backend_idle_confirmed');
+  assert.equal(storage.getConversationTurn(created.turn.id).dispatch_state, 'settled');
+  const invocation = storage.getInferenceInvocation(requestId);
+  assert.equal(invocation.status, 'cancelled');
+  assert.equal(invocation.error_code, 'backend_idle_confirmed');
+  assert.equal(storage.countUnresolvedProviderModelAttempts({
+    provider_id: 'ollama', model_id: 'qwen4:35b-a3b-bf16',
+  }), 0);
+  assert.equal(storage.confirmProviderAttemptBackendIdle(requestId).status, 'cancelled',
+    'late confirmation is idempotent');
+});
+
 test('provider/model lane quarantine survives database restart and clears only after exact owner idle reviews', async t => {
   const storage = await createStorage(t);
   const residentId = 'provider-lane-resident';

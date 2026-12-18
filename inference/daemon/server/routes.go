@@ -126,7 +126,11 @@ type inferenceRequestStatus struct {
 	updatedAt            time.Time
 }
 
-const houseInferenceRequestIDHeader = "X-House-Inference-ID"
+const (
+	houseInferenceRequestIDHeader      = "X-House-Inference-ID"
+	houseInferenceRequestStatusRetention = 7 * 24 * time.Hour
+	maxHouseInferenceRequestStatuses   = 4096
+)
 
 func validHouseInferenceRequestID(value string) bool {
 	if len(value) < 1 || len(value) > 128 {
@@ -155,23 +159,32 @@ func (s *Server) trackHouseInferenceRequest(requestID string) func(bool) {
 		s.inferenceStatuses = make(map[string]inferenceRequestStatus)
 	}
 	for id, status := range s.inferenceStatuses {
-		// Keep unconfirmed requests available for a late exact-slot callback.
-		// Confirmed records are diagnostic history and can expire normally.
-		if status.backendIdleConfirmed && now.Sub(status.updatedAt) > 10*time.Minute {
+		// Keep unconfirmed requests available for a late exact-slot callback
+		// and for House to reattach its observer after a restart. Confirmed
+		// records retain only request lifecycle evidence, never conversation data.
+		if status.backendIdleConfirmed && now.Sub(status.updatedAt) > houseInferenceRequestStatusRetention {
 			delete(s.inferenceStatuses, id)
 		}
 	}
-	if len(s.inferenceStatuses) >= 4096 {
-		var oldestID string
-		var oldestAt time.Time
+	if len(s.inferenceStatuses) >= maxHouseInferenceRequestStatuses {
+		// Evict the oldest confirmed history first. Never evict an unconfirmed
+		// request: that would destroy the only exact-slot evidence House can
+		// use to release a provider/model safety quarantine.
+		var oldestConfirmedID string
+		var oldestConfirmedAt time.Time
 		for id, status := range s.inferenceStatuses {
-			if oldestID == "" || status.updatedAt.Before(oldestAt) {
-				oldestID, oldestAt = id, status.updatedAt
+			if !status.backendIdleConfirmed {
+				continue
+			}
+			if oldestConfirmedID == "" || status.updatedAt.Before(oldestConfirmedAt) {
+				oldestConfirmedID, oldestConfirmedAt = id, status.updatedAt
 			}
 		}
-		if oldestID != "" {
-			delete(s.inferenceStatuses, oldestID)
+		if oldestConfirmedID == "" {
+			s.inferenceStatusMu.Unlock()
+			return nil
 		}
+		delete(s.inferenceStatuses, oldestConfirmedID)
 	}
 	s.inferenceStatuses[requestID] = inferenceRequestStatus{updatedAt: now}
 	s.inferenceStatusMu.Unlock()

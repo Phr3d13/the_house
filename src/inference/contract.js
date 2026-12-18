@@ -1,6 +1,7 @@
 /** House-owned provider-neutral contract for one bounded inference invocation. */
 export const INFERENCE_ADAPTER_CONTRACT_VERSION = 1;
 export const INFERENCE_EVENT_SCHEMA_VERSION = 1;
+export const MAX_INFERENCE_TOOL_DEFINITIONS = 64;
 const ROLES = new Set(['system', 'user', 'assistant', 'tool']);
 const TYPES = new Set(['activity', 'content.delta', 'tool.call', 'usage', 'completed', 'failed', 'cancelled']);
 
@@ -67,7 +68,9 @@ export function normalizeInferenceRequest(request) {
   const tools = request.tools === undefined ? [] : request.tools;
   // Keep a finite ceiling while allowing the expanded House capability catalog
   // and resident-enabled additions to reach providers without silently dropping tools.
-  if (!Array.isArray(tools) || tools.length > 64) throw new TypeError('Inference tools must be an array of at most 64 definitions');
+  if (!Array.isArray(tools) || tools.length > MAX_INFERENCE_TOOL_DEFINITIONS) {
+    throw new TypeError(`Inference tools must be an array of at most ${MAX_INFERENCE_TOOL_DEFINITIONS} definitions`);
+  }
   const normalizedTools = tools.map((tool, index) => {
     if (!tool || tool.type !== 'function' || !tool.function || typeof tool.function !== 'object') {
       throw new TypeError(`Inference tool ${index} must be a function definition`);

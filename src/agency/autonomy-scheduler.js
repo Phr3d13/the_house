@@ -138,13 +138,21 @@ export class AutonomyScheduler {
     this.lastAdmissionStartResidentId = null;
     this.stopPromise = null;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 15_000;
+    this.workItemLeaseMs = options.workItemLeaseMs ?? 120_000;
+    this.workItemLeaseHeartbeatMs = options.workItemLeaseHeartbeatMs ?? 30_000;
+    if (!Number.isSafeInteger(this.workItemLeaseMs) || this.workItemLeaseMs < 10_000 ||
+        !Number.isSafeInteger(this.workItemLeaseHeartbeatMs) || this.workItemLeaseHeartbeatMs < 1_000 ||
+        this.workItemLeaseHeartbeatMs >= this.workItemLeaseMs / 2) {
+      throw new TypeError('Work-item lease heartbeat must be at least 1000ms and less than half the lease duration');
+    }
     this.dreamingCoordinator = options.dreamingCoordinator || null;
     this.resourceGovernor = options.resourceGovernor || null;
     this.residencyBroker = options.residencyBroker || null;
     this.resolveModelKey = options.resolveModelKey || null;
     this.maxSessionSlices = options.maxSessionSlices ?? 3;
-    // Leave room for a maximum thirty-minute inference slice plus scheduler settlement.
-    this.maxSessionDurationMs = options.maxSessionDurationMs ?? 60 * 60_000;
+    // A single resident inference slice may run for hours. Session admission
+    // remains bounded, but it must not impose a ten-minute ceiling on a turn.
+    this.maxSessionDurationMs = options.maxSessionDurationMs ?? 24 * 60 * 60_000;
     this.sessionRestMs = options.sessionRestMs ?? 5 * 60_000;
     if (!Number.isSafeInteger(this.maxSessionSlices) || this.maxSessionSlices < 1 || this.maxSessionSlices > 100) {
       throw new TypeError('maxSessionSlices must be an integer between 1 and 100');
@@ -1496,11 +1504,10 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 600000;
-      // A claim must outlive this bounded slice plus transport-drain and
-      // scheduler-settlement margin.
-      const workLeaseMs = Math.max(120_000,
-        (selectedRun ? Math.min(selectedRun.slice_timeout_ms, selectedRunRemainingMs) : defaultSliceTimeoutMs) + 60_000);
+      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
+      // Long slices renew a short lease in the background. A crash therefore
+      // becomes recoverable promptly instead of leaving a many-hour stale claim.
+      const workLeaseMs = this.workItemLeaseMs;
       const workItem = await this.workStack.claimNext(resident.id, {
         leaseMs: workLeaseMs,
         workItemId: selectedItem.id,
@@ -1633,6 +1640,33 @@ export class AutonomyScheduler {
         });
       }
       this.activeResidents.add(resident.id);
+      let leaseHeartbeatActive = true;
+      let leaseHeartbeatTimer = null;
+      const scheduleLeaseHeartbeat = () => {
+        if (!leaseHeartbeatActive) return;
+        leaseHeartbeatTimer = setTimeout(async () => {
+          if (!leaseHeartbeatActive) return;
+          try {
+            const renewed = await this.workStack.renewClaim?.(
+              resident.id, workItem.id, workItem.lease_id, { leaseMs: this.workItemLeaseMs },
+            );
+            if (!renewed) {
+              leaseHeartbeatActive = false;
+              houseDebug.log('autonomy', 'work_item_lease_renewal_rejected', {
+                resident_id: resident.id, work_item_id: workItem.id,
+              });
+              return;
+            }
+          } catch (error) {
+            houseDebug.log('autonomy', 'work_item_lease_renewal_failed', {
+              resident_id: resident.id, work_item_id: workItem.id, error: error?.message || String(error),
+            });
+          }
+          scheduleLeaseHeartbeat();
+        }, this.workItemLeaseHeartbeatMs);
+        leaseHeartbeatTimer.unref?.();
+      };
+      scheduleLeaseHeartbeat();
 
       try {
         const idempotencyKey = workItem.active_attempt_key || `lifecycle:${resident.id}:${workItem.id}:attempt:${workItem.attempts}`;
@@ -2045,6 +2079,8 @@ export class AutonomyScheduler {
         }
         console.error(`[Autonomy scheduler] Resident ${resident.id} work cycle failed: ${error.message}`);
       } finally {
+        leaseHeartbeatActive = false;
+        if (leaseHeartbeatTimer) clearTimeout(leaseHeartbeatTimer);
         this.activeResidents.delete(resident.id);
         this.lastServedResidentId = resident.id;
       }

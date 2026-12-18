@@ -15,7 +15,9 @@ import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../ag
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
-import { HOUSE_TOOL_CATALOG_NAME, getNativeToolCategoryNames, listNativeToolCategories } from '../tool/native-tool-catalog.js';
+import {
+  HOUSE_TOOL_CATALOG_NAME, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames, listNativeToolCategories,
+} from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
@@ -1978,8 +1980,8 @@ export class HouseAPI {
       return { success: false, error: 'interval_minutes must be an integer between 60 and 1440', timestamp: new Date().toISOString() };
     }
     if (body.timeout_ms !== undefined &&
-        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 1800000)) {
-      return { success: false, error: 'timeout_ms must be an integer between 1000 and 1800000', timestamp: new Date().toISOString() };
+        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 12 * 60 * 60 * 1000)) {
+      return { success: false, error: 'timeout_ms must be an integer between 1000 and 43200000 milliseconds (12 hours)', timestamp: new Date().toISOString() };
     }
 
     const current = this.storage.getResidentAutonomySettings(residentId);
@@ -1988,7 +1990,7 @@ export class HouseAPI {
     const next = {
       ...current,
       ...body,
-      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 3 } : {}),
+      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 4 } : {}),
     };
     if (next.enabled && providerOutcomeUncertain) {
       // Autonomy preference and execution eligibility are separate. Keep the
@@ -2248,6 +2250,10 @@ export class HouseAPI {
       page += 1;
     }
     return refreshed;
+  }
+
+  refreshResidentOutcomeHold(residentId) {
+    return this.#refreshResidentOutcomeHold(residentId);
   }
 
   async #refreshResidentOutcomeHold(residentId) {
@@ -3502,8 +3508,11 @@ export class HouseAPI {
 
     const workItem = options.work_item && typeof options.work_item === 'object'
       ? options.work_item : null;
-    const timeout = body.timeout === undefined ? 600000 : Number(body.timeout);
-    const maxTimeout = 30 * 60 * 1000;
+    const residentTimeout = this.storage.getResidentAutonomySettings?.(residentId)?.timeout_ms;
+    const timeout = body.timeout === undefined
+      ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 1800000)
+      : Number(body.timeout);
+    const maxTimeout = 12 * 60 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
         success: false,
@@ -5628,13 +5637,16 @@ export class HouseAPI {
               ? this.workStack.getToolBench(residentId).tools.filter(name =>
                 availableCapabilities.includes(name))
               : [];
-            const heldToolDefinitions = heldToolNames.length
-              ? this.toolExecutor.getNativeToolDefinitions(residentId, heldToolNames)
+            const exposedHeldToolNames = heldToolNames.slice(0, MAX_RESIDENT_ACTIVE_TOOLS);
+            const omittedHeldToolCount = Math.max(0, heldToolNames.length - exposedHeldToolNames.length);
+            const heldToolDefinitions = exposedHeldToolNames.length
+              ? this.toolExecutor.getNativeToolDefinitions(residentId, exposedHeldToolNames)
               : [];
             return {
               available_capabilities: availableCapabilities,
               ...(supportsOnDemandCatalog ? {
                 capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition(), ...heldToolDefinitions],
+                capability_tool_overflow_count: omittedHeldToolCount,
                 capability_bench: async ({ action, tools = [] } = {}) => {
                   return this.workStack.updateToolBench(residentId, { action, tools });
                 },

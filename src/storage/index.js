@@ -523,8 +523,12 @@ export class DatabaseStorage {
       stored = { ...stored, timeout_ms: 600000, timeout_policy_version: 3 };
       timeoutPolicyChanged = true;
     }
-    if (row && stored.timeout_policy_version !== 3) {
-      stored.timeout_policy_version = 3;
+    if (row && stored.timeout_ms === 600000 && (stored.timeout_policy_version ?? 0) < 4) {
+      stored = { ...stored, timeout_ms: 1800000, timeout_policy_version: 4 };
+      timeoutPolicyChanged = true;
+    }
+    if (row && stored.timeout_policy_version !== 4) {
+      stored.timeout_policy_version = 4;
       timeoutPolicyChanged = true;
     }
     if (row && timeoutPolicyChanged) {
@@ -538,8 +542,8 @@ export class DatabaseStorage {
     return {
       enabled: false,
       interval_minutes: 360,
-      timeout_ms: stored.timeout_ms ?? 600000,
-      timeout_policy_version: 3,
+      timeout_ms: stored.timeout_ms ?? 1800000,
+      timeout_policy_version: 4,
       last_wake_at: null,
       next_wake_at: null,
       last_status: null,
@@ -1996,6 +2000,45 @@ export class DatabaseStorage {
       this.db.exec('COMMIT');
       return this.getProviderAttempt(input.request_id);
     } catch(error) {try{this.db.exec('ROLLBACK');}catch{}throw error;}
+  }
+
+  confirmProviderAttemptBackendIdle(requestId) {
+    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 512) {
+      throw new TypeError('Provider request ID must be non-empty text of at most 512 characters');
+    }
+    const confirmedAt = new Date().toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.getProviderAttempt(requestId);
+      if (!current) throw new Error('Provider attempt was not found for late idle confirmation');
+      if (current.status === 'cancelled' && current.error_code === 'backend_idle_confirmed') {
+        this.db.exec('COMMIT');
+        return current;
+      }
+      if (!['dispatching', 'running', 'uncertain'].includes(current.status)) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      this.db.prepare(`
+        UPDATE house_provider_attempts
+        SET status='cancelled', error_code='backend_idle_confirmed', finished_at=:confirmed_at
+        WHERE request_id=:request_id AND status IN ('dispatching','running','uncertain')
+      `).run({ ':request_id': requestId, ':confirmed_at': confirmedAt });
+      this.db.prepare(`
+        UPDATE conversation_turns SET dispatch_state='settled', updated_at=CURRENT_TIMESTAMP
+        WHERE id=:turn_id AND last_inference_request_id=:request_id
+      `).run({ ':turn_id': current.turn_id, ':request_id': requestId });
+      this.db.prepare(`
+        UPDATE inference_invocations
+        SET status='cancelled', error_code='backend_idle_confirmed', finished_at=:confirmed_at
+        WHERE request_id=:request_id AND status='uncertain'
+      `).run({ ':request_id': requestId, ':confirmed_at': confirmedAt });
+      this.db.exec('COMMIT');
+      return this.getProviderAttempt(requestId);
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   }
 
   getProviderAttempt(requestId) {

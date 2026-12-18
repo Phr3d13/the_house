@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { resolveCheckpointSourceTurn } from '../tool/interrupted-work-recovery.js';
+import { MAX_RESIDENT_ACTIVE_TOOLS } from '../tool/native-tool-catalog.js';
 
 /**
  * Durable resident work stack and lifecycle state.
@@ -847,6 +848,28 @@ export class ResidentWorkStack {
     });
   }
 
+  renewClaim(residentId, itemId, leaseId, { leaseMs = this.leaseMs } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        typeof leaseId !== 'string' || !leaseId.trim()) {
+      throw new TypeError('Work-item lease renewal requires exact item and lease IDs');
+    }
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1_000) {
+      throw new TypeError('Work-item lease duration must be at least 1000ms');
+    }
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const item = state.items.find(entry => entry.id === itemId);
+      const now = this.now();
+      const expiresAt = Date.parse(item?.lease_expires_at || '');
+      if (!item || item.status !== 'claimed' || item.lease_id !== leaseId ||
+          !Number.isFinite(expiresAt) || expiresAt <= now.getTime()) return null;
+      item.lease_expires_at = new Date(now.getTime() + leaseMs).toISOString();
+      item.updated_at = now.toISOString();
+      this.#write(residentId, settings, state);
+      return JSON.parse(JSON.stringify(item));
+    });
+  }
+
   settle(residentId, itemId, leaseId, outcome = 'completed', details = {}) {
     if (!['completed', 'pending', 'cancelled', 'failed'].includes(outcome)) {
       throw new TypeError('Unsupported work item outcome');
@@ -1683,9 +1706,9 @@ export class ResidentWorkStack {
     if (!['pick_up', 'put_down', 'put_down_all'].includes(action)) {
       throw notExecutedError('Tool bench action must be pick_up, put_down, or put_down_all');
     }
-    if (!Array.isArray(tools) || tools.length > 100 ||
+    if (!Array.isArray(tools) || tools.length > MAX_RESIDENT_ACTIVE_TOOLS ||
         tools.some(name => typeof name !== 'string' || !/^house_[a-z0-9_]{1,120}$/.test(name))) {
-      throw notExecutedError('Tool bench tools must be an array of up to 100 exact House capability names');
+      throw notExecutedError(`Tool bench tools must be an array of up to ${MAX_RESIDENT_ACTIVE_TOOLS} exact House capability names`);
     }
     const requested = [...new Set(tools)];
     if (action === 'pick_up' && requested.length === 0) {
@@ -1703,8 +1726,8 @@ export class ResidentWorkStack {
       if (action === 'pick_up') {
         for (const name of requested) {
           if (current.has(name)) continue;
-          if (current.size >= 100) {
-            throw notExecutedError('Resident tool inventory is full (100 tools); put down tools before picking up more');
+          if (current.size >= MAX_RESIDENT_ACTIVE_TOOLS) {
+            throw notExecutedError(`Resident tool inventory is full (${MAX_RESIDENT_ACTIVE_TOOLS} tools); the catalog uses one additional inference slot. Put down tools before picking up more`);
           }
           current.add(name);
           added.push(name);

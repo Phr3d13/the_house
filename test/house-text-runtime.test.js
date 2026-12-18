@@ -82,6 +82,44 @@ test('native text runtime provisions House identity without creating a provider 
   await runtime.stop();
 });
 
+test('native text runtime bounds an oversized legacy tool inventory to the provider schema budget', async () => {
+  const broker = makeBroker();
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-tool-budget' });
+  const execution = executionContext();
+  const definitions = Array.from({ length: 100 }, (_value, index) => ({
+    type: 'function',
+    function: {
+      name: `house_test_tool_${index}`,
+      description: 'A test-only capability definition.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+  }));
+  const names = definitions.map(definition => definition.function.name);
+  await runtime.executeTurn({
+    turn_id: 'turn-tool-budget',
+    resident_id: 'resident-tool-budget',
+    conversation_id: 'conversation-tool-budget',
+    house_context: houseContext('resident-tool-budget', 'conversation-tool-budget'),
+    input: { role: 'user', content: 'Please continue.' },
+    available_capabilities: names,
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION, ...definitions],
+    capability_catalog: async () => [],
+    capability_bench: async () => ({ success: true }),
+    capability_executor: async () => ({ success: true }),
+    execution_context: execution.context,
+  });
+  assert.equal(broker.calls[0].tools.length, 64);
+  assert.equal(broker.calls[0].tools[0].function.name, HOUSE_TOOL_CATALOG_NAME);
+  assert.equal(broker.calls[0].tools.at(-1).function.name, 'house_test_tool_62');
+  assert.equal(broker.calls[0].tools.some(tool => tool.function.name === 'house_test_tool_63'), false);
+  const capacityGuidance = broker.calls[0].messages.find(message =>
+    message.role === 'system' && message.content.includes('HOUSE TOOL INVENTORY CAPACITY'));
+  assert.match(capacityGuidance.content, /37 saved tool/);
+  await runtime.stop();
+});
+
 test('native text runtime sends system prompt and current user input through broker', async () => {
   const broker = makeBroker({ resultText: 'A native answer.' });
   const reported = [];

@@ -15,10 +15,12 @@ import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
-import { HOUSE_TOOL_CATALOG_NAME, HOUSE_TOOL_CATEGORIES, getNativeToolCategoryNames } from '../tool/native-tool-catalog.js';
+import {
+  HOUSE_TOOL_CATALOG_NAME, HOUSE_TOOL_CATEGORIES, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames,
+} from '../tool/native-tool-catalog.js';
+import { MAX_INFERENCE_TOOL_DEFINITIONS } from '../inference/contract.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
-const MAX_ACTIVE_CATALOG_TOOLS = 100;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
@@ -1181,7 +1183,7 @@ export class HouseTextResidentRuntime {
       ? request.capability_tools
       : availableCapabilities.filter(name => Object.hasOwn(HOUSE_NATIVE_TOOLS, name))
         .map(name => HOUSE_NATIVE_TOOLS[name]);
-    const initialTools = typeof capabilityExecutor === 'function'
+    const filteredInitialTools = typeof capabilityExecutor === 'function'
       ? requestedTools.filter(tool =>
           tool?.type === 'function' &&
           typeof tool.function?.name === 'string' &&
@@ -1190,6 +1192,24 @@ export class HouseTextResidentRuntime {
             : availableCapabilities.includes(tool.function.name))
         )
       : [];
+    const uniqueInitialTools = [...new Map(filteredInitialTools.map(tool => [tool.function.name, tool])).values()];
+    const catalogDefinition = uniqueInitialTools.find(tool => tool.function.name === HOUSE_TOOL_CATALOG_NAME);
+    const initialTools = catalogMode
+      ? [
+          ...(catalogDefinition ? [catalogDefinition] : []),
+          ...uniqueInitialTools.filter(tool => tool.function.name !== HOUSE_TOOL_CATALOG_NAME)
+            .slice(0, MAX_RESIDENT_ACTIVE_TOOLS),
+        ]
+      : uniqueInitialTools.slice(0, MAX_INFERENCE_TOOL_DEFINITIONS);
+    const omittedInitialToolDefinitions = Math.max(0, uniqueInitialTools.length - initialTools.length);
+    if (omittedInitialToolDefinitions > 0) {
+      houseDebug.log('tools', 'inference_tool_budget_applied', {
+        resident_id: residentId, turn_id: turnId, catalog_mode: catalogMode,
+        supplied_definitions: uniqueInitialTools.length,
+        exposed_definitions: initialTools.length,
+        omitted_definitions: omittedInitialToolDefinitions,
+      });
+    }
     // House supplies schemas for the resident's persistent toolkit on every
     // turn. The API has already rebuilt those schemas from current grants.
     const activeToolDefinitions = new Map(initialTools.map(tool => [tool.function.name, tool]));
@@ -1201,7 +1221,7 @@ export class HouseTextResidentRuntime {
       messages.splice(2, 0, {
         role: 'system',
         content: catalogMode
-          ? 'HOUSE TOOL BENCH — PERSISTENT INVENTORY RULE: house_tool_catalog is the only House function initially callable for a resident who has no picked-up tools. Use action="pick_up" to add matching enabled tools, or action="pick_up_category" to acquire a complete named category. Once picked up, a tool remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts until you explicitly put it down. House automatically supplies the schemas for every currently permitted picked-up tool on every inference; do not call the catalog to recover a tool already in your toolkit. Use action="put_down" with exact tool names, action="put_down_category" to return a category, or action="put_down_all" to clear your toolkit. Use action="list_categories" to inspect the category shelves and currently enabled tools. For multi-step work within one domain, prefer picking up its category once rather than rediscovering each tool individually. Finishing a task or changing activities never returns tools automatically. House stores names only and rebuilds schemas from current grants; revoked tools are not callable, and execution checks current permission and required owner approval again. Categories organize tools; they do not grant permissions. Names shown by house_list_capabilities are inventory metadata, not callable tools. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
+          ? 'HOUSE TOOL BENCH — PERSISTENT INVENTORY RULE: house_tool_catalog is the only House function initially callable for a resident who has no picked-up tools. Use action="pick_up" to add matching enabled tools, or action="pick_up_category" to acquire a complete named category. Once picked up, a tool remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts until you explicitly put it down. House automatically supplies the schemas for up to 63 currently permitted picked-up tools on every inference; do not call the catalog to recover a tool already in your toolkit. Use action="put_down" with exact tool names, action="put_down_category" to return a category, or action="put_down_all" to clear your toolkit. Use action="list_categories" to inspect the category shelves and currently enabled tools. For multi-step work within one domain, prefer picking up its category once rather than rediscovering each tool individually. Finishing a task or changing activities never returns tools automatically. House stores names only and rebuilds schemas from current grants; revoked tools are not callable, and execution checks current permission and required owner approval again. Categories organize tools; they do not grant permissions. Names shown by house_list_capabilities are inventory metadata, not callable tools. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
           : [
               'HOUSE TOOL-USE CONTRACT:',
               'The function tools supplied with this request are real, executable House capabilities.',
@@ -1221,6 +1241,14 @@ export class HouseTextResidentRuntime {
               'Do not claim a model switch occurred until the handoff tool succeeds and the House reports the selected model. A failed or denied request leaves your current model unchanged.',
               'If a diagnostic capability requires owner approval, invoke it and wait for the House approval workflow. Do not treat the approval wait as a completed diagnostic.',
             ].join('\n'),
+      });
+    }
+    const hiddenHeldToolCount = (Number.isSafeInteger(request.capability_tool_overflow_count)
+      ? Math.max(0, request.capability_tool_overflow_count) : 0) + omittedInitialToolDefinitions;
+    if (catalogMode && hiddenHeldToolCount > 0) {
+      messages.splice(3, 0, {
+        role: 'system',
+        content: `HOUSE TOOL INVENTORY CAPACITY: ${hiddenHeldToolCount} saved tool(s) exceed the current 63-capability plus catalog schema budget and are not callable in this turn. Use house_tool_catalog with action="put_down_all" to clear the oversized inventory, then pick up a smaller relevant set. This changes only your saved tool inventory; it does not delete memories, history, files, or tool records.`,
       });
     }
     const inferenceOptions = {};
@@ -1442,9 +1470,9 @@ export class HouseTextResidentRuntime {
             requestedNames = [...categoryNames];
           } else {
             requestedNames = Array.isArray(call.arguments?.tools) ? call.arguments.tools : [];
-            if (!requestedNames.length || requestedNames.length > MAX_ACTIVE_CATALOG_TOOLS ||
+            if (!requestedNames.length || requestedNames.length > MAX_RESIDENT_ACTIVE_TOOLS ||
                 requestedNames.some(name => typeof name !== 'string' || !name.trim())) {
-              const error = `House tool put_down requires 1 to ${MAX_ACTIVE_CATALOG_TOOLS} exact tool names.`;
+              const error = `House tool put_down requires 1 to ${MAX_RESIDENT_ACTIVE_TOOLS} exact tool names.`;
               await reportToolStep({ status: 'not_executed', error });
               toolCalls.push(call.name);
               return { success: false, error };
@@ -1469,7 +1497,7 @@ export class HouseTextResidentRuntime {
                 category: call.arguments?.category || null,
                 put_down_tools: putDownTools,
                 active_tools: getLoadedCapabilityNames(),
-                available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
+                available_slots: Math.max(0, MAX_RESIDENT_ACTIVE_TOOLS - getLoadedCapabilityNames().length),
                 instruction: putDownTools.length
                   ? 'These tools have been returned to the catalog and will not be supplied on later turns until picked up again.'
                   : 'No tools from that selection were currently in your toolkit.',
@@ -1506,21 +1534,22 @@ export class HouseTextResidentRuntime {
           toolCalls.push(call.name);
           return { success: false, error };
         }
-        const requestedLimit = isCategoryPickup ? MAX_ACTIVE_CATALOG_TOOLS
+        const requestedLimit = isCategoryPickup ? MAX_RESIDENT_ACTIVE_TOOLS
           : Number.isSafeInteger(call.arguments?.limit) ? call.arguments.limit : 1;
-        if (requestedLimit < 1 || requestedLimit > MAX_ACTIVE_CATALOG_TOOLS) {
-          const error = `House tool pickup limit must be between 1 and ${MAX_ACTIVE_CATALOG_TOOLS}.`;
+        const maximumRequestedLimit = isCategoryPickup ? MAX_RESIDENT_ACTIVE_TOOLS : 32;
+        if (requestedLimit < 1 || requestedLimit > maximumRequestedLimit) {
+          const error = `House tool pickup limit must be between 1 and ${maximumRequestedLimit}.`;
           await reportToolStep({ status: 'not_executed', error });
           toolCalls.push(call.name);
           return { success: false, error };
         }
-        const availableSlots = Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length);
+        const availableSlots = Math.max(0, MAX_RESIDENT_ACTIVE_TOOLS - getLoadedCapabilityNames().length);
         if (availableSlots === 0) {
           const result = {
             success: true,
             data: { action: catalogAction, category, picked_up_tools: [], already_loaded_tools: [],
               active_tools: getLoadedCapabilityNames(), available_slots: 0,
-              instruction: 'The resident toolkit is at its 100-tool schema limit. Put down tools that are no longer needed before acquiring more.' },
+              instruction: 'The resident toolkit is at its 63-tool schema limit; the catalog occupies one additional schema slot. Put down tools that are no longer needed before acquiring more.' },
           };
           await reportToolStep({ status: 'succeeded', result });
           toolCalls.push(call.name);
@@ -1570,7 +1599,7 @@ export class HouseTextResidentRuntime {
               action: catalogAction, query: call.arguments?.query || null, category,
               picked_up_tools: pickedUpTools, already_loaded_tools: alreadyLoadedTools,
               active_tools: getLoadedCapabilityNames(),
-              available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
+              available_slots: Math.max(0, MAX_RESIDENT_ACTIVE_TOOLS - getLoadedCapabilityNames().length),
               instruction: pickedUpTools.length || alreadyLoadedTools.length
                 ? 'These tools are now part of your persistent resident toolkit. House supplies their schemas automatically on every later inference until you explicitly put them down.'
                 : isCategoryPickup
@@ -2817,6 +2846,10 @@ export class HouseTextResidentRuntime {
         `[House runtime] Closing local runtime with ${finalShutdownStatus.unconfirmed_backend_turns.length} provider outcome(s) still uncertain. Local streams are drained; backend termination is NOT confirmed.`,
       );
     }
+    // Drain any exact late-idle confirmations before House closes durable
+    // storage. The broker gives them a short grace window, then leaves all
+    // unconfirmed attempts persisted for observation after the next startup.
+    await this.broker.close?.();
     this.activeSessions.clear();
     this.activeTurns.clear();
     houseDebug.log('shutdown', 'runtime_stop_completed');
