@@ -1198,7 +1198,8 @@ test('provider-unconfirmed cancellation interrupts the House turn, pauses the re
     'a locally drained turn must no longer be presented as a running chat turn');
 
   const lifecycle = api.workStack.list('resident-turn-test');
-  assert.equal(lifecycle.owner_paused, true, 'provider uncertainty must pause the resident for owner review');
+  assert.equal(lifecycle.owner_paused, false, 'provider uncertainty is not an owner-initiated pause');
+  assert.equal(lifecycle.system_paused, true, 'provider uncertainty creates a House safety hold');
   assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
 
   const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');
@@ -1307,7 +1308,8 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
   assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
 
   const lifecycle = api.workStack.list('resident-turn-test');
-  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.owner_paused, false);
+  assert.equal(lifecycle.system_paused, true);
   assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
 
   const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');

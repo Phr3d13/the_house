@@ -636,7 +636,10 @@ test('structural work-run recovery requires paused owner attestation and keeps t
   const settlePending = workStack.settlePending.bind(workStack);
   workStack.settlePending = async (...args) => {
     const result = await settlePending(...args);
+    await workStack.setMode(resident.id, 'asleep', 'owner_reconciled_work_run_recovery', { allowPending: true });
     await workStack.setOwnerPaused(resident.id, false, 'simulated_concurrent_unpause');
+    const cleared = await workStack.setSystemPaused(resident.id, false);
+    assert.equal(cleared.success, true);
     return result;
   };
   const unpausedDuringReview = await api.reconcileResidentWorkRunRecovery(resident.id, run.id, {

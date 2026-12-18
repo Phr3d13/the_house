@@ -1602,7 +1602,7 @@ export class ToolExecutor {
           }
           const lifecycle = this.workStack.list(target.id);
           if (lifecycle.owner_paused !== true) {
-            throw markNotExecuted(new Error('The target resident must already be manually paused by the owner for this narrow Doctor repair action'));
+            throw markNotExecuted(new Error('The target resident must already be owner-paused by the owner; a House safety hold is not sufficient for this narrow Doctor repair action'));
           }
           const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
           const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
