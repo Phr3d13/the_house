@@ -272,6 +272,49 @@ test('history character budget preserves the newest exchanges before older histo
     'recent!!',
     'newest!!',
   ]);
+  assert.deepEqual(context.experience_handoff, {
+    experience_id: 'message:old-user',
+    kind: 'conversation_message',
+    occurred_at: null,
+    reason: 'history_window_boundary',
+  });
+});
+
+test('default running context stays small and points to the nearest older experience', () => {
+  const messages = Array.from({ length: 15 }, (_, index) => ({
+    id: 'message-' + String(index).padStart(2, '0'),
+    conversation_id: 'conversation-a',
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: 'Recent exchange ' + index,
+  }));
+  messages.push({
+    id: 'current', conversation_id: 'conversation-a', role: 'user',
+    content: 'Continue from the latest exchange.',
+  });
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(context.conversation_history.length, 12);
+  assert.equal(context.conversation_history[0].content, 'Recent exchange 3');
+  assert.equal(context.conversation_history.at(-1).content, 'Recent exchange 14');
+  assert.equal(context.experience_handoff.experience_id, 'message:message-02');
+  assert.equal(context.experience_handoff.reason, 'history_window_boundary');
 });
 
 test('House context enforces history and content-size limits', () => {
