@@ -235,6 +235,42 @@ test('Ollama cancellation waits for delayed exact House backend-idle acknowledge
   await handle.close();
 });
 
+test('Ollama continues exact backend-idle observation after the transport cancellation window expires', async () => {
+  const startedAt = Date.now();
+  let statusPolls = 0;
+  const adapter = new OllamaInferenceAdapter({
+    baseUrl: 'http://127.0.0.1:11434',
+    cancelDrainTimeoutMs: 1000,
+    fetchImpl: async url => {
+      if (url.endsWith('/api/chat')) return new Promise(() => {});
+      if (url.includes('/api/house/inference/')) {
+        statusPolls += 1;
+        return new Response(JSON.stringify({
+          request_id: 'late-backend-idle',
+          finished: true,
+          backend_idle_confirmed: Date.now() - startedAt >= 1500,
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error('Unexpected Ollama request');
+    },
+  });
+  const handle = await adapter.startInference({
+    request_id: 'late-backend-idle',
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    messages: [{ role: 'user', content: 'Continue working.' }],
+    options: {},
+  });
+  const iterator = handle.events[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  assert.equal(await handle.cancel(), false,
+    'the first bounded cancellation check must remain uncertain');
+  assert.equal(await handle.waitForBackendIdle({ timeoutMs: 3000 }), true,
+    'the exact request can be confirmed idle after the initial cancellation window');
+  assert.ok(statusPolls >= 2);
+  await handle.close();
+  void pending;
+});
+
 test('Ollama cancellation remains unconfirmed when House reports that the backend is not idle', async () => {
   const inferenceRequest = request({ request_id: 'req-cancel-not-idle' });
   const adapter = new OllamaInferenceAdapter({

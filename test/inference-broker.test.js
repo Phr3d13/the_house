@@ -82,6 +82,95 @@ function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true
   };
 }
 
+test('late exact backend-idle proof settles uncertainty and releases the provider/model lane', async () => {
+  const attempts = new Map();
+  const invocations = new Map();
+  let resolveBackendIdle;
+  let markWatcherStarted;
+  const watcherStarted = new Promise(resolve => { markWatcherStarted = resolve; });
+  const backendIdle = new Promise(resolve => { resolveBackendIdle = resolve; });
+  let confirmations = 0;
+  let starts = 0;
+  const storage = {
+    beginProviderAttempt(input) {
+      attempts.set(input.request_id, { ...input, status: 'dispatching', error_code: null });
+    },
+    markProviderAttemptRunning(requestId) {
+      attempts.get(requestId).status = 'running';
+    },
+    finishProviderAttempt(input) {
+      Object.assign(attempts.get(input.request_id), input);
+      return attempts.get(input.request_id);
+    },
+    getProviderAttempt(requestId) { return attempts.get(requestId) || null; },
+    recordInferenceInvocation(input) {
+      invocations.set(input.request_id, { ...input });
+      return invocations.get(input.request_id);
+    },
+    confirmProviderAttemptBackendIdle(requestId) {
+      const attempt = attempts.get(requestId);
+      if (!attempt || !['dispatching', 'running', 'uncertain'].includes(attempt.status)) return null;
+      Object.assign(attempt, { status: 'cancelled', error_code: 'backend_idle_confirmed' });
+      const invocation = invocations.get(requestId);
+      if (invocation) Object.assign(invocation, { status: 'cancelled', error_code: 'backend_idle_confirmed' });
+      return attempt;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(attempt =>
+        attempt.provider_id === provider_id && attempt.model_id === model_id &&
+        ['dispatching', 'running', 'uncertain'].includes(attempt.status)).length;
+    },
+    listProviderAttempts() { return [...attempts.values()]; },
+  };
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      starts += 1;
+      if (starts === 1) {
+        return {
+          events: (async function* () { await new Promise(() => {}); })(),
+          async cancel() { return false; },
+          async close() { return true; },
+          async waitForBackendIdle() {
+            markWatcherStarted();
+            return backendIdle;
+          },
+        };
+      }
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    idleTimeoutMs: 20,
+  });
+  broker.setProviderIdleConfirmedHandler(async () => { confirmations += 1; });
+  await assert.rejects(
+    broker.execute(request({ request_id: 'late-broker-uncertain' })),
+    error => error.code === 'inference_cancellation_unconfirmed',
+  );
+  await watcherStarted;
+  resolveBackendIdle(true);
+  for (let attempt = 0; attempt < 50 && attempts.get('late-broker-uncertain')?.status !== 'cancelled'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(attempts.get('late-broker-uncertain').status, 'cancelled');
+  assert.equal(invocations.get('late-broker-uncertain').status, 'cancelled');
+  assert.equal(confirmations, 1);
+  const next = await broker.execute(request({ request_id: 'late-broker-next' }));
+  assert.equal(next.status, 'completed');
+  assert.equal(starts, 2, 'the exact late idle proof permits a new request on the same provider/model lane');
+});
+
 test('broker persists content-free invocation metrics with turn, resident, provider, and model identity', async () => {
   const rows = [];
   const storage = { recordInferenceInvocation(row) { rows.push(row); } };

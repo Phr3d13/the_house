@@ -68,6 +68,29 @@ test('work stack deduplicates source events and rejects stale lease settlement',
   assert.equal((await stack.settle('resident-a', claimed.id, claimed.lease_id)).success, true);
 });
 
+test('active work-item leases can be renewed without changing the attempt identity', async () => {
+  const storage = createStorage();
+  let now = new Date('2026-12-11T07:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => now, leaseMs: 1000 });
+  await stack.enqueue('resident-lease-renewal', { id: 'long-running-work', type: 'continuation' });
+  const claimed = await stack.claimNext('resident-lease-renewal');
+  const originalExpiry = Date.parse(claimed.lease_expires_at);
+  now = new Date('2026-12-11T07:00:00.500Z');
+  const renewed = await stack.renewClaim(
+    'resident-lease-renewal', claimed.id, claimed.lease_id, { leaseMs: 2000 },
+  );
+  assert.equal(renewed.lease_id, claimed.lease_id);
+  assert.equal(renewed.active_attempt_key, claimed.active_attempt_key);
+  assert.equal(Date.parse(renewed.lease_expires_at), now.getTime() + 2000);
+  assert.ok(Date.parse(renewed.lease_expires_at) > originalExpiry);
+  now = new Date('2026-12-11T07:00:01.100Z');
+  assert.equal(await stack.claimNext('resident-lease-renewal'), null,
+    'a lease heartbeat prevents another worker from reclaiming a live multi-hour attempt');
+  assert.equal((await stack.settle('resident-lease-renewal', claimed.id, claimed.lease_id)).success, true);
+  assert.equal(await stack.renewClaim('resident-lease-renewal', claimed.id, claimed.lease_id), null,
+    'a settled lease cannot be renewed');
+});
+
 test('expired work leases are recovered after a process interruption', async () => {
   const storage = createStorage();
   let now = new Date('2026-12-11T07:00:00.000Z');
