@@ -1320,13 +1320,15 @@ test('native runtime has no hidden 100-capability-call ceiling for a single logi
 });
 
 test('native runtime still honors an explicitly configured capability-call ceiling', async () => {
+  let callIndex = 0;
   const broker = {
     async execute(request, options) {
       options.onDispatch?.();
+      callIndex += 1;
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'tool.call', occurred_at: new Date().toISOString(),
-        data: { id: 'explicit-limit-call', name: 'house_datetime', arguments: {} },
+        data: { id: `explicit-limit-call-${callIndex}`, name: 'house_datetime', arguments: {} },
       });
       return { status: 'completed' };
     },
