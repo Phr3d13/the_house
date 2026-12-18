@@ -89,6 +89,7 @@ function setWorkspaceMode(mode) {
     socialWorkspaceTab.classList.toggle("is-active", next === "social");
     chatWorkspaceTab.setAttribute("aria-current", next === "chat" ? "page" : "false");
     socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
+    closeSidebarMenu();
     if (next === "social") {
         setHumanInteractionEngaged(false);
         socialWorkspace?.show();
@@ -109,7 +110,8 @@ function setAccessRole(role) {
     }
     socialWorkspace?.setRole(currentAccessRole);
     const ownerOnlyIds = [
-        "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "houseAdminMenuLabel", "houseAdminMenuDivider",
+        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus", "doctorReportNotifications"
@@ -125,26 +127,48 @@ function setAccessRole(role) {
         doctorReports.clear();
         renderDoctorReports();
     }
-    if (currentAccessRole !== "owner") {
-        const menu = document.getElementById("sidebarMenu");
-        if (menu) menu.hidden = true;
-        const toggle = document.getElementById("sidebarMenuToggle");
-        toggle?.setAttribute("aria-expanded", "false");
-        toggle?.setAttribute("aria-label", "Open navigation menu");
-        if (toggle) toggle.title = "Open navigation menu";
-    }
+    if (sidebarMenuToggle) sidebarMenuToggle.hidden = false;
+    if (currentAccessRole !== "owner") closeSidebarMenu();
 }
 
 const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
 const sidebarMenu = document.getElementById("sidebarMenu");
-sidebarMenuToggle?.addEventListener("click", () => {
-    if (!sidebarMenu || currentAccessRole !== "owner") return;
-    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
-    sidebarMenu.hidden = expanded;
-    sidebarMenuToggle.setAttribute("aria-expanded", String(!expanded));
-    const label = expanded ? "Open navigation menu" : "Close navigation menu";
+
+function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
+    if (!sidebarMenu || !sidebarMenuToggle) return;
+    const expanded = Boolean(open) && !sidebarMenuToggle.hidden;
+    sidebarMenu.hidden = !expanded;
+    sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
+    const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
+    if (restoreFocus && !sidebarMenuToggle.hidden) sidebarMenuToggle.focus();
+}
+
+function closeSidebarMenu(options) {
+    setSidebarMenuOpen(false, options);
+}
+
+sidebarMenuToggle?.addEventListener("click", () => {
+    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
+    setSidebarMenuOpen(!expanded);
+});
+
+sidebarMenu?.addEventListener("click", event => {
+    const action = event.target.closest("button");
+    if (!action || action.disabled || action.hidden) return;
+    closeSidebarMenu();
+});
+
+document.addEventListener("pointerdown", event => {
+    if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
+        sidebarMenuToggle?.contains(event.target)) return;
+    closeSidebarMenu();
+});
+
+document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || sidebarMenu?.hidden) return;
+    closeSidebarMenu({ restoreFocus: true });
 });
 
 const ownerLoginModal = document.getElementById("ownerLoginModal");
