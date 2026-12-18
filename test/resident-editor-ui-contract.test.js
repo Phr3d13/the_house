@@ -76,3 +76,11 @@ test('changing access roles re-renders visibility without hiding granted human-u
   assert.match(roleHandler, /renderResidentList\(\)/);
   assert.match(client, /currentAccessRole === "user" \|\| resident\.sidebar_visible !== false/);
 });
+
+test('resident manager shows the actual House capability grants on each resident card', () => {
+  assert.match(client, /const enabledCapabilities = Array\.isArray\(resident\.enabled_capabilities\)/);
+  assert.match(client, /Enabled House permissions/);
+  assert.match(client, /capabilityDisplayNames\[capability\]/);
+  assert.match(client, /No House capabilities are currently enabled/);
+  assert.match(html, /resident-manager-visible/);
+});
