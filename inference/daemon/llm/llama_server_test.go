@@ -4374,7 +4374,7 @@ func TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle(t *testing.T
 		}
 		// The initial exact-slot observation remains busy; background
 		// reclamation sees it idle on the next poll.
-		processing := slotChecks.Add(1) == 1
+		processing := slotChecks.Add(1) <= 2
 		json.NewEncoder(w).Encode([]map[string]any{{
 			"id": 0, "is_processing": processing,
 		}})
@@ -4416,6 +4416,14 @@ func TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle(t *testing.T
 		}
 	case <-time.After(time.Second):
 		t.Fatal("initial unconfirmed callback was not delivered")
+	}
+
+	// The slot must remain reserved while a subsequent backend observation
+	// still reports it processing.
+	select {
+	case <-pool:
+		t.Fatal("slot was returned while backend still reported it processing")
+	default:
 	}
 
 	select {
