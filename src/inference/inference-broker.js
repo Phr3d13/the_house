@@ -174,10 +174,24 @@ export class HouseInferenceBroker {
       if (!confirmed || controller.signal.aborted || this.closed) return;
 
       // Persist exact backend evidence before releasing any House-side hold.
-      const updated = this.storage.confirmProviderAttemptBackendIdle(attempt.request_id);
+      // SQLite may be briefly busy while a turn/checkpoint transaction settles;
+      // retry the exact idempotent confirmation rather than abandoning the
+      // only late proof we have received from the provider.
+      let updated = null;
+      let persistenceError = null;
+      for (let retry = 0; retry < 5; retry += 1) {
+        try {
+          updated = this.storage.confirmProviderAttemptBackendIdle(attempt.request_id);
+          if (updated) break;
+        } catch (error) {
+          persistenceError = error;
+        }
+        if (controller.signal.aborted) return;
+        if (retry < 4) await new Promise(resolve => setTimeout(resolve, 200 * (2 ** retry)));
+      }
       if (updated?.status !== 'cancelled' || updated?.error_code !== 'backend_idle_confirmed') {
         houseDebug.error('inference', 'late_backend_idle_confirmation_persistence_failed',
-          new Error('Ollama confirmed the exact request idle, but House could not persist the confirmation'), {
+          persistenceError || new Error('Ollama confirmed the exact request idle, but House could not persist the confirmation'), {
             request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
             provider_id: attempt.provider_id, model_id: attempt.model_id,
           });
@@ -234,7 +248,14 @@ export class HouseInferenceBroker {
     }
     let started = 0;
     for (const attempt of attempts) {
-      if (attempt.status !== 'uncertain') continue;
+      if (!['uncertain', 'dispatching', 'running'].includes(attempt.status)) continue;
+      if (attempt.status !== 'uncertain') {
+        // After a clean runtime startup House has already marked unfinished
+        // turns interrupted. A pre-existing dispatching/running journal row
+        // can now be watched, but never while its House turn is still active.
+        const turn = this.storage.getConversationTurn?.(attempt.turn_id);
+        if (!turn || !['failed', 'interrupted', 'cancelled'].includes(turn.status)) continue;
+      }
       const adapter = this.adapters.get(attempt.provider_id);
       if (typeof adapter?.waitForBackendIdle !== 'function') continue;
       const handle = {
@@ -1105,7 +1126,9 @@ export class HouseInferenceBroker {
           provider_id: normalized.model.provider_id,
           model_id: normalized.model.model_id,
         };
-        if (attempt.status === 'uncertain') this.#watchLateBackendConfirmation(handle, attempt);
+        if (['uncertain', 'dispatching', 'running'].includes(attempt.status)) {
+          this.#watchLateBackendConfirmation(handle, attempt);
+        }
       }
       houseDebug.log('inference', 'request_cleanup', { request_id: normalized.request_id, model: modelKey, dispatched, elapsed_ms: Date.now() - debugStartedAt });
       if (deadlineTimer) clearTimeout(deadlineTimer);
