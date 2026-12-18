@@ -148,6 +148,28 @@ export function getCapabilityExecutionPolicy(capability) {
     : null;
 }
 
+const READ_ONLY_CAPABILITY_ACTIONS = new Map([
+  ['house_manage_intention', new Set(['list'])],
+  ['house_manage_desire', new Set(['list'])],
+  ['house_manage_interrupted_work', new Set(['list'])],
+  ['house_doctor', new Set(['overview', 'inspect'])],
+  ['house_manage_memory_tags', new Set(['list'])],
+  ['house_social_profile', new Set(['get', 'discover'])],
+  ['house_social_contacts', new Set(['get_overview', 'list_contacts', 'list_requests', 'list_blocks'])],
+  ['house_social_messages', new Set([
+    'get_inbox', 'get_preferences', 'list_mutes', 'list_requests', 'list_conversations', 'list_messages',
+  ])],
+]);
+
+/**
+ * Classify read-only actions inside capabilities whose overall surface also
+ * contains mutations. This is shared by authorization, mutation budgeting,
+ * and interrupted-operation recovery so those paths cannot drift apart.
+ */
+export function isReadOnlyCapabilityAction(capability, args = {}) {
+  return READ_ONLY_CAPABILITY_ACTIONS.get(capability)?.has(args?.action) === true;
+}
+
 /**
  * Return the canonical journal identity for one capability attempt.
  * Reusing this pair identifies the same attempt; it does not authorize
