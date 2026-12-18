@@ -215,6 +215,9 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
       const lastToolMessage = [...request.messages].reverse()
         .find(message => message.role === 'tool');
       const catalogSupplied = request.tools?.some(tool => tool.function?.name === catalogName);
+      const pickedUpToolNames = (request.tools || [])
+        .map(tool => tool.function?.name)
+        .filter(name => typeof name === 'string' && name !== catalogName);
 
       if (catalogSupplied && lastToolMessage?.name === catalogName) {
         // The catalog was queried in the previous inference. Now call the
@@ -226,13 +229,29 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
         })));
       }
 
+      if (catalogSupplied && !lastToolMessage && pickedUpToolNames.length) {
+        // A later resident turn already has these tools in its durable toolkit.
+        // Exercise the supplied schema directly without revisiting the catalog.
+        await beforeToolCall?.();
+        return emitEvents(request, toolCalls
+          .filter(call => pickedUpToolNames.includes(call.name))
+          .map((call, index) => ({
+            type: 'tool.call',
+            data: { id: 'fake-held-call-' + (index + 1), ...call },
+          })));
+      }
+
       if (catalogSupplied && !lastToolMessage) {
         return emitEvents(request, [{
           type: 'tool.call',
           data: {
             id: 'fake-catalog-call',
             name: catalogName,
-            arguments: { query: capabilityNames.join(' ') },
+            arguments: {
+              action: 'pick_up',
+              query: capabilityNames.join(' '),
+              limit: Math.max(1, capabilityNames.length),
+            },
           },
         }]);
       }
@@ -668,3 +687,28 @@ test('autonomy work handoff excludes stale cycle instructions and forwards curre
   assert.equal(storage.getConversationTurn(result.data.turn.id).status, 'completed');
 });
 
+
+test('resident toolkit is rehydrated on later turns without another catalog lookup', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, conversation, adapter, api, workStack } = harness;
+
+  const first = await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'What time is it?',
+  }, { idempotency_key: 'native-datetime-first-pickup' });
+  assert.equal(first.success, true);
+  assert.equal(first.data.status, 'completed');
+  assert.deepEqual(workStack.getToolBench(resident.id).tools, ['house_datetime']);
+  const firstTurnCalls = storage.listConversationTurnToolCalls(first.data.turn.id);
+  assert.deepEqual(firstTurnCalls.map(call => call.capability), ['house_tool_catalog', 'house_datetime']);
+
+  const second = await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'Please check the time again.',
+  }, { idempotency_key: 'native-datetime-second-use' });
+  assert.equal(second.success, true);
+  assert.equal(second.data.status, 'completed');
+  const secondInitialTools = adapter.requests[3].tools.map(tool => tool.function.name);
+  assert.deepEqual(secondInitialTools, ['house_tool_catalog', 'house_datetime']);
+  const secondTurnCalls = storage.listConversationTurnToolCalls(second.data.turn.id);
+  assert.deepEqual(secondTurnCalls.map(call => call.capability), ['house_datetime'],
+    'a previously acquired tool is invoked directly without another catalog call');
+});
