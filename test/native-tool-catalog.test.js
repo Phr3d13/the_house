@@ -23,14 +23,14 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'pick_up_category', 'put_down', 'put_down_category', 'put_down_all', 'list_categories']);
   assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.default, 1);
   assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 100);
-  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /Discovery does not grant permission/);
-  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
+  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /checks authorization and any required owner approval again/);
+  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/i);
 });
 
 
 test('catalog-first prompt forbids calling names from the capability inventory before discovery', async () => {
   const runtimeSource = await readFile(new URL('../src/runtime/house-text-runtime.js', import.meta.url), 'utf8');
-  assert.match(runtimeSource, /house_tool_catalog is the ONLY House function initially callable/);
+  assert.match(runtimeSource, /house_tool_catalog is the only House function initially callable/);
   assert.match(runtimeSource, /Names shown by house_list_capabilities are inventory metadata, not callable tools/);
   assert.match(runtimeSource, /action="pick_up"/);
   assert.match(runtimeSource, /action="put_down"/);
@@ -182,7 +182,7 @@ test('persistent tool inventory is idempotent House configuration during interru
 });
 
 
-test('House API sends only the catalog initially and resolves schemas against resident grants', async () => {
+test('House API sends the catalog plus held schemas and resolves them against resident grants', async () => {
   const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
   assert.match(apiSource, /capability_tools:\s*\[this\.toolExecutor\.getNativeToolCatalogDefinition\(\), \.\.\.heldToolDefinitions\]/);
   assert.match(apiSource, /this\.toolExecutor\.searchNativeToolDefinitions\(\s*residentId,\s*availableCapabilities/);
@@ -216,6 +216,7 @@ test('file-reading catalog queries do not implicitly expand to workspace writes'
     { type: 'function', function: { name: 'house_workspace_search', description: 'Search files in the workspace.' } },
     { type: 'function', function: { name: 'house_workspace_write', description: 'Create, update, or delete files in the workspace.' } },
   ];
-  const matches = searchNativeToolDefinitions(definitions, 'read files from my workspace', 3);
-  assert.equal(matches.some(item => item.function.name === 'house_workspace_write'), false);
+  const matches = searchNativeToolDefinitions(definitions, 'read files from my workspace');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].function.name, 'house_workspace_read');
 });
