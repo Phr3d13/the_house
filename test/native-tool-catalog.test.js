@@ -22,7 +22,7 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.required, ['action']);
   assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'pick_up_category', 'put_down', 'put_down_category', 'put_down_all', 'list_categories']);
   assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.default, 1);
-  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 32);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 100);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /Discovery does not grant permission/);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
 });
@@ -123,8 +123,8 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
   assert.equal(broaderMatches.length, 3,
     'the caller may explicitly request multiple complementary definitions');
   assert.throws(
-    () => searchNativeToolDefinitions(definitions, 'search the web', 33),
-    /limit must be an integer from 1 to 32/,
+    () => searchNativeToolDefinitions(definitions, 'search the web', 101),
+    /limit must be an integer from 1 to 100/,
   );
 
   const executor = Object.create(ToolExecutor.prototype);
