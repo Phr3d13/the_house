@@ -225,7 +225,7 @@ test('runtime failure events are summarized without copying error text and recon
     data: { error: 'secret text', error_code: 'inference_cancellation_unconfirmed', outcome_uncertain: true },
   });
   snapshot = manager.getSnapshot();
-  assert.equal(snapshot.recent_runtime_failures[0].kind, 'outcome_uncertain');
+  assert.equal(snapshot.recent_runtime_failures.at(-1).kind, 'outcome_uncertain');
   assert.equal(snapshot.recent_runtime_failures[0].requires_owner_review, true);
   assert.equal(snapshot.recent_runtime_failures[0].status, 'isolated');
 
