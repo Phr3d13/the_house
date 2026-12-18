@@ -887,9 +887,9 @@ export class HouseServer {
         console.error('[House server] Terminal HUD cleanup after startup failure failed:', hudError);
       }
       try {
-        await this.maintenanceRunbooks?.stop?.();
-      } catch (maintenanceError) {
-        console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
+        await this.hostHealthMonitor?.stop?.();
+      } catch (monitorError) {
+        console.error('[House server] Health monitor cleanup after startup failure failed:', monitorError);
       }
       try {
         await this.issueManager?.stop?.();
@@ -897,9 +897,9 @@ export class HouseServer {
         console.error('[House server] Issue manager cleanup after startup failure failed:', issueError);
       }
       try {
-        await this.hostHealthMonitor?.stop?.();
-      } catch (monitorError) {
-        console.error('[House server] Health monitor cleanup after startup failure failed:', monitorError);
+        await this.maintenanceRunbooks?.stop?.();
+      } catch (maintenanceError) {
+        console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
       }
       if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
         if (this.signalHandlers) {
@@ -1652,21 +1652,21 @@ export class HouseServer {
     // its callback confirms all active handlers have drained later in shutdown.
     this.isRunning = false;
 
-    // Stop allowlisted filesystem maintenance before tearing down House
-    // observation, schedulers, runtime, or durable storage.
-    const maintenanceStopped = this.maintenanceRunbooks
-      ? await attempt('Maintenance runbooks shutdown', () => this.maintenanceRunbooks.stop())
+    // Stop health sampling first and drain an in-flight assessment. The
+    // issue manager may start an allowlisted runbook from that assessment.
+    const healthMonitorStopped = this.hostHealthMonitor
+      ? await attempt('Host health monitor shutdown', () => this.hostHealthMonitor.stop())
       : true;
-    if (!maintenanceStopped) {
+    if (!healthMonitorStopped) {
       this.shuttingDown = false;
       throw new AggregateError(
         failures,
-        'House shutdown is incomplete: maintenance did not drain; runtime and storage were intentionally kept available. Retry shutdown after the runbook settles.',
+        'House shutdown is incomplete: host health observation did not drain; runtime and storage were intentionally kept available. Retry shutdown after the monitor settles.',
       );
     }
 
-    // Stop issue-event observation before the health monitor and durable
-    // event journal are closed.
+    // No further health assessments can arrive; now detach the durable issue
+    // observer, then drain the runbook it may have admitted.
     const issueManagerStopped = this.issueManager
       ? await attempt('House issue manager shutdown', () => this.issueManager.stop())
       : true;
@@ -1678,16 +1678,14 @@ export class HouseServer {
       );
     }
 
-    // Stop the health timer and drain any read-only snapshot before the
-    // schedulers, runtime, and database are torn down.
-    const healthMonitorStopped = this.hostHealthMonitor
-      ? await attempt('Host health monitor shutdown', () => this.hostHealthMonitor.stop())
+    const maintenanceStopped = this.maintenanceRunbooks
+      ? await attempt('Maintenance runbooks shutdown', () => this.maintenanceRunbooks.stop())
       : true;
-    if (!healthMonitorStopped) {
+    if (!maintenanceStopped) {
       this.shuttingDown = false;
       throw new AggregateError(
         failures,
-        'House shutdown is incomplete: host health observation did not drain; runtime and storage were intentionally kept available. Retry shutdown after the monitor settles.',
+        'House shutdown is incomplete: maintenance did not drain; runtime and storage were intentionally kept available. Retry shutdown after the runbook settles.',
       );
     }
 
