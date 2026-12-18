@@ -213,6 +213,30 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     item.content.includes('Current prompt') || item.content.includes('Later queued message'),
   ), false, 'exact pickup must not cross the current turn snapshot boundary');
 
+  const historicalOnlyPickup = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { experience_id: 'message:' + messages[1].id, radius: 1 },
+    principal,
+  );
+  assert.equal(historicalOnlyPickup.success, true);
+  assert.deepEqual(historicalOnlyPickup.data.events.map(item => item.id), [
+    'message:' + messages[0].id,
+    'message:' + messages[1].id,
+  ], 'without a trusted current-turn boundary, pickup must not include later messages');
+
+  const missingBoundaryPickup = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { experience_id: 'message:' + messages[1].id, radius: 1 },
+    principal,
+    null,
+    { conversation_id: conversation.id, source_message_id: 'missing-current-message' },
+  );
+  assert.equal(missingBoundaryPickup.success, true);
+  assert.equal(missingBoundaryPickup.data.found, false,
+    'an unresolved snapshot boundary must fail closed');
+
   const queuedPickup = await executor.executeResidentCapability(
     resident.id,
     'house_search_experiences',
