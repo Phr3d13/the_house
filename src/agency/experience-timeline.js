@@ -302,16 +302,11 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       limit: radius,
       ...afterCursor,
     }) : [];
+    // The storage cursors use the conversation's row order, including
+    // ties in SQLite's second-resolution timestamps. Keep this sequence as-is;
+    // sorting by random message IDs would scramble same-second exchanges.
     const events = [...before, target, ...after]
-      .map(message => messageExperience(residentId, message))
-      .sort((a, b) => {
-        const leftAt = timestampMs(a.occurred_at);
-        const rightAt = timestampMs(b.occurred_at);
-        const timeOrder = Number.isFinite(leftAt) && Number.isFinite(rightAt)
-          ? leftAt - rightAt
-          : String(a.occurred_at || '').localeCompare(String(b.occurred_at || ''));
-        return timeOrder || a.id.localeCompare(b.id);
-      });
+      .map(message => messageExperience(residentId, message));
     return {
       found: true,
       experience_id: experienceId,
