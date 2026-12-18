@@ -40,18 +40,22 @@ test('sidebar visibility is persisted as resident UI state and defaults existing
   assert.equal(before.data.data[0].sidebar_visible, true,
     'legacy residents without a visibility preference remain in the sidebar');
 
-  const hidden = await api.updateResident('resident-a', { sidebar_visible: false });
+  const hidden = await api.updateResident('resident-a', {
+    sidebar_visible: false,
+    configuration: { model: 'ollama/updated-model' },
+  });
   assert.equal(hidden.success, true);
   assert.equal(hidden.data.sidebar_visible, false);
   assert.equal(hidden.data.state.house_ui.sidebar_visible, false);
   assert.equal(hidden.data.status, 'active',
     'visibility must not deactivate or otherwise change participation');
-  assert.equal(hidden.data.state.configuration.model, 'ollama/test-model',
-    'visibility must preserve model configuration');
+  assert.equal(hidden.data.state.configuration.model, 'ollama/updated-model',
+    'a combined profile update must preserve the UI preference and update model configuration');
 
   const after = api.listResidents();
   assert.equal(after.data.data[0].sidebar_visible, false,
     'the preference survives subsequent reads from House storage');
+  assert.equal(after.data.data[0].state.configuration.model, 'ollama/updated-model');
 
   const shown = await api.updateResident('resident-a', { sidebar_visible: true });
   assert.equal(shown.success, true);
