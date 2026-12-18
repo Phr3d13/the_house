@@ -2953,10 +2953,10 @@ function appendResidentLifecycleControls(residentItem, resident) {
         button.title = action === "resume" && activeSystemHold
             ? `House safety hold: ${describeSystemPauseReason(state.reason)}. Resolve the outcome before resuming.`
             : action === "stop"
-            ? "Pause autonomy and cancel current autonomous work at a safe boundary."
+            ? "Stop autonomous work at a safe boundary and apply an owner pause. This does not page the Doctor."
             : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice. This is an owner pause and will not page the Doctor."
             : state?.system_paused
-                ? "Clear the owner pause and resume only after House's system safety hold has been resolved."
+                ? "House has reconciled the system safety hold. Resume to allow the resident to work again."
                 : "Clear the owner pause; resident-chosen rest remains in effect.";
         button.style.cssText = `padding:4px 8px;border:1px solid #555;border-radius:5px;background:${style};color:#eee;font-size:.72rem;cursor:pointer`;
         button.addEventListener("click", event => {

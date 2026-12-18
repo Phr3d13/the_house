@@ -1249,7 +1249,7 @@ test('system safety holds are separate from owner pauses and require an explicit
   assert.equal(await stack.claimNext('resident-system-pause'), null);
   const cannotWakeYet = await stack.setMode('resident-system-pause', 'awake', 'event_wake');
   assert.equal(cannotWakeYet.success, false);
-  assert.equal(cannotWakeYet.code, 'SYSTEM_PAUSED');
+  assert.equal(cannotWakeYet.code, 'PROVIDER_OUTCOME_UNCERTAIN');
 
   await stack.setMode('resident-system-pause', 'asleep', 'owner_reconciled_interrupted_work', {
     allowPending: true,
