@@ -236,7 +236,7 @@ test('House context rejects a conversation belonging to another resident', () =>
   }), /not an accepted conversation participant/);
 });
 
-test('soft character budget preserves complete recent messages and points to the next omitted experience', () => {
+test('soft character budget preserves complete recent messages within a modest overrun', () => {
   const messages = [
     { id: 'old-user', conversation_id: 'conversation-a', role: 'user', content: 'The next older message should remain complete.' },
     { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'recent!!' },
@@ -369,7 +369,7 @@ test('House context enforces history and content-size limits', () => {
     id: `message-${index}`,
     conversation_id: 'conversation-a',
     role: index % 2 ? 'assistant' : 'user',
-    content: 'x'.repeat(100),
+    content: 'x'.repeat(15) + ' ' + 'y'.repeat(85),
   }));
   const storage = makeStorage({
     countConversationMessages: (id, options = {}) => {
@@ -397,7 +397,13 @@ test('House context enforces history and content-size limits', () => {
     residentId: 'resident-a',
     conversationId: 'conversation-a',
     currentMessageId: 'message-7',
-    limits: { history_messages: 3, history_message_chars: 20, history_total_chars: 60 },
+    limits: {
+      history_messages: 3,
+      history_message_chars: 20,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 60,
+      history_soft_overrun_chars: 0,
+    },
   });
   assert.equal(context.conversation_history.length, 3);
   assert.equal(context.conversation_history.every(message => message.content.length <= 20), true);
