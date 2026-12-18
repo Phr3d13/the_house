@@ -58,6 +58,8 @@ export class HouseSocialWorkspace {
     this.tabElement = tabElement;
     this.role = null;
     this.roleGeneration = 0;
+    this.viewGeneration = 0;
+    this.pendingDirectMessageSubmissions = new Map();
     this.section = "inbox";
     this.activeConversationId = null;
     this.messageOffsets = new Map();
@@ -74,6 +76,7 @@ export class HouseSocialWorkspace {
 
   setRole(role) {
     this.roleGeneration += 1;
+    this.viewGeneration += 1;
     this.role = ["owner", "user"].includes(role) ? role : null;
     if (this.role !== "user") this.unreadNotificationCount = 0;
     this.updateTabLabel();
@@ -143,6 +146,7 @@ export class HouseSocialWorkspace {
 
   hide() {
     this.visible = false;
+    this.viewGeneration += 1;
     this.root.hidden = true;
   }
 
@@ -210,6 +214,10 @@ export class HouseSocialWorkspace {
     }
   }
 
+  isCurrentView(generation) {
+    return this.visible && generation === this.viewGeneration;
+  }
+
   statusText(message, error = false) {
     this.status.textContent = message || "";
     this.status.dataset.state = error ? "error" : "normal";
@@ -240,6 +248,7 @@ export class HouseSocialWorkspace {
 
   async open(section = this.section) {
     if (!this.visible || !this.role) return;
+    const generation = ++this.viewGeneration;
     this.section = this.role === "owner"
       ? (["oversight", "access-log"].includes(section) ? section : "oversight")
       : (SECTIONS.some(item => item[0] === section) ? section : "inbox");
@@ -258,13 +267,16 @@ export class HouseSocialWorkspace {
         await methods[this.section].call(this);
       }
     } catch (error) {
+      if (!this.isCurrentView(generation)) return;
       this.content.replaceChildren(el("p", error.message, "house-social-error"));
       this.statusText("Social could not be refreshed.", true);
     }
   }
 
   async inbox() {
+    const generation = this.viewGeneration;
     const conversations = await this.api("social/inbox");
+    if (!this.isCurrentView(generation)) return;
     const layout = el("div", "", "house-social-inbox");
     const left = el("div");
     left.append(this.heading("Direct conversations", "Only accepted one-to-one conversations appear here."));
@@ -287,17 +299,19 @@ export class HouseSocialWorkspace {
     }));
     const detail = el("div", "", "house-social-inbox-detail");
     const selected = conversations.find(item => item.conversation_id === this.activeConversationId);
-    if (selected) await this.directConversation(detail, selected);
+    if (selected) await this.directConversation(detail, selected, generation);
     else detail.append(this.heading("Choose a conversation", "Your messages are visible only to the accepted participants."));
+    if (!this.isCurrentView(generation)) return;
     layout.append(left, detail);
     this.content.replaceChildren(layout);
   }
 
-  async directConversation(container, conversation) {
+  async directConversation(container, conversation, generation = this.viewGeneration) {
     const title = el("div", "", "house-social-conversation-heading");
     title.append(el("h3", actorText(conversation.other_actor)));
     title.append(el("p", "Private Social conversation · " + dateText(conversation.updated_at)));
     const mutes = await this.api("social/mutes");
+    if (!this.isCurrentView(generation)) return;
     const muted = mutes.some(item => item.target_type === "conversation" && item.target_id === conversation.conversation_id);
     title.append(button(muted ? "Unmute notifications" : "Mute notifications", async () => {
       await this.api("social/mutes/conversations/" + encodeURIComponent(conversation.conversation_id), { method: muted ? "DELETE" : "PUT" });
@@ -313,6 +327,7 @@ export class HouseSocialWorkspace {
         "/messages?limit=100&offset=" + offset),
       this.selfProfile ? Promise.resolve(this.selfProfile) : this.api("social/profile"),
     ]);
+    if (!this.isCurrentView(generation)) return;
     this.selfProfile = selfProfile;
     const transcript = el("div", "", "house-social-transcript");
     if (!messages.length) transcript.append(el("p", "No messages yet.", "house-social-empty"));
@@ -363,33 +378,54 @@ export class HouseSocialWorkspace {
       const text = input.value.trim();
       if (!text) return;
       send.disabled = true;
+
+      let submission = this.pendingDirectMessageSubmissions.get(conversation.conversation_id);
+      if (!submission || submission.content !== text) {
+        submission = { content: text, id: idempotencyId() };
+        this.pendingDirectMessageSubmissions.set(conversation.conversation_id, submission);
+      }
+
+      let result;
       try {
-        const result = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages", {
-          method: "POST", body: JSON.stringify({ content: text, id: idempotencyId() }),
+        result = await this.api("social/direct/" + encodeURIComponent(conversation.conversation_id) + "/messages", {
+          method: "POST", body: JSON.stringify({ content: text, id: submission.id }),
         });
-        const delivery = result?.delivery_status || result?.status || result?.turn?.status || null;
-        this.messageOffsets.delete(conversation.conversation_id);
-        await this.open("inbox");
-        if (delivery === "queued") {
-          this.statusText("House saved the message and queued the resident's turn.");
-        } else if (["failed", "interrupted", "cancelled", "uncertain", "provider_outcome_uncertain"].includes(delivery)) {
-          this.statusText("House saved the message, but the resident turn ended as " + delivery +
-            ". The message remains in the Social transcript; check the resident's status before retrying.", true);
-        } else {
-          this.statusText("Message sent.");
-        }
+        this.pendingDirectMessageSubmissions.delete(conversation.conversation_id);
       } catch (error) {
-        this.statusText(error.message, true);
-        send.disabled = false;
+        // Keep the same message ID after an ambiguous network failure. The
+        // server may already have persisted the message and resident turn.
+        if (this.isCurrentView(generation)) {
+          this.statusText(error.message, true);
+          send.disabled = false;
+        }
+        return;
+      }
+
+      if (!this.isCurrentView(generation)) return;
+      const delivery = result?.delivery_status || result?.status || result?.turn?.status || null;
+      this.messageOffsets.delete(conversation.conversation_id);
+      const refresh = this.open("inbox");
+      const refreshGeneration = this.viewGeneration;
+      await refresh;
+      if (!this.isCurrentView(refreshGeneration)) return;
+      if (delivery === "queued") {
+        this.statusText("House saved the message and queued the resident's turn.");
+      } else if (["failed", "interrupted", "cancelled", "uncertain", "provider_outcome_uncertain"].includes(delivery)) {
+        this.statusText("House saved the message, but the resident turn ended as " + delivery +
+          ". The message remains in the Social transcript; check the resident's status before retrying.", true);
+      } else {
+        this.statusText("Message sent.");
       }
     });
     container.replaceChildren(title, transcript, form);
   }
 
   async notifications() {
-    const generation = this.roleGeneration;
+    const roleGeneration = this.roleGeneration;
+    const viewGeneration = this.viewGeneration;
     const page = await this.api("social/notifications?limit=50&offset=0");
-    if (generation !== this.roleGeneration || this.role !== "user") return;
+    if (!this.isCurrentView(viewGeneration) ||
+        roleGeneration !== this.roleGeneration || this.role !== "user") return;
     this.unreadNotificationCount = Number(page.unread_count) || 0;
     this.updateTabLabel();
     this.renderNav();
@@ -409,7 +445,9 @@ export class HouseSocialWorkspace {
     if (this.unreadNotificationCount > 0) {
       actions.append(button("Mark all read", async () => {
         await this.post("social/notifications/read-all");
+        if (!this.isCurrentView(viewGeneration)) return;
         await this.refreshNotificationSummary();
+        if (!this.isCurrentView(viewGeneration)) return;
         await this.open("notifications");
       }));
     }
@@ -423,12 +461,15 @@ export class HouseSocialWorkspace {
         if (!notification.is_read) {
           card.append(button("Mark read", async () => {
             await this.post("social/notifications/" + encodeURIComponent(notification.id) + "/read");
+            if (!this.isCurrentView(viewGeneration)) return;
             await this.refreshNotificationSummary();
+            if (!this.isCurrentView(viewGeneration)) return;
             await this.open("notifications");
           }));
         }
         card.append(button("Open", async () => {
           await this.post("social/notifications/" + encodeURIComponent(notification.id) + "/read");
+          if (!this.isCurrentView(viewGeneration)) return;
           const destination = {
             contact_request_received: "requests",
             message_request_received: "requests",
@@ -442,6 +483,7 @@ export class HouseSocialWorkspace {
             this.activeConversationId = notification.conversation_id;
           }
           await this.refreshNotificationSummary();
+          if (!this.isCurrentView(viewGeneration)) return;
           await this.open(destination);
         }, "primary"));
         return card;
@@ -452,12 +494,14 @@ export class HouseSocialWorkspace {
   }
 
   async requests() {
+    const generation = this.viewGeneration;
     const data = await Promise.all([
       this.api("social/requests?direction=incoming&status=pending"),
       this.api("social/requests?direction=outgoing&status=pending"),
       this.api("social/message-requests?direction=incoming&status=pending"),
       this.api("social/message-requests?direction=outgoing&status=pending"),
     ]);
+    if (!this.isCurrentView(generation)) return;
     const sections = [
       ["Incoming contact requests", data[0], "contact", true],
       ["Incoming message requests", data[2], "message", true],
@@ -476,15 +520,18 @@ export class HouseSocialWorkspace {
         if (incoming) {
           actions.append(button("Accept", async () => {
             await this.post(prefix + encodeURIComponent(item.id) + "/accept");
+            if (!this.isCurrentView(generation)) return;
             await this.open("requests");
           }, "primary"));
           actions.append(button("Decline", async () => {
             await this.post(prefix + encodeURIComponent(item.id) + "/decline");
+            if (!this.isCurrentView(generation)) return;
             await this.open("requests");
           }));
         } else {
           actions.append(button("Withdraw", async () => {
             await this.post(prefix + encodeURIComponent(item.id) + "/withdraw");
+            if (!this.isCurrentView(generation)) return;
             await this.open("requests");
           }));
         }
@@ -497,10 +544,12 @@ export class HouseSocialWorkspace {
   }
 
   async contacts() {
+    const generation = this.viewGeneration;
     const [contacts, mutes] = await Promise.all([
       this.api("social/contacts"),
       this.api("social/mutes"),
     ]);
+    if (!this.isCurrentView(generation)) return;
     this.content.replaceChildren(
       this.heading("Contacts", "Social relationships never grant resident-home access."),
       this.rows(contacts, "No accepted contacts yet. Discover a local profile to connect.", item => {
@@ -511,6 +560,7 @@ export class HouseSocialWorkspace {
           await this.post("social/message-requests", {
             other_actor_kind: item.actor_kind, other_actor_id: item.actor_id, message: message.trim(),
           });
+          if (!this.isCurrentView(generation)) return;
           this.statusText("Message request sent. The recipient must accept before messaging opens.");
         }));
         const muted = mutes.some(entry => entry.target_type === "actor" &&
@@ -519,15 +569,18 @@ export class HouseSocialWorkspace {
           await this.api("social/mutes/actors/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), {
             method: muted ? "DELETE" : "PUT",
           });
+          if (!this.isCurrentView(generation)) return;
           await this.open("contacts");
         }));
         card.append(button("Remove contact", async () => {
           await this.api("social/contacts/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "DELETE" });
+          if (!this.isCurrentView(generation)) return;
           await this.open("contacts");
         }));
         card.append(button("Block", async () => {
           if (!globalThis.confirm("Block this actor? Pending requests and the active contact relationship will end.")) return;
           await this.api("social/blocks/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "PUT" });
+          if (!this.isCurrentView(generation)) return;
           await this.open("contacts");
         }, "danger"));
         return card;
@@ -536,6 +589,7 @@ export class HouseSocialWorkspace {
   }
 
   async discover() {
+    const generation = this.viewGeneration;
     const form = el("form", "", "house-social-search");
     const query = el("input");
     query.type = "search";
@@ -551,6 +605,7 @@ export class HouseSocialWorkspace {
       results.replaceChildren(el("p", "Searching…", "house-social-empty"));
       try {
         const found = await this.api("social/discover?q=" + encodeURIComponent(query.value.trim()));
+        if (!this.isCurrentView(generation)) return;
         results.replaceChildren(this.rows(found.data || [], "No profiles opted into local discovery matched.", actor => {
           const card = this.card(actor.display_name || actor.handle || "House actor",
             (actor.handle ? "@" + actor.handle : "") + (actor.bio ? " · " + actor.bio : ""));
@@ -559,6 +614,7 @@ export class HouseSocialWorkspace {
             await this.post("social/requests", {
               other_actor_kind: actor.actor_kind, other_actor_id: actor.actor_id, message,
             });
+            if (!this.isCurrentView(generation)) return;
             this.statusText("Contact request submitted.");
           }));
           card.append(button("Message request", async () => {
@@ -567,11 +623,13 @@ export class HouseSocialWorkspace {
             await this.post("social/message-requests", {
               other_actor_kind: actor.actor_kind, other_actor_id: actor.actor_id, message: message.trim(),
             });
+            if (!this.isCurrentView(generation)) return;
             this.statusText("Message request submitted. No conversation opens before acceptance.");
           }));
           return card;
         }));
       } catch (error) {
+        if (!this.isCurrentView(generation)) return;
         results.replaceChildren(el("p", error.message, "house-social-error"));
       }
     });
@@ -580,9 +638,11 @@ export class HouseSocialWorkspace {
   }
 
   async profile() {
+    const generation = this.viewGeneration;
     const [profile, contact, message] = await Promise.all([
       this.api("social/profile"), this.api("social/preferences"), this.api("social/message-preferences"),
     ]);
+    if (!this.isCurrentView(generation)) return;
     const form = el("form", "", "house-social-profile-form");
     const handle = el("input"); handle.maxLength = 32; handle.value = profile.handle || "";
     const bio = el("textarea"); bio.maxLength = 500; bio.rows = 3; bio.value = profile.bio || "";
@@ -620,15 +680,20 @@ export class HouseSocialWorkspace {
         });
         await this.patch("social/preferences", { request_policy: contactPolicy.value });
         await this.patch("social/message-preferences", { message_request_policy: messagePolicy.value });
+        if (!this.isCurrentView(generation)) return;
         this.statusText("Profile and preferences saved.");
-      } catch (error) { this.statusText(error.message, true); }
+      } catch (error) {
+        if (this.isCurrentView(generation)) this.statusText(error.message, true);
+      }
       finally { save.disabled = false; }
     });
     this.content.replaceChildren(this.heading("Profile & preferences"), form);
   }
 
   async safety() {
+    const generation = this.viewGeneration;
     const [blocks, mutes] = await Promise.all([this.api("social/blocks"), this.api("social/mutes")]);
+    if (!this.isCurrentView(generation)) return;
     this.content.replaceChildren(
       this.heading("Blocked actors", "Blocking ends an active contact relationship and prevents new requests."),
       this.rows(blocks, "No blocked actors.", item => {
@@ -655,8 +720,11 @@ export class HouseSocialWorkspace {
   }
 
   async ownerConversations() {
+    const generation = this.viewGeneration;
     const items = await this.api("social/owner/resident-direct?limit=200");
+    if (!this.isCurrentView(generation)) return;
     let history = await this.api("social/owner/resident-direct/access-log?limit=100");
+    if (!this.isCurrentView(generation)) return;
     const layout = el("div", "", "house-social-owner-layout");
     const list = el("div");
     list.append(this.heading("Resident-to-resident conversations",
@@ -683,7 +751,9 @@ export class HouseSocialWorkspace {
       this.ownerMessageOffsets.set(selected.conversation_id, offset);
       const messages = await this.api("social/owner/resident-direct/" +
         encodeURIComponent(selected.conversation_id) + "/messages?limit=200&offset=" + offset);
+      if (!this.isCurrentView(generation)) return;
       history = await this.api("social/owner/resident-direct/access-log?limit=100");
+      if (!this.isCurrentView(generation)) return;
       detail.append(this.heading("Read-only transcript", (selected.participants || []).map(row => row.display_name).join(" ↔ ")));
       detail.append(el("p", "This inspection does not mark messages read, notify residents, add you as a participant, or allow replies.", "house-social-note"));
       const transcript = el("div", "", "house-social-transcript");
@@ -716,12 +786,15 @@ export class HouseSocialWorkspace {
       this.card(entry.action === "viewed_resident_direct_transcript" ? "Transcript opened" : "Conversation list viewed",
         dateText(entry.inspected_at) + (entry.conversation_id ? " · " + entry.conversation_id : "") +
         (entry.message_count ? " · " + entry.message_count + " messages" : ""))));
+    if (!this.isCurrentView(generation)) return;
     layout.append(list, detail);
     this.content.replaceChildren(layout, log);
   }
 
   async ownerAccessLog() {
+    const generation = this.viewGeneration;
     const history = await this.api("social/owner/resident-direct/access-log?limit=500");
+    if (!this.isCurrentView(generation)) return;
     this.content.replaceChildren(
       this.heading("Owner inspection history", "Audited read-only resident-to-resident Social inspections."),
       this.rows(history, "No inspection events recorded.", entry =>
