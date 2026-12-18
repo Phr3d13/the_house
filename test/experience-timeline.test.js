@@ -141,6 +141,83 @@ test('resident experience timeline combines original records without crossing re
 });
 
 
+
+test('exact experience pickup returns a bounded chronological neighborhood without crossing residents', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-experience-pickup-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000301',
+    name: 'Pickup Resident', system_prompt: 'Test', state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000302',
+    name: 'Other Pickup Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000311',
+    resident_id: resident.id,
+    summary: 'Conversation used to validate exact pickup.',
+  });
+  const messages = [
+    { id: '00000000-0000-4000-8000-000000000321', role: 'user', content: 'The earlier workshop question.' },
+    { id: '00000000-0000-4000-8000-000000000322', role: 'assistant', content: 'The exact omitted answer to pick up.' },
+    { id: '00000000-0000-4000-8000-000000000323', role: 'user', content: 'The next exchange after that answer.' },
+  ];
+  for (const message of messages) {
+    storage.createConversationMessage({
+      ...message, conversation_id: conversation.id,
+    });
+  }
+  const foreignConversation = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000312',
+    resident_id: other.id,
+    summary: 'Another resident private conversation.',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000324',
+    conversation_id: foreignConversation.id,
+    role: 'assistant',
+    content: 'This other resident content must remain private.',
+  });
+
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+  const pickup = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { experience_id: 'message:' + messages[1].id, radius: 1 },
+    principal,
+  );
+  assert.equal(pickup.success, true);
+  assert.equal(pickup.data.found, true);
+  assert.equal(pickup.data.experience_id, 'message:' + messages[1].id);
+  assert.deepEqual(pickup.data.events.map(item => item.id), [
+    'message:' + messages[0].id,
+    'message:' + messages[1].id,
+    'message:' + messages[2].id,
+  ]);
+  assert.deepEqual(pickup.data.events.map(item => item.content), [
+    'The earlier workshop question.',
+    'The exact omitted answer to pick up.',
+    'The next exchange after that answer.',
+  ]);
+  assert.equal(pickup.data.truncated, false);
+
+  const foreignPickup = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { experience_id: 'message:00000000-0000-4000-8000-000000000324', radius: 1 },
+    principal,
+  );
+  assert.equal(foreignPickup.success, true);
+  assert.equal(foreignPickup.data.found, false);
+  assert.deepEqual(foreignPickup.data.events, []);
+});
+
+
 test('resident memory retrieval ranks multiple keywords and exposes paginated provenance', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-memory-retrieval-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
@@ -357,5 +434,15 @@ test('Doctor experience retrieval omits confidential reports and internal/shared
   );
   assert.equal(search.success, true);
   assert.equal(search.data.matches.length, 0);
+
+  const privatePickup = await executor.executeResidentCapability(
+    doctor.id,
+    'house_search_experiences',
+    { experience_id: 'message:00000000-0000-4000-8000-000000000906', radius: 1 },
+    createResidentPrincipal(doctor.id),
+  );
+  assert.equal(privatePickup.success, true);
+  assert.equal(privatePickup.data.found, false);
+  assert.deepEqual(privatePickup.data.events, []);
 });
 
