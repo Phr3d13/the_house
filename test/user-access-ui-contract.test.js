@@ -46,7 +46,7 @@ test('server navigation unifies workspace and owner destinations in one collapse
   assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"[^>]*hidden/);
   assert.match(sidebar, /<nav class="sidebar-menu" id="sidebarMenu" aria-label="House navigation" hidden>/);
   for (const id of ['chatWorkspaceTab', 'socialWorkspaceTab', 'houseSettingsBtn', 'terminalConfiguratorBtn',
-    'toolProposalsBtn', 'manageUsersBtn', 'toolApprovalsBtn', 'editResidentBtn', 'memoryPalaceBtn']) {
+    'toolProposalsBtn', 'manageUsersBtn', 'toolApprovalsBtn', 'residentManagerBtn', 'memoryPalaceBtn']) {
     assert.match(sidebar, new RegExp('id="' + id + '"'));
     assert.ok(sidebar.indexOf('id="' + id + '"') > sidebar.indexOf('id="sidebarMenu"'),
       id + ' should be inside the single navigation menu');
