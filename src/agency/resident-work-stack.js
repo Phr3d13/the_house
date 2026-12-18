@@ -93,6 +93,11 @@ function normalizeItem(input, now) {
  * updateResidentAutonomySettings(id, settings). The settings record is already
  * durable and resident-scoped, so this adds no schema migration.
  */
+export const SYSTEM_PAUSE_REASONS = new Set([
+  'provider_outcome_uncertain',
+  'capability_outcome_uncertain',
+]);
+
 export class ResidentWorkStack {
   constructor({ storage, now = () => new Date(), leaseMs = 120000, onChange = null } = {}) {
     if (!storage?.getResidentAutonomySettings || !storage?.updateResidentAutonomySettings) {
@@ -105,6 +110,7 @@ export class ResidentWorkStack {
     this.now = now;
     this.leaseMs = leaseMs;
     this.onChange = typeof onChange === 'function' ? onChange : null;
+    this.systemPauseHandler = null;
     this.tails = new Map();
   }
 
@@ -149,6 +155,9 @@ export class ResidentWorkStack {
         owner_paused: stored.owner_paused === true,
         owner_pause_reason: typeof stored.owner_pause_reason === 'string' ? stored.owner_pause_reason : null,
         owner_paused_at: typeof stored.owner_paused_at === 'string' ? stored.owner_paused_at : null,
+        last_system_pause_id: typeof stored.last_system_pause_id === 'string' ? stored.last_system_pause_id : null,
+        last_system_pause_at: typeof stored.last_system_pause_at === 'string' ? stored.last_system_pause_at : null,
+        last_system_pause_reason: typeof stored.last_system_pause_reason === 'string' ? stored.last_system_pause_reason : null,
         owner_approved_work_item_id: typeof stored.owner_approved_work_item_id === 'string' ? stored.owner_approved_work_item_id : null,
         recovered_checkpoint_ids: Array.isArray(stored.recovered_checkpoint_ids) ? stored.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         desires: Array.isArray(stored.desires) ? stored.desires : [],
@@ -241,6 +250,9 @@ export class ResidentWorkStack {
         owner_paused: state.owner_paused === true,
         owner_pause_reason: typeof state.owner_pause_reason === 'string' ? state.owner_pause_reason : null,
         owner_paused_at: typeof state.owner_paused_at === 'string' ? state.owner_paused_at : null,
+        last_system_pause_id: typeof state.last_system_pause_id === 'string' ? state.last_system_pause_id : null,
+        last_system_pause_at: typeof state.last_system_pause_at === 'string' ? state.last_system_pause_at : null,
+        last_system_pause_reason: typeof state.last_system_pause_reason === 'string' ? state.last_system_pause_reason : null,
         owner_approved_work_item_id: typeof state.owner_approved_work_item_id === 'string' ? state.owner_approved_work_item_id : null,
         recovered_checkpoint_ids: Array.isArray(state.recovered_checkpoint_ids) ? state.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         changed_at: this.now().toISOString(),
@@ -929,6 +941,7 @@ export class ResidentWorkStack {
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
+      const previousReason = state.reason;
       if (mode === 'awake' && ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(state.reason)) {
         return {
           success: false,
@@ -972,9 +985,30 @@ export class ResidentWorkStack {
         state.current_intention_id = null;
       }
       state.reason = reason;
+      const systemPauseStarted = mode === 'asleep' && SYSTEM_PAUSE_REASONS.has(reason) &&
+        !SYSTEM_PAUSE_REASONS.has(previousReason);
+      if (systemPauseStarted) {
+        state.last_system_pause_at = this.now().toISOString();
+        state.last_system_pause_reason = reason;
+        state.last_system_pause_id = `system-pause:${residentId}:${state.last_system_pause_at}`;
+      }
       // Commit the lifecycle transition first. If checkpoint updates fail,
       // scheduler reconciliation can finish them from the durable asleep state.
       this.#write(residentId, settings, state);
+      if (systemPauseStarted && this.systemPauseHandler) {
+        try {
+          await this.systemPauseHandler(residentId, {
+            incident_id: state.last_system_pause_id,
+            pause_reason: state.last_system_pause_reason,
+            paused_at: state.last_system_pause_at,
+          });
+        } catch (error) {
+          // Safety state is durable even if confidential Doctor dispatch is unavailable.
+          houseDebug.log('work_stack', 'system_pause_doctor_dispatch_failed', {
+            resident_id: residentId, reason, error: error?.message || String(error),
+          });
+        }
+      }
       if (mode === 'asleep' && state.last_session_id &&
           typeof this.storage.listWorkCheckpoints === 'function' &&
           typeof this.storage.updateWorkCheckpoint === 'function') {
@@ -987,6 +1021,10 @@ export class ResidentWorkStack {
       houseDebug.log('work_stack', 'mode_changed', { resident_id: residentId, mode, phase: state.phase, rest_until: state.rest_until });
       return { success: true, state };
     });
+  }
+
+  setSystemPauseHandler(handler) {
+    this.systemPauseHandler = typeof handler === 'function' ? handler : null;
   }
 
   setOwnerPaused(residentId, paused, reason = 'owner_request') {
