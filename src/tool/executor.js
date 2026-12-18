@@ -1218,7 +1218,7 @@ export class ToolExecutor {
           };
           const page = provenance.lifecycle_work_item;
           if (page?.type === 'doctor_page') {
-            if (page.status !== 'claimed' || page.payload?.page_kind !== 'owner_pause_review' ||
+            if (page.status !== 'claimed' || page.payload?.page_kind !== 'system_pause_review' ||
                 page.payload?.patient_resident_id !== target.id ||
                 typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
                 typeof provenance.call_id !== 'string' || !provenance.call_id) {
@@ -1335,7 +1335,7 @@ export class ToolExecutor {
           const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
           const pageBackedReview = page?.type === 'doctor_page' && page.status === 'claimed' &&
             typeof page.id === 'string' && page.id === args.page_id &&
-            page.payload?.page_kind === 'owner_pause_review' &&
+            page.payload?.page_kind === 'system_pause_review' &&
             page.payload?.patient_resident_id === target.id;
           const ownerGuidedReview = !page && ownerGuidedDoctorContext &&
             inspectionReceipt?.details?.owner_guided === true &&
@@ -1472,7 +1472,7 @@ export class ToolExecutor {
                 resident_id: target.id,
                 activity_type: 'note',
                 status: 'reviewed',
-                summary: 'A confidential Doctor completed the owner-pause incident review',
+                summary: 'A confidential Doctor completed the system safety-hold review',
                 details: {
                   doctor_record_type: 'incident_reviewed',
                   incident_id: incidentId,
