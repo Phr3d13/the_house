@@ -10,7 +10,7 @@
  * verification is enabled only for capabilities with exact durable evidence;
  * every other mutation remains UNKNOWN until its own contract is registered.
  */
-import { getCapabilityExecutionPolicy } from './idempotency.js';
+import { getCapabilityExecutionPolicy, isReadOnlyCapabilityAction } from './idempotency.js';
 import { isLegacyProviderOutcomeUncertain } from '../inference/provider-outcome-classification.js';
 import { isAgencyActionLimitRejection } from './action-limit.js';
 
@@ -25,12 +25,6 @@ export const RECOVERY_ATTEMPT_CLASSIFICATIONS = Object.freeze({
 
 const TERMINAL_TURN_STATUSES = new Set([
   'completed', 'failed', 'interrupted', 'cancelled',
-]);
-const READ_ONLY_LIST_ACTION_CAPABILITIES = new Set([
-  'house_manage_intention',
-  'house_manage_desire',
-  'house_manage_interrupted_work',
-  'house_doctor',
 ]);
 
 function readRecord(value) {
@@ -56,9 +50,7 @@ function sameTopLevelRecord(left, right) {
 export function isCapabilityReadOnlyInvocation(call) {
   if (!call) return false;
   if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'read_only') return true;
-  const action = readRecord(call.arguments).action;
-  return (READ_ONLY_LIST_ACTION_CAPABILITIES.has(call.capability) && action === 'list') ||
-    (call.capability === 'house_doctor' && ['overview', 'inspect'].includes(action));
+  return isReadOnlyCapabilityAction(call.capability, readRecord(call.arguments));
 }
 
 function getResidentLifecycle(storage, residentId) {

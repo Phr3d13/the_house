@@ -50,6 +50,70 @@ test('read-only management listing actions do not consume the mutation budget', 
   ), true);
 });
 
+test('all Social read actions are excluded from mutation budgets and recovery warnings', () => {
+  const readActions = [
+    ['house_social_profile', ['get', 'discover']],
+    ['house_social_contacts', ['get_overview', 'list_contacts', 'list_requests', 'list_blocks']],
+    ['house_social_messages', [
+      'get_inbox', 'get_preferences', 'list_mutes', 'list_requests',
+      'list_conversations', 'list_messages',
+    ]],
+  ];
+
+  for (const [capability, actions] of readActions) {
+    for (const action of actions) {
+      const call = { capability, arguments: { action }, status: 'uncertain' };
+      assert.equal(
+        isMutatingResidentCapabilityInvocation(capability, call.arguments),
+        false,
+        capability + '.' + action + ' must not consume the mutation budget',
+      );
+      assert.equal(
+        classifyCapabilityRecoveryAttempt(call),
+        RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT,
+        capability + '.' + action + ' is a read and cannot have changed House data',
+      );
+      assert.equal(
+        requiresCapabilityRecoveryReview(call, 'interrupted'),
+        false,
+        capability + '.' + action + ' must not create an admin recovery warning',
+      );
+    }
+  }
+});
+
+test('uncertain Social writes remain visible for owner recovery review', () => {
+  const mutations = [
+    ['house_social_profile', 'update'],
+    ['house_social_contacts', 'send_request'],
+    ['house_social_contacts', 'accept_request'],
+    ['house_social_contacts', 'set_preferences'],
+    ['house_social_messages', 'send_request'],
+    ['house_social_messages', 'send_message'],
+    ['house_social_messages', 'mute_actor'],
+    ['house_social_messages', 'set_preferences'],
+  ];
+
+  for (const [capability, action] of mutations) {
+    const call = { capability, arguments: { action }, status: 'uncertain' };
+    assert.equal(
+      isMutatingResidentCapabilityInvocation(capability, call.arguments),
+      true,
+      capability + '.' + action + ' must consume the mutation budget',
+    );
+    assert.equal(
+      classifyCapabilityRecoveryAttempt(call),
+      RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+      capability + '.' + action + ' must remain conservative when its outcome is uncertain',
+    );
+    assert.equal(
+      requiresCapabilityRecoveryReview(call, 'interrupted'),
+      true,
+      capability + '.' + action + ' may need owner review',
+    );
+  }
+});
+
 test('recovery classifies the new structured action-limit result as not executed', () => {
   const rejected = createAgencyActionLimitRejection();
   assert.equal(classifyCapabilityRecoveryAttempt({

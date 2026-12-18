@@ -31,6 +31,7 @@ import {
 import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import { HouseSocialService } from '../social/social-service.js';
+import { isReadOnlyCapabilityAction } from './idempotency.js';
 import {
   createAgencyActionLimitRejection,
   isMutatingResidentCapabilityInvocation,
@@ -656,12 +657,7 @@ export class ToolExecutor {
     }
     const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
-      (capability === 'house_manage_memory_tags' && args.action === 'list') ||
-      (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
-      (capability === 'house_doctor' && ['overview', 'inspect'].includes(args.action)) ||
-      (capability === 'house_social_profile' && ['get', 'discover'].includes(args.action)) ||
-      (capability === 'house_social_contacts' && ['get_overview', 'list_contacts', 'list_requests', 'list_blocks'].includes(args.action)) ||
-      (capability === 'house_social_messages' && ['get_inbox', 'get_preferences', 'list_requests', 'list_conversations', 'list_messages', 'list_mutes'].includes(args.action));
+      isReadOnlyCapabilityAction(capability, args);
     const doctorWorkItem = provenance.lifecycle_work_item;
     if (['doctor_page', 'doctor_action'].includes(doctorWorkItem?.type) &&
         capability !== 'house_doctor') {

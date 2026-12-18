@@ -1,20 +1,11 @@
 import { RESIDENT_MUTATING_CAPABILITIES } from '../security/resident-capabilities.js';
+import { isReadOnlyCapabilityAction } from './idempotency.js';
 
 export const AGENCY_ACTION_LIMIT_CODE = 'AGENCY_ACTION_LIMIT_REACHED';
 export const AGENCY_ACTION_LIMIT_REASON = 'agency_action_limit_reached';
 export const AGENCY_ACTION_LIMIT_MESSAGE =
   'This agency cycle has reached its permitted action limit.';
 
-const READ_ONLY_MUTATION_ACTIONS = new Map([
-  ['house_manage_intention', new Set(['list'])],
-  ['house_manage_desire', new Set(['list'])],
-  ['house_manage_interrupted_work', new Set(['list'])],
-  ['house_doctor', new Set(['overview', 'inspect'])],
-  ['house_manage_memory_tags', new Set(['list'])],
-  ['house_social_profile', new Set(['get', 'discover'])],
-  ['house_social_contacts', new Set(['list_contacts', 'list_requests', 'list_blocks'])],
-  ['house_social_messages', new Set(['get_preferences', 'list_requests', 'list_conversations', 'list_messages'])],
-]);
 
 /**
  * The same mutation-budget classification is used by native and SDK tool
@@ -22,7 +13,7 @@ const READ_ONLY_MUTATION_ACTIONS = new Map([
  */
 export function isMutatingResidentCapabilityInvocation(capability, args = {}) {
   if (!RESIDENT_MUTATING_CAPABILITIES.includes(capability)) return false;
-  return !READ_ONLY_MUTATION_ACTIONS.get(capability)?.has(args.action);
+  return !isReadOnlyCapabilityAction(capability, args);
 }
 
 /**
