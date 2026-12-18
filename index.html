@@ -876,6 +876,134 @@
             line-height: 1.4;
         }
         .resident-editor-footer .form-actions { flex: 0 0 auto; margin: 0; }
+        .resident-manager-content {
+            display: flex;
+            flex-direction: column;
+            width: min(980px, calc(100vw - 32px));
+            max-width: calc(100vw - 32px);
+            max-height: min(900px, calc(100vh - 32px));
+            padding: 0;
+            overflow: hidden;
+        }
+        .resident-manager-header {
+            flex: 0 0 auto;
+            margin: 0;
+            padding: 18px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-toolbar {
+            display: flex;
+            flex: 0 0 auto;
+            align-items: center;
+            gap: 12px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-toolbar .form-input { min-width: 0; }
+        .resident-manager-status {
+            color: var(--house-muted, #999);
+            font-size: .8rem;
+            min-height: 1.2em;
+        }
+        .resident-manager-list {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            display: grid;
+            align-content: start;
+            gap: 11px;
+            padding: 18px 24px 24px;
+        }
+        .resident-manager-card {
+            min-width: 0;
+            padding: 14px;
+            border: 1px solid var(--house-border, #3b3b3b);
+            border-radius: 11px;
+            background: var(--house-surface, #1a1a1a);
+        }
+        .resident-manager-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 14px;
+        }
+        .resident-manager-card-title {
+            min-width: 0;
+            color: var(--house-text, #eee);
+            font-weight: 650;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-card-meta {
+            margin-top: 3px;
+            color: var(--house-muted, #999);
+            font-size: .76rem;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-details {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 9px 18px;
+            margin-top: 13px;
+        }
+        .resident-manager-detail { min-width: 0; }
+        .resident-manager-detail-label {
+            display: block;
+            color: var(--house-muted, #999);
+            font-size: .68rem;
+            font-weight: 700;
+            letter-spacing: .06em;
+            text-transform: uppercase;
+        }
+        .resident-manager-detail-value {
+            display: block;
+            margin-top: 2px;
+            color: var(--house-text, #ddd);
+            font-size: .84rem;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-prompt {
+            margin-top: 11px;
+            padding-top: 10px;
+            border-top: 1px solid var(--house-border, #333);
+            color: var(--house-muted, #aaa);
+            font-size: .78rem;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 13px;
+            padding-top: 11px;
+            border-top: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-visible {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--house-text, #ddd);
+            font-size: .84rem;
+            cursor: pointer;
+        }
+        .resident-manager-visible input { accent-color: var(--house-primary, #4a90d9); }
+        .resident-manager-visible-note {
+            display: block;
+            margin-left: 24px;
+            color: var(--house-muted, #888);
+            font-size: .72rem;
+        }
+        @media (max-width: 640px) {
+            .resident-manager-content { width: calc(100vw - 20px); max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); }
+            .resident-manager-header, .resident-manager-toolbar { padding-left: 16px; padding-right: 16px; }
+            .resident-manager-list { padding: 13px 16px 18px; }
+            .resident-manager-details { grid-template-columns: minmax(0, 1fr); }
+            .resident-manager-card-header { flex-direction: column; }
+        }
         @media (max-width: 640px) {
             .resident-editor-content {
                 width: calc(100vw - 20px);
@@ -1684,7 +1812,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
                 <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
                 <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
-                <button class="btn btn-secondary" id="editResidentBtn" disabled>Edit Selected Resident</button>
+                <button class="btn btn-secondary" id="residentManagerBtn">Resident Manager</button>
                 <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
             </nav>
             <div class="resident-list" id="residentList">
@@ -2134,11 +2262,30 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </div>
         </div>
     </div>
+    <div class="modal hidden" id="residentManagerModal" role="dialog" aria-modal="true" aria-labelledby="residentManagerTitle">
+        <div class="modal-content resident-manager-content">
+            <div class="modal-header resident-manager-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="residentManagerTitle">Resident Manager</h2>
+                    <p class="resident-editor-subtitle">Review every resident, manage sidebar visibility, and open the full profile, autonomy, and permissions editor.</p>
+                </div>
+                <button class="close-btn" id="closeResidentManagerBtn" type="button" aria-label="Close Resident Manager">&times;</button>
+            </div>
+            <div class="resident-manager-toolbar">
+                <input class="form-input" id="residentManagerSearch" type="search" maxlength="120"
+                    placeholder="Find a resident…" aria-label="Find a resident">
+                <div class="resident-manager-status" id="residentManagerStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="resident-manager-list" id="residentManagerList" aria-live="polite">
+                <p class="resident-editor-section-description">Loading residents…</p>
+            </div>
+        </div>
+    </div>
     <div class="modal hidden" id="editResidentModal" role="dialog" aria-modal="true" aria-labelledby="editResidentTitle">
         <div class="modal-content resident-editor-content">
             <div class="modal-header resident-editor-header">
                 <div class="resident-editor-heading">
-                    <h2 class="modal-title" id="editResidentTitle">Edit Selected Resident</h2>
+                    <h2 class="modal-title" id="editResidentTitle">Edit Resident</h2>
                     <p class="resident-editor-subtitle">Update this resident's profile, model, autonomy, and House permissions.</p>
                 </div>
                 <button class="close-btn" id="closeEditResidentBtn" type="button" aria-label="Close resident editor">&times;</button>
