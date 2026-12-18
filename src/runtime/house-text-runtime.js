@@ -1005,7 +1005,8 @@ export class HouseTextResidentRuntime {
         id: message.id || null, role: message.role, created_at: message.created_at || null,
         sender: message.sender || null,
       })),
-      experience_handoff: houseContext.experience_handoff || null,
+      ...(houseContext.experience_handoff?.experience_id
+        ? { experience_handoff: houseContext.experience_handoff } : {}),
       goals: houseContext.goals,
       tasks: houseContext.tasks,
       lifecycle_work: houseContext.lifecycle_work || null,
