@@ -1349,6 +1349,105 @@ test('native runtime still honors an explicitly configured capability-call ceili
   await runtime.stop();
 });
 
+test('native runtime compacts a completed tool result and retries a context overflow without replaying the tool', async () => {
+  let executions = 0;
+  const requests = [];
+  const snapshots = [];
+  const broker = {
+    async getModelContextWindow() { return 65536; },
+    async execute(request, options) {
+      requests.push(request);
+      snapshots.push(JSON.stringify(request.messages));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'large-result-call', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed' };
+      }
+      if (requests.length === 2) {
+        const error = new Error('the input length and num_predict exceed the context limit');
+        error.code = 'inference_context_window_exceeded';
+        throw error;
+      }
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: 'I compacted the completed evidence and finished safely.' },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-context-overflow-recovery',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'Inspect this large record, then report.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: { record: 'PAYLOAD-START-' + 'x'.repeat(20_000) } };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(executions, 1, 'the completed capability is never re-executed');
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].request_id, 'turn-context-overflow-recovery:context-recovery:2');
+  assert.match(snapshots[1], /PAYLOAD-START-/);
+  assert.doesNotMatch(snapshots[2], /PAYLOAD-START-/);
+  assert.match(snapshots[2], /Historical result reference/);
+  assert.match(result.content, /finished safely/);
+  assert.equal(result.adapter_metadata.inference_invocations, 3);
+  await runtime.stop();
+});
+
+test('native runtime does not retry a context overflow after a tool call has been emitted', async () => {
+  let calls = 0;
+  let executions = 0;
+  const broker = {
+    async execute(request, options) {
+      calls += 1;
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id: 'partial-call', name: 'house_datetime', arguments: {} },
+      });
+      const error = new Error('prompt is too long for the active context window');
+      error.code = 'inference_context_window_exceeded';
+      throw error;
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-1' });
+  const execution = executionContext();
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-context-overflow-with-partial-call',
+    resident_id: 'resident-1',
+    conversation_id: 'conversation-1',
+    house_context: houseContext('resident-1', 'conversation-1'),
+    input: { role: 'user', content: 'Perform a lookup.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: 'should not execute' };
+    },
+    execution_context: execution.context,
+  }), error => error.code === 'inference_context_window_exceeded');
+  assert.equal(calls, 1, 'a partially emitted tool call must not be replayed');
+  assert.equal(executions, 0, 'the failed provider batch never crosses the capability boundary');
+  await runtime.stop();
+});
+
 test('native runtime executes multiple tool calls from one model response in order', async () => {
   const executed = [];
   const broker = {
