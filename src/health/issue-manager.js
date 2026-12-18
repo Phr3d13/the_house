@@ -11,6 +11,7 @@ const RUNTIME_FAILURE_RETENTION_MS = 24 * 60 * 60 * 1000;
 const STORAGE_CLEANUP_RUNBOOK = 'prune_expired_disposable_space_scratch';
 
 function finite(value) {
+  if (value === null || value === undefined || value === '') return null;
   const number = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -124,7 +125,8 @@ function ownerActionFor(subsystem, check, previous) {
     return 'SQLite integrity checks reported a database problem. Preserve the database and WAL; House will not attempt destructive repair.';
   }
   if (subsystem === 'gpu' &&
-      (check.devices || []).some(device => finite(device.temperature_celsius) >= 90)) {
+      (Array.isArray(check.devices) ? check.devices : [])
+        .some(device => finite(device.temperature_celsius) >= 90)) {
     return 'A GPU temperature reached the configured 90°C warning threshold. House can restrict optional work but cannot repair cooling or hardware.';
   }
   if (subsystem === 'storage' && check.filesystem?.status === 'degraded' &&
@@ -298,7 +300,9 @@ export class HouseIssueManager {
   }
 
   #pruneRecentFailures() {
-    const cutoff = this.now().getTime() - RUNTIME_FAILURE_RETENTION_MS;
+    const current = this.now();
+    const nowMs = current instanceof Date ? current.getTime() : Date.parse(current);
+    const cutoff = (Number.isFinite(nowMs) ? nowMs : Date.now()) - RUNTIME_FAILURE_RETENTION_MS;
     for (const [id, failure] of this.recentRuntimeFailures) {
       const occurred = Date.parse(failure.occurred_at || '');
       if (Number.isFinite(occurred) && occurred < cutoff) this.recentRuntimeFailures.delete(id);
@@ -324,7 +328,7 @@ export class HouseIssueManager {
         timestamp: nowIso(this.now),
         scope: 'owner',
         source: { kind: 'house', component: 'issue_manager' },
-        data: { issue: clone(issue) },
+        data: { issue: clone({ ...issue, journal_state: 'durable' }) },
       });
       this.journalAvailable = true;
       this.lastJournalError = null;
@@ -357,9 +361,13 @@ export class HouseIssueManager {
     };
     const persisted = await this.#publishIssue(ISSUE_EVENT_RESOLVED, resolved);
     if (!persisted) {
-      issue.last_observed_status = 'healthy';
-      issue.journal_state = 'unpersisted';
-      this.activeIssues.set(issue.issue_id, issue);
+      this.activeIssues.set(issue.issue_id, {
+        ...resolved,
+        status: issue.status,
+        last_observed_status: 'healthy',
+        resolution_pending: true,
+        journal_state: 'unpersisted',
+      });
       return;
     }
     this.activeIssues.delete(issue.issue_id);
@@ -427,6 +435,7 @@ export class HouseIssueManager {
       previous.observed_status !== next.observed_status ||
       previous.owner_action_required !== next.owner_action_required ||
       previous.owner_action !== next.owner_action ||
+      (previous.journal_state !== 'durable' && this.eventBus?.publish) ||
       JSON.stringify(previous.evidence) !== JSON.stringify(next.evidence) ||
       JSON.stringify(previous.resource_policy) !== JSON.stringify(next.resource_policy);
     const issue = changed
