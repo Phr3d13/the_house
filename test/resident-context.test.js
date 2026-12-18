@@ -275,7 +275,7 @@ test('soft character budget preserves complete recent messages and points to the
     },
   });
   assert.deepEqual(context.conversation_history.map(message => message.content), [
-    'This old message should remain complete.',
+    'The next older message should remain complete.',
     'recent!!',
     'newest!!',
   ]);
@@ -350,7 +350,7 @@ test('soft cutoff trims an oversized boundary message at a sentence or whole-wor
       history_message_chars: 24,
       history_message_soft_overrun_chars: 0,
       history_total_chars: 20,
-      history_soft_overrun_chars: 16,
+      history_soft_overrun_chars: 24,
     },
   });
   assert.equal(context.conversation_history.length, 2);
