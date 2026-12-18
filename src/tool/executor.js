@@ -1022,6 +1022,7 @@ export class ToolExecutor {
           }
           data = readResidentExperienceNeighborhood(this.storage, residentId, args.experience_id.trim(), {
             radius: Number.isInteger(args.radius) ? args.radius : 2,
+            before_message_id: provenance.source_message_id || null,
           });
           data.events = (Array.isArray(data.events) ? data.events : []).map(item => {
             const originalContent = String(item.content || '');
