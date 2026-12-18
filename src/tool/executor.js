@@ -295,8 +295,10 @@ export class ToolExecutor {
     this.api = options.api || null;
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
-      typeof this.storage?.getHouseUser === 'function' && typeof this.storage?.getResident === 'function'
-        ? new HouseSocialService(this.storage) : null
+      this.api?.socialService?.storage === this.storage
+        ? this.api.socialService
+        : typeof this.storage?.getHouseUser === 'function' && typeof this.storage?.getResident === 'function'
+          ? new HouseSocialService(this.storage, { eventBus: this.eventBus }) : null
     );
     this.approvalManager = options.approvalManager || null;
     this.diagnostics = options.diagnostics || null;
@@ -323,15 +325,18 @@ export class ToolExecutor {
    */
   async initialize(toolRegistry, storage = null) {
     this.toolRegistry = toolRegistry;
-    if (storage) this.storage = storage;
+    if (storage) this.setStorage(storage);
     console.log('Tool executor initialized');
   }
 
   setStorage(storage) {
     this.storage = storage || null;
-    this.socialService = typeof this.storage?.getHouseUser === 'function' &&
-      typeof this.storage?.getResident === 'function'
-      ? new HouseSocialService(this.storage) : null;
+    const apiSocialService = this.api?.socialService;
+    this.socialService = apiSocialService?.storage === this.storage
+      ? apiSocialService
+      : typeof this.storage?.getHouseUser === 'function' &&
+          typeof this.storage?.getResident === 'function'
+        ? new HouseSocialService(this.storage, { eventBus: this.eventBus }) : null;
   }
 
   setResidencyBroker(broker) {
