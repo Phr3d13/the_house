@@ -10,7 +10,7 @@ import {
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
-import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
 import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
