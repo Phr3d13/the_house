@@ -161,6 +161,10 @@ test('native runtime exposes the exact omitted experience only as an optional re
   assert.match(broker.calls[0].messages[0].content, /current message and visible recent transcript/);
   assert.match(broker.calls[0].messages[1].content, /"experience_handoff"/);
   assert.match(broker.calls[0].messages[1].content, /"experience_id":"message:omitted-message-id"/);
+  assert.match(broker.calls[0].messages.at(-2).content, /HOUSE HISTORY WINDOW BOUNDARY/);
+  assert.match(broker.calls[0].messages.at(-2).content, /message:omitted-message-id/);
+  assert.match(broker.calls[0].messages.at(-2).content, /do not retrieve it automatically/);
+  assert.match(broker.calls[0].messages.at(-1).content, /Can you continue/);
   await runtime.stop();
 });
 
