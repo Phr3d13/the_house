@@ -212,8 +212,11 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
     async startInference(request) {
       requests.push(request);
-      const lastToolMessage = [...request.messages].reverse()
-        .find(message => message.role === 'tool');
+      // Only a tool result that ends this exact inference history is a
+      // continuation result. Older tool messages remain in conversation
+      // history and must not prevent a new turn from using its held toolkit.
+      const latestMessage = request.messages.at(-1);
+      const lastToolMessage = latestMessage?.role === 'tool' ? latestMessage : null;
       const catalogSupplied = request.tools?.some(tool => tool.function?.name === catalogName);
       const pickedUpToolNames = (request.tools || [])
         .map(tool => tool.function?.name)
