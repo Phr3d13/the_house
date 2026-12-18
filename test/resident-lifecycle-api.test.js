@@ -113,6 +113,10 @@ test('owner pause and stop do not page the Doctor or create system incidents', a
   });
   assert.equal(paused.success, true);
   assert.equal(paused.data.doctor_pages_queued, 0);
+  assert.equal(paused.data.owner_paused, true);
+  assert.equal(paused.data.system_paused, false);
+  assert.equal(paused.data.resident_paused, true);
+  assert.equal(paused.data.pause_source, 'owner');
   await api.controlResidentLifecycle('patient-a', { action: 'resume' });
   const stopped = await api.controlResidentLifecycle('patient-a', {
     action: 'stop', reason: 'preparing the House for shutdown',

@@ -1939,9 +1939,23 @@ export class HouseAPI {
       summary: action === 'resume' ? 'Owner resumed resident autonomy' : action === 'stop' ? 'Owner stopped current resident work' : 'Owner paused resident autonomy',
       details: { action, reason, actor: 'house-owner', cancellation },
     });
+    const finalLifecycle = this.workStack.list(residentId);
+    const pauseSource = finalLifecycle.owner_paused && finalLifecycle.system_paused
+      ? 'owner_and_house' : finalLifecycle.system_paused ? 'house'
+        : finalLifecycle.owner_paused ? 'owner' : null;
     return {
       success: true,
-      data: { action, owner_paused: paused, cancellation, lifecycle: this.workStack.list(residentId), doctor_pages_queued: doctorPagesQueued, doctor_page_error: doctorPageError },
+      data: {
+        action,
+        owner_paused: finalLifecycle.owner_paused === true,
+        system_paused: finalLifecycle.system_paused === true,
+        resident_paused: isResidentPaused(finalLifecycle),
+        pause_source: pauseSource,
+        cancellation,
+        lifecycle: finalLifecycle,
+        doctor_pages_queued: doctorPagesQueued,
+        doctor_page_error: doctorPageError,
+      },
       timestamp: new Date().toISOString(),
     };
   }
@@ -5011,6 +5025,25 @@ export class HouseAPI {
             ])],
             provider_outcomes: unresolvedProviderOutcomes.length,
             capability_outcomes: unresolvedCapabilityOutcomes.length,
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const lifecycle = this.workStack?.list?.(residentId);
+      if (lifecycle?.system_paused === true) {
+        const activeSystemHold = SYSTEM_PAUSE_REASONS.has(lifecycle.reason);
+        return {
+          success: false,
+          code: activeSystemHold
+            ? (lifecycle.reason === 'capability_outcome_uncertain' ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN')
+            : 'SYSTEM_PAUSED',
+          error: activeSystemHold
+            ? 'House has placed this resident on a system safety hold. Review the Recovery panel before sending another message.'
+            : 'House has reconciled the safety outcome, but the resident remains paused. Select Resume before sending another message.',
+          data: {
+            resident_id: residentId,
+            system_paused: true,
+            system_pause_reason: lifecycle.system_pause_reason || lifecycle.reason || null,
           },
           timestamp: new Date().toISOString(),
         };
