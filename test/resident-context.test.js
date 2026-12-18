@@ -236,9 +236,9 @@ test('House context rejects a conversation belonging to another resident', () =>
   }), /not an accepted conversation participant/);
 });
 
-test('history character budget preserves the newest exchanges before older history', () => {
+test('soft character budget preserves complete recent messages and points to the next omitted experience', () => {
   const messages = [
-    { id: 'old-user', conversation_id: 'conversation-a', role: 'user', content: 'This old message should not consume the budget.' },
+    { id: 'old-user', conversation_id: 'conversation-a', role: 'user', content: 'The next older message should remain complete.' },
     { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'recent!!' },
     { id: 'recent-assistant', conversation_id: 'conversation-a', role: 'assistant', content: 'newest!!' },
     { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Current turn' },
@@ -266,18 +266,21 @@ test('history character budget preserves the newest exchanges before older histo
     residentId: 'resident-a',
     conversationId: 'conversation-a',
     currentMessageId: 'current',
-    limits: { history_messages: 4, history_message_chars: 8, history_total_chars: 16 },
+    limits: {
+      history_messages: 4,
+      history_message_chars: 100,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 16,
+      history_soft_overrun_chars: 64,
+    },
   });
   assert.deepEqual(context.conversation_history.map(message => message.content), [
+    'This old message should remain complete.',
     'recent!!',
     'newest!!',
   ]);
-  assert.deepEqual(context.experience_handoff, {
-    experience_id: 'message:old-user',
-    kind: 'conversation_message',
-    occurred_at: null,
-    reason: 'history_window_boundary',
-  });
+  assert.equal(context.experience_handoff, null,
+    'a complete message may carry the window modestly beyond its nominal character budget');
 });
 
 test('default running context stays small and points to the nearest older experience', () => {
@@ -315,6 +318,50 @@ test('default running context stays small and points to the nearest older experi
   assert.equal(context.conversation_history.at(-1).content, 'Recent exchange 14');
   assert.equal(context.experience_handoff.experience_id, 'message:message-02');
   assert.equal(context.experience_handoff.reason, 'history_window_boundary');
+});
+
+test('soft cutoff trims an oversized boundary message at a sentence or whole-word boundary', () => {
+  const oversized = 'The earlier explanation is complete. The remaining detail would exceed the context window.';
+  const messages = [
+    { id: 'oversized-older', conversation_id: 'conversation-a', role: 'assistant', content: oversized },
+    { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'Recent exchange.' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Continue this.' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: {
+      history_messages: 4,
+      history_message_chars: 24,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 20,
+      history_soft_overrun_chars: 16,
+    },
+  });
+  assert.equal(context.conversation_history.length, 2);
+  const excerpt = context.conversation_history[0];
+  assert.equal(excerpt.id, 'oversized-older');
+  assert.equal(excerpt.content, 'The earlier explanation');
+  assert.equal(excerpt.excerpted, true);
+  assert.ok(oversized.startsWith(excerpt.content));
+  assert.equal(excerpt.content.endsWith(' '), false);
+  assert.equal(context.experience_handoff.experience_id, 'message:oversized-older');
+  assert.equal(context.experience_handoff.reason, 'message_truncated');
 });
 
 test('House context enforces history and content-size limits', () => {
