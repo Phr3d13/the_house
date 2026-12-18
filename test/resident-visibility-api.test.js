@@ -27,6 +27,10 @@ function makeFixture() {
       data: [...residents.values()].map(row => structuredClone(row)),
       pagination: { page: 1, per_page: 20, total: residents.size, total_pages: 1 },
     }),
+    listResidentCapabilityControls: () => [
+      { capability: 'house_doctor', enabled: true },
+      { capability: 'house_workspace_write', enabled: false },
+    ],
     getResidentAutonomySettings: () => ({ enabled: false, timeout_ms: 1800000 }),
   };
   return { storage, residents };
@@ -39,6 +43,14 @@ test('sidebar visibility is persisted as resident UI state and defaults existing
   const before = api.listResidents();
   assert.equal(before.data.data[0].sidebar_visible, true,
     'legacy residents without a visibility preference remain in the sidebar');
+  assert.ok(before.data.data[0].enabled_capabilities.includes('house_datetime'),
+    'default-on House capabilities are reflected in the manager summary');
+  assert.ok(before.data.data[0].enabled_capabilities.includes('house_doctor'),
+    'explicitly enabled House capabilities are reflected in the manager summary');
+  assert.ok(!before.data.data[0].enabled_capabilities.includes('house_workspace_write'),
+    'explicitly disabled House capabilities are excluded from the manager summary');
+  assert.ok(!before.data.data[0].enabled_capabilities.includes('house_system_resources'),
+    'capabilities requiring an explicit grant remain off by default');
 
   const hidden = await api.updateResident('resident-a', {
     sidebar_visible: false,
