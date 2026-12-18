@@ -68,6 +68,10 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes("participant-only"), "Social explains Doctor-patient confidentiality boundaries");
   assert.ok(source.includes("roleGeneration !== this.roleGeneration"), "late requests cannot leak unread state across account changes");
   assert.ok(source.includes("requestGeneration !== this.notificationRequestGeneration"), "older unread responses cannot replace newer snapshots");
+  assert.ok(source.includes("this.viewGeneration = 0") && source.includes("isCurrentView(generation)"),
+    "late section responses cannot overwrite a newer Social view");
+  assert.ok(source.includes("pendingDirectMessageSubmissions") && source.includes("id: submission.id"),
+    "ambiguous direct-message retries reuse the same idempotency key");
   assert.equal(source.includes("setInterval("), false, "Social view no longer polls on a timer");
   assert.ok(source.includes('type === "social.message_request.accepted"'), "accepted message requests refresh an open inbox");
   assert.ok(source.includes('(type === "social.contact_request.accepted" || contactRelationshipEvent) && this.section === "contacts"'), "accepted contact requests refresh an open contact list");

@@ -194,6 +194,31 @@ test('Social requests expire after thirty days and publish durable expiry events
   assert.equal(JSON.stringify(expiredEvents).includes('Message request expires.'), false);
 });
 
+test('Social inbox expiry checks do not open write transactions when no requests are due', async t => {
+  const { storage, social, createUser } = await createFixture(t);
+  const human = createUser('social-readonly-expiry-check');
+
+  const originalExec = storage.db.exec;
+  let immediateTransactions = 0;
+  storage.db.exec = function(sql, ...args) {
+    if (typeof sql === 'string' && sql.trim().toUpperCase() === 'BEGIN IMMEDIATE') {
+      immediateTransactions += 1;
+    }
+    return originalExec.call(this, sql, ...args);
+  };
+  try {
+    const inbox = social.getMessageInbox({ kind: 'user', id: human.id });
+    assert.equal(inbox.conversation_count, 0);
+    assert.equal(inbox.incoming_requests.length, 0);
+    assert.equal(inbox.outgoing_requests.length, 0);
+  } finally {
+    storage.db.exec = originalExec;
+  }
+
+  assert.equal(immediateTransactions, 0,
+    'a routine empty inbox refresh should not acquire the SQLite writer lock');
+});
+
 test('Social mutes suppress incoming notifications without blocking or hiding messages', async t => {
   const { social, createUser } = await createFixture(t);
   const sender = createUser('mute-sender');
@@ -503,6 +528,49 @@ test('resident social capabilities are opt-in and remain bound to the resident p
     createResidentPrincipal('different-resident'),
   ), /trusted principal bound to this House resident/i);
   assert.equal(storage.isHouseUserGrantedResident(user.id, resident.id), false);
+});
+
+test('resident Social capability mutations publish through the shared live event bus', async t => {
+  const { storage, createResident, createUser } = await createFixture(t);
+  const eventBus = new HouseEventBus({ storage });
+  const liveEvents = [];
+  eventBus.subscribe(event => liveEvents.push(event));
+  const api = new HouseAPI(storage, { eventBus });
+  const executor = new ToolExecutor({ api, eventBus });
+  // This is the same late storage injection performed during HouseServer startup.
+  executor.setStorage(storage);
+
+  assert.equal(executor.socialService, api.socialService,
+    'resident capabilities and human API must share the event-enabled Social service');
+
+  const resident = createResident('resident-live-social-events');
+  const human = createUser('user-live-social-events');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_contacts', true);
+  api.socialService.updateContactPreferences(
+    { kind: 'user', id: human.id }, { request_policy: 'open' },
+  );
+
+  const result = await executor.executeResidentCapability(
+    resident.id,
+    'house_social_contacts',
+    {
+      action: 'send_request',
+      other_actor_kind: 'user',
+      other_actor_id: human.id,
+      message: 'Hello from the resident.',
+    },
+    createResidentPrincipal(resident.id),
+  );
+  assert.equal(result.success, true);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.ok(liveEvents.some(event =>
+    event.type === 'social.contact_request.created' &&
+    event.data?.actor?.kind === 'resident' &&
+    event.data?.actor?.id === resident.id &&
+    event.data?.target?.kind === 'user' &&
+    event.data?.target?.id === human.id),
+  'a resident-originated request must reach live Social subscribers');
 });
 
 test('House Social audit is durable, bounded, and does not copy private message text', async t => {

@@ -805,6 +805,28 @@ export class HouseSocialService {
 
   expirePendingRequests() {
     const now = this.now();
+    // Most Social reads check expiry as a convenience. Avoid taking SQLite's
+    // writer lock on every inbox refresh when there is nothing to expire.
+    const dueRequest = this.#db().prepare(`
+      SELECT 1 AS due
+      FROM house_social_contact_requests
+      WHERE status = 'pending' AND expires_at IS NOT NULL
+        AND datetime(expires_at) <= datetime(:now)
+      UNION ALL
+      SELECT 1 AS due
+      FROM house_social_message_requests
+      WHERE status = 'pending' AND expires_at IS NOT NULL
+        AND datetime(expires_at) <= datetime(:now)
+      LIMIT 1
+    `).get({ ':now': now });
+    if (!dueRequest) {
+      return {
+        contact_requests_expired: 0,
+        message_requests_expired: 0,
+        total_expired: 0,
+      };
+    }
+
     return this.#transaction(recordEvent => {
       const contactRows = this.#db().prepare(`
         SELECT id, requester_kind, requester_id, recipient_kind, recipient_id, expires_at
