@@ -1004,6 +1004,7 @@ export class HouseTextResidentRuntime {
       conversation_history_provenance: houseContext.conversation_history.map(message => ({
         id: message.id || null, role: message.role, created_at: message.created_at || null,
         sender: message.sender || null,
+        ...(message.excerpted === true ? { excerpted: true } : {}),
       })),
       ...(houseContext.experience_handoff?.experience_id
         ? { experience_handoff: houseContext.experience_handoff } : {}),
