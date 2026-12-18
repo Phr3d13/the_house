@@ -36,6 +36,13 @@ const HOUSE_MUTATION_WITH_ATOMIC_RECEIPT = Object.freeze({
   ...HOUSE_MUTATION,
   recovery_contract: 'atomic_effect_receipt',
 });
+const HOUSE_CONFIGURATION = Object.freeze({
+  effect_class: 'house_configuration',
+  repeatability: 'idempotent_configuration',
+  retry_requires_owner_review: false,
+  automatic_retry: false,
+  rationale: 'Changes resident tool inventory as idempotent House configuration; it does not invoke a resident-domain capability.',
+});
 
 export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_datetime: REPEATABLE_READ,
@@ -126,7 +133,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
 // House-managed infrastructure can participate in the same recovery
 // classification without being represented as resident-grantable tools.
 const HOUSE_INFRASTRUCTURE_EXECUTION_POLICIES = Object.freeze({
-  house_tool_catalog: REPEATABLE_READ,
+  house_tool_catalog: HOUSE_CONFIGURATION,
 });
 
 export function getCapabilityExecutionPolicy(capability) {
