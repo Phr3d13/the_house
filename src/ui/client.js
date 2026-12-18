@@ -127,6 +127,9 @@ function setAccessRole(role) {
         doctorReports.clear();
         renderDoctorReports();
     }
+    // The owner may have hidden residents in the sidebar. Human-user sessions
+    // intentionally show every resident granted to that account.
+    renderResidentList();
     if (sidebarMenuToggle) sidebarMenuToggle.hidden = false;
     if (currentAccessRole !== "owner") closeSidebarMenu();
 }
