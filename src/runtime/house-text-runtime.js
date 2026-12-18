@@ -380,14 +380,16 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_search_experiences',
-      description: 'Search your recorded House experiences, including chat messages, autonomy conversations, agency activity, and work checkpoints. Multiple keywords are relevance-ranked. Results are bounded; inspect the truncation flag before assuming no match means an event never occurred.',
+      description: 'Search your recorded House experiences by multiple keywords, or retrieve one exact experience and a small surrounding context window by its namespaced experience_id (for example message:<id>). For exact pickup, provide experience_id and optional radius; for discovery, provide query and optional limit. Exact pickup is resident-scoped and returns chronological context from the same conversation. Results are bounded; inspect truncation and coverage notes.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({
           query: Object.freeze({ type: 'string', minLength: 2, maxLength: 200 }),
+          experience_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 500 }),
+          radius: Object.freeze({ type: 'integer', minimum: 0, maximum: 5 }),
           limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 20 }),
         }),
-        required: Object.freeze(['query']),
+        required: Object.freeze([]),
         additionalProperties: false,
       }),
     }),
