@@ -1768,10 +1768,10 @@ export class DatabaseStorage {
   listConversationMessages(conversation_id, options = {}) {
     const { limit = 50, offset = 0 } = options;
     const params = { ':conversation_id': conversation_id, ':limit': limit, ':offset': offset };
-    let cursorClause = '';
+    const cursorClauses = [];
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
-      cursorClause += ' AND rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)';
+      cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
     const hasCursor = typeof options.after_occurred_at === 'string' &&
       Number.isFinite(Date.parse(options.after_occurred_at));
@@ -1779,12 +1779,13 @@ export class DatabaseStorage {
       params[':after_occurred_at'] = options.after_occurred_at;
       if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
-        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
-          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))";
+        cursorClauses.push("(datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))");
       } else {
-        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+        cursorClauses.push('datetime(created_at) > datetime(:after_occurred_at)');
       }
     }
+    const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const order = hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
     return this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
@@ -1799,21 +1800,22 @@ export class DatabaseStorage {
 
   countConversationMessages(conversation_id, options = {}) {
     const params = { ':conversation_id': conversation_id };
-    let cursorClause = '';
+    const cursorClauses = [];
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
-      cursorClause += ' AND rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)';
+      cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
     if (typeof options.after_occurred_at === 'string' && Number.isFinite(Date.parse(options.after_occurred_at))) {
       params[':after_occurred_at'] = options.after_occurred_at;
       if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
-        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
-          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))";
+        cursorClauses.push("(datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))");
       } else {
-        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+        cursorClauses.push('datetime(created_at) > datetime(:after_occurred_at)');
       }
     }
+    const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const row = this.db.prepare(
       'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause
     ).get(params);
