@@ -2718,6 +2718,23 @@ func TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart(t *testing
 	if _, ok := s.inferenceStatuses["confirmed-eleven-minutes-ago"]; !ok {
 		t.Fatal("confirmed exact-request evidence expired before the seven-day restart window")
 	}
+	retained := httptest.NewRecorder()
+	retainedContext, _ := gin.CreateTestContext(retained)
+	retainedContext.Params = gin.Params{{Key: "requestID", Value: "confirmed-eleven-minutes-ago"}}
+	s.HouseInferenceRequestStatusHandler(retainedContext)
+	var retainedStatus struct {
+		RequestID            string `json:"request_id"`
+		Finished             bool   `json:"finished"`
+		BackendIdleConfirmed bool   `json:"backend_idle_confirmed"`
+	}
+	if err := json.Unmarshal(retained.Body.Bytes(), &retainedStatus); err != nil {
+		t.Fatal(err)
+	}
+	if retained.Code != http.StatusOK || retainedStatus.RequestID != "confirmed-eleven-minutes-ago" ||
+		!retainedStatus.Finished || !retainedStatus.BackendIdleConfirmed {
+		t.Fatalf("retained backend-idle status = %+v (HTTP %d), want exact confirmed status",
+			retainedStatus, retained.Code)
+	}
 	if _, ok := s.inferenceStatuses["confirmed-eight-days-ago"]; ok {
 		t.Fatal("confirmed diagnostic history older than the retention window was not removed")
 	}
