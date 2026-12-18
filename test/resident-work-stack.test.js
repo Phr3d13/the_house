@@ -1548,6 +1548,25 @@ test('resident tool inventory persists across stack instances until tools are ex
   assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, []);
 });
 
+test('resident tool inventory reserves one provider schema slot for the catalog', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const residentId = 'resident-tool-bench-capacity';
+  const names = Array.from({ length: 63 }, (_value, index) => `house_test_tool_${index}`);
+  const pickedUp = await stack.updateToolBench(residentId, { action: 'pick_up', tools: names });
+  assert.equal(pickedUp.tool_count, 63);
+  assert.throws(
+    () => stack.updateToolBench(residentId, { action: 'pick_up', tools: [...names, 'house_one_too_many'] }),
+    /up to 63 exact House capability names/,
+  );
+  await assert.rejects(
+    stack.updateToolBench(residentId, { action: 'pick_up', tools: ['house_one_too_many'] }),
+    error => error.message.includes('inventory is full (63 tools)'),
+  );
+  assert.equal(stack.getToolBench(residentId).tools.length, 63);
+  const cleared = await stack.updateToolBench(residentId, { action: 'put_down_all' });
+  assert.equal(cleared.tool_count, 0);
+});
+
 test('resident tool inventory rejects unknown actions and malformed capability names without changing state', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   assert.throws(

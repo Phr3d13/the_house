@@ -15,7 +15,9 @@ import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../ag
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
-import { HOUSE_TOOL_CATALOG_NAME, getNativeToolCategoryNames, listNativeToolCategories } from '../tool/native-tool-catalog.js';
+import {
+  HOUSE_TOOL_CATALOG_NAME, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames, listNativeToolCategories,
+} from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
@@ -5635,13 +5637,16 @@ export class HouseAPI {
               ? this.workStack.getToolBench(residentId).tools.filter(name =>
                 availableCapabilities.includes(name))
               : [];
-            const heldToolDefinitions = heldToolNames.length
-              ? this.toolExecutor.getNativeToolDefinitions(residentId, heldToolNames)
+            const exposedHeldToolNames = heldToolNames.slice(0, MAX_RESIDENT_ACTIVE_TOOLS);
+            const omittedHeldToolCount = Math.max(0, heldToolNames.length - exposedHeldToolNames.length);
+            const heldToolDefinitions = exposedHeldToolNames.length
+              ? this.toolExecutor.getNativeToolDefinitions(residentId, exposedHeldToolNames)
               : [];
             return {
               available_capabilities: availableCapabilities,
               ...(supportsOnDemandCatalog ? {
                 capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition(), ...heldToolDefinitions],
+                capability_tool_overflow_count: omittedHeldToolCount,
                 capability_bench: async ({ action, tools = [] } = {}) => {
                   return this.workStack.updateToolBench(residentId, { action, tools });
                 },

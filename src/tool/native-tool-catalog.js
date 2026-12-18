@@ -2,6 +2,10 @@
  * The single House capability advertised on ordinary native-runtime turns.
  * Residents acquire persistent tool inventory through this catalog.
  */
+import { MAX_INFERENCE_TOOL_DEFINITIONS } from '../inference/contract.js';
+
+// The catalog itself occupies one provider schema slot on catalog-mode turns.
+export const MAX_RESIDENT_ACTIVE_TOOLS = MAX_INFERENCE_TOOL_DEFINITIONS - 1;
 export const HOUSE_TOOL_CATALOG_NAME = 'house_tool_catalog';
 
 export const HOUSE_TOOL_CATEGORIES = Object.freeze({
@@ -126,7 +130,7 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
           description: 'Exact tool names to put down. Only names in the resident toolkit are removed.',
         },
         limit: {
-          type: 'integer', minimum: 1, maximum: 100, default: 1,
+          type: 'integer', minimum: 1, maximum: MAX_RESIDENT_ACTIVE_TOOLS, default: 1,
           description: 'Maximum number of individual matching tools to pick up. Defaults to the single best match; category pickup acquires the whole category.',
         },
       },

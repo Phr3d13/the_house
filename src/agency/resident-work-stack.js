@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { resolveCheckpointSourceTurn } from '../tool/interrupted-work-recovery.js';
+import { MAX_RESIDENT_ACTIVE_TOOLS } from '../tool/native-tool-catalog.js';
 
 /**
  * Durable resident work stack and lifecycle state.
@@ -1705,9 +1706,9 @@ export class ResidentWorkStack {
     if (!['pick_up', 'put_down', 'put_down_all'].includes(action)) {
       throw notExecutedError('Tool bench action must be pick_up, put_down, or put_down_all');
     }
-    if (!Array.isArray(tools) || tools.length > 100 ||
+    if (!Array.isArray(tools) || tools.length > MAX_RESIDENT_ACTIVE_TOOLS ||
         tools.some(name => typeof name !== 'string' || !/^house_[a-z0-9_]{1,120}$/.test(name))) {
-      throw notExecutedError('Tool bench tools must be an array of up to 100 exact House capability names');
+      throw notExecutedError(`Tool bench tools must be an array of up to ${MAX_RESIDENT_ACTIVE_TOOLS} exact House capability names`);
     }
     const requested = [...new Set(tools)];
     if (action === 'pick_up' && requested.length === 0) {
@@ -1725,8 +1726,8 @@ export class ResidentWorkStack {
       if (action === 'pick_up') {
         for (const name of requested) {
           if (current.has(name)) continue;
-          if (current.size >= 100) {
-            throw notExecutedError('Resident tool inventory is full (100 tools); put down tools before picking up more');
+          if (current.size >= MAX_RESIDENT_ACTIVE_TOOLS) {
+            throw notExecutedError(`Resident tool inventory is full (${MAX_RESIDENT_ACTIVE_TOOLS} tools); the catalog uses one additional inference slot. Put down tools before picking up more`);
           }
           current.add(name);
           added.push(name);
