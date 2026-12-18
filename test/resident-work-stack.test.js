@@ -1413,3 +1413,52 @@ test('work stack refuses queue overflow without dropping durable pending items',
   assert.equal(after.items[0].id, 'pending-001');
   assert.equal(after.items.at(-1).id, 'pending-500');
 });
+
+ 
+test('resident tool inventory persists across stack instances until tools are explicitly put down', async () => {
+  const storage = createStorage();
+  const first = new ResidentWorkStack({ storage });
+  const pickedUp = await first.updateToolBench('resident-tool-bench', {
+    action: 'pick_up',
+    tools: ['house_workspace_read', 'house_workspace_search'],
+  });
+  assert.deepEqual(pickedUp.added, ['house_workspace_read', 'house_workspace_search']);
+  assert.deepEqual(first.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_read', 'house_workspace_search',
+  ]);
+
+  // A fresh stack instance represents a House process restart.
+  const restarted = new ResidentWorkStack({ storage });
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_read', 'house_workspace_search',
+  ]);
+
+  const released = await restarted.updateToolBench('resident-tool-bench', {
+    action: 'put_down',
+    tools: ['house_workspace_read'],
+  });
+  assert.deepEqual(released.removed, ['house_workspace_read']);
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_search',
+  ]);
+
+  await restarted.updateToolBench('resident-tool-bench', { action: 'put_down_all' });
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, []);
+});
+
+test('resident tool inventory rejects unknown actions and malformed capability names without changing state', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await assert.rejects(
+    stack.updateToolBench('resident-tool-bench-validation', {
+      action: 'pick_up', tools: ['house_workspace_read', 'not-a-house-tool'],
+    }),
+    /exact House capability names/,
+  );
+  await assert.rejects(
+    stack.updateToolBench('resident-tool-bench-validation', {
+      action: 'clear_everything',
+    }),
+    /Tool bench action/,
+  );
+  assert.deepEqual(stack.getToolBench('resident-tool-bench-validation').tools, []);
+});
