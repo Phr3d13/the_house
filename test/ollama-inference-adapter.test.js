@@ -74,6 +74,33 @@ test('Ollama starts the HTTP request at startInference, before stream consumptio
   await handle.close();
 });
 
+test('Ollama context discovery uses the active allocation reported by /api/ps', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async url => {
+      assert.equal(url, 'http://127.0.0.1:11434/api/ps');
+      return new Response(JSON.stringify({ models: [
+        { name: 'qwen3:4b', model: 'qwen3:4b', context_length: 32768 },
+      ] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  assert.equal(await adapter.getContextWindow('qwen3:4b'), 32768);
+  assert.equal(await adapter.getContextWindow('gemma3:4b'), null);
+});
+
+test('Ollama context-window HTTP failures get a distinct non-retryable classification', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: 'the input length and num_predict exceed the context limit',
+    }), { status: 400, headers: { 'content-type': 'application/json' } }),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'inference_context_window_exceeded' &&
+    /context limit/.test(error.message) &&
+    error.retryable === false,
+  );
+});
+
 test('Ollama adapter translates HTTP errors into normalized failures', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => new Response(JSON.stringify({ error: 'model not found' }), {
