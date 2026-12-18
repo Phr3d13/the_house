@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 const ISSUE_EVENT_OPENED = 'house.issue.opened';
 const ISSUE_EVENT_UPDATED = 'house.issue.updated';
 const ISSUE_EVENT_RESOLVED = 'house.issue.resolved';
@@ -208,6 +206,11 @@ export class HouseIssueManager {
   }
 
   async #replay() {
+    this.activeIssues.clear();
+    this.recentResolved = [];
+    this.recentRuntimeFailures.clear();
+    this.latestAssessmentAt = null;
+    this.historyComplete = true;
     if (!this.eventBus?.replayAfter) {
       this.historyComplete = false;
       this.journalAvailable = false;
