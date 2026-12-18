@@ -39,7 +39,7 @@ function houseContext(residentId, conversationId) {
     current_speaker: null,
     conversation_focus: Object.freeze({
       version: 1, lookback_messages: 12,
-      scoring_weights: Object.freeze({ key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10 }),
+      scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
       thread_states: Object.freeze(['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']),
     }),
     conversation_history: Object.freeze([
