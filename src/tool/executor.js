@@ -1023,11 +1023,18 @@ export class ToolExecutor {
           data = readResidentExperienceNeighborhood(this.storage, residentId, args.experience_id.trim(), {
             radius: Number.isInteger(args.radius) ? args.radius : 2,
           });
-          data.events = (Array.isArray(data.events) ? data.events : []).map(item => ({
-            id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
-            conversation_id: item.conversation_id, occurred_at: item.occurred_at,
-            content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
-          }));
+          data.events = (Array.isArray(data.events) ? data.events : []).map(item => {
+            const originalContent = String(item.content || '');
+            return {
+              id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
+              conversation_id: item.conversation_id, occurred_at: item.occurred_at,
+              content: originalContent.slice(0, 3000),
+              content_truncated: originalContent.length > 3000,
+              metadata: item.metadata || {},
+            };
+          });
+          data.truncated = data.truncated === true ||
+            data.events.some(item => item.content_truncated === true);
         } else {
           if (args.experience_id !== undefined) {
             throw new Error('experience_id must be a non-empty namespaced House experience ID');
