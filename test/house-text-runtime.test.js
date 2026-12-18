@@ -3110,3 +3110,81 @@ test('native runtime retains tools across repeated calls until explicit put-down
   assert.deepEqual([...heldTools], ['house_web_search']);
   await runtime.stop();
 });
+test('native runtime lists categories and picks up a complete permitted category', async () => {
+  const calls = [];
+  const journal = [];
+  const held = new Set();
+  const definition = (name, description) => ({
+    type: 'function', function: { name, description,
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
+  });
+  const readDefinition = definition('house_workspace_read', 'Read a file from the resident workspace.');
+  const searchDefinition = definition('house_workspace_search', 'Search resident workspace files.');
+  const writeDefinition = definition('house_workspace_write', 'Create or modify resident workspace files.');
+  const broker = {
+    async execute(request, options) {
+      calls.push({ tools: structuredClone(request.tools || []), messages: structuredClone(request.messages || []) });
+      await options.onDispatch?.();
+      const send = async (id, name, arguments_) => options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(), data: { id, name, arguments: arguments_ },
+      });
+      if (calls.length === 1) {
+        await send('list-categories', HOUSE_TOOL_CATALOG_NAME, { action: 'list_categories' });
+      } else if (calls.length === 2) {
+        await send('pick-up-work', HOUSE_TOOL_CATALOG_NAME, { action: 'pick_up_category', category: 'work' });
+      } else if (calls.length === 3) {
+        await send('read-workspace-file', 'house_workspace_read', { path: 'README.md' });
+      } else {
+        await options.onEvent({ schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The permitted work tools remain in my toolkit.' } });
+      }
+      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 3 ? 'tool_calls' : 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-category-tool-bench' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-category-tool-bench', resident_id: 'resident-category-tool-bench',
+    conversation_id: 'conversation-category-tool-bench',
+    house_context: houseContext('resident-category-tool-bench', 'conversation-category-tool-bench'),
+    input: { role: 'user', content: 'List my tool categories, then pick up my work tools and read a file.' },
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    available_capabilities: ['house_workspace_read', 'house_workspace_search'],
+    capability_catalog: async request => {
+      assert.equal(request.action, 'pick_up_category');
+      assert.equal(request.category, 'work');
+      return [readDefinition, searchDefinition, writeDefinition];
+    },
+    capability_bench: async ({ action, tools = [] }) => {
+      if (action === 'pick_up') for (const name of tools) held.add(name);
+      else if (action === 'put_down') for (const name of tools) held.delete(name);
+      else if (action === 'put_down_all') held.clear();
+      return { success: true, tools: [...held] };
+    },
+    capability_executor: async (name, args, _signal, lifecycle) => {
+      await lifecycle.onExecutionStarting();
+      return { success: true, data: { name, args } };
+    },
+    tool_step_reporter: async step => journal.push(step),
+    execution_context: execution.context,
+  });
+  assert.equal(result.content, 'The permitted work tools remain in my toolkit.');
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  for (const index of [2, 3]) {
+    assert.deepEqual(calls[index].tools.map(tool => tool.function.name),
+      [HOUSE_TOOL_CATALOG_NAME, 'house_workspace_read', 'house_workspace_search']);
+    assert.equal(calls[index].tools.some(tool => tool.function.name === 'house_workspace_write'), false);
+  }
+  const categoryResult = journal.find(step => step.capability === HOUSE_TOOL_CATALOG_NAME &&
+    step.result?.data?.categories)?.result.data.categories.find(item => item.id === 'work');
+  assert.deepEqual(categoryResult.tools, ['house_workspace_read', 'house_workspace_search']);
+  assert.deepEqual(journal.find(step => step.result?.data?.picked_up_tools)?.result.data.picked_up_tools,
+    ['house_workspace_read', 'house_workspace_search']);
+  assert.deepEqual([...held], ['house_workspace_read', 'house_workspace_search']);
+  await runtime.stop();
+});

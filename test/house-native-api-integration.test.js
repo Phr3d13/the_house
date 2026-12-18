@@ -712,3 +712,19 @@ test('resident toolkit is rehydrated on later turns without another catalog look
   assert.deepEqual(secondTurnCalls.map(call => call.capability), ['house_datetime'],
     'a previously acquired tool is invoked directly without another catalog call');
 });
+
+test('revoking a capability hides its held schema without deleting the tool from the resident inventory', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, conversation, adapter, api, workStack } = harness;
+  await workStack.updateToolBench(resident.id, { action: 'pick_up', tools: ['house_datetime'] });
+  storage.setResidentCapabilityEnabled(resident.id, 'house_datetime', false);
+
+  await api.addConversationMessage(conversation.id, {
+    role: 'user', content: 'Please answer my question about the current time.',
+  }, { idempotency_key: 'native-held-tool-after-revocation' });
+
+  assert.deepEqual(adapter.requests[0].tools.map(tool => tool.function.name), ['house_tool_catalog'],
+    'House does not expose a previously acquired schema after its grant is revoked');
+  assert.deepEqual(workStack.getToolBench(resident.id).tools, ['house_datetime'],
+    'revocation suspends availability without silently putting the resident tool down');
+});

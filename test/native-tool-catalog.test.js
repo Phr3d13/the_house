@@ -10,6 +10,7 @@ import {
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
 import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
@@ -219,4 +220,11 @@ test('file-reading catalog queries do not implicitly expand to workspace writes'
   const matches = searchNativeToolDefinitions(definitions, 'read files from my workspace');
   assert.equal(matches.length, 1);
   assert.equal(matches[0].function.name, 'house_workspace_read');
+});
+
+test('every resident capability belongs to exactly one catalog category', () => {
+  const categorized = Object.values(HOUSE_TOOL_CATEGORIES).flatMap(category => category.tools);
+  assert.equal(new Set(categorized).size, categorized.length, 'tools do not appear on multiple category shelves');
+  assert.deepEqual([...categorized].sort(), [...RESIDENT_CAPABILITIES].sort(),
+    'every enabled House-native capability has one category and no unknown tool is listed');
 });
