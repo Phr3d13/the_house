@@ -4364,7 +4364,7 @@ func TestLlamaServerChatCancellationWaitsForExactSlotIdle(t *testing.T) {
 }
 
 
-func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
+func TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle(t *testing.T) {
 	var slotChecks atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/slots" {
@@ -4372,6 +4372,8 @@ func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		// The initial exact-slot observation remains busy; background
+		// reclamation sees it idle on the next poll.
 		processing := slotChecks.Add(1) == 1
 		json.NewEncoder(w).Encode([]map[string]any{{
 			"id": 0, "is_processing": processing,
@@ -4384,7 +4386,9 @@ func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
 		t.Fatalf("parse test server port: %v", err)
 	}
 	pool := make(chan int, 1)
+	pool <- 0
 	done := make(chan struct{})
+	defer close(done)
 	runner := &llamaServerRunner{
 		port:            port,
 		done:            done,
@@ -4392,21 +4396,43 @@ func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
 		slotCount:       1,
 		slotIdleTimeout: 20 * time.Millisecond,
 	}
-
-	runner.reclaimSlotWhenIdle(0)
-	select {
-	case <-pool:
-		t.Fatal("slot was reclaimed while backend still reported it processing")
-	default:
+	confirmations := make(chan bool, 2)
+	slotID, finish, err := runner.reserveSlot(context.Background(), func(confirmed bool) {
+		confirmations <- confirmed
+	})
+	if err != nil {
+		t.Fatalf("reserve slot: %v", err)
+	}
+	if slotID != 0 {
+		t.Fatalf("reserved slot = %d, want 0", slotID)
 	}
 
+	finish(true)
+
 	select {
-	case slotID := <-pool:
-		if slotID != 0 {
-			t.Fatalf("reclaimed slot = %d, want 0", slotID)
+	case confirmed := <-confirmations:
+		if confirmed {
+			t.Fatal("initial busy-slot observation unexpectedly confirmed idle")
 		}
 	case <-time.After(time.Second):
-		t.Fatal("slot was not reclaimed after backend reported it idle")
+		t.Fatal("initial unconfirmed callback was not delivered")
 	}
-	close(done)
+
+	select {
+	case returned := <-pool:
+		if returned != 0 {
+			t.Fatalf("reclaimed slot = %d, want 0", returned)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("slot was not returned after backend reported it idle")
+	}
+
+	select {
+	case confirmed := <-confirmations:
+		if !confirmed {
+			t.Fatal("background reclamation did not upgrade the exact request to idle-confirmed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("late backend-idle confirmation callback was not delivered")
+	}
 }
