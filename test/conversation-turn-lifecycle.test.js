@@ -1198,7 +1198,8 @@ test('provider-unconfirmed cancellation interrupts the House turn, pauses the re
     'a locally drained turn must no longer be presented as a running chat turn');
 
   const lifecycle = api.workStack.list('resident-turn-test');
-  assert.equal(lifecycle.owner_paused, true, 'provider uncertainty must pause the resident for owner review');
+  assert.equal(lifecycle.owner_paused, false, 'provider uncertainty is not an owner-initiated pause');
+  assert.equal(lifecycle.system_paused, true, 'provider uncertainty creates a House safety hold');
   assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
 
   const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');
@@ -1219,6 +1220,28 @@ test('provider-unconfirmed cancellation interrupts the House turn, pauses the re
   assert.match(nextMessage.error, /Recovery panel/);
   assert.equal(storage.countConversationMessages('conversation-turn-test'), 1,
     'a blocked follow-up must not be persisted or dispatched');
+
+  const reconciled = await api.reconcileResidentRuntimeRecovery('resident-turn-test', {
+    decision: 'confirmed_provider_idle',
+    confirmation: 'I_VERIFIED_PROVIDER_IDLE',
+    turn_id: created.turn.id,
+    request_id: 'provider-request-unconfirmed',
+    evidence_note: 'Verified that the provider is no longer processing the exact request.',
+  });
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.data.lifecycle.owner_paused, false);
+  assert.equal(reconciled.data.lifecycle.system_paused, true,
+    'reconciliation resolves the provider outcome but does not silently resume the resident');
+  const stillPausedMessage = await api.addConversationMessage('conversation-turn-test', {
+    id: 'blocked-after-reconciliation-message',
+    idempotency_key: 'blocked-after-reconciliation-key',
+    role: 'user',
+    content: 'Continue after review.',
+  });
+  assert.equal(stillPausedMessage.success, false);
+  assert.equal(stillPausedMessage.code, 'SYSTEM_PAUSED');
+  assert.match(stillPausedMessage.error, /Select Resume/);
+  assert.equal(storage.countConversationMessages('conversation-turn-test'), 1);
 });
 
 
@@ -1307,7 +1330,8 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
   assert.equal(storage.listActiveConversationTurns('conversation-turn-test').length, 0);
 
   const lifecycle = api.workStack.list('resident-turn-test');
-  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(lifecycle.owner_paused, false);
+  assert.equal(lifecycle.system_paused, true);
   assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
 
   const recovery = await api.getResidentRuntimeRecovery('resident-turn-test');

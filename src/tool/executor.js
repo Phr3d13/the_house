@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
+import { isResidentPaused } from '../agency/resident-work-stack.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
 import { recoverClaimedWorkItemAttempt } from './recovery-coordinator.js';
@@ -18,7 +19,7 @@ import {
   reconcileOrphanedAutoResumeCheckpoints,
   resolveCheckpointSourceTurn,
 } from './interrupted-work-recovery.js';
-import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+import { buildResidentExperienceTimeline, readResidentExperienceNeighborhood } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
 import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearning } from './resident-learning.js';
@@ -95,8 +96,8 @@ async function getProviderRecoveryResolutionTarget(inspector, residentId, args =
   if (!overview?.success || !overview?.data) {
     throw markNotExecuted(new Error(overview?.error || 'House provider recovery inspection failed'));
   }
-  if (overview.data.owner_paused !== true) {
-    throw markNotExecuted(new Error('The resident must remain owner-paused while provider recovery is reviewed'));
+  if (!isResidentPaused(overview.data)) {
+    throw markNotExecuted(new Error('The resident must remain paused while provider recovery is reviewed'));
   }
   const record = (overview.data.provider_outcomes || []).find(item => item.turn_id === args.turn_id);
   if (!record) {
@@ -1018,27 +1019,52 @@ export class ToolExecutor {
             : 'Search examined all available active memory records for this resident, then added bounded one-hop related memories.',
         };
       } else if (capability === 'house_search_experiences') {
-        if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
-          throw new Error('Experience search query must be 2 to 200 characters');
+        if (typeof args.experience_id === 'string' && args.experience_id.trim()) {
+          if (args.query !== undefined) {
+            throw new Error('Provide either query or experience_id for experience retrieval, not both');
+          }
+          data = readResidentExperienceNeighborhood(this.storage, residentId, args.experience_id.trim(), {
+            radius: Number.isInteger(args.radius) ? args.radius : 2,
+            before_message_id: provenance.source_message_id || null,
+          });
+          data.events = (Array.isArray(data.events) ? data.events : []).map(item => {
+            const originalContent = String(item.content || '');
+            return {
+              id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
+              conversation_id: item.conversation_id, occurred_at: item.occurred_at,
+              content: originalContent.slice(0, 3000),
+              content_truncated: originalContent.length > 3000,
+              metadata: item.metadata || {},
+            };
+          });
+          data.truncated = data.truncated === true ||
+            data.events.some(item => item.content_truncated === true);
+        } else {
+          if (args.experience_id !== undefined) {
+            throw new Error('experience_id must be a non-empty namespaced House experience ID');
+          }
+          if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
+            throw new Error('Experience search query must be 2 to 200 characters');
+          }
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
+          const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0, conversation_limit: 500, messages_per_conversation: 100, activity_limit: 1000, checkpoint_limit: 1000 });
+          const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
+            .map(item => ({
+              id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
+              conversation_id: item.conversation_id, occurred_at: item.occurred_at,
+              content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
+              relevance: item.relevance,
+            }));
+          data = {
+            matches,
+            searched_events: timeline?.events?.length || 0,
+            truncated: Boolean(timeline?.truncated_sources),
+            source_counts: timeline?.source_counts || {},
+            note: timeline?.truncated_sources
+              ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
+              : 'Search covered the currently available bounded House experience timeline.',
+          };
         }
-        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
-        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0, conversation_limit: 500, messages_per_conversation: 100, activity_limit: 1000, checkpoint_limit: 1000 });
-        const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
-          .map(item => ({
-            id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
-            conversation_id: item.conversation_id, occurred_at: item.occurred_at,
-            content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
-            relevance: item.relevance,
-          }));
-        data = {
-          matches,
-          searched_events: timeline?.events?.length || 0,
-          truncated: Boolean(timeline?.truncated_sources),
-          source_counts: timeline?.source_counts || {},
-          note: timeline?.truncated_sources
-            ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
-            : 'Search covered the currently available bounded House experience timeline.',
-        };
       } else if (capability === 'house_list_tool_history') {
         data = listResidentToolHistory(this.storage, residentId, args);
       } else if (capability === 'house_read_tool_call') {
@@ -1091,6 +1117,8 @@ export class ToolExecutor {
             name: target.name,
             status: target.status,
             owner_paused: lifecycle.owner_paused === true,
+            system_paused: lifecycle.system_paused === true,
+            resident_paused: isResidentPaused(lifecycle),
             mode: lifecycle.mode || 'unknown',
             safety_hold: ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)
               ? lifecycle.reason : null,
@@ -1195,7 +1223,7 @@ export class ToolExecutor {
           };
           const page = provenance.lifecycle_work_item;
           if (page?.type === 'doctor_page') {
-            if (page.status !== 'claimed' || page.payload?.page_kind !== 'owner_pause_review' ||
+            if (page.status !== 'claimed' || page.payload?.page_kind !== 'system_pause_review' ||
                 page.payload?.patient_resident_id !== target.id ||
                 typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
                 typeof provenance.call_id !== 'string' || !provenance.call_id) {
@@ -1312,7 +1340,7 @@ export class ToolExecutor {
           const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
           const pageBackedReview = page?.type === 'doctor_page' && page.status === 'claimed' &&
             typeof page.id === 'string' && page.id === args.page_id &&
-            page.payload?.page_kind === 'owner_pause_review' &&
+            page.payload?.page_kind === 'system_pause_review' &&
             page.payload?.patient_resident_id === target.id;
           const ownerGuidedReview = !page && ownerGuidedDoctorContext &&
             inspectionReceipt?.details?.owner_guided === true &&
@@ -1449,7 +1477,7 @@ export class ToolExecutor {
                 resident_id: target.id,
                 activity_type: 'note',
                 status: 'reviewed',
-                summary: 'A confidential Doctor completed the owner-pause incident review',
+                summary: 'A confidential Doctor completed the system safety-hold review',
                 details: {
                   doctor_record_type: 'incident_reviewed',
                   incident_id: incidentId,
@@ -1471,7 +1499,7 @@ export class ToolExecutor {
             const claimedItems = (lifecycle.items || []).filter(item => item.status === 'claimed');
             const candidate = claimedItems.find(item => item.id === args.work_item_id);
             const expiresAt = Date.parse(candidate?.lease_expires_at || '');
-            if (lifecycle.owner_paused !== true) actionQueueReason = 'The patient is no longer owner-paused.';
+            if (lifecycle.owner_paused !== true) actionQueueReason = 'The patient is no longer manually paused by the owner.';
             else if (schedulerActive || (Number(turnStats.active) || 0) > 0 || (Number(turnStats.queued) || 0) > 0) {
               actionQueueReason = 'The patient still has active or queued inference.';
             } else if (claimedItems.length !== 1 || !candidate) {
@@ -1576,7 +1604,7 @@ export class ToolExecutor {
           }
           const lifecycle = this.workStack.list(target.id);
           if (lifecycle.owner_paused !== true) {
-            throw markNotExecuted(new Error('The target resident must already be owner-paused'));
+            throw markNotExecuted(new Error('The target resident must already be owner-paused by the owner; a House safety hold is not sufficient for this narrow Doctor repair action'));
           }
           const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
           const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
@@ -1777,6 +1805,7 @@ export class ToolExecutor {
             blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
           }
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
+          else if (lifecycle.system_paused) blockers.push('House has placed this resident on a system safety hold; resolve the hold and then explicitly resume the resident.');
           if (lifecycle.reason === 'provider_outcome_uncertain') {
             blockers.push('The provider outcome is uncertain and requires owner confirmation before continuation.');
           }

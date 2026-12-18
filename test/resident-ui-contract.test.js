@@ -6,6 +6,16 @@ const ui = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const api = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
 
+test('server distinguishes owner pauses from House safety holds in resident status', () => {
+  assert.match(ui, /Paused by owner/);
+  assert.match(ui, /Paused by House/);
+  assert.match(ui, /provider outcome needs review/);
+  assert.match(ui, /action === "resume" && activeSystemHold/);
+  assert.match(ui, /state.live_turn_status && liveLabels\[state.live_turn_status\]/);
+  assert.match(ui, /capability outcome needs review/);
+  assert.match(ui, /This is an owner pause and will not page the Doctor/);
+});
+
 test('server UI attributes persisted and live tool notices to their originating resident', () => {
   assert.match(ui, /function residentNameForToolCall/);
   assert.match(ui, /residentNameForToolCall\(call\)/);

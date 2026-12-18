@@ -380,7 +380,7 @@ function renderDoctorReports() {
             } else if (actionStatus === "approval_pending") {
                 approval.textContent = "The Doctor's exact follow-up is waiting for your one-use approval.";
             } else if (actionStatus === "approval_approved") {
-                approval.textContent = "One-use approval was granted. House is checking the exact recovery outcome; the patient remains owner-paused.";
+                approval.textContent = "One-use approval was granted. House is checking the exact recovery outcome; the patient remains paused.";
             } else if (actionStatus === "denied") {
                 approval.textContent = "The follow-up was denied. No recovery action was performed.";
             } else if (actionStatus === "approval_expired") {
@@ -388,14 +388,14 @@ function renderDoctorReports() {
             } else if (actionStatus === "completed") {
                 const outcome = actionResult?.recovery_action || "completed";
                 approval.textContent = outcome === "blocked"
-                    ? `The approved follow-up was inspected, but House retained the safety hold: ${actionResult?.reason || report.action_queue_reason || "the outcome could not be safely reconciled."} The patient remains owner-paused.`
-                    : `The approved follow-up reached a verified House outcome (${outcome}). The patient remains owner-paused.`;
+                    ? `The approved follow-up was inspected, but House retained the safety hold: ${actionResult?.reason || report.action_queue_reason || "the outcome could not be safely reconciled."} The patient remains paused.`
+                    : `The approved follow-up reached a verified House outcome (${outcome}). The patient remains paused.`;
             } else if (actionStatus === "failed") {
-                approval.textContent = `The Doctor follow-up failed before a verified action result: ${report.action_queue_reason || "House recorded no successful reconciliation."} The patient remains owner-paused.`;
+                approval.textContent = `The Doctor follow-up failed before a verified action result: ${report.action_queue_reason || "House recorded no successful reconciliation."} The patient remains paused.`;
             } else if (actionStatus === "unverified") {
-                approval.textContent = "House has no verified outcome for this follow-up. The action remains unverified and the patient remains owner-paused.";
+                approval.textContent = "House has no verified outcome for this follow-up. The action remains unverified and the patient remains paused.";
             } else if (actionStatus === "in_progress") {
-                approval.textContent = "The Doctor is processing the owner-authorized follow-up. The patient remains owner-paused.";
+                approval.textContent = "The Doctor is processing the owner-authorized follow-up. The patient remains paused.";
             } else {
                 approval.textContent = "The Doctor requested owner approval for a specific action.";
             }
@@ -2413,9 +2413,9 @@ async function updateResidentCapability(residentId, checkbox) {
             if (result.data?.doctor_page_error) {
                 capabilityStatus.textContent = `Doctor appointed, but House could not backfill open Doctor incidents: ${result.data.doctor_page_error}`;
             } else if (result.data?.doctor_pages_queued > 0) {
-                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open owner-pause incidents.`;
+                capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open system safety-hold incidents.`;
             } else {
-                capabilityStatus.textContent = "Doctor appointed. No open owner-pause incidents need review."; 
+                capabilityStatus.textContent = "Doctor appointed. No open system safety-hold incidents need review."; 
             }
         } else {
             capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
@@ -2833,6 +2833,14 @@ function updateResidentLiveActivity(residentId, status) {
     renderResidentList();
 }
 
+function describeSystemPauseReason(reason) {
+    const labels = {
+        provider_outcome_uncertain: "provider outcome needs review",
+        capability_outcome_uncertain: "capability outcome needs review",
+    };
+    return labels[reason] || (reason ? String(reason).replaceAll("_", " ") : "safety hold");
+}
+
 function residentLifecycleLabel(state) {
     if (!state) return "Lifecycle: loading…";
     const liveLabels = {
@@ -2845,8 +2853,15 @@ function residentLifecycleLabel(state) {
         preparing_runtime: "Preparing runtime",
         outcome_uncertain: "Turn uncertain",
     };
+    const ownerPaused = state.owner_paused === true;
+    const systemPaused = state.system_paused === true || ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
+    const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
+    if (ownerPaused && systemPaused) return "Paused by owner + House safety hold";
+    if (ownerPaused) return "Paused by owner";
+    if (systemPaused) return activeSystemHold
+        ? `Paused by House · ${describeSystemPauseReason(state.reason || state.system_pause_reason)}`
+        : "Paused by House · review complete; owner resume required";
     if (state.live_turn_status && liveLabels[state.live_turn_status]) return liveLabels[state.live_turn_status];
-    if (state.owner_paused) return "Owner paused";
     if (state.scheduler?.inference_queued > 0) return "Queued for inference";
     if (state.scheduler?.deferred_busy) return "Waiting for active turn";
     // Resident-chosen rest is an explicit lifecycle decision, not stale
@@ -2876,7 +2891,7 @@ function describeResidentLifecycleStatus(status) {
         yielded_for_human_interaction: "Yielded safely while you were here",
         deferred_human_interaction: "Waiting while you are here",
         deferred_busy: "Waiting for the resident's turn queue",
-        blocked_uncertain: "Paused for outcome review",
+        blocked_uncertain: "House safety hold · outcome review required",
     };
     return labels[status] || String(status).replaceAll("_", " ");
 }
@@ -2884,7 +2899,8 @@ function describeResidentLifecycleStatus(status) {
 function residentLifecycleTitle(state) {
     if (!state) return "Lifecycle details have not loaded yet.";
     const details = [
-        state.owner_pause_reason ? `Owner pause: ${state.owner_pause_reason}` : null,
+        state.owner_paused ? `Paused by owner${state.owner_pause_reason ? `: ${state.owner_pause_reason}` : ""}` : null,
+        state.system_paused ? `Paused by House${state.system_pause_reason ? `: ${describeSystemPauseReason(state.system_pause_reason)}` : ""}` : null,
         state.rest_kind ? `Rest: ${state.rest_kind}` : null,
         state.current_action?.summary ? `Current work: ${state.current_action.summary}` : null,
         state.phase ? `Phase: ${state.phase}` : null,
@@ -2932,11 +2948,16 @@ function appendResidentLifecycleControls(residentItem, resident) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label;
-        button.disabled = lifecycleControlInFlight.has(resident.id) || !state;
-        button.title = action === "stop"
-            ? "Pause autonomy and cancel current autonomous work at a safe boundary."
-            : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice."
-            : "Clear the owner pause; resident-chosen rest remains in effect.";
+        const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state?.reason);
+        button.disabled = lifecycleControlInFlight.has(resident.id) || !state || (action === "resume" && activeSystemHold);
+        button.title = action === "resume" && activeSystemHold
+            ? `House safety hold: ${describeSystemPauseReason(state.reason)}. Resolve the outcome before resuming.`
+            : action === "stop"
+            ? "Stop autonomous work at a safe boundary and apply an owner pause. This does not page the Doctor."
+            : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice. This is an owner pause and will not page the Doctor."
+            : state?.system_paused
+                ? "House has reconciled the system safety hold. Resume to allow the resident to work again."
+                : "Clear the owner pause; resident-chosen rest remains in effect.";
         button.style.cssText = `padding:4px 8px;border:1px solid #555;border-radius:5px;background:${style};color:#eee;font-size:.72rem;cursor:pointer`;
         button.addEventListener("click", event => {
             event.stopPropagation();
@@ -2944,7 +2965,7 @@ function appendResidentLifecycleControls(residentItem, resident) {
         });
         controls.appendChild(button);
     };
-    if (state?.owner_paused) addButton("resume", "Resume", "#285b38");
+    if (state?.owner_paused || state?.system_paused) addButton("resume", "Resume", "#285b38");
     else addButton("pause", "Pause", "#51452a");
     addButton("stop", "Stop work", "#702f2f");
     residentItem.appendChild(controls);
@@ -3086,13 +3107,14 @@ function appendResidentWorkRunControls(residentItem, resident) {
                 : "Automatic resume is disabled because a prior operation may have an unresolved provider or tool outcome. Review interrupted work before continuing.";
             actions.appendChild(note);
             if (run.recovery_requires_owner_attestation === true) {
-                const ownerPaused = residentLifecycleStates.get(resident.id)?.owner_paused === true;
+                const residentState = residentLifecycleStates.get(resident.id) || {};
+                const residentPaused = residentState.owner_paused === true || residentState.system_paused === true;
                 const addRecoveryDecision = (decision, label, title) => {
                     const button = document.createElement("button");
                     button.type = "button";
                     button.textContent = label;
-                    button.title = ownerPaused ? title : "Pause the resident before reviewing this structural recovery hold.";
-                    button.disabled = busy || !ownerPaused;
+                    button.title = residentPaused ? title : "Pause the resident or wait for a House safety hold before reviewing this structural recovery hold.";
+                    button.disabled = busy || !residentPaused;
                     button.addEventListener("click", event => {
                         event.stopPropagation();
                         void reconcileResidentWorkRunRecovery(resident.id, run, decision);
@@ -3213,7 +3235,7 @@ async function reconcileResidentWorkRunRecovery(residentId, run, decision) {
             refreshResidentWorkRecovery(residentId),
         ]);
         if (decision === "confirmed_provider_idle") {
-            window.alert("Owner review recorded. The work run is now paused, and the resident remains owner-paused. Resume the run deliberately after clearing the resident pause.");
+            window.alert("Owner review recorded. The work run is now paused, and the resident remains paused. Resume the run deliberately after clearing the resident pause.");
         } else {
             window.alert("Owner review recorded. The structural safety hold remains in place.");
         }
@@ -3553,7 +3575,7 @@ async function reconcileResidentLegacyProviderOutcomes(residentId, eligible) {
         const remaining = Number(result.data?.provider_outcomes_remaining || 0) +
             Number(result.data?.capability_outcomes_remaining || 0);
         window.alert(
-            `Recorded provider-idle confirmation for ${Number(result.data?.resolved_count) || count} legacy turns. ${remaining ? `${remaining} other unresolved outcome(s) still block continuation.` : "The provider safety hold is clear. The resident remains owner-paused."}`
+            `Recorded provider-idle confirmation for ${Number(result.data?.resolved_count) || count} legacy turns. ${remaining ? `${remaining} other unresolved outcome(s) still block continuation.` : "The provider safety hold is clear. The resident remains paused."}`
         );
     } catch (error) {
         window.alert(`Could not reconcile legacy provider outcomes: ${error.message}`);
@@ -3671,7 +3693,7 @@ async function reconcileResidentProviderOutcome(residentId, recovery, decision) 
         const remaining = Number(result.data?.provider_outcomes_remaining || 0) +
             Number(result.data?.capability_outcomes_remaining || 0);
         window.alert(decision === "confirmed_provider_idle"
-            ? (remaining ? "Provider idle was recorded. Other unresolved outcomes still block new work." : "Provider idle was recorded. The resident remains owner-paused.")
+            ? (remaining ? "Provider idle was recorded. Other unresolved outcomes still block new work." : "Provider idle was recorded. The resident remains paused.")
             : "Your review was recorded. The provider safety hold remains in place.");
     } catch (error) {
         window.alert(`Could not reconcile provider outcome: ${error.message}`);
@@ -3847,7 +3869,7 @@ async function archiveResidentWorkCheckpoint(residentId, record) {
 
 async function controlResidentLifecycle(residentId, action) {
     if (lifecycleControlInFlight.has(residentId)) return;
-    if (action === "stop" && !window.confirm("Stop the resident's current autonomous work? The resident will remain owner-paused. Any interrupted work may require review before retry.")) return;
+    if (action === "stop" && !window.confirm("Stop the resident's current autonomous work? The resident will remain paused by your explicit stop command. This will not page the Doctor. Any interrupted work may require review before retry.")) return;
     lifecycleControlInFlight.add(residentId);
     renderResidentList();
     try {
@@ -3865,13 +3887,9 @@ async function controlResidentLifecycle(residentId, action) {
         await refreshResidentWorkRecovery(residentId).catch(error =>
             console.warn("Resident work recovery refresh failed:", error.message));
         if (action !== "resume") {
-            if (result.data?.doctor_page_error) {
-                showSystemMessage(`Resident paused, but House could not queue Doctor review: ${result.data.doctor_page_error}`);
-            } else if (result.data?.doctor_pages_queued > 0) {
-                showSystemMessage(`Resident paused. House queued a private Doctor review for ${result.data.doctor_pages_queued} appointed Doctor(s).`);
-            } else {
-                showSystemMessage("Resident paused. No Doctor is currently appointed; House will queue the review when a Doctor is appointed.");
-            }
+            showSystemMessage(action === "stop"
+                ? "Resident stopped and paused by your explicit command. The Doctor is not paged for owner-requested pauses."
+                : "Resident paused by you. This is an intentional owner pause; it does not page the Doctor.");
         }
     } catch (error) {
         window.alert(`Could not ${action} resident: ${error.message}`);
@@ -5120,9 +5138,10 @@ async function openStoppedTurnRecovery() {
     if (!residentId || currentAccessRole === "user") return;
     try {
         const lifecycle = residentLifecycleStates.get(residentId) || {};
-        if (lifecycle.owner_paused !== true) {
+        const residentPaused = lifecycle.owner_paused === true || lifecycle.system_paused === true;
+        if (!residentPaused) {
             const confirmed = window.confirm(
-                "House has stopped processing the local turn, but the provider did not confirm that generation stopped. Pause this resident and open the provider recovery review? New prompts remain blocked until the outcome is resolved.",
+                "House has stopped processing the local turn, but the provider did not confirm that generation stopped. Apply an owner pause and open the provider recovery review? New prompts remain blocked until the outcome is resolved.",
             );
             if (!confirmed) return;
             await controlResidentLifecycle(residentId, "pause");
@@ -5131,7 +5150,7 @@ async function openStoppedTurnRecovery() {
         residentWorkRecoveryOpen.add(residentId);
         renderResidentList();
         showSystemMessage(
-            "The resident is paused. Review the provider operation in the Recovery panel on the resident card. Do not send another prompt until the provider outcome has been reconciled.",
+            "The resident is held by House. Review the provider operation in the Recovery panel on the resident card. Do not send another prompt until the provider outcome has been reconciled.",
         );
     } catch (error) {
         showSystemMessage(`Could not open provider recovery: ${error.message}`);

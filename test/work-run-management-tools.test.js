@@ -153,18 +153,39 @@ test('uncertain and active work runs cannot be cleared or hidden', async t => {
   assert.equal(activeResult.code, 'WORK_RUN_NOT_CLEARABLE');
   assert.equal(storage.getWorkRun(active.id).archived, false);
 
-  const expired = createRun(storage, resident, conversation, { title: 'Expired run' });
+  const expiredResident = storage.createResident({
+    id: 'work-run-management-expired-resident',
+    name: 'Expired Work Run Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const expiredConversation = storage.createConversation({
+    id: 'work-run-management-expired-conversation',
+    resident_id: expiredResident.id,
+  });
+  const expired = createRun(storage, expiredResident, expiredConversation, { title: 'Expired run' });
   storage.updateWorkRun(expired.id, { status: 'expired', last_turn_id: 'missing-turn-id' });
-  const expiredResult = api.clearResidentWorkRun(resident.id, expired.id);
+  const expiredResult = api.clearResidentWorkRun(expiredResident.id, expired.id);
   assert.equal(expiredResult.success, false);
   assert.equal(expiredResult.code, 'WORK_RUN_NOT_CLEARABLE',
     'an expired run with an unprovable last turn must remain visible');
 
-  const uncertain = createRun(storage, resident, conversation, { title: 'Uncertain run' });
+  const uncertainResident = storage.createResident({
+    id: 'work-run-management-uncertain-resident',
+    name: 'Uncertain Work Run Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const uncertainConversation = storage.createConversation({
+    id: 'work-run-management-uncertain-conversation',
+    resident_id: uncertainResident.id,
+  });
+  const uncertain = createRun(storage, uncertainResident, uncertainConversation, { title: 'Uncertain run' });
   storage.updateWorkRun(uncertain.id, { status: 'blocked_uncertain' });
-  const uncertainResult = api.clearResidentWorkRun(resident.id, uncertain.id);
+  const uncertainResult = api.clearResidentWorkRun(uncertainResident.id, uncertain.id);
   assert.equal(uncertainResult.success, false);
   assert.equal(uncertainResult.code, 'WORK_RUN_NOT_CLEARABLE');
   assert.equal(storage.getWorkRun(uncertain.id).archived, false);
   assert.equal(storage.listWorkRuns(resident.id).some(item => item.id === uncertain.id), true);
 });
+
