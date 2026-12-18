@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The Doctor Pager ensures that every new owner pause is examined by an explicitly appointed resident, without treating the pause itself as evidence of an emergency. The Doctor can inspect bounded House operational metadata, make an evidence-backed assessment, and send a confidential report to the House owner.
+The Doctor Pager ensures that new House-enforced safety holds are examined by an explicitly appointed resident. Owner-requested pause and stop controls are quiet operational actions and do not page the Doctor. The Doctor can inspect bounded House operational metadata, make an evidence-backed assessment, and send a confidential report to the House owner.
 
 This is a bounded operational role, not a general supervisor and not an unrestricted repair agent.
 
@@ -13,19 +13,19 @@ This is a bounded operational role, not a general supervisor and not an unrestri
 3. Enable the resident's scheduled **Autonomy** separately. Capability appointment and autonomy are independent controls.
 4. Leave the Doctor active and clear its own owner pause. A Doctor that is paused, autonomy-disabled, inactive, or blocked by an inference safety hold retains queued pages but does not process them yet.
 
-The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any resident can be appointed. Every owner-pause transition creates a durable, confidential incident record, even when no Doctor is appointed. Every appointed Doctor receives a private review page for new incidents, including while that Doctor is inactive; the page waits until the Doctor is active and otherwise eligible to process it.
+The resident does not need to be named “Doctor”; the role is an explicit capability grant. Any resident can be appointed. Every transition into a House-enforced provider/capability safety hold creates a durable, confidential incident record, even when no Doctor is appointed. Every appointed Doctor receives a private review page for new incidents, including while that Doctor is inactive; the page waits until the Doctor is active and otherwise eligible to process it.
 
-When a Doctor is appointed later, House backfills all still-open owner-pause incidents—not just residents who remain paused. A Doctor page tells the resident to establish the current state. If the patient has resumed, the Doctor reports that fact and cannot propose pause-dependent recovery. Stable incident, assignment, and page IDs prevent repeated appointment operations from creating duplicate reviews. A durable inspection-verified report closes the incident for future backfill. On upgrade from a version that predates the confidential incident journal, House also reconstructs legacy pause transitions from durable owner lifecycle decisions (`pause`/`stop`/`resume`), collapsing repeated pause commands and matching transitions that already have a modern incident record.
+When a Doctor is appointed later, House backfills all still-open system safety-hold incidents—not just residents whose hold remains active. A Doctor page tells the resident to establish the current state. If the hold has been resolved, the Doctor reports that fact. Stable incident, assignment, and page IDs prevent repeated appointment operations from creating duplicate reviews. A durable inspection-verified report closes the incident for future backfill. Legacy lifecycle state created by older House versions can be used to reconstruct an unresolved provider/capability safety hold. Owner `pause`/`stop` decisions are deliberately excluded from both incident creation and backfill.
 
 ## What triggers a page
 
-A confidential incident is recorded when House observes a transition from not owner-paused to owner-paused. This includes owner pause and stop-work controls that leave the resident owner-paused. If a Doctor is already appointed, House queues a page immediately. If no Doctor is appointed, the incident remains open and can be assigned later—even after the resident resumes.
+A confidential incident is recorded when House transitions a resident into a hard system safety hold, currently `provider_outcome_uncertain` or `capability_outcome_uncertain`. These holds include uncertain provider cancellation, uncertain mutating capability outcomes, and structural recovery states that House cannot safely reconcile. If a Doctor is already appointed, House queues a page immediately. If no Doctor is appointed, the incident remains open and can be assigned later—even after the hold is resolved.
 
-A repeated pause command does not create another incident. Resuming a resident does not erase or close the historical incident. House does not undo a pause if incident recording or Doctor paging fails; the owner receives an explicit error from the lifecycle action and House records the failure for operations review.
+A repeated reconciliation sweep during the same hold does not create another incident. A later, distinct transition into a new system safety hold creates a new incident. Owner-issued `pause` and `stop` controls never create Doctor incidents, and ordinary resident rest, no-work sleep, and session-limit rest are not incidents. House does not roll back a safety hold if incident recording or Doctor paging fails; the incident journal and lifecycle metadata remain available for later backfill.
 
 Pages are durable work items in each Doctor's own private House work stack. They are not Social messages and do not copy patient conversation content. A page can interrupt ordinary resident-chosen rest. It remains pending while the Doctor is owner-paused, its autonomy is disabled, or an inference safety hold blocks execution.
 
-If no Doctor is appointed when a resident is paused, House leaves the patient paused and retains the confidential incident for later assignment. The owner UI reports that no Doctor is currently appointed; enabling the Doctor capability later backfills open incidents.
+If no Doctor is appointed when a system safety hold begins, House retains the confidential incident for later assignment. The owner UI reports that no Doctor is currently appointed; enabling the Doctor capability later backfills open system-hold incidents. Pausing a resident manually for shutdown preparation does not notify the Doctor.
 
 ## Doctor review
 
@@ -77,7 +77,7 @@ This is an in-House access and handling policy, **not legal doctor-patient privi
 
 | Symptom | What to check |
 |---|---|
-| A paused resident has no Doctor page | Confirm a Doctor capability is enabled. If it was enabled after the pause, the capability appointment path should backfill the page. Check the lifecycle response for a paging error. |
+| A system-held resident has no Doctor page | Confirm a Doctor capability is enabled. If it was enabled after the safety hold, the capability appointment path should backfill the incident. Check the patient activity journal and server logs for a pager delivery failure. Owner-requested pauses are intentionally not paged. |
 | The page exists but the Doctor does not process it | Confirm the Doctor is active, autonomy-enabled, not owner-paused, and not under provider/capability uncertainty. The page remains pending while a gate is closed. |
 | The Doctor cycle ran but no report appeared | House leaves the page open unless a matching, inspection-verified report is durable. Check the Doctor's private work/activity history and inference errors; House retries the page with bounded backoff. |
 | A Doctor report is rejected | Confirm the Doctor used `inspect` for the patient in the same private work cycle and submitted the exact returned `inspection_id` and page ID. |

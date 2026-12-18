@@ -6,7 +6,7 @@
  * time. Inference slices are bounded; a resident's waking period is not.
  */
 import { randomUUID } from 'node:crypto';
-import { ResidentWorkStack } from './resident-work-stack.js';
+import { ResidentWorkStack, isResidentPaused } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import {
   inspectTurnRecoveryAttempts,
@@ -556,7 +556,7 @@ export class AutonomyScheduler {
     houseDebug.log('autonomy', 'resident_wake_requested', { resident_id: residentId });
     if (typeof residentId !== 'string' || !residentId || !this.isRunning || this.isStopping) return false;
     const lifecycle = this.workStack.list(residentId);
-    if (lifecycle.owner_paused === true) return false;
+    if (isResidentPaused(lifecycle)) return false;
     if (this.humanInteractionRegistry?.hasActiveForResident?.(residentId)) {
       this.deferredResidents.add(residentId);
       return false;
@@ -1136,12 +1136,13 @@ export class AutonomyScheduler {
         };
       }
       let lifecycle = this.workStack.list(resident.id);
-      // Owner pause is a durable administrative admission gate. It is
-      // independent of resident-chosen rest and preserves all queued work.
-      const ownerApprovedRecoveryId = lifecycle.owner_paused === true &&
+      // Owner pauses and House safety holds are separate durable admission gates.
+      // Only a one-shot owner-approved continuation may pass a manual owner pause;
+      // it never bypasses a House safety hold.
+      const ownerApprovedRecoveryId = lifecycle.owner_paused === true && lifecycle.system_paused !== true &&
         typeof lifecycle.owner_approved_work_item_id === 'string'
         ? lifecycle.owner_approved_work_item_id : null;
-      if (lifecycle.owner_paused === true && !ownerApprovedRecoveryId) {
+      if (isResidentPaused(lifecycle) && !ownerApprovedRecoveryId) {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
@@ -1596,14 +1597,19 @@ export class AutonomyScheduler {
         ? Math.max(1000, Math.min(workRun.slice_timeout_ms, claimedRunRemainingMs))
         : defaultSliceTimeoutMs;
 
-      if (this.workStack.list(resident.id).owner_paused === true &&
-          this.workStack.list(resident.id).owner_approved_work_item_id !== workItem.id) {
+      const dispatchLifecycle = this.workStack.list(resident.id);
+      const ownerPauseBlocksDispatch = dispatchLifecycle.owner_paused === true &&
+        (dispatchLifecycle.system_paused === true || dispatchLifecycle.owner_approved_work_item_id !== workItem.id);
+      if (ownerPauseBlocksDispatch || dispatchLifecycle.system_paused === true) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
-          reason: 'owner_paused_before_dispatch',
+          reason: dispatchLifecycle.system_paused ? 'system_paused_before_dispatch' : 'owner_paused_before_dispatch',
         });
         const current = this.storage.getResidentAutonomySettings(resident.id);
         this.storage.updateResidentAutonomySettings(resident.id, {
-          ...current, next_wake_at: null, last_status: 'owner_paused', last_error: null,
+          ...current,
+          next_wake_at: null,
+          last_status: dispatchLifecycle.system_paused ? 'blocked_uncertain' : 'owner_paused',
+          last_error: dispatchLifecycle.system_paused ? 'House safety hold is still active.' : null,
         });
         await this.#releaseResidentModel(resident.id);
         continue;
@@ -1760,11 +1766,11 @@ export class AutonomyScheduler {
             last_error: null,
           });
         }
-        const ownerPausedAfterSlice = afterSliceLifecycle.owner_paused === true;
+        const residentPausedAfterSlice = isResidentPaused(afterSliceLifecycle);
         const residentChoseRestAfterSlice = afterSliceLifecycle.mode === 'asleep' &&
           (afterSliceLifecycle.rest_kind === 'resident_choice' || afterSliceLifecycle.reason === 'resident_rest');
         if (autonomyEnabled && result?.success && cycleStatus === 'completed' &&
-            this.dreamingCoordinator && !ownerPausedAfterSlice && !residentChoseRestAfterSlice &&
+            this.dreamingCoordinator && !residentPausedAfterSlice && !residentChoseRestAfterSlice &&
             !this.#shouldDeferScheduledDreaming()) {
           try {
             const dream = await this.dreamingCoordinator.runIfDue(resident.id);
@@ -1777,7 +1783,7 @@ export class AutonomyScheduler {
         }
 
         const afterDream = this.workStack.list(resident.id);
-        const ownerPaused = afterDream.owner_paused === true;
+        const residentPaused = isResidentPaused(afterDream);
         const residentChoseRest = afterDream.mode === 'asleep' &&
           (afterDream.rest_kind === 'resident_choice' || afterDream.reason === 'resident_rest');
         const afterCycleNow = this.now().getTime();
@@ -1794,10 +1800,10 @@ export class AutonomyScheduler {
           }
           return true;
         };
-        let moreWork = !residentChoseRest && afterDream.items.some(item =>
+        let moreWork = !residentPaused && !residentChoseRest && afterDream.items.some(item =>
           admittedWorkItem(item) && item.status === 'pending' &&
           (!item.available_at || Date.parse(item.available_at) <= afterCycleNow));
-        const nextDelayedWorkAt = residentChoseRest ? null : afterDream.items
+        const nextDelayedWorkAt = residentPaused || residentChoseRest ? null : afterDream.items
           .filter(item => admittedWorkItem(item) && item.status === 'pending' && typeof item.available_at === 'string')
           .map(item => Date.parse(item.available_at))
           .filter(timestamp => Number.isFinite(timestamp) && timestamp > afterCycleNow)
@@ -1817,7 +1823,7 @@ export class AutonomyScheduler {
           workRunIdFor(item) === workRun.id && item.type === 'work_run' &&
           item.status === 'pending'
         );
-        if (!residentChoseRest && !moreWork && !pendingIntentionWork &&
+        if (!residentPaused && !residentChoseRest && !moreWork && !pendingIntentionWork &&
             !pendingWorkRunSlice && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
           // there is still something worth pursuing. Resume it without asking
@@ -1863,11 +1869,12 @@ export class AutonomyScheduler {
               status: 'blocked_uncertain',
               error: cycleError || 'The provider outcome could not be confirmed.',
             });
-          } else if (ownerPaused || residentChoseRest || latestWorkRunControl.status === 'paused') {
+          } else if (residentPaused || residentChoseRest || latestWorkRunControl.status === 'paused') {
             this.storage.updateWorkRun(workRun.id, {
-              status: 'paused',
-              error: ownerPaused ? 'Paused by the House owner.' :
-                residentChoseRest ? 'The resident chose to rest.' : latestWorkRunControl.error,
+              status: afterDream.system_paused ? 'blocked_uncertain' : 'paused',
+              error: afterDream.system_paused ? 'Paused by a House safety hold.' :
+                residentPaused ? 'Paused by the House owner.' :
+                  residentChoseRest ? 'The resident chose to rest.' : latestWorkRunControl.error,
             });
           } else if (cycleStatus === 'failed' && !retryScheduled) {
             this.storage.updateWorkRun(workRun.id, { status: 'failed', error: cycleError });
@@ -1904,14 +1911,14 @@ export class AutonomyScheduler {
             last_status: 'blocked_uncertain',
             last_error: cycleError,
           });
-        } else if (ownerPaused) {
+        } else if (residentPaused) {
           await this.#releaseResidentModel(resident.id);
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
             next_wake_at: null,
-            last_status: 'owner_paused',
-            last_error: null,
+            last_status: afterDream.system_paused ? 'blocked_uncertain' : 'owner_paused',
+            last_error: afterDream.system_paused ? 'House safety hold is still active.' : null,
           });
         } else if (residentChoseRest) {
           await this.#releaseResidentModel(resident.id);
@@ -2067,6 +2074,10 @@ export class AutonomyScheduler {
           rest_until: lifecycle.rest_until || null,
           owner_paused: lifecycle.owner_paused === true,
           owner_pause_reason: lifecycle.owner_pause_reason || null,
+          system_paused: lifecycle.system_paused === true,
+          system_pause_reason: lifecycle.system_pause_reason || null,
+          system_paused_at: lifecycle.system_paused_at || null,
+          resident_paused: isResidentPaused(lifecycle),
           current_action: lifecycle.current_action || (claimed ? {
             work_item_id: claimed.id,
             type: claimed.type,

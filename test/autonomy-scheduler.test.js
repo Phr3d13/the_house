@@ -2496,7 +2496,9 @@ test('resuming a reconciled work run dispatches a fresh slice when its prior Hou
   assert.equal(storage.getConversationTurn(turn.id).status, 'completed',
     'owner reconciliation must not rewrite the already-completed House turn');
 
-  await stack.setOwnerPaused(resident.id, false);
+  const residentResume = await api.controlResidentLifecycle(resident.id, { action: 'resume' });
+  assert.equal(residentResume.success, true,
+    'owner resume clears the reconciled House safety hold explicitly');
   const resumed = await api.controlResidentWorkRun(resident.id, run.id, { action: 'resume' });
   assert.equal(resumed.success, true);
   scheduler.start();

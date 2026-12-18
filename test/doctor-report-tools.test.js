@@ -21,11 +21,11 @@ function createHarness({
   const events = [];
   const queued = [];
   const doctorPage = {
-    id: 'doctor-page:owner-pause:patient-a:one:doctor-a',
+    id: 'doctor-page:system-pause:patient-a:one:doctor-a',
     type: 'doctor_page',
     status: 'claimed',
-    source_id: 'owner-pause:patient-a:one',
-    payload: { page_kind: 'owner_pause_review', incident_id: 'owner-pause:patient-a:one', patient_resident_id: 'patient-a' },
+    source_id: 'system-pause:patient-a:one',
+    payload: { page_kind: 'system_pause_review', incident_id: 'system-pause:patient-a:one', patient_resident_id: 'patient-a' },
   };
   const patientState = patientLifecycle || {
     owner_paused: true,
@@ -89,7 +89,7 @@ function createHarness({
 const reportArgs = overrides => ({
   action: 'report',
   resident_id: 'patient-a',
-  page_id: 'doctor-page:owner-pause:patient-a:one:doctor-a',
+  page_id: 'doctor-page:system-pause:patient-a:one:doctor-a',
   severity: 'issue',
   confidence: 'high',
   diagnosis: 'The resident is paused and has one old ordinary work claim.',
@@ -220,7 +220,7 @@ test('Doctor report is tied to the exact claimed private page and creates an own
   const incidentReview = [...harness.activities.values()].find(row =>
     row.resident_id === 'patient-a' && row.details?.doctor_record_type === 'incident_reviewed');
   assert.ok(incidentReview, 'the exact patient incident is durably marked reviewed');
-  assert.equal(incidentReview.details.incident_id, 'owner-pause:patient-a:one');
+  assert.equal(incidentReview.details.incident_id, 'system-pause:patient-a:one');
   assert.equal(incidentReview.details.report_id, report.id);
   assert.equal(harness.activities.size > 0, true);
   assert.equal(harness.events.length, 1);

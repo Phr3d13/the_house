@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { ToolResultSchema } from './schemas.js';
 import { authorize, createResidentPrincipal, isHousePrincipal } from '../security/authorization.js';
+import { isResidentPaused } from '../agency/resident-work-stack.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from './capability-recovery.js';
 import { recoverClaimedWorkItemAttempt } from './recovery-coordinator.js';
@@ -95,8 +96,8 @@ async function getProviderRecoveryResolutionTarget(inspector, residentId, args =
   if (!overview?.success || !overview?.data) {
     throw markNotExecuted(new Error(overview?.error || 'House provider recovery inspection failed'));
   }
-  if (overview.data.owner_paused !== true) {
-    throw markNotExecuted(new Error('The resident must remain owner-paused while provider recovery is reviewed'));
+  if (!isResidentPaused(overview.data)) {
+    throw markNotExecuted(new Error('The resident must remain paused while provider recovery is reviewed'));
   }
   const record = (overview.data.provider_outcomes || []).find(item => item.turn_id === args.turn_id);
   if (!record) {
@@ -1114,6 +1115,8 @@ export class ToolExecutor {
             name: target.name,
             status: target.status,
             owner_paused: lifecycle.owner_paused === true,
+            system_paused: lifecycle.system_paused === true,
+            resident_paused: isResidentPaused(lifecycle),
             mode: lifecycle.mode || 'unknown',
             safety_hold: ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)
               ? lifecycle.reason : null,
@@ -1218,7 +1221,7 @@ export class ToolExecutor {
           };
           const page = provenance.lifecycle_work_item;
           if (page?.type === 'doctor_page') {
-            if (page.status !== 'claimed' || page.payload?.page_kind !== 'owner_pause_review' ||
+            if (page.status !== 'claimed' || page.payload?.page_kind !== 'system_pause_review' ||
                 page.payload?.patient_resident_id !== target.id ||
                 typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
                 typeof provenance.call_id !== 'string' || !provenance.call_id) {
@@ -1335,7 +1338,7 @@ export class ToolExecutor {
           const inspectionReceipt = this.storage?.getAgencyActivity?.(args.inspection_id) || null;
           const pageBackedReview = page?.type === 'doctor_page' && page.status === 'claimed' &&
             typeof page.id === 'string' && page.id === args.page_id &&
-            page.payload?.page_kind === 'owner_pause_review' &&
+            page.payload?.page_kind === 'system_pause_review' &&
             page.payload?.patient_resident_id === target.id;
           const ownerGuidedReview = !page && ownerGuidedDoctorContext &&
             inspectionReceipt?.details?.owner_guided === true &&
@@ -1472,7 +1475,7 @@ export class ToolExecutor {
                 resident_id: target.id,
                 activity_type: 'note',
                 status: 'reviewed',
-                summary: 'A confidential Doctor completed the owner-pause incident review',
+                summary: 'A confidential Doctor completed the system safety-hold review',
                 details: {
                   doctor_record_type: 'incident_reviewed',
                   incident_id: incidentId,
@@ -1494,7 +1497,7 @@ export class ToolExecutor {
             const claimedItems = (lifecycle.items || []).filter(item => item.status === 'claimed');
             const candidate = claimedItems.find(item => item.id === args.work_item_id);
             const expiresAt = Date.parse(candidate?.lease_expires_at || '');
-            if (lifecycle.owner_paused !== true) actionQueueReason = 'The patient is no longer owner-paused.';
+            if (lifecycle.owner_paused !== true) actionQueueReason = 'The patient is no longer manually paused by the owner.';
             else if (schedulerActive || (Number(turnStats.active) || 0) > 0 || (Number(turnStats.queued) || 0) > 0) {
               actionQueueReason = 'The patient still has active or queued inference.';
             } else if (claimedItems.length !== 1 || !candidate) {
@@ -1599,7 +1602,7 @@ export class ToolExecutor {
           }
           const lifecycle = this.workStack.list(target.id);
           if (lifecycle.owner_paused !== true) {
-            throw markNotExecuted(new Error('The target resident must already be owner-paused'));
+            throw markNotExecuted(new Error('The target resident must already be owner-paused by the owner; a House safety hold is not sufficient for this narrow Doctor repair action'));
           }
           const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(target.id) === true;
           const turnStats = this.turnCoordinator?.getResidentStats?.(target.id) || {};
@@ -1800,6 +1803,7 @@ export class ToolExecutor {
             blockers.push('A newer work-item attempt exists, or a safe retry is already scheduled; this older checkpoint cannot be continued.');
           }
           if (lifecycle.owner_paused) blockers.push('The owner has paused this resident; only the owner can resume it.');
+          else if (lifecycle.system_paused) blockers.push('House has placed this resident on a system safety hold; resolve the hold and then explicitly resume the resident.');
           if (lifecycle.reason === 'provider_outcome_uncertain') {
             blockers.push('The provider outcome is uncertain and requires owner confirmation before continuation.');
           }
