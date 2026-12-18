@@ -1998,8 +1998,12 @@ export class HouseTextResidentRuntime {
           outputTokens: inferenceOptions.max_output_tokens,
           toolSchemaChars: JSON.stringify(contextToolDefinitions).length,
         });
+        const preserveRecentContextMessages = activeContextWindow === null
+          ? 10
+          : Math.max(2, Math.min(10, Math.floor(activeContextWindow / 8192) * 2));
         const contextCompaction = compactCompletedToolHistory(messages, {
           maxChars: contextCharBudget,
+          preserveRecentMessages: preserveRecentContextMessages,
         });
         if (contextCompaction.changed) {
           messages.splice(0, messages.length, ...contextCompaction.messages);
@@ -2175,7 +2179,11 @@ export class HouseTextResidentRuntime {
             const beforeChars = estimateContextMessageChars(messages);
             const overflowCompaction = compactCompletedToolHistory(messages, {
               maxChars: Math.max(1000, Math.floor(beforeChars * 0.55)),
-              preserveRecentMessages: 6,
+              // A context-overflow response proves even the normal recent
+              // exchange window is too large. Completed tool calls are already
+              // journaled, so allow the safe digest to replace every complete
+              // exchange rather than retrying with the same oversized result.
+              preserveRecentMessages: 0,
             });
             if (overflowCompaction.changed && overflowCompaction.after_chars < beforeChars) {
               messages.splice(0, messages.length, ...overflowCompaction.messages);
