@@ -1172,9 +1172,55 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
-    -- Rewind the work-run archive migration as well as its version marker.
+    -- Rewind the work-run archive migration using the portable parent-table
+    -- rebuild strategy. House deliberately retains these columns in its real
+    -- migration down path because SQLite column removal is not portable.
     DROP INDEX IF EXISTS idx_house_work_runs_resident_archive;
-    ALTER TABLE house_work_runs DROP COLUMN archived_at;
+    CREATE TABLE house_work_runs_pre_archive (
+      id TEXT PRIMARY KEY NOT NULL,
+      resident_id TEXT NOT NULL,
+      conversation_id TEXT,
+      source_turn_id TEXT,
+      title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+      objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+      status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+        'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+      )),
+      max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+      slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 1800000),
+      started_at TEXT,
+      deadline_at TEXT NOT NULL,
+      completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+      next_action TEXT,
+      last_turn_id TEXT,
+      last_checkpoint_id TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      finished_at TEXT,
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+      FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+    );
+    INSERT INTO house_work_runs_pre_archive (
+      id, resident_id, conversation_id, source_turn_id, title, objective, status,
+      max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+      next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+    )
+    SELECT
+      id, resident_id, conversation_id, source_turn_id, title, objective, status,
+      max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+      next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+    FROM house_work_runs;
+    DROP TABLE house_work_runs;
+    ALTER TABLE house_work_runs_pre_archive RENAME TO house_work_runs;
+    CREATE INDEX idx_house_work_runs_resident_status
+      ON house_work_runs(resident_id, status, created_at);
+    CREATE INDEX idx_house_work_runs_deadline
+      ON house_work_runs(status, deadline_at);
+    CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+      ON house_work_runs(resident_id)
+      WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
     DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     DROP INDEX IF EXISTS idx_conversations_resident_id;
     CREATE TABLE conversations_legacy (
