@@ -152,6 +152,7 @@ export class OllamaInferenceAdapter {
         signal?.removeEventListener('abort', abort);
         resolve(true);
       }, ms);
+      if (signal) timer.unref?.();
       const abort = () => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
@@ -165,39 +166,66 @@ export class OllamaInferenceAdapter {
       const remaining = Math.max(1, deadline - Date.now());
       const controller = new AbortController();
       const abortFromWatcher = () => controller.abort(signal.reason ?? new Error('Backend-idle observation stopped'));
+      let abortWait = null;
+      let rejectTimeout = null;
+      const timeoutError = new Error('Ollama status request timed out');
+      // Aborting fetch alone is insufficient once a response has arrived:
+      // response.json() can remain blocked on a stalled body reader that ignores
+      // the AbortSignal. Race both headers and body parsing against the same
+      // bounded deadline so cancellation can never wait forever on diagnostics.
+      const timedOut = new Promise((_, reject) => { rejectTimeout = reject; });
+      const aborted = signal ? new Promise((_, reject) => {
+        abortWait = () => reject(signal.reason ?? new Error('Backend-idle observation stopped'));
+        if (signal.aborted) abortWait();
+        else signal.addEventListener('abort', abortWait, { once: true });
+      }) : new Promise(() => {});
       signal?.addEventListener('abort', abortFromWatcher, { once: true });
-      const timer = setTimeout(() => controller.abort(new Error('Ollama status request timed out')),
-        Math.min(1_500, remaining));
+      const timer = setTimeout(() => {
+        controller.abort(timeoutError);
+        rejectTimeout(timeoutError);
+      }, Math.min(1_500, remaining));
+      // Background observers must not keep an otherwise-idle process alive.
+      if (signal) timer.unref?.();
+      let response = null;
+      const discardBody = body => {
+        try { Promise.resolve(body?.cancel?.()).catch(() => {}); } catch {}
+      };
       try {
-        const response = await this.fetch(url, {
-          method: 'GET',
-          headers: { accept: 'application/json' },
-          signal: controller.signal,
-          dispatcher: this.dispatcher,
-        });
+        response = await Promise.race([
+          this.fetch(url, {
+            method: 'GET',
+            headers: { accept: 'application/json' },
+            signal: controller.signal,
+            dispatcher: this.dispatcher,
+          }),
+          timedOut,
+          aborted,
+        ]);
         if (response.status === 404) {
-          await response.body?.cancel?.();
+          discardBody(response.body);
           notFoundSince ??= Date.now();
           // A missing request record is expected briefly before dispatch
           // reaches Ollama, but a persistent 404 means this daemon cannot
           // prove the exact request's backend state.
           if (Date.now() - notFoundSince >= 30_000) return false;
         } else if (response.ok) {
-          const status = await response.json();
+          const status = await Promise.race([response.json(), timedOut, aborted]);
           if (status?.request_id !== requestId) return false;
           notFoundSince = null;
           if (status.finished === true && status.backend_idle_confirmed === true) return true;
         } else {
           notFoundSince = null;
-          try { await response.body?.cancel?.(); } catch {}
+          discardBody(response.body);
         }
       } catch (error) {
+        discardBody(response?.body);
         if (signal?.aborted) return false;
         // The status endpoint is an observation channel. Transient socket
         // errors must not erase uncertainty; retry until the bounded deadline.
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromWatcher);
+        if (abortWait) signal?.removeEventListener('abort', abortWait);
       }
       const waited = await pause(Math.min(delayMs, Math.max(1, deadline - Date.now())));
       if (!waited) return false;
