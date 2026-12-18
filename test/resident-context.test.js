@@ -697,7 +697,7 @@ test('resident context preserves verified current and historical human speaker i
   });
   assert.equal(context.conversation_history[0].created_at, '2026-12-14 12:00:00');
   assert.deepEqual(context.conversation_focus.scoring_weights, {
-    key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10,
+    recency: 40, key_subjects: 30, intent: 20, category: 10,
   });
   assert.deepEqual(context.conversation_focus.thread_states,
     ['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']);
