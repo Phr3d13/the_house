@@ -315,6 +315,7 @@ export class HouseSocialWorkspace {
     const muted = mutes.some(item => item.target_type === "conversation" && item.target_id === conversation.conversation_id);
     title.append(button(muted ? "Unmute notifications" : "Mute notifications", async () => {
       await this.api("social/mutes/conversations/" + encodeURIComponent(conversation.conversation_id), { method: muted ? "DELETE" : "PUT" });
+      if (!this.isCurrentView(generation)) return;
       await this.open("inbox");
     }));
     const total = Number(conversation.message_count) || 0;
@@ -700,6 +701,7 @@ export class HouseSocialWorkspace {
         const card = this.card((item.actor_kind === "resident" ? "Resident" : "Human") + " · " + (item.display_name || item.actor_id));
         card.append(button("Unblock", async () => {
           await this.api("social/blocks/" + item.actor_kind + "/" + encodeURIComponent(item.actor_id), { method: "DELETE" });
+          if (!this.isCurrentView(generation)) return;
           await this.open("safety");
         }));
         return card;
@@ -712,7 +714,9 @@ export class HouseSocialWorkspace {
           ? "social/mutes/conversations/" + encodeURIComponent(item.target_id)
           : "social/mutes/actors/" + item.target_kind + "/" + encodeURIComponent(item.target_id);
         card.append(button("Unmute", async () => {
-          await this.api(path, { method: "DELETE" }); await this.open("safety");
+          await this.api(path, { method: "DELETE" });
+          if (!this.isCurrentView(generation)) return;
+          await this.open("safety");
         }));
         return card;
       }),
