@@ -126,7 +126,7 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
           description: 'Exact tool names to put down. Only names in the resident toolkit are removed.',
         },
         limit: {
-          type: 'integer', minimum: 1, maximum: 32, default: 1,
+          type: 'integer', minimum: 1, maximum: 100, default: 1,
           description: 'Maximum number of individual matching tools to pick up. Defaults to the single best match; category pickup acquires the whole category.',
         },
       },
@@ -196,7 +196,7 @@ export function searchNativeToolDefinitions(definitions, query, limit = 1) {
     throw new TypeError('House tool catalog query must contain 2 to 300 characters');
   }
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 32)) {
-    throw new TypeError('House tool catalog limit must be an integer from 1 to 32');
+    throw new TypeError('House tool catalog limit must be an integer from 1 to 100');
   }
   const requestedLimit = limit ?? 1;
   const queryTerms = tokenize(query);
