@@ -244,6 +244,11 @@ export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null
   }
 
   if (call.status === 'succeeded') return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  // Tool-catalog actions are idempotent House configuration updates. A retry
+  // may safely reapply pickup/put-down even if the journal write was interrupted.
+  if (getCapabilityExecutionPolicy(call.capability)?.repeatability === 'idempotent_configuration') {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT;
+  }
   // Older builds omitted not_executed from this exact pre-execution policy
   // rejection. Recognize only that known message/code, never generic failures.
   if (getCapabilityExecutionPolicy(call.capability)?.effect_class === 'house_mutation' &&

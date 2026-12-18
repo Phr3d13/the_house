@@ -22,12 +22,12 @@ test('every resident capability has an explicit conservative idempotency policy'
   }
 });
 
-test('House catalog is read-only infrastructure, not a resident-grantable capability policy', () => {
+test('House catalog is idempotent configuration, not a resident-grantable capability policy', () => {
   assert.equal(RESIDENT_CAPABILITIES.includes('house_tool_catalog'), false);
   assert.equal(Object.hasOwn(RESIDENT_CAPABILITY_EXECUTION_POLICIES, 'house_tool_catalog'), false);
   const policy = getCapabilityExecutionPolicy('house_tool_catalog');
-  assert.equal(policy.effect_class, 'read_only');
-  assert.equal(policy.repeatability, 'safe_to_repeat');
+  assert.equal(policy.effect_class, 'house_configuration');
+  assert.equal(policy.repeatability, 'idempotent_configuration');
   assert.equal(policy.retry_requires_owner_review, false);
   assert.equal(policy.automatic_retry, false);
 });

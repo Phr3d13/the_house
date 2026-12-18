@@ -304,6 +304,95 @@ test('durable intentions persist across bounded slices and can be updated or com
   assert.equal(final.items.find(item => item.id === updatedWork.id).status, 'superseded');
 });
 
+test('intention listing defaults to compact active records and supports explicit history, status, and pagination', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const active = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Active intention',
+    description: 'A current objective worth pursuing.',
+    next_action: 'Take the next useful step.',
+    source_context: {
+      turn_id: 'owner-turn-active',
+      owner_message: 'A historical owner message that should not be included by default.',
+    },
+  });
+  const completed = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Completed intention',
+  });
+  await stack.manageIntention('resident-a', {
+    action: 'complete',
+    intention_id: completed.intention.id,
+  });
+  const abandoned = await stack.manageIntention('resident-a', {
+    action: 'create',
+    title: 'Abandoned intention',
+  });
+  await stack.manageIntention('resident-a', {
+    action: 'abandon',
+    intention_id: abandoned.intention.id,
+  });
+
+  const defaults = await stack.manageIntention('resident-a', { action: 'list' });
+  assert.equal(defaults.status_filter, 'active');
+  assert.equal(defaults.total, 1);
+  assert.equal(defaults.intentions.length, 1);
+  assert.equal(defaults.intentions[0].id, active.intention.id);
+  assert.equal(defaults.intentions[0].next_action, 'Take the next useful step.');
+  assert.equal(defaults.intentions[0].status, 'active');
+  assert.equal(Object.hasOwn(defaults.intentions[0], 'source_context'), false);
+  assert.equal(Object.hasOwn(defaults.intentions[0], 'decisions'), false);
+
+  const firstPage = await stack.manageIntention('resident-a', {
+    action: 'list',
+    status: 'all',
+    limit: 2,
+  });
+  assert.deepEqual(firstPage.intentions.map(item => item.status), ['active', 'completed']);
+  assert.equal(firstPage.total, 3);
+  assert.equal(firstPage.has_more, true);
+  assert.equal(firstPage.next_offset, 2);
+
+  const secondPage = await stack.manageIntention('resident-a', {
+    action: 'list',
+    status: 'all',
+    limit: 2,
+    offset: firstPage.next_offset,
+  });
+  assert.deepEqual(secondPage.intentions.map(item => item.status), ['abandoned']);
+  assert.equal(secondPage.has_more, false);
+  assert.equal(secondPage.next_offset, null);
+
+  const abandonedOnly = await stack.manageIntention('resident-a', {
+    action: 'list',
+    status: 'abandoned',
+  });
+  assert.deepEqual(abandonedOnly.intentions.map(item => item.id), [abandoned.intention.id]);
+
+  const withHistory = await stack.manageIntention('resident-a', {
+    action: 'list',
+    status: 'all',
+    include_history: true,
+  });
+  const activeWithHistory = withHistory.intentions.find(item => item.id === active.intention.id);
+  assert.equal(activeWithHistory.source_context.owner_message,
+    'A historical owner message that should not be included by default.');
+  assert.deepEqual(activeWithHistory.decisions.map(item => item.action), ['create']);
+  assert.deepEqual(
+    withHistory.intentions.find(item => item.id === completed.intention.id).decisions.map(item => item.action),
+    ['create', 'complete'],
+  );
+
+  await assert.rejects(
+    stack.manageIntention('resident-a', { action: 'list', status: 'pending' }),
+    /status must be active, completed, abandoned, or all/,
+  );
+  await assert.rejects(
+    stack.manageIntention('resident-a', { action: 'list', limit: 0 }),
+    /limit must be an integer between 1 and 50/,
+  );
+});
+
 test('dreaming is visible as a phase without waking the sleeping resident', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   await stack.setMode('resident-a', 'asleep', 'no worthwhile work');
@@ -1323,4 +1412,53 @@ test('work stack refuses queue overflow without dropping durable pending items',
   assert.equal(after.items.some(item => item.id === 'overflow-item'), false);
   assert.equal(after.items[0].id, 'pending-001');
   assert.equal(after.items.at(-1).id, 'pending-500');
+});
+
+ 
+test('resident tool inventory persists across stack instances until tools are explicitly put down', async () => {
+  const storage = createStorage();
+  const first = new ResidentWorkStack({ storage });
+  const pickedUp = await first.updateToolBench('resident-tool-bench', {
+    action: 'pick_up',
+    tools: ['house_workspace_read', 'house_workspace_search'],
+  });
+  assert.deepEqual(pickedUp.added, ['house_workspace_read', 'house_workspace_search']);
+  assert.deepEqual(first.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_read', 'house_workspace_search',
+  ]);
+
+  // A fresh stack instance represents a House process restart.
+  const restarted = new ResidentWorkStack({ storage });
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_read', 'house_workspace_search',
+  ]);
+
+  const released = await restarted.updateToolBench('resident-tool-bench', {
+    action: 'put_down',
+    tools: ['house_workspace_read'],
+  });
+  assert.deepEqual(released.removed, ['house_workspace_read']);
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, [
+    'house_workspace_search',
+  ]);
+
+  await restarted.updateToolBench('resident-tool-bench', { action: 'put_down_all' });
+  assert.deepEqual(restarted.getToolBench('resident-tool-bench').tools, []);
+});
+
+test('resident tool inventory rejects unknown actions and malformed capability names without changing state', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  assert.throws(
+    () => stack.updateToolBench('resident-tool-bench-validation', {
+      action: 'pick_up', tools: ['house_workspace_read', 'not-a-house-tool'],
+    }),
+    /exact House capability names/,
+  );
+  assert.throws(
+    () => stack.updateToolBench('resident-tool-bench-validation', {
+      action: 'clear_everything',
+    }),
+    /Tool bench action/,
+  );
+  assert.deepEqual(stack.getToolBench('resident-tool-bench-validation').tools, []);
 });
