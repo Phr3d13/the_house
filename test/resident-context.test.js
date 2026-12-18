@@ -405,7 +405,11 @@ test('House context enforces history and content-size limits', () => {
       history_soft_overrun_chars: 0,
     },
   });
-  assert.equal(context.conversation_history.length, 3);
+  assert.equal(context.conversation_history.length, 1,
+    'an oversized boundary message is represented once as a natural-boundary excerpt');
+  assert.equal(context.conversation_history[0].content, 'x'.repeat(15));
+  assert.equal(context.conversation_history[0].excerpted, true);
+  assert.equal(context.experience_handoff.reason, 'message_truncated');
   assert.equal(context.conversation_history.every(message => message.content.length <= 20), true);
   assert.ok(context.conversation_history.reduce((sum, message) => sum + message.content.length, 0) <= 60);
 });
