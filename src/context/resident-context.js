@@ -11,9 +11,11 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
  */
 
 const DEFAULT_LIMITS = Object.freeze({
-  history_messages: 24,
-  history_message_chars: 6000,
-  history_total_chars: 18000,
+  history_messages: 12,
+  history_message_chars: 3000,
+  history_message_soft_overrun_chars: 600,
+  history_total_chars: 8000,
+  history_soft_overrun_chars: 1600,
   goals: 8,
   goal_field_chars: 2000,
   tasks: 12,
@@ -27,6 +29,44 @@ function boundedText(value, maxChars) {
 
 function positiveLimit(value, fallback, maximum) {
   return Number.isSafeInteger(value) && value > 0 ? Math.min(value, maximum) : fallback;
+}
+
+function nonNegativeLimit(value, fallback, maximum) {
+  return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, maximum) : fallback;
+}
+
+/**
+ * Produce a useful prefix without breaking a word. Prefer ending at a complete
+ * paragraph or sentence; if neither fits, fall back to the last whole word.
+ * An impossibly small allowance returns an empty string instead of a fragment.
+ */
+function truncateAtNaturalBoundary(value, maxChars) {
+  if (typeof value !== 'string' || maxChars <= 0) return '';
+  if (value.length <= maxChars) return value;
+  const candidate = value.slice(0, maxChars);
+  const minimumUsefulBoundary = Math.max(1, Math.floor(maxChars * 0.45));
+  const paragraphEnd = candidate.lastIndexOf('\n\n');
+  if (paragraphEnd >= minimumUsefulBoundary) {
+    return candidate.slice(0, paragraphEnd).trimEnd();
+  }
+  let sentenceEnd = -1;
+  const sentencePattern = /[.!?](?:["'”’)}])?\s/g;
+  for (const match of candidate.matchAll(sentencePattern)) {
+    const end = match.index + match[0].length;
+    if (end >= minimumUsefulBoundary) sentenceEnd = end;
+  }
+  if (sentenceEnd > 0) return candidate.slice(0, sentenceEnd).trimEnd();
+  // The cutoff may land exactly after a complete word (before whitespace).
+  // Preserve that complete word instead of backing up to the previous one.
+  if (/\s$/.test(candidate) || /\s/.test(value[maxChars] || '')) {
+    return candidate.trimEnd();
+  }
+  const wordEnd = Math.max(
+    candidate.lastIndexOf(' '),
+    candidate.lastIndexOf('\n'),
+    candidate.lastIndexOf('\t'),
+  );
+  return wordEnd >= minimumUsefulBoundary ? candidate.slice(0, wordEnd).trimEnd() : '';
 }
 
 function freezeRows(rows) {
@@ -80,7 +120,19 @@ export function buildHouseResidentContext({
 
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
   const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
+  const historyMessageSoftOverrunChars = nonNegativeLimit(
+    limits.history_message_soft_overrun_chars,
+    DEFAULT_LIMITS.history_message_soft_overrun_chars,
+    5000,
+  );
   const historyTotalChars = positiveLimit(limits.history_total_chars, DEFAULT_LIMITS.history_total_chars, 50000);
+  const historySoftOverrunChars = nonNegativeLimit(
+    limits.history_soft_overrun_chars,
+    DEFAULT_LIMITS.history_soft_overrun_chars,
+    10000,
+  );
+  const historyCharacterCeiling = historyTotalChars + historySoftOverrunChars;
+  const fullMessageCharacterCeiling = historyMessageChars + historyMessageSoftOverrunChars;
   const goalLimit = positiveLimit(limits.goals, DEFAULT_LIMITS.goals, 30);
   const goalFieldChars = positiveLimit(limits.goal_field_chars, DEFAULT_LIMITS.goal_field_chars, 5000);
   const taskLimit = positiveLimit(limits.tasks, DEFAULT_LIMITS.tasks, 50);
@@ -110,6 +162,11 @@ export function buildHouseResidentContext({
       historicalCycleSources.has(message.metadata?.source) &&
       typeof message.id === 'string')
     .map(message => message.id));
+  const isVisibleHistoryMessage = (message, cyclePromptIds) =>
+    Boolean(message && ['user', 'assistant'].includes(message.role) &&
+      typeof message.content === 'string' &&
+      !cyclePromptIds.has(message.id) &&
+      !cyclePromptIds.has(message.metadata?.reply_to_message_id));
   const describeVerifiedSender = rawSender => {
     if (!rawSender || typeof rawSender.id !== 'string' || !rawSender.id.trim()) return null;
     if (rawSender.kind === 'resident') {
@@ -147,30 +204,100 @@ export function buildHouseResidentContext({
   const rawCurrentSender = currentMessage?.conversation_id === conversationId &&
     currentMessage.role === 'user' ? currentMessage.metadata?.sender : null;
   const currentSender = describeVerifiedSender(rawCurrentSender);
-  let remainingHistoryChars = historyTotalChars;
-  const history = [];
-  for (const message of rawHistory || []) {
-    if (!message || message.id === currentMessageId ||
-        historicalCyclePromptIds.has(message.id) ||
-        historicalCyclePromptIds.has(message.metadata?.reply_to_message_id) ||
-        !['user', 'assistant'].includes(message.role) ||
-        typeof message.content !== 'string') continue;
-    if (remainingHistoryChars <= 0) break;
-    const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
-    if (!content) continue;
+  // Allocate the bounded history budget from the newest preceding exchanges
+  // backwards. The storage query is chronological (oldest first), but allowing
+  // old messages to consume the character budget first can evict the very
+  // exchanges needed to resolve the current turn. Reverse again before
+  // returning so the model still receives a normal chronological transcript.
+  let includedHistoryChars = 0;
+  const newestHistory = [];
+  const orderedRawHistory = rawHistory || [];
+  let handoffMessage = null;
+  let handoffReason = null;
+  for (let index = orderedRawHistory.length - 1; index >= 0; index -= 1) {
+    const message = orderedRawHistory[index];
+    if (!isVisibleHistoryMessage(message, historicalCyclePromptIds) ||
+        message.id === currentMessageId) continue;
+    const remainingSoftChars = historyCharacterCeiling - includedHistoryChars;
+    if (remainingSoftChars <= 0) {
+      handoffMessage = message;
+      handoffReason = 'history_window_boundary';
+      break;
+    }
+
+    // Keep complete messages whenever they fit the soft ceiling, even when
+    // this means exceeding the nominal budget by a modest amount. Only excerpt
+    // a message when it is unusually long itself or would exceed that ceiling.
+    const canKeepWhole = message.content.length <= fullMessageCharacterCeiling &&
+      message.content.length <= remainingSoftChars;
+    const content = canKeepWhole
+      ? message.content
+      : truncateAtNaturalBoundary(message.content, Math.min(historyMessageChars, remainingSoftChars));
+    if (!content) {
+      handoffMessage = message;
+      handoffReason = 'message_truncated';
+      break;
+    }
+    const excerpted = content.length < message.content.length;
     const rawSender = message.metadata?.sender;
     const sender = describeVerifiedSender(rawSender);
-    history.push({
+    newestHistory.push({
       ...(typeof message.id === 'string' ? { id: boundedText(message.id, 200) } : {}),
       role: message.role, content,
       ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}),
       ...(sender ? { sender } : {}),
+      ...(excerpted ? { excerpted: true } : {}),
     });
-    remainingHistoryChars -= content.length;
+    includedHistoryChars += content.length;
+    if (excerpted) {
+      // This event is represented by a natural-boundary excerpt. Point back to
+      // the exact original record, which remains available for full retrieval.
+      handoffMessage = message;
+      handoffReason = 'message_truncated';
+      break;
+    }
   }
+
+  // If the bounded message count, rather than the character budget, clipped
+  // the history, locate the nearest older human/assistant message. Internal
+  // House cycle directives and their paired replies are not useful handoff
+  // anchors, so skip them while scanning a small bounded tail.
+  if (!handoffMessage && offset > 0 && typeof storage.listConversationMessages === 'function') {
+    let scanEnd = offset;
+    let scanned = 0;
+    while (scanEnd > 0 && scanned < 160 && !handoffMessage) {
+      const batchSize = Math.min(40, scanEnd, 160 - scanned);
+      const batchOffset = scanEnd - batchSize;
+      const earlier = storage.listConversationMessages(conversationId, {
+        limit: batchSize, offset: batchOffset, ...historyBoundary,
+      }) || [];
+      const earlierCyclePromptIds = new Set(earlier
+        .filter(message => message?.role === 'user' &&
+          historicalCycleSources.has(message.metadata?.source) &&
+          typeof message.id === 'string')
+        .map(message => message.id));
+      for (let index = earlier.length - 1; index >= 0; index -= 1) {
+        const message = earlier[index];
+        if (!isVisibleHistoryMessage(message, earlierCyclePromptIds)) continue;
+        handoffMessage = message;
+        handoffReason = 'history_window_boundary';
+        break;
+      }
+      scanned += earlier.length;
+      scanEnd = batchOffset;
+    }
+  }
+
+  const history = newestHistory.reverse();
+  const experienceHandoff = handoffMessage ? Object.freeze({
+    experience_id: 'message:' + boundedText(handoffMessage.id, 200),
+    kind: 'conversation_message',
+    occurred_at: handoffMessage.created_at || null,
+    reason: handoffReason || 'history_window_boundary',
+  }) : null;
   const conversationFocus = Object.freeze({
     version: 1, lookback_messages: 12,
-    scoring_weights: Object.freeze({ key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10 }),
+    scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
     thread_states: Object.freeze(['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']),
   });
   const goals = typeof storage.listGoals === 'function'
@@ -340,6 +467,7 @@ export function buildHouseResidentContext({
     resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
     conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
     conversation_history: JSON.stringify(history).length,
+    experience_handoff: JSON.stringify(experienceHandoff).length,
     current_speaker: JSON.stringify(currentSender).length,
     conversation_focus: JSON.stringify(conversationFocus).length,
     goals: JSON.stringify(goals).length,
@@ -373,6 +501,7 @@ export function buildHouseResidentContext({
       ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
     }),
     conversation_history: freezeRows(history),
+    experience_handoff: experienceHandoff,
     current_speaker: currentSender ? Object.freeze(currentSender) : null,
     conversation_focus: conversationFocus,
     social_confidentiality_policy: socialConfidentialityPolicy,
@@ -385,6 +514,7 @@ export function buildHouseResidentContext({
     recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
       history_messages: history.length,
+      experience_handoff: Boolean(experienceHandoff),
       current_speaker_verified: Boolean(currentSender),
       conversation_focus_messages: Math.min(history.length, conversationFocus.lookback_messages),
       goals: goals.length,
@@ -407,6 +537,14 @@ export function buildHouseResidentContext({
       source_messages: Array.isArray(rawHistory) ? rawHistory.length : 0,
       included_messages: history.length,
       included_characters: history.reduce((total, message) => total + message.content.length, 0),
+      nominal_character_budget: historyTotalChars,
+      soft_character_ceiling: historyCharacterCeiling,
+      soft_overrun_characters: Math.max(0, history.reduce((total, message) => total + message.content.length, 0) - historyTotalChars),
+      excerpted_messages: history.filter(message => message.excerpted === true).length,
+      experience_handoff: experienceHandoff ? {
+        experience_id: experienceHandoff.experience_id,
+        reason: experienceHandoff.reason,
+      } : null,
     },
     goals: { included: goals.length },
     tasks: { included: tasks.length },

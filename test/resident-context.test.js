@@ -236,12 +236,140 @@ test('House context rejects a conversation belonging to another resident', () =>
   }), /not an accepted conversation participant/);
 });
 
+test('soft character budget preserves complete recent messages within a modest overrun', () => {
+  const messages = [
+    { id: 'old-user', conversation_id: 'conversation-a', role: 'user', content: 'The next older message should remain complete.' },
+    { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'recent!!' },
+    { id: 'recent-assistant', conversation_id: 'conversation-a', role: 'assistant', content: 'newest!!' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Current turn' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(
+        options.offset || 0,
+        (options.offset || 0) + (options.limit || 50),
+      );
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: {
+      history_messages: 4,
+      history_message_chars: 100,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 16,
+      history_soft_overrun_chars: 64,
+    },
+  });
+  assert.deepEqual(context.conversation_history.map(message => message.content), [
+    'The next older message should remain complete.',
+    'recent!!',
+    'newest!!',
+  ]);
+  assert.equal(context.experience_handoff, null,
+    'a complete message may carry the window modestly beyond its nominal character budget');
+});
+
+test('default running context stays small and points to the nearest older experience', () => {
+  const messages = Array.from({ length: 15 }, (_, index) => ({
+    id: 'message-' + String(index).padStart(2, '0'),
+    conversation_id: 'conversation-a',
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: 'Recent exchange ' + index,
+  }));
+  messages.push({
+    id: 'current', conversation_id: 'conversation-a', role: 'user',
+    content: 'Continue from the latest exchange.',
+  });
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(context.conversation_history.length, 12);
+  assert.equal(context.conversation_history[0].content, 'Recent exchange 3');
+  assert.equal(context.conversation_history.at(-1).content, 'Recent exchange 14');
+  assert.equal(context.experience_handoff.experience_id, 'message:message-02');
+  assert.equal(context.experience_handoff.reason, 'history_window_boundary');
+});
+
+test('soft cutoff trims an oversized boundary message at a sentence or whole-word boundary', () => {
+  const oversized = 'The earlier explanation is complete. The remaining detail would exceed the context window.';
+  const messages = [
+    { id: 'oversized-older', conversation_id: 'conversation-a', role: 'assistant', content: oversized },
+    { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'Recent exchange.' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Continue this.' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: {
+      history_messages: 4,
+      history_message_chars: 24,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 20,
+      history_soft_overrun_chars: 24,
+    },
+  });
+  assert.equal(context.conversation_history.length, 2);
+  const excerpt = context.conversation_history[0];
+  assert.equal(excerpt.id, 'oversized-older');
+  assert.equal(excerpt.content, 'The earlier explanation');
+  assert.equal(excerpt.excerpted, true);
+  assert.ok(oversized.startsWith(excerpt.content));
+  assert.equal(excerpt.content.endsWith(' '), false);
+  assert.equal(context.experience_handoff.experience_id, 'message:oversized-older');
+  assert.equal(context.experience_handoff.reason, 'message_truncated');
+});
+
 test('House context enforces history and content-size limits', () => {
   const messages = Array.from({ length: 8 }, (_, index) => ({
     id: `message-${index}`,
     conversation_id: 'conversation-a',
     role: index % 2 ? 'assistant' : 'user',
-    content: 'x'.repeat(100),
+    content: 'x'.repeat(15) + ' ' + 'y'.repeat(85),
   }));
   const storage = makeStorage({
     countConversationMessages: (id, options = {}) => {
@@ -269,9 +397,19 @@ test('House context enforces history and content-size limits', () => {
     residentId: 'resident-a',
     conversationId: 'conversation-a',
     currentMessageId: 'message-7',
-    limits: { history_messages: 3, history_message_chars: 20, history_total_chars: 60 },
+    limits: {
+      history_messages: 3,
+      history_message_chars: 20,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 60,
+      history_soft_overrun_chars: 0,
+    },
   });
-  assert.equal(context.conversation_history.length, 3);
+  assert.equal(context.conversation_history.length, 1,
+    'an oversized boundary message is represented once as a natural-boundary excerpt');
+  assert.equal(context.conversation_history[0].content, 'x'.repeat(15));
+  assert.equal(context.conversation_history[0].excerpted, true);
+  assert.equal(context.experience_handoff.reason, 'message_truncated');
   assert.equal(context.conversation_history.every(message => message.content.length <= 20), true);
   assert.ok(context.conversation_history.reduce((sum, message) => sum + message.content.length, 0) <= 60);
 });
@@ -659,7 +797,7 @@ test('resident context preserves verified current and historical human speaker i
   });
   assert.equal(context.conversation_history[0].created_at, '2026-12-14 12:00:00');
   assert.deepEqual(context.conversation_focus.scoring_weights, {
-    key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10,
+    recency: 40, key_subjects: 30, intent: 20, category: 10,
   });
   assert.deepEqual(context.conversation_focus.thread_states,
     ['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']);
