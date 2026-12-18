@@ -263,6 +263,27 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       return { found: false, experience_id: experienceId, events: [] };
     }
 
+    // Interactive tool retrieval must observe the same persisted-message
+    // snapshot as the turn that requested it. Later queued messages may already
+    // exist in storage, but they are not part of this turn's history.
+    const requestedBoundaryId = typeof options.before_message_id === 'string'
+      ? options.before_message_id : null;
+    const requestedBoundary = requestedBoundaryId
+      ? storage.getConversationMessage(requestedBoundaryId) : null;
+    const boundaryMessage = requestedBoundary?.conversation_id === conversation.id
+      ? requestedBoundary : null;
+    if (boundaryMessage) {
+      const targetPosition = storage.countConversationMessages(conversation.id, {
+        before_message_id: target.id,
+      });
+      const boundaryPosition = storage.countConversationMessages(conversation.id, {
+        before_message_id: boundaryMessage.id,
+      });
+      if (targetPosition >= boundaryPosition) {
+        return { found: false, experience_id: experienceId, events: [] };
+      }
+    }
+
     const beforeCount = storage.countConversationMessages(conversation.id, {
       before_message_id: target.id,
     });
@@ -275,6 +296,7 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
     const afterCursor = {
       after_occurred_at: target.created_at,
       after_event_id: experienceId,
+      ...(boundaryMessage ? { before_message_id: boundaryMessage.id } : {}),
     };
     const afterCount = storage.countConversationMessages(conversation.id, afterCursor);
     const after = radius > 0 ? storage.listConversationMessages(conversation.id, {
