@@ -78,9 +78,25 @@
             display: grid;
             flex: 0 0 auto;
             gap: 6px;
+            max-height: min(70vh, 560px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
             padding: 9px 12px 11px;
             border-bottom: 1px solid var(--house-border, #333);
             background: var(--house-surface, #1a1a1a);
+        }
+        .sidebar-menu-label {
+            padding: 5px 3px 1px;
+            color: var(--house-muted, #999);
+            font-size: .65rem;
+            font-weight: 750;
+            letter-spacing: .1em;
+            text-transform: uppercase;
+        }
+        .sidebar-menu-divider {
+            height: 1px;
+            margin: 4px 0;
+            background: var(--house-border, #383838);
         }
         .sidebar-menu .btn {
             width: 100%;
@@ -89,6 +105,11 @@
             padding: 7px 10px;
             text-align: left;
             font-size: .82rem;
+        }
+        .sidebar-menu .btn[aria-current="page"] {
+            color: var(--house-text, #eee);
+            border-color: var(--house-primary, #4a90d9);
+            background: var(--house-assistant-message, #303944);
         }
         .sidebar-menu[hidden] {
             display: none !important;
@@ -1093,10 +1114,6 @@
         @media (max-width: 520px) { .terminal-hud-option-grid { grid-template-columns: 1fr; } }
         [hidden] { display: none !important; }
 
-        .house-workspace-tabs { display:flex; gap:8px; padding:10px clamp(16px,3vw,32px); border-bottom:1px solid var(--house-border); background:var(--house-surface); }
-        .house-workspace-tabs button { border:1px solid transparent; border-radius:999px; padding:8px 15px; background:transparent; color:var(--house-muted); cursor:pointer; font:inherit; }
-        .house-workspace-tabs button.is-active { color:var(--house-text); border-color:var(--house-border); background:var(--house-bg); }
-        .house-workspace-tabs button[hidden] { display:none; }
         .house-workspace-panel { min-width:0; min-height:0; flex:1 1 auto; display:flex; flex-direction:column; overflow:auto; }
         .house-workspace-panel[hidden] { display:none; }
         .house-social-shell { min-width:0; padding:clamp(14px,2.5vw,28px); color:var(--house-text); }
@@ -1652,7 +1669,14 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     </button>
                 </div>
             </div>
-            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House management" hidden>
+            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House navigation" hidden>
+                <div class="sidebar-menu-label">Workspace</div>
+                <button class="btn btn-secondary" id="chatWorkspaceTab" type="button"
+                    aria-current="page">Chat &amp; Work</button>
+                <button class="btn btn-secondary" id="socialWorkspaceTab" type="button"
+                    aria-current="false" hidden>Social</button>
+                <div class="sidebar-menu-divider" id="houseAdminMenuDivider" role="separator" hidden></div>
+                <div class="sidebar-menu-label" id="houseAdminMenuLabel" hidden>Administration</div>
                 <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
                 <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
                 <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
@@ -1707,10 +1731,6 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </header>
             <section class="doctor-report-notifications" id="doctorReportNotifications"
                 aria-label="Confidential Doctor reports" aria-live="polite" hidden></section>
-            <nav class="house-workspace-tabs" id="houseWorkspaceTabs" aria-label="Workspace">
-                <button type="button" id="chatWorkspaceTab" class="is-active" aria-current="page">Chat &amp; Work</button>
-                <button type="button" id="socialWorkspaceTab" hidden>Social</button>
-            </nav>
             <section id="chatWorkspacePanel" class="house-workspace-panel">
             <section class="inference-usage" id="inferenceUsagePanel" aria-label="Inference usage" hidden>
                 <div class="inference-usage-summary">
