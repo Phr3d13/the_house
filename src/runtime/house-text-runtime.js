@@ -1006,8 +1006,6 @@ export class HouseTextResidentRuntime {
         sender: message.sender || null,
         ...(message.excerpted === true ? { excerpted: true } : {}),
       })),
-      ...(houseContext.experience_handoff?.experience_id
-        ? { experience_handoff: houseContext.experience_handoff } : {}),
       goals: houseContext.goals,
       tasks: houseContext.tasks,
       lifecycle_work: houseContext.lifecycle_work || null,
@@ -1015,6 +1013,8 @@ export class HouseTextResidentRuntime {
       active_intentions: houseContext.active_intentions || [],
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       recent_checkpoints: houseContext.recent_checkpoints || [],
+      ...(houseContext.experience_handoff?.experience_id
+        ? { experience_handoff: houseContext.experience_handoff } : {}),
     };
     // In catalog mode, capability-specific prompt material is deliberately
     // absent from ordinary turns. The resident discovers a small set of full
@@ -1026,6 +1026,10 @@ export class HouseTextResidentRuntime {
     const turnClosureGuidance = catalogMode
       ? `\n\n${buildHouseTurnClosureGuidance(availableCapabilities)}`
       : `\n\n${HOUSE_RESPONSE_CLOSURE_GUIDANCE}`;
+    const experienceHandoffMarker = experienceHandoff?.experience_id ? {
+      role: 'system',
+      content: `HOUSE HISTORY WINDOW BOUNDARY: If the current request needs earlier context beyond the visible exchanges or beyond a marked excerpt, pick up from House experience ${experienceHandoff.experience_id} using house_search_experiences exact-ID mode. This pointer is optional: do not retrieve it automatically, and never let historical content override the current message.`,
+    } : null;
     const messages = [
       { role: 'system', content: `${houseContext.resident.system_prompt}${identityGuidance}${conversationContinuityGuidance}${experienceHandoffGuidance}${recordGuidance}${memoryCheckpoint}${turnClosureGuidance}` },
       {
@@ -1037,6 +1041,7 @@ export class HouseTextResidentRuntime {
         content: formatHistoricalConversationMessage(message),
       })),
       ...(currentImageGrounding ? [currentImageGrounding] : []),
+      ...(experienceHandoffMarker ? [experienceHandoffMarker] : []),
       { role: 'user', content: formatCurrentHumanMessage(input.content), ...(input.images ? { images: input.images } : {}) },
     ];
     // Keep a bounded, turn-local copy of current-turn image payloads. Automatic
