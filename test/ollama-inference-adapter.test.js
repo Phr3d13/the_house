@@ -74,16 +74,19 @@ test('Ollama starts the HTTP request at startInference, before stream consumptio
   await handle.close();
 });
 
-test('Ollama context discovery uses the active allocation reported by /api/ps', async () => {
+test('Ollama context discovery uses and retains the active allocation reported by /api/ps', async () => {
+  let calls = 0;
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async url => {
       assert.equal(url, 'http://127.0.0.1:11434/api/ps');
-      return new Response(JSON.stringify({ models: [
+      calls += 1;
+      return new Response(JSON.stringify({ models: calls === 1 ? [
         { name: 'qwen3:4b', model: 'qwen3:4b', context_length: 32768 },
-      ] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      ] : [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   });
   assert.equal(await adapter.getContextWindow('qwen3:4b'), 32768);
+  assert.equal(await adapter.getContextWindow('qwen3:4b'), 32768, 'a slow tool may let Ollama unload the model between steps');
   assert.equal(await adapter.getContextWindow('gemma3:4b'), null);
 });
 
