@@ -1773,14 +1773,12 @@ export class DatabaseStorage {
       params[':before_message_id'] = options.before_message_id;
       cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
-    const hasMessageCursor = Boolean(
-      options.order_by_rowid === true ||
-      (typeof options.after_message_id === 'string' && options.after_message_id)
-    );
-    if (hasMessageCursor) {
+    const hasAfterMessageCursor = typeof options.after_message_id === 'string' && options.after_message_id;
+    if (hasAfterMessageCursor) {
       params[':after_message_id'] = options.after_message_id;
       cursorClauses.push('rowid > (SELECT rowid FROM conversation_messages WHERE id = :after_message_id AND conversation_id = :conversation_id)');
     }
+    const orderByRowid = options.order_by_rowid === true || hasAfterMessageCursor;
     const hasCursor = typeof options.after_occurred_at === 'string' &&
       Number.isFinite(Date.parse(options.after_occurred_at));
     if (hasCursor) {
@@ -1794,7 +1792,7 @@ export class DatabaseStorage {
       }
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
-    const order = hasMessageCursor
+    const order = orderByRowid
       ? ' ORDER BY rowid ASC'
       : hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
     return this.db.prepare(
