@@ -138,6 +138,7 @@ test('a system safety hold creates one confidential Doctor page per appointed Do
   assert.equal(held.success, true);
   assert.equal(held.state.owner_paused, false,
     'a system safety hold is not mislabeled as an owner pause');
+  assert.equal(held.state.system_paused, true);
   const incident = [...fixture.activities.values()].find(activity =>
     activity.details?.doctor_record_type === 'incident',
   );
@@ -155,6 +156,24 @@ test('a system safety hold creates one confidential Doctor page per appointed Do
   });
   assert.equal(api.workStack.list('doctor-a').items.filter(item => item.type === 'doctor_page').length, 1,
     'repeated reconciliation sweeps during the same hold do not duplicate Doctor pages');
+});
+
+test('owner resume cannot bypass an active system safety hold, but clears it after reconciliation', async () => {
+  const fixture = makeDoctorPagerFixture();
+  const api = new HouseAPI(fixture.storage);
+  await api.workStack.setMode('patient-a', 'asleep', 'capability_outcome_uncertain', { allowPending: true });
+
+  const blocked = await api.controlResidentLifecycle('patient-a', { action: 'resume' });
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.code, 'CAPABILITY_OUTCOME_UNCERTAIN');
+  assert.equal(api.workStack.list('patient-a').owner_paused, false);
+  assert.equal(api.workStack.list('patient-a').system_paused, true);
+
+  await api.workStack.setMode('patient-a', 'asleep', 'owner_reconciled_interrupted_work', { allowPending: true });
+  const resumed = await api.controlResidentLifecycle('patient-a', { action: 'resume' });
+  assert.equal(resumed.success, true);
+  assert.equal(resumed.data.lifecycle.owner_paused, false);
+  assert.equal(resumed.data.lifecycle.system_paused, false);
 });
 
 test('normal resident rest and owner-paused residents do not produce Doctor backfill pages', async () => {

@@ -98,6 +98,10 @@ export const SYSTEM_PAUSE_REASONS = new Set([
   'capability_outcome_uncertain',
 ]);
 
+export function isResidentPaused(lifecycle) {
+  return lifecycle?.owner_paused === true || lifecycle?.system_paused === true;
+}
+
 export class ResidentWorkStack {
   constructor({ storage, now = () => new Date(), leaseMs = 120000, onChange = null } = {}) {
     if (!storage?.getResidentAutonomySettings || !storage?.updateResidentAutonomySettings) {
@@ -131,6 +135,17 @@ export class ResidentWorkStack {
     // otherwise leak rejected enqueue operations into durable state.
     const stored = settings.lifecycle && typeof settings.lifecycle === 'object'
       ? JSON.parse(JSON.stringify(settings.lifecycle)) : {};
+    // Older builds stored House safety holds in owner_paused. Migrate that
+    // attribution on read without changing the underlying pause gate.
+    const legacySystemPause = stored.owner_paused === true && SYSTEM_PAUSE_REASONS.has(stored.owner_pause_reason);
+    const inferredSystemPause = SYSTEM_PAUSE_REASONS.has(stored.reason);
+    const systemPauseAt = typeof stored.system_paused_at === 'string' ? stored.system_paused_at
+      : legacySystemPause ? (stored.owner_paused_at || stored.changed_at || null)
+        : inferredSystemPause ? (stored.changed_at || null) : null;
+    const systemPauseReason = typeof stored.system_pause_reason === 'string' ? stored.system_pause_reason
+      : legacySystemPause ? stored.owner_pause_reason : inferredSystemPause ? stored.reason : null;
+    const systemPauseId = typeof stored.last_system_pause_id === 'string' ? stored.last_system_pause_id
+      : (legacySystemPause || inferredSystemPause) ? `system-pause:${residentId}:legacy:${systemPauseAt || 'unknown'}` : null;
     return {
       settings,
       state: {
@@ -152,12 +167,15 @@ export class ResidentWorkStack {
         rest_until: typeof stored.rest_until === 'string' ? stored.rest_until : null,
         rest_kind: typeof stored.rest_kind === 'string' ? stored.rest_kind : null,
         rest_source_turn_id: typeof stored.rest_source_turn_id === 'string' ? stored.rest_source_turn_id : null,
-        owner_paused: stored.owner_paused === true,
-        owner_pause_reason: typeof stored.owner_pause_reason === 'string' ? stored.owner_pause_reason : null,
-        owner_paused_at: typeof stored.owner_paused_at === 'string' ? stored.owner_paused_at : null,
-        last_system_pause_id: typeof stored.last_system_pause_id === 'string' ? stored.last_system_pause_id : null,
-        last_system_pause_at: typeof stored.last_system_pause_at === 'string' ? stored.last_system_pause_at : null,
-        last_system_pause_reason: typeof stored.last_system_pause_reason === 'string' ? stored.last_system_pause_reason : null,
+        owner_paused: stored.owner_paused === true && !legacySystemPause,
+        owner_pause_reason: !legacySystemPause && typeof stored.owner_pause_reason === 'string' ? stored.owner_pause_reason : null,
+        owner_paused_at: !legacySystemPause && typeof stored.owner_paused_at === 'string' ? stored.owner_paused_at : null,
+        system_paused: stored.system_paused === true || legacySystemPause || inferredSystemPause,
+        system_pause_reason: systemPauseReason,
+        system_paused_at: systemPauseAt,
+        last_system_pause_id: systemPauseId,
+        last_system_pause_at: typeof stored.last_system_pause_at === 'string' ? stored.last_system_pause_at : systemPauseAt,
+        last_system_pause_reason: typeof stored.last_system_pause_reason === 'string' ? stored.last_system_pause_reason : systemPauseReason,
         owner_approved_work_item_id: typeof stored.owner_approved_work_item_id === 'string' ? stored.owner_approved_work_item_id : null,
         recovered_checkpoint_ids: Array.isArray(stored.recovered_checkpoint_ids) ? stored.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         desires: Array.isArray(stored.desires) ? stored.desires : [],
@@ -250,6 +268,9 @@ export class ResidentWorkStack {
         owner_paused: state.owner_paused === true,
         owner_pause_reason: typeof state.owner_pause_reason === 'string' ? state.owner_pause_reason : null,
         owner_paused_at: typeof state.owner_paused_at === 'string' ? state.owner_paused_at : null,
+        system_paused: state.system_paused === true,
+        system_pause_reason: typeof state.system_pause_reason === 'string' ? state.system_pause_reason : null,
+        system_paused_at: typeof state.system_paused_at === 'string' ? state.system_paused_at : null,
         last_system_pause_id: typeof state.last_system_pause_id === 'string' ? state.last_system_pause_id : null,
         last_system_pause_at: typeof state.last_system_pause_at === 'string' ? state.last_system_pause_at : null,
         last_system_pause_reason: typeof state.last_system_pause_reason === 'string' ? state.last_system_pause_reason : null,
@@ -422,7 +443,7 @@ export class ResidentWorkStack {
       const { settings, state } = this.#read(residentId);
       const item = normalizeItem(input, this.now());
       const wasAsleep = state.mode === 'asleep';
-      const ownerPaused = state.owner_paused === true;
+      const residentPaused = isResidentPaused(state);
       const restSourceTurnId = state.rest_source_turn_id;
       const restEcho = wasAsleep && state.rest_kind === 'resident_choice' && restSourceTurnId && (
         item.payload?.turn_id === restSourceTurnId ||
@@ -470,7 +491,7 @@ export class ResidentWorkStack {
             state.session_started_at = null;
             state.session_id = null;
           }
-          if (!restEcho && !ownerPaused && shouldWake) {
+          if (!restEcho && !residentPaused && shouldWake) {
             state.rest_until = null;
             state.rest_kind = null;
             state.rest_source_turn_id = null;
@@ -485,12 +506,12 @@ export class ResidentWorkStack {
       }
       state.items.push(item);
       const hasActiveClaim = !wasAsleep && state.items.some(existing => existing.status === 'claimed');
-      if (!ownerPaused && ((wasAsleep && shouldWake && !restEcho) || (mayInterruptRest && !hasActiveClaim && !restEcho))) {
+      if (!residentPaused && ((wasAsleep && shouldWake && !restEcho) || (mayInterruptRest && !hasActiveClaim && !restEcho))) {
         state.session_slices = 0;
         state.session_started_at = null;
         state.session_id = null;
       }
-      if (ownerPaused) {
+      if (residentPaused) {
         // Owner pause is an admission gate, not resident rest. Preserve the
         // resident's existing mode and every queued item until the owner resumes.
       } else if (restEcho) {
@@ -530,7 +551,7 @@ export class ResidentWorkStack {
       if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(state.reason)) {
         return { success: false, code: state.reason === 'capability_outcome_uncertain' ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN', state };
       }
-      if (state.owner_paused !== true) {
+      if (!isResidentPaused(state)) {
         return { success: false, code: 'OWNER_PAUSE_REQUIRED' };
       }
       if (state.owner_approved_work_item_id) {
@@ -652,7 +673,7 @@ export class ResidentWorkStack {
         return { success: false, code: state.reason === 'capability_outcome_uncertain'
           ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN', state };
       }
-      if (state.owner_paused) return { success: false, code: 'OWNER_PAUSED', state };
+      if (isResidentPaused(state)) return { success: false, code: 'OWNER_PAUSED', state };
       const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
       const existingContinuation = state.items.find(entry =>
         entry.payload?.recovery_checkpoint_id === checkpointId) ||
@@ -750,14 +771,14 @@ export class ResidentWorkStack {
           item.updated_at = now.toISOString();
         }
       }
-      const allowPausedRecoveryClaim = state.owner_paused === true &&
+      const allowPausedRecoveryClaim = isResidentPaused(state) &&
         typeof ownerApprovedWorkItemId === 'string' &&
         ownerApprovedWorkItemId === state.owner_approved_work_item_id &&
         workItemId === ownerApprovedWorkItemId &&
         state.items.some(item => item.id === ownerApprovedWorkItemId &&
           item.status === 'pending' && item.type === 'continuation' &&
           typeof item.payload?.recovery_checkpoint_id === 'string');
-      if (state.owner_paused && !allowPausedRecoveryClaim) {
+      if (isResidentPaused(state) && !allowPausedRecoveryClaim) {
         this.#write(residentId, settings, state);
         return null;
       }
@@ -941,7 +962,6 @@ export class ResidentWorkStack {
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
-      const previousReason = state.reason;
       if (mode === 'awake' && ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(state.reason)) {
         return {
           success: false,
@@ -985,12 +1005,15 @@ export class ResidentWorkStack {
         state.current_intention_id = null;
       }
       state.reason = reason;
-      const systemPauseStarted = mode === 'asleep' && SYSTEM_PAUSE_REASONS.has(reason) &&
-        !SYSTEM_PAUSE_REASONS.has(previousReason);
+      const systemPauseStarted = mode === 'asleep' && SYSTEM_PAUSE_REASONS.has(reason) && state.system_paused !== true;
       if (systemPauseStarted) {
-        state.last_system_pause_at = this.now().toISOString();
+        const pausedAt = this.now().toISOString();
+        state.system_paused = true;
+        state.system_pause_reason = reason;
+        state.system_paused_at = pausedAt;
+        state.last_system_pause_at = pausedAt;
         state.last_system_pause_reason = reason;
-        state.last_system_pause_id = `system-pause:${residentId}:${state.last_system_pause_at}`;
+        state.last_system_pause_id = `system-pause:${residentId}:${pausedAt}`;
       }
       // Commit the lifecycle transition first. If checkpoint updates fail,
       // scheduler reconciliation can finish them from the durable asleep state.
@@ -1025,6 +1048,27 @@ export class ResidentWorkStack {
 
   setSystemPauseHandler(handler) {
     this.systemPauseHandler = typeof handler === 'function' ? handler : null;
+  }
+
+  setSystemPaused(residentId, paused) {
+    if (typeof paused !== 'boolean') throw new TypeError('System pause state must be a boolean');
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      if (!paused && SYSTEM_PAUSE_REASONS.has(state.reason)) return { success: false, code: 'SYSTEM_SAFETY_HOLD_ACTIVE', state };
+      state.system_paused = paused;
+      if (paused) {
+        state.system_pause_reason = state.system_pause_reason || state.reason || 'system_pause';
+        state.system_paused_at = state.system_paused_at || this.now().toISOString();
+      } else {
+        state.system_pause_reason = null;
+        state.system_paused_at = null;
+      }
+      this.#write(residentId, settings, state);
+      houseDebug.log('work_stack', paused ? 'system_pause_enabled' : 'system_pause_cleared', {
+        resident_id: residentId, reason: paused ? state.system_pause_reason : null,
+      });
+      return { success: true, state: JSON.parse(JSON.stringify(state)) };
+    });
   }
 
   setOwnerPaused(residentId, paused, reason = 'owner_request') {
@@ -1599,7 +1643,7 @@ export class ResidentWorkStack {
 
   getAdmissionPriority(residentId, now = this.now()) {
     const { state } = this.#read(residentId);
-    if (state.owner_paused) return -1;
+    if (isResidentPaused(state)) return -1;
     const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
     return state.items.reduce((highest, item) => {
       // Sleeping residents are only admission candidates for a work class

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { ResidentWorkStack, isResidentPaused } from '../src/agency/resident-work-stack.js';
 
 function createStorage() {
   const settings = new Map();
@@ -1227,6 +1227,61 @@ test('owner pause blocks work admission without discarding queued work and resum
   const claimed = await stack.claimNext('resident-owner-pause');
   assert.equal(claimed.id, 'new-owner-event');
   assert.equal(claimed.status, 'claimed');
+});
+
+test('system safety holds are separate from owner pauses and require an explicit resume after reconciliation', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const pages = [];
+  stack.setSystemPauseHandler(async (residentId, pause) => pages.push({ residentId, ...pause }));
+  await stack.enqueue('resident-system-pause', {
+    id: 'pending-work', type: 'self_directed', payload: { next_action: 'Continue safely' },
+  });
+
+  const held = await stack.setMode('resident-system-pause', 'asleep', 'provider_outcome_uncertain', {
+    allowPending: true,
+  });
+  assert.equal(held.success, true);
+  assert.equal(held.state.owner_paused, false);
+  assert.equal(held.state.system_paused, true);
+  assert.equal(isResidentPaused(held.state), true);
+  assert.equal(held.state.system_pause_reason, 'provider_outcome_uncertain');
+  assert.equal(pages.length, 1);
+  assert.equal(await stack.claimNext('resident-system-pause'), null);
+
+  await stack.setMode('resident-system-pause', 'asleep', 'owner_reconciled_interrupted_work', {
+    allowPending: true,
+  });
+  const stillHeld = stack.list('resident-system-pause');
+  assert.equal(stillHeld.system_paused, true);
+  assert.equal(stillHeld.owner_paused, false);
+  assert.equal(pages.length, 1, 'repeated safety reconciliation does not generate a new Doctor page');
+
+  const cleared = await stack.setSystemPaused('resident-system-pause', false);
+  assert.equal(cleared.success, true);
+  assert.equal(stack.list('resident-system-pause').system_paused, false);
+  assert.equal(isResidentPaused(stack.list('resident-system-pause')), false);
+});
+
+test('legacy system holds stored in the owner-pause field migrate to the system-pause field', async () => {
+  const storage = createStorage();
+  storage.updateResidentAutonomySettings('legacy-system-hold', {
+    enabled: true,
+    lifecycle: {
+      mode: 'asleep',
+      reason: 'provider_outcome_uncertain',
+      owner_paused: true,
+      owner_pause_reason: 'provider_outcome_uncertain',
+      owner_paused_at: '2026-12-17T10:00:00.000Z',
+      items: [], desires: [], intentions: [],
+    },
+  });
+  const stack = new ResidentWorkStack({ storage });
+  const state = stack.list('legacy-system-hold');
+  assert.equal(state.owner_paused, false);
+  assert.equal(state.owner_pause_reason, null);
+  assert.equal(state.system_paused, true);
+  assert.equal(state.system_pause_reason, 'provider_outcome_uncertain');
+  assert.equal(isResidentPaused(state), true);
 });
 
 test('owner pause and resume do not override resident-chosen rest', async () => {

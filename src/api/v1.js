@@ -11,7 +11,7 @@ import {
   getCurrentTimestamp,
   createId,
 } from '../types/index.js';
-import { ResidentWorkStack, SYSTEM_PAUSE_REASONS } from '../agency/resident-work-stack.js';
+import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
@@ -1609,10 +1609,10 @@ export class HouseAPI {
           let incidentState = listResidentDoctorIncidents(this.storage, patient.id);
           const legacySystemPauseReason = SYSTEM_PAUSE_REASONS.has(lifecycle.last_system_pause_reason)
             ? lifecycle.last_system_pause_reason
-            : SYSTEM_PAUSE_REASONS.has(lifecycle.reason) ? lifecycle.reason
-              : SYSTEM_PAUSE_REASONS.has(lifecycle.owner_pause_reason) ? lifecycle.owner_pause_reason : null;
+            : SYSTEM_PAUSE_REASONS.has(lifecycle.system_pause_reason) ? lifecycle.system_pause_reason
+              : SYSTEM_PAUSE_REASONS.has(lifecycle.reason) ? lifecycle.reason : null;
           const legacySystemPauseAt = lifecycle.last_system_pause_at ||
-            lifecycle.owner_paused_at || lifecycle.changed_at || new Date().toISOString();
+            lifecycle.system_paused_at || lifecycle.changed_at || new Date().toISOString();
           const legacySystemPauseId = lifecycle.last_system_pause_id ||
             (legacySystemPauseReason ? `system-pause:${patient.id}:legacy:${legacySystemPauseAt}` : null);
           if (legacySystemPauseReason && legacySystemPauseId &&
@@ -1777,6 +1777,12 @@ export class HouseAPI {
         owner_paused: state.owner_paused === true,
         owner_pause_reason: state.owner_pause_reason || null,
         owner_paused_at: state.owner_paused_at || null,
+        system_paused: state.system_paused === true,
+        system_pause_reason: state.system_pause_reason || null,
+        system_paused_at: state.system_paused_at || null,
+        last_system_pause_reason: state.last_system_pause_reason || null,
+        last_system_pause_at: state.last_system_pause_at || null,
+        resident_paused: isResidentPaused(state),
         current_action: state.current_action || (claimed ? {
           work_item_id: claimed.id, type: claimed.type,
           summary: claimed.payload?.next_action || claimed.payload?.title || claimed.payload?.content || claimed.type,
@@ -1832,11 +1838,14 @@ export class HouseAPI {
     }
 
     const lifecycleBeforeControl = this.workStack.list(residentId);
-    if (action === 'resume' && lifecycleBeforeControl.reason === 'provider_outcome_uncertain') {
+    if (action === 'resume' && SYSTEM_PAUSE_REASONS.has(lifecycleBeforeControl.reason)) {
+      const code = lifecycleBeforeControl.reason === 'capability_outcome_uncertain' ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN';
       return {
         success: false,
-        code: 'PROVIDER_OUTCOME_UNCERTAIN',
-        error: 'The resident cannot be resumed while the previous provider outcome remains uncertain. Reconcile the interrupted turn first.',
+        code,
+        error: lifecycleBeforeControl.reason === 'capability_outcome_uncertain'
+          ? 'The resident cannot be resumed while an interrupted capability outcome remains uncertain. Reconcile the capability outcome first.'
+          : 'The resident cannot be resumed while the previous provider outcome remains uncertain. Reconcile the interrupted turn first.',
         data: { lifecycle: lifecycleBeforeControl },
         timestamp: new Date().toISOString(),
       };
@@ -1846,6 +1855,14 @@ export class HouseAPI {
     const reason = typeof body.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 500) : `owner_${action}`;
     await this.workStack.setOwnerPaused(residentId, paused, reason);
+    if (!paused && this.workStack?.setSystemPaused) {
+      const systemPauseClear = await this.workStack.setSystemPaused(residentId, false);
+      if (!systemPauseClear?.success) {
+        return { success: false, code: systemPauseClear?.code || 'SYSTEM_PAUSE_CLEAR_FAILED',
+          error: 'The House safety hold could not be cleared; the resident remains paused.',
+          data: { lifecycle: this.workStack.list(residentId) }, timestamp: new Date().toISOString() };
+      }
+    }
     const doctorPagesQueued = 0;
     const doctorPageError = null;
     const settings = this.storage.getResidentAutonomySettings(residentId) || {};
@@ -2179,7 +2196,7 @@ export class HouseAPI {
         attempts: unresolved,
         legacy_untracked_dispatch: unresolvedLegacy,
         legacy_owner_review: legacyReview,
-        can_reconcile: lifecycle.owner_paused === true && !phase && !runtimeActive &&
+        can_reconcile: isResidentPaused(lifecycle) && !phase && !runtimeActive &&
           otherActiveCount === 0 && !stats?.queued && !this.agencyCyclesInFlight.has(residentId) &&
           !this.autonomyScheduler?.activeResidents?.has?.(residentId),
       });
@@ -2258,8 +2275,8 @@ export class HouseAPI {
       return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId);
-    if (lifecycle?.owner_paused !== true) {
-      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing interrupted provider work.', timestamp: new Date().toISOString() };
+    if (!isResidentPaused(lifecycle)) {
+      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident or wait for a House safety hold before reviewing interrupted provider work.', timestamp: new Date().toISOString() };
     }
     if (body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') {
       return { success: false, code: 'PROVIDER_IDLE_CONFIRMATION_REQUIRED', error: 'Explicitly confirm that you verified the provider is no longer processing the interrupted requests.', timestamp: new Date().toISOString() };
@@ -2326,7 +2343,7 @@ export class HouseAPI {
     });
     if (!this.storage.getResident(residentId)) return failure('RESIDENT_NOT_FOUND', 'Resident not found');
     const lifecycle = this.workStack?.list?.(residentId);
-    if (lifecycle?.owner_paused !== true) return failure('RESIDENT_NOT_PAUSED', 'Pause the resident before reviewing interrupted provider work.');
+    if (!isResidentPaused(lifecycle)) return failure('RESIDENT_NOT_PAUSED', 'Pause the resident or wait for a House safety hold before reviewing interrupted provider work.');
     if (!['confirmed_provider_idle','unable_to_determine','deferred'].includes(body.decision)) return failure('INVALID_PROVIDER_REVIEW', 'Choose whether the provider is confirmed idle, cannot be determined, or review is deferred.');
     if (body.decision === 'confirmed_provider_idle' && body.confirmation !== 'I_VERIFIED_PROVIDER_IDLE') {
       return failure('PROVIDER_IDLE_CONFIRMATION_REQUIRED', 'Explicitly confirm that you independently verified the provider is no longer processing the interrupted request.');
@@ -2534,7 +2551,7 @@ export class HouseAPI {
     const unresolvedCalls = reviewedCalls.filter(call => !call.owner_review_resolved);
     const stats = this.autonomyScheduler?.getStats?.() || null;
     const turnStats = this.turnCoordinator?.getResidentStats?.(residentId) || null;
-    const ownerPaused = lifecycle.owner_paused === true;
+    const residentPaused = isResidentPaused(lifecycle);
     const schedulerActive = stats?.active_residents?.includes(residentId) === true;
     const inferenceActive = (turnStats?.active || 0) > 0;
     const itemClaimed = item?.status === 'claimed';
@@ -2557,7 +2574,7 @@ export class HouseAPI {
       !this.agencyCyclesInFlight.has(residentId);
     const checkpointInterrupted = checkpoint.status === 'interrupted';
     const blockers = [];
-    if (!ownerPaused) blockers.push('Pause the resident before reviewing or continuing interrupted work.');
+    if (!residentPaused) blockers.push('Pause the resident or wait for a House safety hold before reviewing or continuing interrupted work.');
     if (providerOutcomeUncertain) {
       blockers.push('This checkpoint’s originating provider outcome is still uncertain. Confirm the provider is idle before continuing this checkpoint.');
     } else if (residentProviderOutcomeHold) {
@@ -2625,6 +2642,9 @@ export class HouseAPI {
       resident_provider_outcomes_remaining: availableProviderOutcomes.length,
       resident_capability_outcome_hold: residentCapabilityOutcomeHold,
       resident_capability_outcomes_remaining: otherCapabilityOutcomesRemaining,
+      owner_paused: lifecycle.owner_paused === true,
+      system_paused: lifecycle.system_paused === true,
+      resident_paused: isResidentPaused(lifecycle),
       can_review_tool_calls: canReviewToolCalls,
       safe_to_continue: blockers.length === 0,
       blockers,
@@ -2664,7 +2684,7 @@ export class HouseAPI {
           call.owner_review_required === true && call.owner_review_resolved !== true);
       const archiveBlockers = [];
       const archiveItem = record.work_item;
-      if (lifecycle.owner_paused !== true) archiveBlockers.push('Pause the resident before closing a checkpoint.');
+      if (!isResidentPaused(lifecycle)) archiveBlockers.push('Pause the resident or wait for a House safety hold before closing a checkpoint.');
       const schedulerActive = this.autonomyScheduler?.getStats?.()?.active_residents?.includes(residentId) === true;
       const activeTurnCount = this.turnCoordinator?.getResidentStats?.(residentId)?.active || 0;
       if (schedulerActive || activeTurnCount > 0 || this.agencyCyclesInFlight.has(residentId)) {
@@ -2708,6 +2728,8 @@ export class HouseAPI {
       data: {
         resident_id: residentId,
         owner_paused: lifecycle.owner_paused === true,
+        system_paused: lifecycle.system_paused === true,
+        resident_paused: isResidentPaused(lifecycle),
         items: data,
         provider_outcomes: providerOutcomes,
         capability_outcomes: capabilityOutcomes,
@@ -2896,8 +2918,8 @@ export class HouseAPI {
       return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
     }
     const lifecycle = this.workStack?.list?.(residentId);
-    if (lifecycle?.owner_paused !== true) {
-      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident before reviewing a structurally uncertain work run.', timestamp: new Date().toISOString() };
+    if (!isResidentPaused(lifecycle)) {
+      return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'Pause the resident or wait for a House safety hold before reviewing a structurally uncertain work run.', timestamp: new Date().toISOString() };
     }
     const run = this.storage.getWorkRun?.(runId);
     if (!run || run.resident_id !== residentId) {
@@ -2975,8 +2997,8 @@ export class HouseAPI {
         // absence of active House/provider work must still hold at the point
         // where the structural safety hold is actually released.
         const finalLifecycle = this.workStack.list(residentId);
-        if (finalLifecycle.owner_paused !== true) {
-          return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'The resident was unpaused during recovery review. Pause the resident again before clearing this structural hold.', timestamp: new Date().toISOString() };
+        if (!isResidentPaused(finalLifecycle)) {
+          return { success: false, code: 'RESIDENT_NOT_PAUSED', error: 'The resident was resumed during recovery review. Pause the resident again before clearing this structural hold.', timestamp: new Date().toISOString() };
         }
         const finalExecution = inspectHouseExecution();
         if (finalExecution.blocked) {
@@ -3093,7 +3115,7 @@ export class HouseAPI {
       // Support a pending continuation created by an older build that did not
       // have one-shot authorization. An explicit owner request can authorize
       // that exact existing item once, without creating a duplicate.
-      if (!runOnceAuthorized && lifecycle.owner_paused === true &&
+      if (!runOnceAuthorized && isResidentPaused(lifecycle) &&
           recoveredContinuation?.status === 'pending' &&
           recoveredContinuation.type === 'continuation' &&
           recoveredContinuation.payload?.recovery_checkpoint_id === checkpoint.id) {
@@ -3121,6 +3143,8 @@ export class HouseAPI {
           duplicate: true,
           original_turn_replayed: false,
           owner_paused: lifecycle.owner_paused === true,
+          system_paused: lifecycle.system_paused === true,
+          resident_paused: isResidentPaused(lifecycle),
           run_once_authorized: runOnceAuthorized,
         },
         timestamp: new Date().toISOString(),
@@ -3507,11 +3531,11 @@ export class HouseAPI {
       };
     }
 
-    if (options.source === 'autonomy' && this.workStack?.list?.(residentId)?.owner_paused === true) {
+    if (options.source === 'autonomy' && isResidentPaused(this.workStack?.list?.(residentId))) {
       return {
         success: false,
-        code: 'RESIDENT_OWNER_PAUSED',
-        error: 'Resident autonomy is paused by the House owner',
+        code: 'RESIDENT_PAUSED',
+        error: 'Resident autonomy is paused by the owner or by a House safety hold',
         timestamp: new Date().toISOString(),
       };
     }
@@ -3752,7 +3776,7 @@ export class HouseAPI {
           : uncertainTurn;
       const holdReason = toolOutcomeUncertain
         ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
-      await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+      await this.workStack?.setMode?.(residentId, 'asleep', holdReason, { allowPending: true });
       const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
         error: interruptedTurn?.error || reason,
@@ -5728,7 +5752,7 @@ export class HouseAPI {
           : uncertainTurn;
         const holdReason = runtimeError.houseRuntimeCapabilityOutcomeUncertain === true
           ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain';
-        await this.workStack?.setOwnerPaused?.(residentId, true, holdReason);
+        await this.workStack?.setMode?.(residentId, 'asleep', holdReason, { allowPending: true });
         const outcomeHold = await this.#refreshResidentOutcomeHold(residentId);
         if (interruptedTurn && ['running', 'interrupted'].includes(interruptedTurn.status)) {
           await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
@@ -6165,7 +6189,7 @@ export class HouseAPI {
         : uncertainTurn;
       // Make the recovery panel immediately actionable. The owner still has to
       // independently attest that the provider is idle before inference resumes.
-      await this.workStack?.setOwnerPaused?.(conversation.resident_id, true, 'provider_outcome_uncertain');
+      await this.workStack?.setMode?.(conversation.resident_id, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
       await this.#refreshResidentOutcomeHold(conversation.resident_id);
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', { error: reason, outcome_uncertain: true });
       return {
@@ -6215,6 +6239,8 @@ export class HouseAPI {
         available: true,
         status: outcomes.length ? 'review_required' : 'clear',
         owner_paused: lifecycle.owner_paused === true,
+        system_paused: lifecycle.system_paused === true,
+        resident_paused: isResidentPaused(lifecycle),
         provider_outcomes: outcomes,
         reconciliation: 'Owner evidence is an explicit attestation. House cannot obtain a backend-cancellation acknowledgement from the Ollama adapter.',
       },
