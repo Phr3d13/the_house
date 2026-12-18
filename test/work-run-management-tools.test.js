@@ -93,6 +93,9 @@ test('work-run read tools inspect resident-owned records without approval', asyn
 test('resident work-run writes request one-use owner approval and retain archive history', async t => {
   const { storage, resident, conversation, executor, approvalRequests } = await createHarness(t);
   const run = createRun(storage, resident, conversation);
+  assert.equal(storage.isResidentCapabilityEnabled(resident.id, 'house_manage_work_run'), false,
+    'the resident write capability is disabled until the owner explicitly grants it');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_manage_work_run', true);
   const principal = createResidentPrincipal(resident.id);
 
   const paused = await executor.executeResidentCapability(

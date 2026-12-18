@@ -28,7 +28,7 @@ export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
   'house_publish_to_house_space', 'house_social_profile', 'house_social_contacts', 'house_social_messages',
 ]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
-  'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot',
+  'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_manage_work_run',
   'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
   'house_social_profile', 'house_social_contacts', 'house_social_messages', 'house_doctor',
 ]);

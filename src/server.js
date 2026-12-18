@@ -3899,6 +3899,9 @@ export class HouseServer {
 
       // Owner-only long-running work run inspection and lifecycle controls.
       {
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required for long-running work oversight' } };
+        }
         let match = path.match(/^residents\/([^/]+)\/work-runs$/);
         if (match && method === 'GET') {
           return { statusCode: 200, body: this.api.listResidentWorkRuns(match[1], {
@@ -3910,7 +3913,7 @@ export class HouseServer {
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
         if (match && method === 'GET') {
           const result = this.api.inspectResidentWorkRun(match[1], match[2]);
-          return { statusCode: result.success ? 200 : result.code === 'WORK_RUN_NOT_FOUND' ? 404 : 400, body: result };
+          return { statusCode: result.success ? 200 : ['WORK_RUN_NOT_FOUND', 'RESIDENT_NOT_FOUND'].includes(result.code) ? 404 : 400, body: result };
         }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)\/interjections$/);
         if (match && method === 'POST') {

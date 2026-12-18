@@ -200,6 +200,8 @@ test('tool categories organize complete capability groups without granting acces
   assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_write'));
   assert.ok(getNativeToolCategoryNames('autonomy').includes('house_inspect_work_run'));
   assert.ok(getNativeToolCategoryNames('autonomy').includes('house_manage_work_run'));
+  assert.ok(!RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_inspect_work_run'));
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_manage_work_run'));
   assert.equal(getNativeToolCategoryNames('not-a-category'), null);
 
   const visible = listNativeToolCategories([
