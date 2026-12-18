@@ -198,6 +198,8 @@ test('tool categories organize complete capability groups without granting acces
   assert.ok(Object.hasOwn(HOUSE_TOOL_CATEGORIES, 'recreation_creativity'));
   assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_read'));
   assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_write'));
+  assert.ok(getNativeToolCategoryNames('autonomy').includes('house_inspect_work_run'));
+  assert.ok(getNativeToolCategoryNames('autonomy').includes('house_manage_work_run'));
   assert.equal(getNativeToolCategoryNames('not-a-category'), null);
 
   const visible = listNativeToolCategories([

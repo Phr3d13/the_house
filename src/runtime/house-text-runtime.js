@@ -228,6 +228,8 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   const hasInterruptedWork = has('house_manage_interrupted_work');
   const hasCheckpoints = has('house_list_checkpoints');
   const hasWorkRuns = has('house_list_work_runs');
+  const canInspectWorkRuns = has('house_inspect_work_run');
+  const canManageWorkRuns = has('house_manage_work_run');
   const hasRecovery = has('house_list_recovery_operations');
   const canSearchDocuments = has('house_search_documents');
   const canListDocuments = has('house_list_documents');
@@ -235,10 +237,10 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   const hasDocuments = canSearchDocuments || canListDocuments || canReadDocuments;
   const hasKnowYourMeme = has('house_knowyourmeme');
   if (!(hasMemory || hasExperience || hasInterruptedWork || hasCheckpoints ||
-        hasWorkRuns || hasRecovery || hasDocuments || hasKnowYourMeme || hasToolHistory || canAssessToolLearning)) return '';
+        hasWorkRuns || canInspectWorkRuns || canManageWorkRuns || hasRecovery || hasDocuments || hasKnowYourMeme || hasToolHistory || canAssessToolLearning)) return '';
 
   const guidance = [];
-  if (hasMemory || hasExperience || hasInterruptedWork || hasCheckpoints || hasWorkRuns || hasRecovery) {
+  if (hasMemory || hasExperience || hasInterruptedWork || hasCheckpoints || hasWorkRuns || canInspectWorkRuns || canManageWorkRuns || hasRecovery) {
     guidance.push(
       'HOUSE RECORD RETRIEVAL:',
       'House maintains durable, resident-scoped records outside this conversation: saved memories, experience history, work checkpoints, and recovery state. These separate sources are deliberately not dumped into every prompt. Do not describe yourself as stateless or claim that you lack access to prior records merely because they are absent from the current context. Retrieve the relevant source with an actually available House capability, inspect its result, and report any bounds or truncation. Never claim you searched or reviewed a source unless you invoked the corresponding tool.'
@@ -257,6 +259,16 @@ export function buildHouseRecordRetrievalGuidance(availableCapabilities = []) {
   if (hasWorkRuns) {
     guidance.push(
       'Use house_list_work_runs for long-running work runs and their slices/checkpoints; those are tracked separately from the ordinary interrupted-work queue.'
+    );
+  }
+  if (hasWorkRuns && canInspectWorkRuns) {
+    guidance.push(
+      'When a run needs investigation, use house_list_work_runs to find its exact run_id, then house_inspect_work_run to inspect its objective, latest checkpoint, work items, interjections, and recovery reviews. Do not infer run state from intentions or old memories.'
+    );
+  }
+  if (canManageWorkRuns) {
+    guidance.push(
+      'Use house_manage_work_run only when the owner explicitly asks you to change a run. Every action requires one-use owner approval. pause/resume/cancel alter execution; interject is delivered at the next slice boundary; clear archives only a terminal run from ordinary lists and keeps the complete history. Never clear a running, paused, or blocked_uncertain run; cancel first and resolve any uncertainty. Clear is not deletion.'
     );
   }
   if (canSearchMemories) {
@@ -466,12 +478,46 @@ const HOUSE_NATIVE_TOOLS = Object.freeze({
     type: 'function',
     function: Object.freeze({
       name: 'house_list_work_runs',
-      description: 'List your recent and active House Long-Running Work Runs, including objective, status, deadline, completed slices, and next action.',
+      description: 'List your recent and active House Long-Running Work Runs, including objective, status, deadline, completed slices, and next action. Archived runs are hidden by default; set include_archived true to include cleared history.',
       parameters: Object.freeze({
         type: 'object',
         properties: Object.freeze({
           limit: Object.freeze({ type: 'integer', minimum: 1, maximum: 50 }),
+          offset: Object.freeze({ type: 'integer', minimum: 0, maximum: 1000000 }),
+          include_archived: Object.freeze({ type: 'boolean', description: 'Include previously cleared runs; defaults to false.' }),
         }),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_inspect_work_run: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_inspect_work_run',
+      description: 'Inspect one of your own long-running work runs by the exact run_id from house_list_work_runs. Returns its full objective and state, latest checkpoint, run-linked work items, interjection history, and recovery reviews. Read-only; no separate owner approval is required.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          run_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+        }),
+        required: Object.freeze(['run_id']),
+        additionalProperties: false,
+      }),
+    }),
+  }),
+  house_manage_work_run: Object.freeze({
+    type: 'function',
+    function: Object.freeze({
+      name: 'house_manage_work_run',
+      description: 'Manage one of your own House long-running work runs. Every action is a write and requires one-use owner approval even when this capability is enabled for you. Use house_list_work_runs then house_inspect_work_run to identify the exact run. pause stops future slices but lets a current slice finish; resume restarts a paused run when its deadline and safety checks permit; cancel stops the run through House cancellation checks and remains blocked when backend cancellation or side effects are uncertain; interject adds guidance for the next slice boundary; clear archives a terminal run from ordinary lists while retaining all history. Running, paused, queued, or blocked_uncertain runs cannot be cleared. This never deletes execution history.',
+      parameters: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          run_id: Object.freeze({ type: 'string', minLength: 1, maxLength: 200 }),
+          action: Object.freeze({ type: 'string', enum: Object.freeze(['pause', 'resume', 'cancel', 'interject', 'clear']) }),
+          content: Object.freeze({ type: 'string', minLength: 1, maxLength: 2000, description: 'Required only for interject; delivered at the next slice boundary.' }),
+        }),
+        required: Object.freeze(['run_id', 'action']),
         additionalProperties: false,
       }),
     }),

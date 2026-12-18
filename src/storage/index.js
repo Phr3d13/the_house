@@ -22,6 +22,7 @@ function mapWorkRun(row) {
   return row ? {
     ...row,
     recovery_requires_owner_attestation: Number(row.recovery_requires_owner_attestation) === 1,
+    archived: Boolean(row.archived_at),
   } : null;
 }
 
@@ -3393,10 +3394,15 @@ export class DatabaseStorage {
     return this.db.prepare(`
       SELECT * FROM house_work_runs
       WHERE resident_id = :resident_id
+        AND (:include_archived = 1 OR archived_at IS NULL)
       ORDER BY created_at DESC, id DESC
       LIMIT :limit OFFSET :offset
-    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
-      .map(mapWorkRun);
+    `).all({
+      ':resident_id': residentId,
+      ':limit': limit,
+      ':offset': offset,
+      ':include_archived': Number(options.include_archived === true),
+    }).map(mapWorkRun);
   }
 
   listWorkRunRecoveryReviews({ resident_id = null, run_id = null } = {}) {
@@ -3471,6 +3477,19 @@ export class DatabaseStorage {
     return this.db.prepare('SELECT * FROM house_work_run_interjections WHERE id = :id').get({ ':id': id });
   }
 
+  listWorkRunInterjections(runId, options = {}) {
+    const limit = Number.isInteger(options.limit) ? Math.max(1, Math.min(options.limit, 100)) : 50;
+    const offset = Number.isInteger(options.offset) ? Math.max(0, options.offset) : 0;
+    return this.db.prepare(`
+      SELECT id, run_id, resident_id, content, status, delivered_turn_id,
+             created_at, delivered_at
+      FROM house_work_run_interjections
+      WHERE run_id = :run_id
+      ORDER BY created_at ASC, id ASC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':run_id': runId, ':limit': limit, ':offset': offset });
+  }
+
   listPendingWorkRunInterjections(runId) {
     return this.db.prepare(`
       SELECT id, run_id, resident_id, content, status, created_at
@@ -3500,6 +3519,25 @@ export class DatabaseStorage {
       }).changes || 0);
     }
     return changed;
+  }
+
+  archiveWorkRun(id, archivedBy = 'owner') {
+    const existing = this.getWorkRun(id);
+    if (!existing) return null;
+    if (!['owner', 'resident'].includes(archivedBy)) {
+      throw new TypeError('Work run archive actor must be owner or resident');
+    }
+    if (!['completed', 'failed', 'cancelled', 'expired'].includes(existing.status)) {
+      throw new Error(`A work run in ${existing.status} state cannot be cleared; finish or cancel it first.`);
+    }
+    this.db.prepare(`
+      UPDATE house_work_runs
+      SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP),
+          archived_by = COALESCE(archived_by, :archived_by),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id
+    `).run({ ':id': id, ':archived_by': archivedBy });
+    return this.getWorkRun(id);
   }
 
   updateWorkRun(id, updates = {}) {

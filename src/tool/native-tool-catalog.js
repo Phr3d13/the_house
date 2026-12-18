@@ -13,7 +13,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
       'house_manage_interrupted_work', 'house_list_goals', 'house_create_goal',
       'house_list_tasks', 'house_create_task', 'house_update_task',
       'house_list_checkpoints', 'house_create_checkpoint', 'house_update_checkpoint',
-      'house_start_work_run', 'house_list_work_runs',
+      'house_start_work_run', 'house_list_work_runs', 'house_inspect_work_run', 'house_manage_work_run',
     ]),
   }),
   rest_sleep_dreaming: Object.freeze({

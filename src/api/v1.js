@@ -2767,13 +2767,97 @@ export class HouseAPI {
         runs: this.storage.listWorkRuns?.(residentId, {
           limit: Math.min(Math.max(Number(query.limit) || 50, 1), 200),
           offset: Math.max(Number(query.offset) || 0, 0),
+          include_archived: query.include_archived === true,
         }) || [],
       },
       timestamp: new Date().toISOString(),
     };
   }
 
-  async interjectResidentWorkRun(residentId, runId, body = {}) {
+  inspectResidentWorkRun(residentId, runId) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    const run = this.storage.getWorkRun?.(runId);
+    if (!run || run.resident_id !== residentId) {
+      return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+    }
+    const lifecycle = this.workStack?.list?.(residentId);
+    const workItems = (Array.isArray(lifecycle?.items) ? lifecycle.items : [])
+      .filter(item => item?.payload?.work_run_id === run.id ||
+        (item?.type === 'work_run' && item?.source_id === run.id))
+      .map(item => ({
+        id: item.id,
+        type: item.type,
+        source_id: item.source_id || null,
+        status: item.status,
+        priority: item.priority ?? null,
+        available_at: item.available_at || null,
+        lease_expires_at: item.lease_expires_at || null,
+        created_at: item.created_at || null,
+        updated_at: item.updated_at || null,
+      }));
+    return {
+      success: true,
+      data: {
+        resident_id: residentId,
+        run,
+        checkpoint: run.last_checkpoint_id
+          ? this.storage.getWorkCheckpoint?.(run.last_checkpoint_id) || null
+          : null,
+        work_items: workItems,
+        interjections: this.storage.listWorkRunInterjections?.(run.id) || [],
+        recovery_reviews: this.storage.listWorkRunRecoveryReviews?.({
+          resident_id: residentId, run_id: run.id,
+        }) || [],
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  clearResidentWorkRun(residentId, runId, actor = 'owner') {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!['owner', 'resident'].includes(actor)) {
+      return { success: false, code: 'INVALID_WORK_RUN_ACTOR', error: 'Work-run actor must be owner or resident.', timestamp: new Date().toISOString() };
+    }
+    const run = this.storage.getWorkRun?.(runId);
+    if (!run || run.resident_id !== residentId) {
+      return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+    }
+    if (!['completed', 'failed', 'cancelled', 'expired'].includes(run.status)) {
+      const error = run.status === 'blocked_uncertain'
+        ? 'This run has unresolved provider/tool outcomes and cannot be cleared. Reconcile the safety hold first.'
+        : `A work run in ${run.status} state cannot be cleared. Pause or cancel it first, then clear it after the run is terminal.`;
+      return { success: false, code: 'WORK_RUN_NOT_CLEARABLE', error, data: { run }, timestamp: new Date().toISOString() };
+    }
+    if (run.archived_at) {
+      return {
+        success: true,
+        data: { run, archived: true, already_archived: true, history_retained: true },
+        timestamp: new Date().toISOString(),
+      };
+    }
+    const archived = this.storage.archiveWorkRun?.(run.id, actor);
+    if (!archived) {
+      return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run disappeared before it could be cleared.', timestamp: new Date().toISOString() };
+    }
+    const actorLabel = actor === 'resident' ? 'Resident' : 'Owner';
+    this.storage.addAgencyActivity?.({
+      resident_id: residentId,
+      activity_type: 'decision',
+      summary: `${actorLabel} cleared a long-running work run`,
+      details: { work_run_id: run.id, actor, archived: true, history_retained: true },
+    });
+    return {
+      success: true,
+      data: { run: archived, archived: true, already_archived: false, history_retained: true },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async interjectResidentWorkRun(residentId, runId, body = {}, actor = 'owner') {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     const run = this.storage.getWorkRun?.(runId);
@@ -2789,11 +2873,12 @@ export class HouseAPI {
     const interjection = this.storage.createWorkRunInterjection({
       run_id: run.id, resident_id: residentId, content: body.content,
     });
+    const actorLabel = actor === 'resident' ? 'Resident' : 'Owner';
     this.storage.addAgencyActivity?.({
       resident_id: residentId,
       activity_type: 'decision',
-      summary: 'Owner interjected into a long-running work run',
-      details: { work_run_id: run.id, interjection_id: interjection.id },
+      summary: `${actorLabel} interjected into a long-running work run`,
+      details: { work_run_id: run.id, interjection_id: interjection.id, actor },
     });
     return {
       success: true,
@@ -2802,13 +2887,14 @@ export class HouseAPI {
     };
   }
 
-  async controlResidentWorkRun(residentId, runId, body = {}) {
+  async controlResidentWorkRun(residentId, runId, body = {}, actor = 'owner') {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     const run = this.storage.getWorkRun?.(runId);
     if (!run || run.resident_id !== residentId) {
       return { success: false, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
     }
+    const actorLabel = actor === 'resident' ? 'Resident' : 'Owner';
     const action = body.action;
     if (!['pause', 'resume', 'cancel'].includes(action)) {
       return { success: false, error: 'Work run action must be pause, resume, or cancel', timestamp: new Date().toISOString() };
@@ -2822,8 +2908,8 @@ export class HouseAPI {
       this.storage.addAgencyActivity?.({
         resident_id: residentId,
         activity_type: 'decision',
-        summary: 'Owner paused a long-running work run',
-        details: { work_run_id: run.id },
+        summary: `${actorLabel} paused a long-running work run`,
+        details: { work_run_id: run.id, actor },
       });
       return { success: true, data: { run: updated, current_slice: 'allowed_to_finish' }, timestamp: new Date().toISOString() };
     }
@@ -2848,8 +2934,8 @@ export class HouseAPI {
       this.storage.addAgencyActivity?.({
         resident_id: residentId,
         activity_type: 'decision',
-        summary: 'Owner resumed a long-running work run',
-        details: { work_run_id: run.id },
+        summary: `${actorLabel} resumed a long-running work run`,
+        details: { work_run_id: run.id, actor },
       });
       return { success: true, data: { run: updated }, timestamp: new Date().toISOString() };
     }
@@ -2870,7 +2956,7 @@ export class HouseAPI {
     // confirmed the current slice is terminal.
     this.storage.updateWorkRun(run.id, {
       status: 'paused',
-      error: 'Cancellation requested by House owner; waiting for the active slice to settle.',
+      error: `Cancellation requested by House ${actorLabel.toLowerCase()}; waiting for the active slice to settle.`,
     });
     let activeTurn = run.last_turn_id
       ? this.storage.getConversationTurn?.(run.last_turn_id) : null;
@@ -2879,7 +2965,7 @@ export class HouseAPI {
     if (activeTurn?.status === 'running') {
       if (turnStats?.turn_ids?.includes(activeTurn.id)) {
         cancellation = await this.cancelAgencyCycle(residentId, {
-          reason: 'Owner cancelled the long-running work run',
+          reason: `${actorLabel} cancelled the long-running work run`,
         });
         // The agency wrapper can settle between our initial status read and
         // cancelAgencyCycle(). Re-read durable House state before deciding
@@ -2906,7 +2992,7 @@ export class HouseAPI {
     }
     const cancelled = this.storage.updateWorkRun(run.id, {
       status: 'cancelled',
-      error: 'Cancelled by House owner.',
+      error: `Cancelled by House ${actorLabel.toLowerCase()}.`,
     });
     const updated = cancelled || this.storage.getWorkRun(run.id);
     const lifecycle = this.workStack?.list?.(residentId);
@@ -2915,15 +3001,15 @@ export class HouseAPI {
         (item.type === 'work_run' && item.source_id === run.id);
       if (!belongsToRun || !['pending', 'claimed'].includes(item.status)) continue;
       await this.workStack.settlePending(residentId, item.id, 'cancelled', {
-        reason: 'work_run_cancelled_by_owner',
+        reason: actor === 'resident' ? 'work_run_cancelled_by_resident' : 'work_run_cancelled_by_owner',
         work_run_id: run.id,
       });
     }
     this.storage.addAgencyActivity?.({
       resident_id: residentId,
       activity_type: 'decision',
-      summary: 'Owner cancelled a long-running work run',
-      details: { work_run_id: run.id, active_slice_cancelled: cancellation?.success === true },
+      summary: `${actorLabel} cancelled a long-running work run`,
+      details: { work_run_id: run.id, active_slice_cancelled: cancellation?.success === true, actor },
     });
     return { success: true, data: { run: updated, cancellation }, timestamp: new Date().toISOString() };
   }

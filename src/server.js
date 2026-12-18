@@ -401,6 +401,7 @@ export class HouseServer {
       houseLogDirectory: resolve(houseConfiguration.directoryPath, 'logs'),
     });
     this.toolExecutor = new ToolExecutor({
+      api: this.api,
       eventBus: this.eventBus,
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
@@ -3903,7 +3904,13 @@ export class HouseServer {
           return { statusCode: 200, body: this.api.listResidentWorkRuns(match[1], {
             limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 200),
             offset: Math.max(parseInt(query.offset) || 0, 0),
+            include_archived: query.include_archived === 'true' || query.include_archived === '1',
           }) };
+        }
+        match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const result = this.api.inspectResidentWorkRun(match[1], match[2]);
+          return { statusCode: result.success ? 200 : result.code === 'WORK_RUN_NOT_FOUND' ? 404 : 400, body: result };
         }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)\/interjections$/);
         if (match && method === 'POST') {
@@ -3928,10 +3935,13 @@ export class HouseServer {
         }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
         if (match && method === 'POST') {
-          const result = await this.api.controlResidentWorkRun(match[1], match[2], body || {});
+          const request = body || {};
+          const result = request.action === 'clear'
+            ? this.api.clearResidentWorkRun(match[1], match[2], 'owner')
+            : await this.api.controlResidentWorkRun(match[1], match[2], request, 'owner');
           return {
             statusCode: result.success ? 200 :
-              ['WORK_RUN_BLOCKED_UNCERTAIN', 'WORK_RUN_NOT_PAUSABLE'].includes(result.code) ? 409 : 400,
+              ['WORK_RUN_BLOCKED_UNCERTAIN', 'WORK_RUN_NOT_PAUSABLE', 'WORK_RUN_NOT_CLEARABLE'].includes(result.code) ? 409 : 400,
             body: result,
           };
         }

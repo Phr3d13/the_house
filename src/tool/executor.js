@@ -42,7 +42,7 @@ import {
 
 const TASK_STATUSES = new Set(['pending', 'in_progress', 'blocked', 'completed', 'cancelled']);
 const CHECKPOINT_STATUSES = new Set(['active', 'interrupted', 'completed', 'abandoned']);
-const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_model_store_triage', 'house_process_snapshot', 'house_workspace_write', 'house_start_work_run', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome']);
+const OWNER_APPROVAL_CAPABILITIES = new Set(['house_system_resources', 'house_model_store_triage', 'house_process_snapshot', 'house_workspace_write', 'house_start_work_run', 'house_manage_work_run', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome']);
 export const RESIDENT_BUILTIN_CAPABILITIES = Object.freeze({
   'builtin-datetime': 'house_datetime',
   datetime: 'house_datetime',
@@ -291,6 +291,7 @@ export class ToolExecutor {
   constructor(options = {}) {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
+    this.api = options.api || null;
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
       typeof this.storage?.getHouseUser === 'function' && typeof this.storage?.getResident === 'function'
@@ -652,7 +653,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       (capability === 'house_manage_memory_tags' && args.action === 'list') ||
       (['house_manage_intention', 'house_manage_desire', 'house_manage_interrupted_work'].includes(capability) && args.action === 'list') ||
@@ -758,7 +759,7 @@ export class ToolExecutor {
           // Recovery decisions are owner attestations about one exact
           // provider/capability operation. Do not inherit or create a
           // conversation-scoped session grant for these tools.
-          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome'].includes(capability) ||
+          sessionId: ['house_resolve_recovery_operation', 'house_resolve_provider_outcome', 'house_manage_work_run'].includes(capability) ||
              (capability === 'house_doctor' && args.action === 'reconcile_stale_work')
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
@@ -771,6 +772,7 @@ export class ToolExecutor {
             house_model_store_triage: 'Read the owner-configured existing Ollama model store, House pull-job history, and bounded rotating logs. Checks manifest/blob references and infers likely failure causes; does not read or hash large blob contents, rename files, repair, or delete anything.',
             house_process_snapshot: 'Read a bounded process-name/resource snapshot and listening TCP ports. No processes are started, stopped, or modified.',
             house_start_work_run: 'Queue a resident-owned multi-slice work run with a finite time budget. House processes it in bounded slices and preserves checkpoints. This does not enable scheduled autonomy.',
+            house_manage_work_run: `Perform the resident-requested ${String(args.action || 'unknown')} action on exact work run ${String(args.run_id || '').slice(0, 120)}. This write requires one-use owner approval. pause/resume/cancel change execution state; interject adds guidance for the next slice; clear only archives terminal runs from normal lists and retains their full history. Uncertain runs cannot be cleared.`,
             house_resolve_recovery_operation: `Record an owner-approved recovery decision for turn ${String(args.turn_id || '').slice(0, 80)}, call ${String(args.call_id || '').slice(0, 80)}. Requested decision: ${String(args.decision || '')}. Evidence supplied: ${String(args.evidence_note || '').slice(0, 700)}. This writes a formal owner review and may release the capability safety hold; it does not unpause the resident or authorize replay.`,
             house_resolve_provider_outcome: `Record provider recovery for House turn ${String(args.turn_id || '').slice(0, 80)}, provider request ${String(args.request_id || 'legacy untracked dispatch').slice(0, 120)} (${String(providerRecoveryPreflight?.target?.provider_id || 'legacy provider')}/${String(providerRecoveryPreflight?.target?.model_id || 'unknown model')}). Proposed decision: ${String(args.decision || '')}. Evidence: ${String(args.evidence_note || '').slice(0, 600)}. IMPORTANT: approving confirmed_provider_idle means YOU independently attest that the provider is no longer processing this request. Lease expiry, no response, and model reasoning are not proof. This does not resolve capability calls, unpause the resident, or authorize replay.`,
             house_doctor: `Reconcile the exact expired work claim ${String(args.work_item_id || '').slice(0, 100)} for patient ${String(args.resident_id || '').slice(0, 100)}. House will check the durable attempt journal; only a provably safe settlement or requeue is allowed. This never resumes or unpauses the patient, replays provider/tool calls, or overrides uncertainty.`,
@@ -2013,8 +2015,41 @@ export class ToolExecutor {
         data = {
           runs: this.storage.listWorkRuns(residentId, {
             limit: Number.isInteger(args.limit) ? args.limit : 20,
+            offset: Number.isInteger(args.offset) ? args.offset : 0,
+            include_archived: args.include_archived === true,
           }),
         };
+      } else if (capability === 'house_inspect_work_run') {
+        if (typeof this.api?.inspectResidentWorkRun !== 'function') {
+          throw new Error('House long-running work inspection is unavailable');
+        }
+        const result = this.api.inspectResidentWorkRun(residentId, args.run_id);
+        if (!result?.success) {
+          const error = new Error(result?.error || 'House could not inspect this work run.');
+          error.houseResult = result;
+          throw error;
+        }
+        data = result.data;
+      } else if (capability === 'house_manage_work_run') {
+        if (!this.api) throw new Error('House long-running work controls are unavailable');
+        let result;
+        if (args.action === 'interject') {
+          result = await this.api.interjectResidentWorkRun(
+            residentId, args.run_id, { content: args.content }, 'resident',
+          );
+        } else if (args.action === 'clear') {
+          result = this.api.clearResidentWorkRun(residentId, args.run_id, 'resident');
+        } else {
+          result = await this.api.controlResidentWorkRun(
+            residentId, args.run_id, { action: args.action }, 'resident',
+          );
+        }
+        if (!result?.success) {
+          const error = new Error(result?.error || 'House could not complete the work-run action.');
+          error.houseResult = result;
+          throw error;
+        }
+        data = result.data;
       } else if (capability === 'house_start_work_run') {
         if (provenance.agency_cycle === true) {
           throw new Error('A long-running work run can only be started from an owner-facing conversation, not an autonomous planning cycle');
@@ -2963,6 +2998,7 @@ export class ToolExecutor {
       return {
         success: false,
         error: error.message,
+        ...(error?.houseResult ? { data: error.houseResult } : {}),
         ...(!executionStarted || error?.not_executed === true ? { not_executed: true } : {}),
       };
     }
@@ -3159,10 +3195,24 @@ export class ToolExecutor {
           max_duration_hours: { type: 'integer', minimum: 1, maximum: 24, description: 'Total run budget in hours; defaults to five hours.' },
         }, required: ['title', 'objective'],
       }],
-      ['house_list_work_runs', 'List your recent and active House long-running work runs, including objective, status, deadline, completed slices, and next action.', {
+      ['house_list_work_runs', 'List your recent and active House long-running work runs, including objective, status, deadline, completed slices, and next action. Archived runs are hidden by default; set include_archived true to include cleared history.', {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+          include_archived: { type: 'boolean', description: 'Include previously cleared runs; defaults to false.' },
         },
+      }],
+      ['house_inspect_work_run', 'Inspect one of your own long-running work runs by the exact run_id from house_list_work_runs. Returns its full objective and state, latest checkpoint, the run-linked work-stack items, interjection history, and recovery reviews. This is read-only and does not require a separate owner approval.', {
+        type: 'object', properties: {
+          run_id: { type: 'string', minLength: 1, maxLength: 200 },
+        }, required: ['run_id'],
+      }],
+      ['house_manage_work_run', 'Manage one of your own House long-running work runs. Every action is a write and requires one-use owner approval even when this capability is enabled for you. Use house_list_work_runs then house_inspect_work_run to identify the exact run. pause stops future slices but lets a current slice finish; resume restarts a paused run when its deadline and safety checks permit; cancel stops the run through House cancellation checks and will remain blocked when backend cancellation or side effects are uncertain; interject adds guidance for the next slice boundary; clear archives a terminal run from ordinary lists while retaining all history. A queued/running/paused or blocked_uncertain run cannot be cleared: cancel it first and resolve uncertainty before clearing. This never deletes execution history.', {
+        type: 'object', properties: {
+          run_id: { type: 'string', minLength: 1, maxLength: 200 },
+          action: { type: 'string', enum: ['pause', 'resume', 'cancel', 'interject', 'clear'] },
+          content: { type: 'string', minLength: 1, maxLength: 2000, description: 'Required only for interject; the guidance is delivered at the next slice boundary.' },
+        }, required: ['run_id', 'action'],
       }],
       ['house_list_tool_history', 'List your own recorded native House capability calls across previous turns. Filter by exact capability, journal status, or House turn status; results are paginated and metadata-only. This covers the native House-text call journal, not older activity-only tool paths or non-native runtimes. Use house_read_tool_call with the exact turn_id and call_id to inspect bounded arguments/results. A succeeded call means its executor returned success, not that the call helped or the task was completed.', {
         type: 'object', properties: {
