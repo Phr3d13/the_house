@@ -155,7 +155,9 @@ func (s *Server) trackHouseInferenceRequest(requestID string) func(bool) {
 		s.inferenceStatuses = make(map[string]inferenceRequestStatus)
 	}
 	for id, status := range s.inferenceStatuses {
-		if now.Sub(status.updatedAt) > 10*time.Minute {
+		// Keep unconfirmed requests available for a late exact-slot callback.
+		// Confirmed records are diagnostic history and can expire normally.
+		if status.backendIdleConfirmed && now.Sub(status.updatedAt) > 10*time.Minute {
 			delete(s.inferenceStatuses, id)
 		}
 	}
@@ -174,19 +176,21 @@ func (s *Server) trackHouseInferenceRequest(requestID string) func(bool) {
 	s.inferenceStatuses[requestID] = inferenceRequestStatus{updatedAt: now}
 	s.inferenceStatusMu.Unlock()
 
-	var once sync.Once
 	return func(confirmed bool) {
-		once.Do(func() {
-			s.inferenceStatusMu.Lock()
-			status, ok := s.inferenceStatuses[requestID]
-			if ok {
-				status.finished = true
-				status.backendIdleConfirmed = confirmed
-				status.updatedAt = time.Now()
-				s.inferenceStatuses[requestID] = status
-			}
-			s.inferenceStatusMu.Unlock()
-		})
+		s.inferenceStatusMu.Lock()
+		defer s.inferenceStatusMu.Unlock()
+
+		status, ok := s.inferenceStatuses[requestID]
+		if !ok {
+			return
+		}
+		status.finished = true
+		// Backend-idle evidence is monotonic: an early negative observation
+		// may be upgraded by background slot reclamation, but later negative
+		// callbacks must never revoke positive proof.
+		status.backendIdleConfirmed = status.backendIdleConfirmed || confirmed
+		status.updatedAt = time.Now()
+		s.inferenceStatuses[requestID] = status
 	}
 }
 

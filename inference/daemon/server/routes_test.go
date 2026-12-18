@@ -2651,6 +2651,41 @@ func TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence(t *testi
 		t.Fatalf("status = %+v, want finished but not backend-idle-confirmed", status)
 	}
 
+	// Background slot reclamation may prove idle after the first callback
+	// returned false. The exact request status must accept that late evidence.
+	finish(true)
+	reconciled := httptest.NewRecorder()
+	reconciledContext, _ := gin.CreateTestContext(reconciled)
+	reconciledContext.Params = gin.Params{{Key: "requestID", Value: "house-request-123"}}
+	s.HouseInferenceRequestStatusHandler(reconciledContext)
+	var reconciledStatus struct {
+		RequestID            string `json:"request_id"`
+		Finished             bool   `json:"finished"`
+		BackendIdleConfirmed bool   `json:"backend_idle_confirmed"`
+	}
+	if err := json.Unmarshal(reconciled.Body.Bytes(), &reconciledStatus); err != nil {
+		t.Fatal(err)
+	}
+	if !reconciledStatus.Finished || !reconciledStatus.BackendIdleConfirmed {
+		t.Fatalf("late confirmation status = %+v, want finished and backend-idle-confirmed", reconciledStatus)
+	}
+
+	// A stale negative callback must never revoke positive confirmation.
+	finish(false)
+	regressed := httptest.NewRecorder()
+	regressedContext, _ := gin.CreateTestContext(regressed)
+	regressedContext.Params = gin.Params{{Key: "requestID", Value: "house-request-123"}}
+	s.HouseInferenceRequestStatusHandler(regressedContext)
+	var regressedStatus struct {
+		BackendIdleConfirmed bool `json:"backend_idle_confirmed"`
+	}
+	if err := json.Unmarshal(regressed.Body.Bytes(), &regressedStatus); err != nil {
+		t.Fatal(err)
+	}
+	if !regressedStatus.BackendIdleConfirmed {
+		t.Fatal("backend-idle confirmation regressed after a stale negative callback")
+	}
+
 	missing := httptest.NewRecorder()
 	missingContext, _ := gin.CreateTestContext(missing)
 	missingContext.Params = gin.Params{{Key: "requestID", Value: "not-recorded"}}
