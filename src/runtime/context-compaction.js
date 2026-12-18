@@ -312,6 +312,36 @@ function buildExchangeSummary(assistantMessage, toolMessages) {
 }
 
 /**
+ * Derive a conservative character budget from the context window that the
+ * provider actually allocated to its running model. The estimate deliberately
+ * reserves output space and headroom, and includes the tool schemas that are
+ * sent beside the messages. Unknown context windows retain the conservative
+ * legacy limit rather than guessing from a model's native maximum.
+ */
+export function contextCompactionBudgetChars({
+  contextWindow,
+  outputTokens = 2048,
+  toolSchemaChars = 0,
+  maxChars = DEFAULT_CONTEXT_COMPACTION_THRESHOLD_CHARS,
+} = {}) {
+  if (!Number.isSafeInteger(maxChars) || maxChars < 1000) {
+    throw new TypeError('Context compaction maxChars must be an integer of at least 1000');
+  }
+  if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 ||
+      !Number.isSafeInteger(toolSchemaChars) || toolSchemaChars < 0) {
+    throw new TypeError('Context compaction output and tool-schema estimates must be non-negative integers');
+  }
+  if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) return maxChars;
+
+  const headroomTokens = Math.max(outputTokens, Math.ceil(contextWindow * 0.2));
+  const promptTokens = Math.max(1, contextWindow - headroomTokens);
+  // Two and a half characters per token is intentionally conservative for
+  // mixed natural-language, JSON, and source-code tool output.
+  const messageBudget = Math.floor(promptTokens * 2.5) - toolSchemaChars;
+  return Math.max(1000, Math.min(maxChars, messageBudget));
+}
+
+/**
  * Replace the oldest complete tool exchanges with compact assistant history
  * typed, re-fetchable history references until the context is under the threshold.
  *
