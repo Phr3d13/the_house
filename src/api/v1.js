@@ -2826,6 +2826,13 @@ export class HouseAPI {
     if (!run || run.resident_id !== residentId) {
       return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
     }
+    if (run.archived_at) {
+      return {
+        success: true,
+        data: { run, archived: true, already_archived: true, history_retained: true },
+        timestamp: new Date().toISOString(),
+      };
+    }
     if (!['completed', 'failed', 'cancelled', 'expired'].includes(run.status)) {
       const error = run.status === 'blocked_uncertain'
         ? 'This run has unresolved provider/tool outcomes and cannot be cleared. Reconcile the safety hold first.'
@@ -2873,13 +2880,6 @@ export class HouseAPI {
         success: false, code: 'WORK_RUN_NOT_CLEARABLE',
         error: 'A provider/tool outcome or structural recovery hold remains unresolved. Reconcile it before clearing any run.',
         data: { run, provider_outcomes: providerOutcomes, capability_outcomes: capabilityOutcomes },
-        timestamp: new Date().toISOString(),
-      };
-    }
-    if (run.archived_at) {
-      return {
-        success: true,
-        data: { run, archived: true, already_archived: true, history_retained: true },
         timestamp: new Date().toISOString(),
       };
     }

@@ -153,6 +153,13 @@ test('uncertain and active work runs cannot be cleared or hidden', async t => {
   assert.equal(activeResult.code, 'WORK_RUN_NOT_CLEARABLE');
   assert.equal(storage.getWorkRun(active.id).archived, false);
 
+  const expired = createRun(storage, resident, conversation, { title: 'Expired run' });
+  storage.updateWorkRun(expired.id, { status: 'expired', last_turn_id: 'missing-turn-id' });
+  const expiredResult = api.clearResidentWorkRun(resident.id, expired.id);
+  assert.equal(expiredResult.success, false);
+  assert.equal(expiredResult.code, 'WORK_RUN_NOT_CLEARABLE',
+    'an expired run with an unprovable last turn must remain visible');
+
   const uncertain = createRun(storage, resident, conversation, { title: 'Uncertain run' });
   storage.updateWorkRun(uncertain.id, { status: 'blocked_uncertain' });
   const uncertainResult = api.clearResidentWorkRun(resident.id, uncertain.id);
