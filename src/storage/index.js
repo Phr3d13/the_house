@@ -1774,8 +1774,8 @@ export class DatabaseStorage {
       cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
     const hasMessageCursor = Boolean(
-      (typeof options.after_message_id === 'string' && options.after_message_id) ||
-      (typeof options.before_message_id === 'string' && options.before_message_id)
+      options.order_by_rowid === true ||
+      (typeof options.after_message_id === 'string' && options.after_message_id)
     );
     if (hasMessageCursor) {
       params[':after_message_id'] = options.after_message_id;
