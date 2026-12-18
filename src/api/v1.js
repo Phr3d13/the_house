@@ -1327,9 +1327,11 @@ export class HouseAPI {
     const data = {
       ...result,
       data: (result.data || []).map(resident => {
+        const controls = typeof this.storage.listResidentCapabilityControls === "function"
+          ? this.storage.listResidentCapabilityControls(resident.id)
+          : [];
         const capabilityOverrides = new Map(
-          this.storage.listResidentCapabilityControls(resident.id)
-            .map(item => [item.capability, item.enabled === true]),
+          controls.map(item => [item.capability, item.enabled === true]),
         );
         const enabledCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
           capabilityOverrides.has(capability)
