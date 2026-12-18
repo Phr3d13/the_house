@@ -1773,7 +1773,10 @@ export class DatabaseStorage {
       params[':before_message_id'] = options.before_message_id;
       cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
-    const hasMessageCursor = typeof options.after_message_id === 'string' && options.after_message_id;
+    const hasMessageCursor = Boolean(
+      (typeof options.after_message_id === 'string' && options.after_message_id) ||
+      (typeof options.before_message_id === 'string' && options.before_message_id)
+    );
     if (hasMessageCursor) {
       params[':after_message_id'] = options.after_message_id;
       cursorClauses.push('rowid > (SELECT rowid FROM conversation_messages WHERE id = :after_message_id AND conversation_id = :conversation_id)');
