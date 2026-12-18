@@ -46,3 +46,25 @@ test('resident rest remains visible when scheduled autonomy is disabled', () => 
   );
   assert.match(client, /if \(type === "turn.completed"\) \{[\s\S]*?void refreshResidentLifecycles\(\);/);
 });
+
+test('resident manager replaces the selected-only editor action and exposes all-resident visibility controls', () => {
+  assert.match(html, /id="residentManagerBtn">Resident Manager/);
+  assert.doesNotMatch(html, /id="editResidentBtn"|Edit Selected Resident/);
+  assert.match(html, /id="residentManagerModal"/);
+  assert.match(html, /id="residentManagerSearch"/);
+  assert.match(html, /id="residentManagerList"/);
+  assert.match(client, /function renderResidentManager\(\)/);
+  assert.match(client, /function updateResidentSidebarVisibility\(resident, checkbox\)/);
+  assert.match(client, /body: JSON\.stringify\(\{ sidebar_visible: checkbox\.checked \}\)/);
+  assert.match(client, /currentAccessRole === "user" \|\| resident\.sidebar_visible !== false/);
+  assert.match(client, /async function openResidentEditor\(residentId = selectedResidentId\)/);
+  assert.match(client, /const resident = residents\.find\(item => item\.id === editingResidentId\)/);
+  assert.match(client, /Edit profile, autonomy & permissions/);
+  assert.match(client, /does not change participation or access/i);
+});
+
+test('resident manager loads every paginated resident instead of only the first page', () => {
+  assert.match(client, /residents\?page=1&perPage=200/);
+  assert.match(client, /page=\$\{page\}&perPage=200/);
+  assert.match(client, /for \(let page = 2; page <= totalPages; page \+= 1\)/);
+});
