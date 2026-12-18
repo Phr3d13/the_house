@@ -1267,6 +1267,25 @@ test('system safety holds are separate from owner pauses and require an explicit
   assert.equal(awake.success, true);
 });
 
+test('a changed House safety-hold reason creates a new Doctor page without duplicating repeat sweeps', async () => {
+  const storage = createStorage();
+  let nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+  const stack = new ResidentWorkStack({ storage, now: () => new Date(nowMs += 1000) });
+  const pages = [];
+  stack.setSystemPauseHandler(async (residentId, pause) => pages.push({ residentId, ...pause }));
+
+  await stack.setMode('resident-system-reason-change', 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  await stack.setMode('resident-system-reason-change', 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  assert.equal(pages.length, 1);
+
+  await stack.setMode('resident-system-reason-change', 'asleep', 'capability_outcome_uncertain', { allowPending: true });
+  assert.equal(pages.length, 2);
+  assert.equal(pages[1].pause_reason, 'capability_outcome_uncertain');
+  assert.notEqual(pages[1].incident_id, pages[0].incident_id);
+  await stack.setMode('resident-system-reason-change', 'asleep', 'capability_outcome_uncertain', { allowPending: true });
+  assert.equal(pages.length, 2);
+});
+
 test('legacy system holds stored in the owner-pause field migrate to the system-pause field', async () => {
   const storage = createStorage();
   storage.updateResidentAutonomySettings('legacy-system-hold', {

@@ -1004,7 +1004,8 @@ export class ResidentWorkStack {
         state.current_intention_id = null;
       }
       state.reason = reason;
-      const systemPauseStarted = mode === 'asleep' && SYSTEM_PAUSE_REASONS.has(reason) && state.system_paused !== true;
+      const systemPauseStarted = mode === 'asleep' && SYSTEM_PAUSE_REASONS.has(reason) &&
+        (state.system_paused !== true || state.system_pause_reason !== reason);
       if (systemPauseStarted) {
         const pausedAt = this.now().toISOString();
         state.system_paused = true;
