@@ -132,6 +132,7 @@ export class OllamaInferenceAdapter {
     this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
     this.dispatcherClosePromise = null;
     this.visionCapabilityCache = new Map();
+    this.contextWindowCache = new Map();
   }
 
   /**
@@ -294,8 +295,14 @@ export class OllamaInferenceAdapter {
       const body = await response.json();
       if (!Array.isArray(body.models)) return null;
       const model = body.models.find(item => item?.name === modelId || item?.model === modelId);
-      return Number.isSafeInteger(model?.context_length) && model.context_length > 0
-        ? model.context_length : null;
+      if (Number.isSafeInteger(model?.context_length) && model.context_length > 0) {
+        this.contextWindowCache.set(modelId, model.context_length);
+        return model.context_length;
+      }
+      // A slow capability call may let Ollama unload the model between steps.
+      // Keep the last observed allocation for that model; House's daemon
+      // configuration is stable for the lifetime of this adapter.
+      return this.contextWindowCache.get(modelId) ?? null;
     } catch {
       // Context discovery is best-effort. The caller keeps House's conservative
       // fallback budget when Ollama cannot report the loaded allocation.
