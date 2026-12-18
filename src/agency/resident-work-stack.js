@@ -153,6 +153,13 @@ export class ResidentWorkStack {
         recovered_checkpoint_ids: Array.isArray(stored.recovered_checkpoint_ids) ? stored.recovered_checkpoint_ids.filter(value => typeof value === 'string').slice(-1000) : [],
         desires: Array.isArray(stored.desires) ? stored.desires : [],
         intentions: Array.isArray(stored.intentions) ? stored.intentions : [],
+        tool_bench: {
+          tools: Array.isArray(stored.tool_bench?.tools)
+            ? [...new Set(stored.tool_bench.tools.filter(name =>
+              typeof name === 'string' && /^house_[a-z0-9_]{1,120}$/.test(name),
+            ))].slice(0, 100)
+            : [],
+        },
         // Derive classification for legacy lifecycle items written before
         // this field existed; the work type remains the authoritative source.
         items: Array.isArray(stored.items) ? stored.items.map(item => ({
@@ -239,6 +246,13 @@ export class ResidentWorkStack {
         changed_at: this.now().toISOString(),
         desires: Array.isArray(state.desires) ? state.desires.slice(-100) : [],
         intentions: Array.isArray(state.intentions) ? state.intentions.slice(-100) : [],
+        tool_bench: {
+          tools: Array.isArray(state.tool_bench?.tools)
+            ? [...new Set(state.tool_bench.tools.filter(name =>
+              typeof name === 'string' && /^house_[a-z0-9_]{1,120}$/.test(name),
+            ))].slice(0, 100)
+            : [],
+        },
         items: boundedItems,
       },
     };
@@ -1573,6 +1587,62 @@ export class ResidentWorkStack {
     }, 0);
   }
 
+  /** Return the resident's durable tool inventory. Schemas and permissions are never stored here. */
+  getToolBench(residentId) {
+    const { state } = this.#read(residentId);
+    return JSON.parse(JSON.stringify(state.tool_bench));
+  }
+
+  /**
+   * Change the resident's persistent tool inventory. Store names only: every
+   * turn must rehydrate schemas from the resident's current capability grants.
+   */
+  updateToolBench(residentId, { action, tools = [] } = {}) {
+    if (!['pick_up', 'put_down', 'put_down_all'].includes(action)) {
+      throw notExecutedError('Tool bench action must be pick_up, put_down, or put_down_all');
+    }
+    if (!Array.isArray(tools) || tools.length > 100 ||
+        tools.some(name => typeof name !== 'string' || !/^house_[a-z0-9_]{1,120}$/.test(name))) {
+      throw notExecutedError('Tool bench tools must be an array of up to 100 exact House capability names');
+    }
+    const requested = [...new Set(tools)];
+    if (action === 'pick_up' && requested.length === 0) {
+      throw notExecutedError('Tool bench pick_up requires at least one exact tool name');
+    }
+    if (action === 'put_down' && requested.length === 0) {
+      throw notExecutedError('Tool bench put_down requires at least one exact tool name');
+    }
+
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const current = new Set(state.tool_bench.tools);
+      const added = [];
+      const removed = [];
+      if (action === 'pick_up') {
+        for (const name of requested) {
+          if (current.has(name)) continue;
+          if (current.size >= 100) {
+            throw notExecutedError('Resident tool inventory is full (100 tools); put down tools before picking up more');
+          }
+          current.add(name);
+          added.push(name);
+        }
+      } else if (action === 'put_down') {
+        for (const name of requested) {
+          if (current.delete(name)) removed.push(name);
+        }
+      } else {
+        removed.push(...current);
+        current.clear();
+      }
+      state.tool_bench = { tools: [...current] };
+      this.#write(residentId, settings, state);
+      houseDebug.log('tool_bench', 'inventory_changed', {
+        resident_id: residentId, action, added, removed, tool_count: current.size,
+      });
+      return { success: true, action, added, removed, tools: [...current], tool_count: current.size };
+    });
+  }
   list(residentId) {
     const { state } = this.#read(residentId);
     return JSON.parse(JSON.stringify(state));
