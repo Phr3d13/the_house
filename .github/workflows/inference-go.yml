@@ -46,7 +46,7 @@ jobs:
       - name: Run targeted cancellation regression tests
         working-directory: inference/daemon
         run: |
-          go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle)$'
+          go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle)$'
           go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence)$'
 
   full-suite:
