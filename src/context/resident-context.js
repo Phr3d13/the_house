@@ -11,9 +11,9 @@ import { houseDebug } from '../diagnostics/debug-logger.js';
  */
 
 const DEFAULT_LIMITS = Object.freeze({
-  history_messages: 24,
-  history_message_chars: 6000,
-  history_total_chars: 18000,
+  history_messages: 12,
+  history_message_chars: 3000,
+  history_total_chars: 8000,
   goals: 8,
   goal_field_chars: 2000,
   tasks: 12,
@@ -110,6 +110,11 @@ export function buildHouseResidentContext({
       historicalCycleSources.has(message.metadata?.source) &&
       typeof message.id === 'string')
     .map(message => message.id));
+  const isVisibleHistoryMessage = (message, cyclePromptIds) =>
+    Boolean(message && ['user', 'assistant'].includes(message.role) &&
+      typeof message.content === 'string' &&
+      !cyclePromptIds.has(message.id) &&
+      !cyclePromptIds.has(message.metadata?.reply_to_message_id));
   const describeVerifiedSender = rawSender => {
     if (!rawSender || typeof rawSender.id !== 'string' || !rawSender.id.trim()) return null;
     if (rawSender.kind === 'resident') {
@@ -155,15 +160,19 @@ export function buildHouseResidentContext({
   let remainingHistoryChars = historyTotalChars;
   const newestHistory = [];
   const orderedRawHistory = rawHistory || [];
+  let handoffMessage = null;
+  let handoffReason = null;
   for (let index = orderedRawHistory.length - 1; index >= 0; index -= 1) {
     const message = orderedRawHistory[index];
-    if (!message || message.id === currentMessageId ||
-        historicalCyclePromptIds.has(message.id) ||
-        historicalCyclePromptIds.has(message.metadata?.reply_to_message_id) ||
-        !['user', 'assistant'].includes(message.role) ||
-        typeof message.content !== 'string') continue;
-    if (remainingHistoryChars <= 0) break;
-    const content = boundedText(message.content, Math.min(historyMessageChars, remainingHistoryChars));
+    if (!isVisibleHistoryMessage(message, historicalCyclePromptIds) ||
+        message.id === currentMessageId) continue;
+    if (remainingHistoryChars <= 0) {
+      handoffMessage = message;
+      handoffReason = 'history_window_boundary';
+      break;
+    }
+    const contentLimit = Math.min(historyMessageChars, remainingHistoryChars);
+    const content = boundedText(message.content, contentLimit);
     if (!content) continue;
     const rawSender = message.metadata?.sender;
     const sender = describeVerifiedSender(rawSender);
@@ -174,8 +183,52 @@ export function buildHouseResidentContext({
       ...(sender ? { sender } : {}),
     });
     remainingHistoryChars -= content.length;
+    if (content.length < message.content.length) {
+      // This event is present only as a clipped excerpt. Point back to the
+      // exact source record so the resident can recover its full text later.
+      handoffMessage = message;
+      handoffReason = 'message_truncated';
+      break;
+    }
   }
+
+  // If the bounded message count, rather than the character budget, clipped
+  // the history, locate the nearest older human/assistant message. Internal
+  // House cycle directives and their paired replies are not useful handoff
+  // anchors, so skip them while scanning a small bounded tail.
+  if (!handoffMessage && offset > 0 && typeof storage.listConversationMessages === 'function') {
+    let scanEnd = offset;
+    let scanned = 0;
+    while (scanEnd > 0 && scanned < 160 && !handoffMessage) {
+      const batchSize = Math.min(40, scanEnd, 160 - scanned);
+      const batchOffset = scanEnd - batchSize;
+      const earlier = storage.listConversationMessages(conversationId, {
+        limit: batchSize, offset: batchOffset, ...historyBoundary,
+      }) || [];
+      const earlierCyclePromptIds = new Set(earlier
+        .filter(message => message?.role === 'user' &&
+          historicalCycleSources.has(message.metadata?.source) &&
+          typeof message.id === 'string')
+        .map(message => message.id));
+      for (let index = earlier.length - 1; index >= 0; index -= 1) {
+        const message = earlier[index];
+        if (!isVisibleHistoryMessage(message, earlierCyclePromptIds)) continue;
+        handoffMessage = message;
+        handoffReason = 'history_window_boundary';
+        break;
+      }
+      scanned += earlier.length;
+      scanEnd = batchOffset;
+    }
+  }
+
   const history = newestHistory.reverse();
+  const experienceHandoff = handoffMessage ? Object.freeze({
+    experience_id: 'message:' + boundedText(handoffMessage.id, 200),
+    kind: 'conversation_message',
+    occurred_at: handoffMessage.created_at || null,
+    reason: handoffReason || 'history_window_boundary',
+  }) : null;
   const conversationFocus = Object.freeze({
     version: 1, lookback_messages: 12,
     scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
@@ -348,6 +401,7 @@ export function buildHouseResidentContext({
     resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
     conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
     conversation_history: JSON.stringify(history).length,
+    experience_handoff: JSON.stringify(experienceHandoff).length,
     current_speaker: JSON.stringify(currentSender).length,
     conversation_focus: JSON.stringify(conversationFocus).length,
     goals: JSON.stringify(goals).length,
@@ -381,6 +435,7 @@ export function buildHouseResidentContext({
       ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
     }),
     conversation_history: freezeRows(history),
+    experience_handoff: experienceHandoff,
     current_speaker: currentSender ? Object.freeze(currentSender) : null,
     conversation_focus: conversationFocus,
     social_confidentiality_policy: socialConfidentialityPolicy,
@@ -393,6 +448,7 @@ export function buildHouseResidentContext({
     recent_checkpoints: freezeRows(recentCheckpoints),
     included: Object.freeze({
       history_messages: history.length,
+      experience_handoff: Boolean(experienceHandoff),
       current_speaker_verified: Boolean(currentSender),
       conversation_focus_messages: Math.min(history.length, conversationFocus.lookback_messages),
       goals: goals.length,
@@ -415,6 +471,10 @@ export function buildHouseResidentContext({
       source_messages: Array.isArray(rawHistory) ? rawHistory.length : 0,
       included_messages: history.length,
       included_characters: history.reduce((total, message) => total + message.content.length, 0),
+      experience_handoff: experienceHandoff ? {
+        experience_id: experienceHandoff.experience_id,
+        reason: experienceHandoff.reason,
+      } : null,
     },
     goals: { included: goals.length },
     tasks: { included: tasks.length },
