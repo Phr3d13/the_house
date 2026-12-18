@@ -212,6 +212,19 @@ test('House startup refresh backfills legacy system holds for already-appointed 
   assert.equal(pages[0].payload.page_kind, 'system_pause_review');
 });
 
+test('a House system safety hold blocks direct agency cycles regardless of caller source', async () => {
+  const fixture = makeDoctorPagerFixture();
+  const api = new HouseAPI(fixture.storage, { runtime: { isInitialized: true } });
+  await api.workStack.setMode('patient-a', 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+
+  const directOwnerCycle = await api.runAgencyCycle('patient-a', { timeout: 1000 }, { source: 'owner' });
+  assert.equal(directOwnerCycle.success, false);
+  assert.equal(directOwnerCycle.code, 'PROVIDER_OUTCOME_UNCERTAIN');
+  assert.match(directOwnerCycle.error, /system safety hold/i);
+  assert.equal(api.workStack.list('patient-a').owner_paused, false);
+  assert.equal(api.workStack.list('patient-a').system_paused, true);
+});
+
 test('normal resident rest and owner-paused residents do not produce Doctor backfill pages', async () => {
   const fixture = makeDoctorPagerFixture({
     extraResidents: [{
