@@ -270,8 +270,11 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       ? options.before_message_id : null;
     const requestedBoundary = requestedBoundaryId
       ? storage.getConversationMessage(requestedBoundaryId) : null;
-    const boundaryMessage = requestedBoundary?.conversation_id === conversation.id
-      ? requestedBoundary : null;
+    if (requestedBoundaryId &&
+        (!requestedBoundary || requestedBoundary.conversation_id !== conversation.id)) {
+      return { found: false, experience_id: experienceId, events: [] };
+    }
+    const boundaryMessage = requestedBoundary || null;
     if (boundaryMessage) {
       const targetPosition = storage.countConversationMessages(conversation.id, {
         before_message_id: target.id,
@@ -297,8 +300,11 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       after_message_id: target.id,
       ...(boundaryMessage ? { before_message_id: boundaryMessage.id } : {}),
     };
-    const afterCount = storage.countConversationMessages(conversation.id, afterCursor);
-    const after = radius > 0 ? storage.listConversationMessages(conversation.id, {
+    const afterCount = boundaryMessage
+      ? storage.countConversationMessages(conversation.id, afterCursor) : 0;
+    // Without a current-turn snapshot boundary, do not include messages after
+    // the target: they may have been queued after the prompt being answered.
+    const after = radius > 0 && boundaryMessage ? storage.listConversationMessages(conversation.id, {
       limit: radius,
       ...afterCursor,
     }) : [];
