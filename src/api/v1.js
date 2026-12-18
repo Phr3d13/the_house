@@ -5479,6 +5479,10 @@ export class HouseAPI {
       this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
+        error_code: 'runtime_unavailable',
+        retryable: false,
+        side_effects_possible: false,
+        dispatch_state: runtimeDispatchState || 'unknown',
       });
       return ApiResponseSchema.parse({
         success: true,
@@ -5964,7 +5968,13 @@ export class HouseAPI {
         if (interruptedTurn && ['running', 'interrupted'].includes(interruptedTurn.status)) {
           await this.#emitRegisteredTurnEvent(turn.id, 'turn.uncertain', {
             error: interruptedTurn.error || uncertaintyReason,
+            error_code: runtimeError.code ||
+              (runtimeError.houseRuntimeCapabilityOutcomeUncertain === true
+                ? 'capability_outcome_uncertain' : 'provider_outcome_uncertain'),
             outcome_uncertain: true,
+            side_effects_possible: runtimeError.houseRuntimeCapabilityOutcomeUncertain === true,
+            dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched'
+              : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
           });
         }
         return ApiResponseSchema.parse({
@@ -5988,6 +5998,11 @@ export class HouseAPI {
       this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
+        error_code: runtimeError.code || 'runtime_failure',
+        retryable: runtimeError.retryable === true,
+        side_effects_possible: runtimeError.houseRuntimeSideEffects === true,
+        dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched'
+          : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
       });
       return ApiResponseSchema.parse({
         success: true,
