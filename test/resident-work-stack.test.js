@@ -1448,14 +1448,14 @@ test('resident tool inventory persists across stack instances until tools are ex
 
 test('resident tool inventory rejects unknown actions and malformed capability names without changing state', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
-  await assert.rejects(
-    stack.updateToolBench('resident-tool-bench-validation', {
+  assert.throws(
+    () => stack.updateToolBench('resident-tool-bench-validation', {
       action: 'pick_up', tools: ['house_workspace_read', 'not-a-house-tool'],
     }),
     /exact House capability names/,
   );
-  await assert.rejects(
-    stack.updateToolBench('resident-tool-bench-validation', {
+  assert.throws(
+    () => stack.updateToolBench('resident-tool-bench-validation', {
       action: 'clear_everything',
     }),
     /Tool bench action/,

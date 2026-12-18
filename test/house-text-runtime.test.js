@@ -3162,10 +3162,22 @@ test('native runtime lists categories and picks up a complete permitted category
       return [readDefinition, searchDefinition, writeDefinition];
     },
     capability_bench: async ({ action, tools = [] }) => {
-      if (action === 'pick_up') for (const name of tools) held.add(name);
-      else if (action === 'put_down') for (const name of tools) held.delete(name);
-      else if (action === 'put_down_all') held.clear();
-      return { success: true, tools: [...held] };
+      const added = [];
+      const removed = [];
+      if (action === 'pick_up') {
+        for (const name of tools) {
+          if (!held.has(name)) added.push(name);
+          held.add(name);
+        }
+      } else if (action === 'put_down') {
+        for (const name of tools) {
+          if (held.delete(name)) removed.push(name);
+        }
+      } else if (action === 'put_down_all') {
+        removed.push(...held);
+        held.clear();
+      }
+      return { success: true, added, removed, tools: [...held] };
     },
     capability_executor: async (name, args, _signal, lifecycle) => {
       await lifecycle.onExecutionStarting();
