@@ -2832,6 +2832,50 @@ export class HouseAPI {
         : `A work run in ${run.status} state cannot be cleared. Pause or cancel it first, then clear it after the run is terminal.`;
       return { success: false, code: 'WORK_RUN_NOT_CLEARABLE', error, data: { run }, timestamp: new Date().toISOString() };
     }
+
+    // Terminal status is necessary but not sufficient. In particular, the
+    // deadline-expiry reconciliation path must never make uncertain work
+    // disappear merely by setting the run status to "expired".
+    const lifecycle = this.workStack?.list?.(residentId);
+    if (!lifecycle || !Array.isArray(lifecycle.items)) {
+      return { success: false, code: 'WORK_RUN_NOT_CLEARABLE', error: 'House cannot verify the run-linked work queue, so this run cannot be cleared safely.', data: { run }, timestamp: new Date().toISOString() };
+    }
+    const runItems = lifecycle.items.filter(item =>
+      item?.payload?.work_run_id === run.id ||
+      (item?.type === 'work_run' && item?.source_id === run.id));
+    const unsettledItems = runItems.filter(item => ['pending', 'claimed'].includes(item.status));
+    if (unsettledItems.length) {
+      return {
+        success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+        error: 'This run still has pending or claimed work items. Settle the exact work items before clearing it.',
+        data: { run, unsettled_work_item_ids: unsettledItems.map(item => item.id) },
+        timestamp: new Date().toISOString(),
+      };
+    }
+    if (run.last_turn_id) {
+      const lastTurn = this.storage.getConversationTurn?.(run.last_turn_id);
+      if (!lastTurn || lastTurn.resident_id !== residentId ||
+          !['completed', 'failed', 'cancelled'].includes(lastTurn.status)) {
+        return {
+          success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+          error: 'House cannot prove the run’s last turn is settled. Inspect and reconcile that turn before clearing the run.',
+          data: { run, last_turn: lastTurn || null },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+    const providerOutcomes = this.#listResidentProviderRecovery(residentId);
+    const capabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
+    if (providerOutcomes.length || capabilityOutcomes.length ||
+        ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason) ||
+        run.recovery_requires_owner_attestation === true) {
+      return {
+        success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+        error: 'A provider/tool outcome or structural recovery hold remains unresolved. Reconcile it before clearing any run.',
+        data: { run, provider_outcomes: providerOutcomes, capability_outcomes: capabilityOutcomes },
+        timestamp: new Date().toISOString(),
+      };
+    }
     if (run.archived_at) {
       return {
         success: true,
