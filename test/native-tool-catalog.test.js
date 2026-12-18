@@ -32,7 +32,7 @@ test('catalog-first prompt forbids calling names from the capability inventory b
   assert.match(runtimeSource, /Names shown by house_list_capabilities are inventory metadata, not callable tools/);
   assert.match(runtimeSource, /action="pick_up"/);
   assert.match(runtimeSource, /action="put_down"/);
-  assert.match(runtimeSource, /automatically puts each one down after its first invocation/);
+  assert.match(runtimeSource, /By default House puts each tool down automatically after its first execution/);
 });
 
 test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
