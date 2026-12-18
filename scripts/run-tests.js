@@ -23,9 +23,14 @@ if (testFiles.length === 0) {
 
 const watch = process.argv.includes('--watch');
 const timings = process.argv.includes('--timings');
+const testTimeoutMs = Number(process.env.HOUSE_TEST_CASE_TIMEOUT_MS || 60_000);
+if (!Number.isSafeInteger(testTimeoutMs) || testTimeoutMs < 1000 || testTimeoutMs > 15 * 60 * 1000) {
+  throw new TypeError('HOUSE_TEST_CASE_TIMEOUT_MS must be an integer between 1000ms and 900000ms');
+}
 const args = [
   '--test',
   '--test-concurrency=1',
+  `--test-timeout=${testTimeoutMs}`,
   ...(timings ? ['--test-reporter=spec'] : []),
   ...(watch ? ['--watch'] : []),
   ...testFiles,
