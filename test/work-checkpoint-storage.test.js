@@ -1173,6 +1173,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
     -- Rewind the work-run archive migration as well as its version marker.
+    DROP INDEX IF EXISTS idx_house_work_runs_resident_archive;
     ALTER TABLE house_work_runs DROP COLUMN archived_at;
     DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     DROP INDEX IF EXISTS idx_conversations_resident_id;
