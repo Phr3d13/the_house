@@ -164,7 +164,8 @@ test('uncertain and active work runs cannot be cleared or hidden', async t => {
     resident_id: expiredResident.id,
   });
   const expired = createRun(storage, expiredResident, expiredConversation, { title: 'Expired run' });
-  storage.updateWorkRun(expired.id, { status: 'expired', last_turn_id: 'missing-turn-id' });
+  storage.db.prepare('UPDATE house_work_runs SET status = ?, last_turn_id = ? WHERE id = ?')
+    .run('expired', 'missing-turn-id', expired.id);
   const expiredResult = api.clearResidentWorkRun(expiredResident.id, expired.id);
   assert.equal(expiredResult.success, false);
   assert.equal(expiredResult.code, 'WORK_RUN_NOT_CLEARABLE',
