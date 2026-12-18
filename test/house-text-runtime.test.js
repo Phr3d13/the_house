@@ -2872,10 +2872,11 @@ test('interactive conversation turn yields at a safe provider boundary for a tar
 });
 
 
-test('native runtime advertises only the tool catalog, exposes discovered schemas on the next inference, and resets them next turn', async () => {
+test('native runtime keeps picked-up tools in the resident inventory across turns', async () => {
   const calls = [];
   const executions = [];
   const journal = [];
+  const heldTools = new Set();
   const webSearchDefinition = {
     type: 'function',
     function: {
@@ -2894,55 +2895,36 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     function: {
       name: 'house_workspace_write',
       description: 'Create, update, or delete files in the workspace.',
-      parameters: {
-        type: 'object',
-        properties: { operation: { type: 'string' }, path: { type: 'string' } },
-        required: ['operation', 'path'],
-      },
+      parameters: { type: 'object', properties: { operation: { type: 'string' }, path: { type: 'string' } } },
     },
   };
   const broker = {
     async execute(request, options) {
-      calls.push({
-        request_id: request.request_id,
-        tools: structuredClone(request.tools || []),
-        messages: structuredClone(request.messages || []),
-      });
+      calls.push({ tools: structuredClone(request.tools || []), messages: structuredClone(request.messages || []) });
       await options.onDispatch?.();
-
       if (calls.length === 1) {
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: {
-            id: 'catalog-call-1',
-            name: HOUSE_TOOL_CATALOG_NAME,
-            arguments: { action: 'pick_up', query: 'search the web for current documentation' },
-          },
+          data: { id: 'catalog-call-1', name: HOUSE_TOOL_CATALOG_NAME,
+            arguments: { action: 'pick_up', query: 'search the web for current documentation' } },
         });
-        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
-      }
-      if (calls.length === 2) {
+      } else if (calls.length === 2) {
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: {
-            id: 'web-search-call-1',
-            name: 'house_web_search',
-            arguments: { query: 'Ollama API documentation' },
-          },
+          data: { id: 'web-search-call-1', name: 'house_web_search', arguments: { query: 'Ollama API documentation' } },
         });
-        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: calls.length === 3 ? 'The tool remains in my toolkit.' : 'The same toolkit is still here.' },
+        });
       }
-      await options.onEvent({
-        schema_version: 1, request_id: request.request_id, sequence: 1,
-        type: 'content.delta', occurred_at: new Date().toISOString(),
-        data: { text: calls.length === 3 ? 'I searched the web and House put the tool away.' : 'Ordinary conversation needs no tool.' },
-      });
-      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 2 ? 'tool_calls' : 'stop' } } };
     },
   };
-
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
   await runtime.initialize();
   await runtime.provisionResident({ id: 'resident-tool-catalog' });
@@ -2954,79 +2936,57 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     capability_catalog: async args => {
       assert.equal(args.action, 'pick_up');
       assert.equal(args.query, 'search the web for current documentation');
-      // Even a faulty discovery source must not expose a tool absent from
-      // the resident's already-filtered House capability set.
       return [webSearchDefinition, disabledWorkspaceWriteDefinition];
     },
+    capability_bench: async ({ action, tools = [] }) => {
+      if (action === 'pick_up') for (const name of tools) heldTools.add(name);
+      else if (action === 'put_down') for (const name of tools) heldTools.delete(name);
+      else if (action === 'put_down_all') heldTools.clear();
+      return { success: true, tools: [...heldTools] };
+    },
     capability_executor: async (name, args, _signal, lifecycle) => {
-      executions.push({
-        name, args,
-        exposed_capabilities: lifecycle.exposed_capabilities,
-        house_tool_catalog_enabled: lifecycle.house_tool_catalog_enabled,
-      });
+      executions.push({ name, args, exposed_capabilities: lifecycle.exposed_capabilities,
+        house_tool_catalog_enabled: lifecycle.house_tool_catalog_enabled });
       await lifecycle.onExecutionStarting();
       return { success: true, data: { results: [{ title: 'Ollama API', url: 'https://example.invalid/api' }] } };
     },
     tool_step_reporter: async step => journal.push(step),
     execution_context: execution.context,
   };
-
   const first = await runtime.executeTurn({
-    ...sharedRequest,
-    turn_id: 'turn-tool-catalog-1',
-    conversation_id: 'conversation-tool-catalog-1',
+    ...sharedRequest, turn_id: 'turn-tool-catalog-1', conversation_id: 'conversation-tool-catalog-1',
     house_context: houseContext('resident-tool-catalog', 'conversation-tool-catalog-1'),
     input: { role: 'user', content: 'Find the current Ollama API documentation.' },
   });
-
-  assert.equal(first.content, 'I searched the web and House put the tool away.');
+  assert.equal(first.content, 'The tool remains in my toolkit.');
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
   assert.equal(calls[1].tools.some(tool => tool.function.name === 'house_workspace_write'), false);
   assert.deepEqual(journal[2].result.data.picked_up_tools, ['house_web_search']);
-  assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
-  assert.ok(calls[2].messages.some(message => message.role === 'system' &&
-    message.content.includes('automatically put down these one-use tools after their execution: house_web_search')));
-  assert.ok(calls[1].messages.some(message =>
-    message.role === 'tool' && message.tool_call_id === 'catalog-call-1' &&
-    message.content.includes('house_web_search')
-  ));
-  const initialSystem = calls[0].messages.filter(message => message.role === 'system')
-    .map(message => message.content).join('\n');
-  assert.match(initialSystem, /HOUSE TOOL BENCH/);
-  assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL:/);
-  assert.match(initialSystem, /RESPONSE CLOSURE:/);
-  assert.deepEqual(executions, [{
-    name: 'house_web_search',
-    args: { query: 'Ollama API documentation' },
-    exposed_capabilities: [HOUSE_TOOL_CATALOG_NAME, 'house_web_search'],
-    house_tool_catalog_enabled: true,
-  }]);
+  assert.equal(calls[2].messages.some(message => message.role === 'system' &&
+    message.content.includes('automatically put down these one-use tools')), false);
+  assert.deepEqual(executions, [{ name: 'house_web_search', args: { query: 'Ollama API documentation' },
+    exposed_capabilities: [HOUSE_TOOL_CATALOG_NAME, 'house_web_search'], house_tool_catalog_enabled: true }]);
   assert.deepEqual(journal.map(step => [step.capability, step.status]), [
-    [HOUSE_TOOL_CATALOG_NAME, 'requested'],
-    [HOUSE_TOOL_CATALOG_NAME, 'executing'],
-    [HOUSE_TOOL_CATALOG_NAME, 'succeeded'],
-    ['house_web_search', 'requested'],
-    ['house_web_search', 'executing'],
-    ['house_web_search', 'succeeded'],
+    [HOUSE_TOOL_CATALOG_NAME, 'requested'], [HOUSE_TOOL_CATALOG_NAME, 'executing'], [HOUSE_TOOL_CATALOG_NAME, 'succeeded'],
+    ['house_web_search', 'requested'], ['house_web_search', 'executing'], ['house_web_search', 'succeeded'],
   ]);
+  assert.deepEqual([...heldTools], ['house_web_search']);
 
+  // The next independent turn receives House-rehydrated schemas automatically.
   const secondExecution = executionContext();
-  const second = await runtime.executeTurn({
+  await runtime.executeTurn({
     ...sharedRequest,
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION, webSearchDefinition],
     execution_context: secondExecution.context,
-    turn_id: 'turn-tool-catalog-2',
-    conversation_id: 'conversation-tool-catalog-2',
+    turn_id: 'turn-tool-catalog-2', conversation_id: 'conversation-tool-catalog-2',
     house_context: houseContext('resident-tool-catalog', 'conversation-tool-catalog-2'),
     input: { role: 'user', content: 'What is a tool catalog?' },
-    capability_catalog: async () => [webSearchDefinition],
   });
-  assert.equal(second.content, 'Ordinary conversation needs no tool.');
-  assert.deepEqual(calls[3].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.deepEqual(calls[3].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
   await runtime.stop();
 });
-
-
 test('native text runtime preserves distinct human speakers across group conversation history', async () => {
   const broker = makeBroker();
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
@@ -3072,56 +3032,46 @@ test('native text runtime preserves distinct human speakers across group convers
 });
 
 
-test('native runtime retains requested tools, puts them down, and allows later pickup', async () => {
+test('native runtime retains tools across repeated calls until explicit put-down, then allows reacquisition', async () => {
   const calls = [];
   const journal = [];
+  const heldTools = new Set();
   let catalogLookups = 0;
   let toolExecutions = 0;
   const webSearchDefinition = {
     type: 'function',
-    function: {
-      name: 'house_web_search',
-      description: 'Search public web sources.',
-      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
-    },
+    function: { name: 'house_web_search', description: 'Search public web sources.',
+      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
   };
   const broker = {
     async execute(request, options) {
       calls.push({ tools: structuredClone(request.tools || []), messages: structuredClone(request.messages || []) });
       await options.onDispatch?.();
       const catalogCall = (id, arguments_) => options.onEvent({
-        schema_version: 1, request_id: request.request_id, sequence: 1,
-        type: 'tool.call', occurred_at: new Date().toISOString(),
-        data: { id, name: HOUSE_TOOL_CATALOG_NAME, arguments: arguments_ },
+        schema_version: 1, request_id: request.request_id, sequence: 1, type: 'tool.call',
+        occurred_at: new Date().toISOString(), data: { id, name: HOUSE_TOOL_CATALOG_NAME, arguments: arguments_ },
       });
       const searchCall = id => options.onEvent({
-        schema_version: 1, request_id: request.request_id, sequence: 1,
-        type: 'tool.call', occurred_at: new Date().toISOString(),
-        data: { id, name: 'house_web_search', arguments: { query: 'meme references' } },
+        schema_version: 1, request_id: request.request_id, sequence: 1, type: 'tool.call',
+        occurred_at: new Date().toISOString(), data: { id, name: 'house_web_search', arguments: { query: 'meme references' } },
       });
       if (calls.length === 1) {
-        await catalogCall('pickup-1', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
-      } else if (calls.length === 2) {
-        await catalogCall('pickup-duplicate', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
-      } else if (calls.length === 3) {
-        await searchCall('search-retained-1');
+        await catalogCall('pickup-1', { action: 'pick_up', query: 'find current meme references', limit: 1 });
+      } else if (calls.length === 2 || calls.length === 3) {
+        await searchCall('search-' + calls.length);
       } else if (calls.length === 4) {
         await catalogCall('putdown-1', { action: 'put_down', tools: ['house_web_search'] });
       } else if (calls.length === 5) {
-        await catalogCall('pickup-2', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
+        await catalogCall('pickup-2', { action: 'pick_up', query: 'find current meme references', limit: 1 });
       } else if (calls.length === 6) {
         await searchCall('search-after-repickup');
       } else {
         await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'I reused the retained tool, put it down, and picked it up again.' },
+          schema_version: 1, request_id: request.request_id, sequence: 1, type: 'content.delta',
+          occurred_at: new Date().toISOString(), data: { text: 'The tool stayed available until I put it down, and I could pick it up again.' },
         });
       }
-      return {
-        status: 'completed',
-        terminal: { data: { finish_reason: calls.length <= 6 ? 'tool_calls' : 'stop' } },
-      };
+      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 6 ? 'tool_calls' : 'stop' } } };
     },
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
@@ -3129,36 +3079,34 @@ test('native runtime retains requested tools, puts them down, and allows later p
   await runtime.provisionResident({ id: 'resident-catalog-lifecycle' });
   const execution = executionContext();
   const result = await runtime.executeTurn({
-    turn_id: 'turn-catalog-lifecycle',
-    resident_id: 'resident-catalog-lifecycle',
+    turn_id: 'turn-catalog-lifecycle', resident_id: 'resident-catalog-lifecycle',
     conversation_id: 'conversation-catalog-lifecycle',
     house_context: houseContext('resident-catalog-lifecycle', 'conversation-catalog-lifecycle'),
     input: { role: 'user', content: 'Find and compare current meme references.' },
     capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
     available_capabilities: ['house_web_search'],
-    capability_catalog: async () => {
-      catalogLookups += 1;
-      return [webSearchDefinition];
+    capability_catalog: async () => { catalogLookups += 1; return [webSearchDefinition]; },
+    capability_bench: async ({ action, tools = [] }) => {
+      if (action === 'pick_up') for (const name of tools) heldTools.add(name);
+      else if (action === 'put_down') for (const name of tools) heldTools.delete(name);
+      else if (action === 'put_down_all') heldTools.clear();
+      return { success: true, tools: [...heldTools] };
     },
-    capability_executor: async () => {
-      toolExecutions += 1;
-      return { success: true, data: { results: [] } };
-    },
+    capability_executor: async () => { toolExecutions += 1; return { success: true, data: { results: [] } }; },
     tool_step_reporter: async step => journal.push(step),
     execution_context: execution.context,
   });
-
-  assert.equal(result.content, 'I reused the retained tool, put it down, and picked it up again.');
-  assert.equal(catalogLookups, 2, 'a cached query is reused while loaded and searched again after put_down');
-  assert.equal(toolExecutions, 2, 'a retained tool can be called more than once and again after re-pickup');
+  assert.equal(result.content, 'The tool stayed available until I put it down, and I could pick it up again.');
+  assert.equal(catalogLookups, 2, 'only acquisition and reacquisition consult the catalog');
+  assert.equal(toolExecutions, 3, 'a picked-up tool remains callable repeatedly until explicit release');
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   for (const index of [1, 2, 3]) {
     assert.deepEqual(calls[index].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
   }
   assert.deepEqual(calls[4].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.deepEqual(calls[5].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
-  assert.equal(journal.some(step => step.result?.data?.already_loaded_tools?.includes('house_web_search')), true);
   assert.equal(journal.some(step => step.result?.data?.put_down_tools?.includes('house_web_search')), true);
   assert.equal(journal.some(step => step.result?.data?.picked_up_tools?.includes('house_web_search')), true);
+  assert.deepEqual([...heldTools], ['house_web_search']);
   await runtime.stop();
 });
