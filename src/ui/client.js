@@ -2745,10 +2745,26 @@ function renderResidentManager() {
             managerDetail("Assigned model", model),
             managerDetail("Scheduled autonomy", autonomyEnabled ? "Enabled" : "Disabled"),
             managerDetail("Autonomous turn budget", timeoutMinutes + " minutes"),
-            managerDetail("House permissions", "Review and edit in the full resident editor"),
         );
         header.appendChild(headingGroup);
         card.append(header, details);
+
+        const enabledCapabilities = Array.isArray(resident.enabled_capabilities)
+            ? resident.enabled_capabilities : [];
+        const permissions = document.createElement("div");
+        permissions.className = "resident-manager-prompt";
+        const permissionsHeading = document.createElement("strong");
+        permissionsHeading.textContent = "Enabled House permissions";
+        const permissionsList = document.createElement("div");
+        permissionsList.style.marginTop = "5px";
+        permissionsList.textContent = enabledCapabilities.length
+            ? enabledCapabilities.map(capability =>
+                capabilityDisplayNames[capability] ||
+                capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase()),
+            ).join(" · ")
+            : "No House capabilities are currently enabled.";
+        permissions.append(permissionsHeading, permissionsList);
+        card.appendChild(permissions);
 
         if (resident.system_prompt) {
             const prompt = document.createElement("p");
