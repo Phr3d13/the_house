@@ -294,8 +294,7 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       before_message_id: target.id,
     }) : [];
     const afterCursor = {
-      after_occurred_at: target.created_at,
-      after_event_id: experienceId,
+      after_message_id: target.id,
       ...(boundaryMessage ? { before_message_id: boundaryMessage.id } : {}),
     };
     const afterCount = storage.countConversationMessages(conversation.id, afterCursor);
