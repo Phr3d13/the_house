@@ -189,7 +189,10 @@ type llamaServerRunner struct {
 	rawEmbeddings bool
 	splitDirs     []string
 
-	sem *semaphore.Weighted
+	sem              *semaphore.Weighted
+	slotIDs          chan int
+	slotCount        int
+	slotIdleTimeout  time.Duration
 
 	launch                  llamaServerLaunchConfig
 	output                  *memoryParsingWriter
@@ -426,6 +429,7 @@ func startLlamaServer(launch llamaServerLaunchConfig, out io.Writer) (cmd *exec.
 		"--host", "127.0.0.1",
 		"--no-webui",
 		"--offline",
+		"--slots",
 		"-c", strconv.Itoa(launch.opts.NumCtx * launch.numParallel),
 	}
 	// The questions of a decision request share their prompt only while they
@@ -955,6 +959,10 @@ func NewLlamaServerRunner(
 	arch := f.KV().Architecture()
 	isEmbedding := f.KV().Has("pooling_type")
 	decisionType := f.KV().String("decision.type")
+	slotCount := numParallel
+	if decisionType != "" {
+		slotCount = 16 // startLlamaServer uses -np 16 for decision runners
+	}
 
 	// Older Ollama-format GGUFs store vision tensors (v.*, mm.*) inline in
 	// the main model file rather than in a separate projector layer. When
@@ -1055,7 +1063,8 @@ func NewLlamaServerRunner(
 		metadata:         f,
 		totalLayers:      f.KV().BlockCount() + 1,
 		rawEmbeddings:    legacyEmbeddingsWereRaw(f.KV()),
-		sem:              semaphore.NewWeighted(int64(numParallel)),
+		sem:              semaphore.NewWeighted(int64(slotCount)),
+		slotCount:        slotCount,
 		launch:           launch,
 		output:           memWriter,
 	}
@@ -1102,6 +1111,7 @@ func legacyEmbeddingsWereRaw(kv *gguf.Metadata) bool {
 }
 
 func (s *llamaServerRunner) startProcess() error {
+	s.resetSlotPool()
 	cmd, port, err := startLlamaServer(s.launch, s.output)
 	if err != nil {
 		return err
@@ -1141,6 +1151,199 @@ func imageTokenServerArgs(modelArch string) []string {
 	default:
 		return nil
 	}
+}
+
+// resetSlotPool restores the exact llama-server slot IDs after a runner
+// process is created or restarted.
+func (s *llamaServerRunner) resetSlotPool() {
+	count := s.slotCount
+	if count < 1 {
+		count = 1
+		s.slotCount = count
+	}
+	s.slotIDs = make(chan int, count)
+	for id := 0; id < count; id++ {
+		s.slotIDs <- id
+	}
+}
+
+// reserveSlot allocates one exact llama-server slot. A slot is returned to the
+// pool only after /slots proves that this slot is no longer processing.
+func (s *llamaServerRunner) reserveSlot(ctx context.Context, onBackendIdle func(bool)) (int, func(bool), error) {
+	if s.slotIDs == nil {
+		s.resetSlotPool()
+	}
+	var slotID int
+	select {
+	case slotID = <-s.slotIDs:
+	case <-ctx.Done():
+		if onBackendIdle != nil {
+			onBackendIdle(true) // no backend slot was acquired or dispatched
+		}
+		return 0, nil, ctx.Err()
+	}
+
+	finish := func(dispatched bool) {
+		confirmed := !dispatched || s.waitForSlotIdle(slotID)
+		if confirmed {
+			s.slotIDs <- slotID
+		} else {
+			// Keep the slot unavailable while it is still processing, then
+			// reclaim it if it eventually becomes idle. This only restores the
+			// local pool; it does not clear House's durable provider quarantine.
+			s.reclaimSlotWhenIdle(slotID)
+		}
+		if onBackendIdle != nil {
+			onBackendIdle(confirmed)
+		}
+	}
+	return slotID, finish, nil
+}
+
+// slotPollTimeout bounds each backend-idle confirmation attempt.
+func (s *llamaServerRunner) slotPollTimeout() time.Duration {
+	if s.slotIdleTimeout > 0 {
+		return s.slotIdleTimeout
+	}
+	return 5 * time.Second
+}
+
+// waitForAllSlotsIdle is used by endpoints that cannot pin work to a specific
+// llama-server slot (currently embeddings). Such work holds every runner
+// permit so no chat/completion can overlap it.
+func (s *llamaServerRunner) waitForAllSlotsIdle() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), s.slotPollTimeout())
+	defer cancel()
+
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if s.done != nil {
+			select {
+			case <-s.done:
+				return true
+			default:
+			}
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/slots", s.port), nil)
+		if err == nil {
+			resp, requestErr := s.httpClient().Do(req)
+			if requestErr == nil {
+				var slots []struct {
+					ID           int  `json:"id"`
+					IsProcessing bool `json:"is_processing"`
+				}
+				decodeErr := json.NewDecoder(resp.Body).Decode(&slots)
+				resp.Body.Close()
+				if decodeErr == nil && len(slots) >= s.slotCount {
+					allIdle := true
+					for _, slot := range slots {
+						if slot.IsProcessing {
+							allIdle = false
+							break
+						}
+					}
+					if allIdle {
+						return true
+					}
+				}
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+// waitForSlotIdle polls llama-server's local slot endpoint. Closing the client
+// stream alone is not evidence that model generation has stopped.
+func (s *llamaServerRunner) waitForSlotIdle(slotID int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), s.slotPollTimeout())
+	defer cancel()
+
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if s.done != nil {
+			select {
+			case <-s.done:
+				return true // the runner process exited; it can no longer generate
+			default:
+			}
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/slots", s.port), nil)
+		if err == nil {
+			resp, requestErr := s.httpClient().Do(req)
+			if requestErr == nil {
+				var slots []struct {
+					ID           int  `json:"id"`
+					IsProcessing bool `json:"is_processing"`
+				}
+				decodeErr := json.NewDecoder(resp.Body).Decode(&slots)
+				resp.Body.Close()
+				if decodeErr == nil {
+					for _, slot := range slots {
+						if slot.ID == slotID {
+							return !slot.IsProcessing
+						}
+					}
+					// A valid snapshot that omits this slot cannot confirm it idle.
+					return false
+				}
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+
+func (s *llamaServerRunner) reclaimSlotWhenIdle(slotID int) {
+	pool := s.slotIDs
+	done := s.done
+	if pool == nil || done == nil {
+		return
+	}
+
+	go func() {
+		for {
+			select {
+			case <-done:
+				return // this runner process is gone; a new process gets a fresh pool
+			default:
+			}
+
+			if s.waitForSlotIdle(slotID) {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				select {
+				case pool <- slotID:
+				case <-done:
+				}
+				return
+			}
+
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 }
 
 // Load waits for llama-server to finish loading the model. llama-server loads
@@ -1502,6 +1705,7 @@ func (s *llamaServerRunner) lastErrMsg() string {
 // llamaServerCompletionRequest is the request format for llama-server's POST /completion endpoint.
 type llamaServerCompletionRequest struct {
 	Prompt          any             `json:"prompt"`
+	IDSlot          int             `json:"id_slot"`
 	Stream          bool            `json:"stream"`
 	CachePrompt     bool            `json:"cache_prompt"`
 	NPredict        int             `json:"n_predict,omitempty"`
@@ -1726,12 +1930,22 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 	}
 
 	if err := s.sem.Acquire(ctx, 1); err != nil {
+		if req.OnBackendIdle != nil {
+			req.OnBackendIdle(true)
+		}
 		if errors.Is(err, context.Canceled) {
 			slog.Info("aborting completion request due to client closing the connection")
 		}
 		return err
 	}
 	defer s.sem.Release(1)
+
+	slotID, finishSlot, err := s.reserveSlot(ctx, req.OnBackendIdle)
+	if err != nil {
+		return err
+	}
+	dispatched := false
+	defer func() { finishSlot(dispatched) }()
 
 	req.Options.NumPredict = boundedNumPredict(req.Options.NumPredict, s.options.NumCtx)
 
@@ -1750,6 +1964,7 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 	// Build the llama-server request
 	lsReq := llamaServerCompletionRequest{
 		Prompt:          prompt,
+		IDSlot:          slotID,
 		Stream:          true,
 		CachePrompt:     true,
 		NPredict:        req.Options.NumPredict,
@@ -1835,6 +2050,7 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 	}
 	serverReq.Header.Set("Content-Type", "application/json")
 
+	dispatched = true
 	res, err := s.httpClient().Do(serverReq)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -1956,6 +2172,9 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 		return nil
 	}
 
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err := scanner.Err(); err != nil {
 		if err := llamaServerStreamLimitError("response", err); err != nil {
 			return err
@@ -2097,12 +2316,22 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 	}
 
 	if err := s.sem.Acquire(ctx, 1); err != nil {
+		if req.OnBackendIdle != nil {
+			req.OnBackendIdle(true)
+		}
 		if errors.Is(err, context.Canceled) {
 			slog.Info("aborting chat request due to client closing the connection")
 		}
 		return err
 	}
 	defer s.sem.Release(1)
+
+	slotID, finishSlot, err := s.reserveSlot(ctx, req.OnBackendIdle)
+	if err != nil {
+		return err
+	}
+	dispatched := false
+	defer func() { finishSlot(dispatched) }()
 
 	req.Options.NumPredict = boundedNumPredict(req.Options.NumPredict, s.options.NumCtx)
 
@@ -2128,7 +2357,7 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 		}
 	}
 
-	lsReq, err := s.llamaServerChatRequest(req, true)
+	lsReq, err := s.llamaServerChatRequest(req, true, slotID)
 	if err != nil {
 		return err
 	}
@@ -2147,6 +2376,7 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 	}
 	serverReq.Header.Set("Content-Type", "application/json")
 
+	dispatched = true
 	res, err := s.httpClient().Do(serverReq)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -2284,6 +2514,9 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 		return nil
 	}
 
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err := scanner.Err(); err != nil {
 		if err := llamaServerStreamLimitError("chat response", err); err != nil {
 			return err
@@ -2356,7 +2589,7 @@ func accumulatedToolCalls(accs map[int]*llamaServerToolCallAccumulator) ([]api.T
 	return toolCalls, nil
 }
 
-func (s *llamaServerRunner) llamaServerChatRequest(req ChatRequest, stream bool) (map[string]any, error) {
+func (s *llamaServerRunner) llamaServerChatRequest(req ChatRequest, stream bool, slotIDs ...int) (map[string]any, error) {
 	if req.Options == nil {
 		opts := api.DefaultOptions()
 		req.Options = &opts
@@ -2388,6 +2621,9 @@ func (s *llamaServerRunner) llamaServerChatRequest(req ChatRequest, stream bool)
 		"presence_penalty":  req.Options.PresencePenalty,
 		"typical_p":         req.Options.TypicalP,
 		"seed":              req.Options.Seed,
+	}
+	if len(slotIDs) > 0 {
+		body["id_slot"] = slotIDs[0]
 	}
 	if len(req.Tools) > 0 {
 		body["tools"] = req.Tools
@@ -2557,11 +2793,30 @@ func llamaServerChatResponseFormat(format json.RawMessage) (map[string]any, erro
 	}
 }
 
-func (s *llamaServerRunner) Embedding(ctx context.Context, input string, media [][]byte) ([]float32, int, error) {
-	if err := s.sem.Acquire(ctx, 1); err != nil {
+func (s *llamaServerRunner) Embedding(ctx context.Context, input string, media [][]byte) (result []float32, tokenCount int, returnErr error) {
+	// The upstream embeddings API does not currently accept id_slot. Hold all
+	// permits during an embedding request, then confirm every slot is idle
+	// before allowing chat/completion requests to resume.
+	permits := s.slotCount
+	if permits < 1 {
+		permits = 1
+	}
+	if err := s.sem.Acquire(ctx, int64(permits)); err != nil {
 		return nil, 0, err
 	}
-	defer s.sem.Release(1)
+	dispatched := false
+	defer func() {
+		if dispatched && !s.waitForAllSlotsIdle() {
+			slog.Error("llama-server embedding did not drain; stopping runner to prevent slot reuse", "model", s.modelPath)
+			if closeErr := s.Close(); closeErr != nil && !s.HasExited() {
+				returnErr = errors.Join(returnErr, fmt.Errorf("embedding cancellation could not be confirmed and llama-server could not be stopped: %w", closeErr))
+				// Keep all permits held: no other request may reach a backend whose state is unknown.
+				return
+			}
+			returnErr = errors.Join(returnErr, errors.New("embedding backend did not become idle; llama-server was stopped to prevent request overlap"))
+		}
+		s.sem.Release(int64(permits))
+	}()
 
 	var prompt any = input
 	if len(media) > 0 {
@@ -2604,6 +2859,7 @@ func (s *llamaServerRunner) Embedding(ctx context.Context, input string, media [
 	}
 	r.Header.Set("Content-Type", "application/json")
 
+	dispatched = true
 	resp, err := s.httpClient().Do(r)
 	if err != nil {
 		return nil, 0, fmt.Errorf("do embedding request: %w", err)

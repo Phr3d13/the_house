@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    name: Test and publish source release
+    name: Test and publish House source release
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -78,5 +78,5 @@ jobs:
               --generate-notes
           fi
 
-          echo "GitHub provides the tagged source as ZIP and tar.gz archives."
-          echo "The House is released as source; this workflow does not create platform binaries."
+          echo "Published the House source release."
+          echo "Managed inference runtime binaries are built and verified separately; this release workflow does not compile CUDA or attach runtime binaries."

@@ -4262,3 +4262,151 @@ func TestLlamaServerShiftDisabledOnShiftRunner(t *testing.T) {
 		})
 	}
 }
+
+
+func TestLlamaServerChatCancellationWaitsForExactSlotIdle(t *testing.T) {
+	var active atomic.Bool
+	var requestedSlot atomic.Int32
+	started := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			fmt.Fprint(w, `{"status":"ok"}`)
+		case "/v1/chat/completions":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode chat request: %v", err)
+				return
+			}
+			requestedSlot.Store(int32(body["id_slot"].(float64)))
+			active.Store(true)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"working"}}]}`)
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			close(started)
+			<-r.Context().Done()
+			active.Store(false)
+		case "/slots":
+			processing := active.Load()
+			json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 0, "is_processing": processing,
+			}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var port int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(srv.URL, "http://127.0.0.1:"), "%d", &port); err != nil {
+		t.Fatalf("parse test server port: %v", err)
+	}
+	slots := make(chan int, 1)
+	slots <- 0
+	runner := &llamaServerRunner{
+		port:      port,
+		cmd:       fakeRunningCmd(),
+		sem:       semaphore.NewWeighted(1),
+		slotIDs:   slots,
+		slotCount: 1,
+		options:   api.Options{Runner: api.Runner{NumCtx: 2048}},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var idleConfirmed atomic.Bool
+	result := make(chan error, 1)
+	opts := api.DefaultOptions()
+	go func() {
+		result <- runner.Chat(ctx, ChatRequest{
+			Messages: []api.Message{{Role: "user", Content: "cancel me"}},
+			Options:  &opts,
+			Shift:    true,
+			OnBackendIdle: func(confirmed bool) {
+				idleConfirmed.Store(confirmed)
+			},
+		}, func(ChatResponse) {})
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("chat request was not dispatched")
+	}
+	if got := requestedSlot.Load(); got != 0 {
+		t.Fatalf("request id_slot = %d, want 0", got)
+	}
+
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Chat error = %v, want context cancellation", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Chat did not return after cancellation")
+	}
+	if !idleConfirmed.Load() {
+		t.Fatal("backend-idle callback was not confirmed after the exact slot became idle")
+	}
+	select {
+	case returned := <-runner.slotIDs:
+		if returned != 0 {
+			t.Fatalf("returned slot = %d, want 0", returned)
+		}
+	default:
+		t.Fatal("confirmed idle slot was not returned to the slot pool")
+	}
+}
+
+
+func TestLlamaServerReclaimsSlotOnlyAfterItBecomesIdle(t *testing.T) {
+	var slotChecks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/slots" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		processing := slotChecks.Add(1) == 1
+		json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 0, "is_processing": processing,
+		}})
+	}))
+	defer srv.Close()
+
+	port := 0
+	if _, err := fmt.Sscanf(strings.TrimPrefix(srv.URL, "http://127.0.0.1:"), "%d", &port); err != nil {
+		t.Fatalf("parse test server port: %v", err)
+	}
+	pool := make(chan int, 1)
+	done := make(chan struct{})
+	runner := &llamaServerRunner{
+		port:            port,
+		done:            done,
+		slotIDs:         pool,
+		slotCount:       1,
+		slotIdleTimeout: 20 * time.Millisecond,
+	}
+
+	runner.reclaimSlotWhenIdle(0)
+	select {
+	case <-pool:
+		t.Fatal("slot was reclaimed while backend still reported it processing")
+	default:
+	}
+
+	select {
+	case slotID := <-pool:
+		if slotID != 0 {
+			t.Fatalf("reclaimed slot = %d, want 0", slotID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("slot was not reclaimed after backend reported it idle")
+	}
+	close(done)
+}

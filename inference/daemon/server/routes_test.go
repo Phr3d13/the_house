@@ -2602,3 +2602,60 @@ func TestGenerateInklingStructuredFormat(t *testing.T) {
 		})
 	}
 }
+
+
+func TestSendInferenceStreamValueUnblocksWhenRequestDisconnects(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan any)
+	result := make(chan bool, 1)
+	go func() {
+		result <- sendInferenceStreamValue(ctx, ch, "unused response")
+	}()
+
+	cancel()
+	select {
+	case sent := <-result:
+		if sent {
+			t.Fatal("sendInferenceStreamValue reported a send after the request context was cancelled")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("response producer remained blocked after the HTTP request disconnected")
+	}
+}
+
+func TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := &Server{}
+	finish := s.trackHouseInferenceRequest("house-request-123")
+	if finish == nil {
+		t.Fatal("valid House inference request ID was rejected")
+	}
+	finish(false)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "requestID", Value: "house-request-123"}}
+	s.HouseInferenceRequestStatusHandler(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var status struct {
+		RequestID             string `json:"request_id"`
+		Finished              bool   `json:"finished"`
+		BackendIdleConfirmed  bool   `json:"backend_idle_confirmed"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.RequestID != "house-request-123" || !status.Finished || status.BackendIdleConfirmed {
+		t.Fatalf("status = %+v, want finished but not backend-idle-confirmed", status)
+	}
+
+	missing := httptest.NewRecorder()
+	missingContext, _ := gin.CreateTestContext(missing)
+	missingContext.Params = gin.Params{{Key: "requestID", Value: "not-recorded"}}
+	s.HouseInferenceRequestStatusHandler(missingContext)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown request status code = %d, want 404", missing.Code)
+	}
+}

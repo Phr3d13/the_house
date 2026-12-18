@@ -257,6 +257,7 @@ FROM scratch AS publish-go
 COPY --from=build /bin/ollama /bin/ollama
 COPY --from=build /go/src/github.com/ollama/ollama/build/go-license/lib/ollama/GO_LICENSE /lib/ollama/GO_LICENSE
 
+
 #
 # Assembly stages — combine llama-server variants + GPU runtime libs
 #
@@ -289,6 +290,14 @@ FROM ${TARGETARCH}-archive AS archive
 COPY --from=build /bin/ollama /bin/ollama
 COPY --from=build /go/src/github.com/ollama/ollama/build/go-license/lib/ollama/GO_LICENSE /lib/ollama/GO_LICENSE
 
+# House's first-party managed runtime: Linux amd64 with CPU fallback and CUDA 13.
+# Keep this deliberately narrower than Ollama's full upstream release matrix;
+# House only needs the daemon and local llama-server runtime for its worker.
+FROM scratch AS house-runtime-linux-amd64-cuda13
+COPY --from=build /bin/ollama /ollama
+COPY --from=build /go/src/github.com/ollama/ollama/build/go-license/lib/ollama/GO_LICENSE /lib/ollama/GO_LICENSE
+COPY --from=llama-server-cpu dist/lib/ollama /lib/ollama/
+COPY --from=llama-server-cuda_v13 dist/lib/ollama /lib/ollama/
 FROM ${FLAVOR} AS image-archive
 COPY --from=build /bin/ollama /bin/ollama
 COPY --from=build /go/src/github.com/ollama/ollama/build/go-license/lib/ollama/GO_LICENSE /lib/ollama/GO_LICENSE

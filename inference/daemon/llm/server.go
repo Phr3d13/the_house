@@ -228,6 +228,10 @@ type CompletionRequest struct {
 
 	// TopLogprobs specifies the number of most likely alternative tokens to return (0-20)
 	TopLogprobs int
+
+	// OnBackendIdle is called after this request's exact llama-server slot is
+	// observed idle. False means backend idleness could not be proven.
+	OnBackendIdle func(confirmed bool)
 }
 
 type ChatRequest struct {
@@ -240,6 +244,10 @@ type ChatRequest struct {
 
 	Logprobs    bool
 	TopLogprobs int
+
+	// OnBackendIdle is called after this request's exact llama-server slot is
+	// observed idle. False means backend idleness could not be proven.
+	OnBackendIdle func(confirmed bool)
 }
 
 type ChatResponse struct {

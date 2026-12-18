@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -114,6 +115,102 @@ type Server struct {
 	defaultNumCtx int
 	requestLogger *inferenceRequestLogger
 	modelCaches   *modelCaches
+
+	inferenceStatusMu sync.Mutex
+	inferenceStatuses map[string]inferenceRequestStatus
+}
+
+type inferenceRequestStatus struct {
+	finished             bool
+	backendIdleConfirmed bool
+	updatedAt            time.Time
+}
+
+const houseInferenceRequestIDHeader = "X-House-Inference-ID"
+
+func validHouseInferenceRequestID(value string) bool {
+	if len(value) < 1 || len(value) > 128 {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune("._-:", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// trackHouseInferenceRequest records only request lifecycle state. It never
+// stores prompts, generated text, model names, or other conversation content.
+func (s *Server) trackHouseInferenceRequest(requestID string) func(bool) {
+	requestID = strings.TrimSpace(requestID)
+	if !validHouseInferenceRequestID(requestID) {
+		return nil
+	}
+
+	now := time.Now()
+	s.inferenceStatusMu.Lock()
+	if s.inferenceStatuses == nil {
+		s.inferenceStatuses = make(map[string]inferenceRequestStatus)
+	}
+	for id, status := range s.inferenceStatuses {
+		if now.Sub(status.updatedAt) > 10*time.Minute {
+			delete(s.inferenceStatuses, id)
+		}
+	}
+	if len(s.inferenceStatuses) >= 4096 {
+		var oldestID string
+		var oldestAt time.Time
+		for id, status := range s.inferenceStatuses {
+			if oldestID == "" || status.updatedAt.Before(oldestAt) {
+				oldestID, oldestAt = id, status.updatedAt
+			}
+		}
+		if oldestID != "" {
+			delete(s.inferenceStatuses, oldestID)
+		}
+	}
+	s.inferenceStatuses[requestID] = inferenceRequestStatus{updatedAt: now}
+	s.inferenceStatusMu.Unlock()
+
+	var once sync.Once
+	return func(confirmed bool) {
+		once.Do(func() {
+			s.inferenceStatusMu.Lock()
+			status, ok := s.inferenceStatuses[requestID]
+			if ok {
+				status.finished = true
+				status.backendIdleConfirmed = confirmed
+				status.updatedAt = time.Now()
+				s.inferenceStatuses[requestID] = status
+			}
+			s.inferenceStatusMu.Unlock()
+		})
+	}
+}
+
+func (s *Server) HouseInferenceRequestStatusHandler(c *gin.Context) {
+	requestID := c.Param("requestID")
+	if !validHouseInferenceRequestID(requestID) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid inference request ID"})
+		return
+	}
+
+	s.inferenceStatusMu.Lock()
+	status, ok := s.inferenceStatuses[requestID]
+	s.inferenceStatusMu.Unlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "inference request status not found"})
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"request_id": requestID,
+		"finished": status.finished,
+		"backend_idle_confirmed": status.backendIdleConfirmed,
+	})
 }
 
 func init() {
@@ -2436,6 +2533,7 @@ func (s *Server) GenerateRoutes() (http.Handler, error) {
 	r.HEAD("/api/version", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"version": version.Version}) })
 	r.GET("/api/version", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"version": version.Version}) })
 	r.GET("/api/status", s.StatusHandler)
+	r.GET("/api/house/inference/:requestID/status", s.HouseInferenceRequestStatusHandler)
 	// Codex uses this existing Ollama listener for both native and Ollama
 	// models. The proxy selects the upstream per request.
 	r.Any(proxy.CodexDesktopPathPrefix+"/*path", gin.WrapH(codexDesktopProxy))
@@ -2680,6 +2778,15 @@ func waitForStream(c *gin.Context, ch chan any) {
 	}
 
 	c.JSON(http.StatusOK, latest)
+}
+
+func sendInferenceStreamValue(ctx context.Context, ch chan<- any, value any) bool {
+	select {
+	case ch <- value:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func streamResponse(c *gin.Context, ch chan any) {
@@ -3138,6 +3245,16 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		return
 	}
 
+	onBackendIdle := s.trackHouseInferenceRequest(c.GetHeader(houseInferenceRequestIDHeader))
+	var backendDispatched atomic.Bool
+	defer func() {
+		// A request that exits before reaching a model runner cannot have
+		// started generation. Record that exact pre-dispatch outcome.
+		if !backendDispatched.Load() && onBackendIdle != nil {
+			onBackendIdle(true)
+		}
+	}()
+
 	if runner, err := normalizeRunner(req.Runner); err != nil {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -3242,6 +3359,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		}
 
 		client := api.NewClient(remoteURL, http.DefaultClient)
+		backendDispatched.Store(true)
 		err = client.Chat(c.Request.Context(), &req, fn)
 		if err != nil {
 			var authError api.AuthorizationError
@@ -3352,7 +3470,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	}
 
 	if chatModeForModel(m) == chatExecutionModeNative {
-		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded)
+		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded, onBackendIdle, &backendDispatched)
 		return
 	}
 
@@ -3415,6 +3533,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		toolParser = tools.NewParser(m.Template.Template, req.Tools)
 	}
 
+	backendDispatched.Store(true)
 	ch := make(chan any)
 	go func() {
 		defer close(ch)
@@ -3440,6 +3559,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 			LeadingBOS:      leadingBOSForModel(m),
 			ThinkingClose:   thinkingClose,
 			FormatFrames:    formatFrames,
+			OnBackendIdle:   onBackendIdle,
 		}, func(r llm.CompletionResponse) {
 			if parserErr != nil {
 				return
@@ -3484,7 +3604,9 @@ func (s *Server) ChatHandler(c *gin.Context) {
 
 				if res.Message.Content != "" || res.Message.Thinking != "" || len(res.Message.ToolCalls) > 0 || r.Done || len(res.Logprobs) > 0 {
 					slog.Log(ctx, logutil.LevelTrace, "builtin parser output", "parser", parserName, "content", content, "thinking", thinking, "toolCalls", toolCalls, "done", r.Done)
-					ch <- res
+					if !sendInferenceStreamValue(c.Request.Context(), ch, res) {
+						return
+					}
 				} else {
 					slog.Log(ctx, logutil.LevelTrace, "builtin parser empty output", "parser", parserName)
 				}
@@ -3519,30 +3641,32 @@ func (s *Server) ChatHandler(c *gin.Context) {
 						logprobRes := res
 						logprobRes.Message.Content = ""
 						logprobRes.Message.ToolCalls = nil
-						ch <- logprobRes
+						if !sendInferenceStreamValue(c.Request.Context(), ch, logprobRes) {
+							return
+						}
 					}
 
 					if r.Done {
 						res.Message.Content = toolParser.Content()
-						ch <- res
+						sendInferenceStreamValue(c.Request.Context(), ch, res)
 					}
 					return
 				}
 			}
 
-			ch <- res
+			sendInferenceStreamValue(c.Request.Context(), ch, res)
 		})
 		if parserErr != nil {
-			ch <- gin.H{"error": parserErr.Error()}
+			sendInferenceStreamValue(c.Request.Context(), ch, gin.H{"error": parserErr.Error()})
 			return
 		}
 		if err != nil {
 			s.sched.expireRunnersForRuntimeOOM(m, err)
 			var serr api.StatusError
 			if errors.As(err, &serr) {
-				ch <- gin.H{"error": serr.ErrorMessage, "status": serr.StatusCode}
+				sendInferenceStreamValue(c.Request.Context(), ch, gin.H{"error": serr.ErrorMessage, "status": serr.StatusCode})
 			} else {
-				ch <- gin.H{"error": err.Error()}
+				sendInferenceStreamValue(c.Request.Context(), ch, gin.H{"error": err.Error()})
 			}
 		}
 	}()
@@ -3556,7 +3680,7 @@ func prepareNativeChatRequest(ctx context.Context, m *Model, r llm.LlamaServer, 
 	return nativeReq, err
 }
 
-func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model, r llm.LlamaServer, opts *api.Options, msgs []api.Message, checkpointStart, checkpointLoaded time.Time) {
+func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model, r llm.LlamaServer, opts *api.Options, msgs []api.Message, checkpointStart, checkpointLoaded time.Time, onBackendIdle func(bool), backendDispatched *atomic.Bool) {
 	truncate := req.Truncate == nil || *req.Truncate
 	nativeReq, err := prepareNativeChatRequest(c.Request.Context(), m, r, opts, llm.ChatRequest{
 		Messages:    msgs,
@@ -3602,6 +3726,9 @@ func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model,
 		return
 	}
 
+	nativeReq.OnBackendIdle = onBackendIdle
+	backendDispatched.Store(true)
+
 	ch := make(chan any)
 	go func() {
 		defer close(ch)
@@ -3632,15 +3759,17 @@ func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model,
 				res.LoadDuration = checkpointLoaded.Sub(checkpointStart)
 			}
 
-			ch <- res
+			if !sendInferenceStreamValue(c.Request.Context(), ch, res) {
+				return
+			}
 		})
 		if err != nil {
 			s.sched.expireRunnersForRuntimeOOM(m, err)
 			var serr api.StatusError
 			if errors.As(err, &serr) {
-				ch <- gin.H{"error": serr.ErrorMessage, "status": serr.StatusCode}
+				sendInferenceStreamValue(c.Request.Context(), ch, gin.H{"error": serr.ErrorMessage, "status": serr.StatusCode})
 			} else {
-				ch <- gin.H{"error": err.Error()}
+				sendInferenceStreamValue(c.Request.Context(), ch, gin.H{"error": err.Error()})
 			}
 		}
 	}()
