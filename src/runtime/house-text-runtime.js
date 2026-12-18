@@ -1389,31 +1389,33 @@ export class HouseTextResidentRuntime {
             }
           }
           try {
+            let saved = { removed: [] };
             if (catalogAction === 'put_down_all') {
-              await persistToolBench('put_down_all');
+              saved = await persistToolBench('put_down_all');
             } else if (requestedNames.length) {
-              await persistToolBench('put_down', requestedNames);
+              saved = await persistToolBench('put_down', requestedNames);
             }
             for (const name of requestedNames) {
               activeToolDefinitions.delete(name);
               exposedToolNames.delete(name);
             }
+            const putDownTools = Array.isArray(saved?.removed) ? saved.removed : requestedNames;
             const result = {
               success: true,
               data: {
                 action: catalogAction,
                 category: call.arguments?.category || null,
-                put_down_tools: requestedNames,
+                put_down_tools: putDownTools,
                 active_tools: getLoadedCapabilityNames(),
                 available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
-                instruction: requestedNames.length
+                instruction: putDownTools.length
                   ? 'These tools have been returned to the catalog and will not be supplied on later turns until picked up again.'
                   : 'No tools from that selection were currently in your toolkit.',
               },
             };
             houseDebug.log('tools', 'catalog.tools_put_down', {
               turn_id: turnId, resident_id: residentId,
-              put_down_tools: requestedNames, active_tool_count: getLoadedCapabilityNames().length,
+              put_down_tools: putDownTools, active_tool_count: getLoadedCapabilityNames().length,
             });
             await reportToolStep({ status: 'succeeded', result });
             toolCalls.push(call.name);

@@ -3135,12 +3135,14 @@ test('native runtime lists categories and picks up a complete permitted category
         await send('pick-up-work', HOUSE_TOOL_CATALOG_NAME, { action: 'pick_up_category', category: 'work' });
       } else if (calls.length === 3) {
         await send('read-workspace-file', 'house_workspace_read', { path: 'README.md' });
+      } else if (calls.length === 4) {
+        await send('put-down-work', HOUSE_TOOL_CATALOG_NAME, { action: 'put_down_category', category: 'work' });
       } else {
         await options.onEvent({ schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'content.delta', occurred_at: new Date().toISOString(),
           data: { text: 'The permitted work tools remain in my toolkit.' } });
       }
-      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 3 ? 'tool_calls' : 'stop' } } };
+      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 4 ? 'tool_calls' : 'stop' } } };
     },
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
@@ -3175,16 +3177,19 @@ test('native runtime lists categories and picks up a complete permitted category
   assert.equal(result.content, 'The permitted work tools remain in my toolkit.');
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
-  for (const index of [2, 3]) {
+  for (const index of [2, 3, 4]) {
     assert.deepEqual(calls[index].tools.map(tool => tool.function.name),
       [HOUSE_TOOL_CATALOG_NAME, 'house_workspace_read', 'house_workspace_search']);
     assert.equal(calls[index].tools.some(tool => tool.function.name === 'house_workspace_write'), false);
   }
+  assert.deepEqual(calls[5].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   const categoryResult = journal.find(step => step.capability === HOUSE_TOOL_CATALOG_NAME &&
     step.result?.data?.categories)?.result.data.categories.find(item => item.id === 'work');
   assert.deepEqual(categoryResult.tools, ['house_workspace_read', 'house_workspace_search']);
   assert.deepEqual(journal.find(step => step.result?.data?.picked_up_tools)?.result.data.picked_up_tools,
     ['house_workspace_read', 'house_workspace_search']);
-  assert.deepEqual([...held], ['house_workspace_read', 'house_workspace_search']);
+  assert.deepEqual([...held], [], 'putting down the work category returns its resident-held tools');
+  const categoryPutDown = journal.find(step => step.result?.data?.action === 'put_down_category');
+  assert.deepEqual(categoryPutDown.result.data.put_down_tools, ['house_workspace_read', 'house_workspace_search']);
   await runtime.stop();
 });
