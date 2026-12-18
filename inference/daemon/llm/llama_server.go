@@ -1187,15 +1187,21 @@ func (s *llamaServerRunner) reserveSlot(ctx context.Context, onBackendIdle func(
 		confirmed := !dispatched || s.waitForSlotIdle(slotID)
 		if confirmed {
 			s.slotIDs <- slotID
-		} else {
-			// Keep the slot unavailable while it is still processing, then
-			// reclaim it if it eventually becomes idle. This only restores the
-			// local pool; it does not clear House's durable provider quarantine.
-			s.reclaimSlotWhenIdle(slotID)
+			if onBackendIdle != nil {
+				onBackendIdle(true)
+			}
+			return
 		}
+
+		// Publish the initial uncertainty before starting the asynchronous
+		// reclaimer, which may confirm the slot idle almost immediately.
 		if onBackendIdle != nil {
-			onBackendIdle(confirmed)
+			onBackendIdle(false)
 		}
+		// Keep the slot unavailable while it is still processing. The same
+		// request callback is upgraded if background reclamation later proves
+		// this exact slot idle.
+		s.reclaimSlotWhenIdle(slotID, onBackendIdle)
 	}
 	return slotID, finish, nil
 }
@@ -1309,24 +1315,33 @@ func (s *llamaServerRunner) waitForSlotIdle(slotID int) bool {
 }
 
 
-func (s *llamaServerRunner) reclaimSlotWhenIdle(slotID int) {
+func (s *llamaServerRunner) reclaimSlotWhenIdle(slotID int, onBackendIdle func(bool)) {
 	pool := s.slotIDs
 	done := s.done
 	if pool == nil || done == nil {
 		return
 	}
 
+	confirmIdle := func() {
+		if onBackendIdle != nil {
+			onBackendIdle(true)
+		}
+	}
+
 	go func() {
 		for {
 			select {
 			case <-done:
-				return // this runner process is gone; a new process gets a fresh pool
+				// The exact runner process exited, so it can no longer generate.
+				confirmIdle()
+				return
 			default:
 			}
 
 			if s.waitForSlotIdle(slotID) {
 				select {
 				case <-done:
+					confirmIdle()
 					return
 				default:
 				}
@@ -1334,11 +1349,13 @@ func (s *llamaServerRunner) reclaimSlotWhenIdle(slotID int) {
 				case pool <- slotID:
 				case <-done:
 				}
+				confirmIdle()
 				return
 			}
 
 			select {
 			case <-done:
+				confirmIdle()
 				return
 			case <-time.After(100 * time.Millisecond):
 			}
