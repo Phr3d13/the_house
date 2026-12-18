@@ -199,6 +199,21 @@ export function searchNativeToolDefinitions(definitions, query, limit = 1) {
     throw new TypeError('House tool catalog limit must be an integer from 1 to 100');
   }
   const requestedLimit = limit ?? 1;
+  // Exact House capability identifiers are explicit acquisition requests.
+  // Resolve them before fuzzy scoring so unrelated description matches can
+  // never displace a tool the resident named deliberately.
+  const exactNames = [...new Set(query.match(/house_[a-z0-9_]+/gi) || [])];
+  if (exactNames.length) {
+    const exactSet = new Set(exactNames.map(name => name.toLowerCase()));
+    return definitions
+      .filter(definition =>
+        definition?.type === 'function' &&
+        typeof definition.function?.name === 'string' &&
+        exactSet.has(definition.function.name.toLowerCase()) &&
+        definition.function.name !== HOUSE_TOOL_CATALOG_NAME
+      )
+      .slice(0, requestedLimit);
+  }
   const queryTerms = tokenize(query);
   const expandedTerms = new Set(queryTerms);
   for (const term of queryTerms) {

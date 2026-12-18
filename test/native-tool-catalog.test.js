@@ -228,3 +228,20 @@ test('every resident capability belongs to exactly one catalog category', () => 
   assert.deepEqual([...categorized].sort(), [...RESIDENT_CAPABILITIES].sort(),
     'every enabled House-native capability has one category and no unknown tool is listed');
 });
+test('catalog resolves exact capability identifiers before broad relevance scoring', () => {
+  const definitions = [
+    { type: 'function', function: { name: 'house_datetime', description: 'Return the current date and time.' } },
+    { type: 'function', function: { name: 'house_rest', description: 'Choose to rest and suspend activity.' } },
+    { type: 'function', function: { name: 'house_save_memory', description: 'Save a durable resident memory.' } },
+    { type: 'function', function: { name: 'house_search_memories', description: 'Search memories and experiences.' } },
+    { type: 'function', function: { name: 'house_tool_catalog', description: 'Discover tools.' } },
+  ];
+  const matches = searchNativeToolDefinitions(
+    definitions,
+    'house_rest house_save_memory',
+    2,
+  );
+  assert.deepEqual(matches.map(item => item.function.name), [
+    'house_rest', 'house_save_memory',
+  ]);
+});
