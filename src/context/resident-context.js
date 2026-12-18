@@ -147,9 +147,16 @@ export function buildHouseResidentContext({
   const rawCurrentSender = currentMessage?.conversation_id === conversationId &&
     currentMessage.role === 'user' ? currentMessage.metadata?.sender : null;
   const currentSender = describeVerifiedSender(rawCurrentSender);
+  // Allocate the bounded history budget from the newest preceding exchanges
+  // backwards. The storage query is chronological (oldest first), but allowing
+  // old messages to consume the character budget first can evict the very
+  // exchanges needed to resolve the current turn. Reverse again before
+  // returning so the model still receives a normal chronological transcript.
   let remainingHistoryChars = historyTotalChars;
-  const history = [];
-  for (const message of rawHistory || []) {
+  const newestHistory = [];
+  const orderedRawHistory = rawHistory || [];
+  for (let index = orderedRawHistory.length - 1; index >= 0; index -= 1) {
+    const message = orderedRawHistory[index];
     if (!message || message.id === currentMessageId ||
         historicalCyclePromptIds.has(message.id) ||
         historicalCyclePromptIds.has(message.metadata?.reply_to_message_id) ||
@@ -160,7 +167,7 @@ export function buildHouseResidentContext({
     if (!content) continue;
     const rawSender = message.metadata?.sender;
     const sender = describeVerifiedSender(rawSender);
-    history.push({
+    newestHistory.push({
       ...(typeof message.id === 'string' ? { id: boundedText(message.id, 200) } : {}),
       role: message.role, content,
       ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}),
@@ -168,9 +175,10 @@ export function buildHouseResidentContext({
     });
     remainingHistoryChars -= content.length;
   }
+  const history = newestHistory.reverse();
   const conversationFocus = Object.freeze({
     version: 1, lookback_messages: 12,
-    scoring_weights: Object.freeze({ key_subjects: 40, intent: 25, category: 15, meta_category: 10, tone: 10 }),
+    scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
     thread_states: Object.freeze(['current', 'related', 'dormant', 'resumed', 'waiting', 'historical']),
   });
   const goals = typeof storage.listGoals === 'function'
