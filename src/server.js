@@ -401,6 +401,7 @@ export class HouseServer {
       houseLogDirectory: resolve(houseConfiguration.directoryPath, 'logs'),
     });
     this.toolExecutor = new ToolExecutor({
+      api: this.api,
       eventBus: this.eventBus,
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
@@ -3898,12 +3899,22 @@ export class HouseServer {
 
       // Owner-only long-running work run inspection and lifecycle controls.
       {
+        const isWorkRunRoute = /^residents\/[^/]+\/work-runs(?:\/[^/]+(?:\/(?:interjections|recovery))?)?$/.test(path);
+        if (isWorkRunRoute && principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required for long-running work oversight' } };
+        }
         let match = path.match(/^residents\/([^/]+)\/work-runs$/);
         if (match && method === 'GET') {
           return { statusCode: 200, body: this.api.listResidentWorkRuns(match[1], {
             limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 200),
             offset: Math.max(parseInt(query.offset) || 0, 0),
+            include_archived: query.include_archived === 'true' || query.include_archived === '1',
           }) };
+        }
+        match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const result = this.api.inspectResidentWorkRun(match[1], match[2]);
+          return { statusCode: result.success ? 200 : ['WORK_RUN_NOT_FOUND', 'RESIDENT_NOT_FOUND'].includes(result.code) ? 404 : 400, body: result };
         }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)\/interjections$/);
         if (match && method === 'POST') {
@@ -3928,10 +3939,13 @@ export class HouseServer {
         }
         match = path.match(/^residents\/([^/]+)\/work-runs\/([^/]+)$/);
         if (match && method === 'POST') {
-          const result = await this.api.controlResidentWorkRun(match[1], match[2], body || {});
+          const request = body || {};
+          const result = request.action === 'clear'
+            ? this.api.clearResidentWorkRun(match[1], match[2], 'owner')
+            : await this.api.controlResidentWorkRun(match[1], match[2], request, 'owner');
           return {
             statusCode: result.success ? 200 :
-              ['WORK_RUN_BLOCKED_UNCERTAIN', 'WORK_RUN_NOT_PAUSABLE'].includes(result.code) ? 409 : 400,
+              ['WORK_RUN_BLOCKED_UNCERTAIN', 'WORK_RUN_NOT_PAUSABLE', 'WORK_RUN_NOT_CLEARABLE'].includes(result.code) ? 409 : 400,
             body: result,
           };
         }

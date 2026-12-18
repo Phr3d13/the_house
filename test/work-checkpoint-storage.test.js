@@ -717,7 +717,7 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     ALTER TABLE conversations_legacy RENAME TO conversations;
     CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
     CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
-    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0', '1.40.0', '1.41.0');
+    DELETE FROM schema_version WHERE version IN ('1.19.0', '1.20.0', '1.21.0', '1.22.0', '1.23.0', '1.24.0', '1.25.0', '1.26.0', '1.27.0', '1.28.0', '1.29.0', '1.30.0', '1.31.0', '1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0', '1.40.0', '1.41.0', '1.42.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
@@ -1172,6 +1172,55 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
+    -- Rewind the work-run archive migration using the portable parent-table
+    -- rebuild strategy. House deliberately retains these columns in its real
+    -- migration down path because SQLite column removal is not portable.
+    DROP INDEX IF EXISTS idx_house_work_runs_resident_archive;
+    CREATE TABLE house_work_runs_pre_archive (
+      id TEXT PRIMARY KEY NOT NULL,
+      resident_id TEXT NOT NULL,
+      conversation_id TEXT,
+      source_turn_id TEXT,
+      title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 240),
+      objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 6000),
+      status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN (
+        'queued','running','paused','completed','failed','cancelled','expired','blocked_uncertain'
+      )),
+      max_duration_ms INTEGER NOT NULL CHECK(max_duration_ms BETWEEN 3600000 AND 86400000),
+      slice_timeout_ms INTEGER NOT NULL CHECK(slice_timeout_ms BETWEEN 1000 AND 1800000),
+      started_at TEXT,
+      deadline_at TEXT NOT NULL,
+      completed_slices INTEGER NOT NULL DEFAULT 0 CHECK(completed_slices >= 0),
+      next_action TEXT,
+      last_turn_id TEXT,
+      last_checkpoint_id TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      finished_at TEXT,
+      FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+      FOREIGN KEY (last_checkpoint_id) REFERENCES house_work_checkpoints(id) ON DELETE SET NULL
+    );
+    INSERT INTO house_work_runs_pre_archive (
+      id, resident_id, conversation_id, source_turn_id, title, objective, status,
+      max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+      next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+    )
+    SELECT
+      id, resident_id, conversation_id, source_turn_id, title, objective, status,
+      max_duration_ms, slice_timeout_ms, started_at, deadline_at, completed_slices,
+      next_action, last_turn_id, last_checkpoint_id, error, created_at, updated_at, finished_at
+    FROM house_work_runs;
+    DROP TABLE house_work_runs;
+    ALTER TABLE house_work_runs_pre_archive RENAME TO house_work_runs;
+    CREATE INDEX idx_house_work_runs_resident_status
+      ON house_work_runs(resident_id, status, created_at);
+    CREATE INDEX idx_house_work_runs_deadline
+      ON house_work_runs(status, deadline_at);
+    CREATE UNIQUE INDEX idx_house_work_runs_one_active_per_resident
+      ON house_work_runs(resident_id)
+      WHERE status IN ('queued', 'running', 'paused', 'blocked_uncertain');
     DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     DROP INDEX IF EXISTS idx_conversations_resident_id;
     CREATE TABLE conversations_legacy (
@@ -1187,7 +1236,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     ALTER TABLE conversations_legacy RENAME TO conversations;
     CREATE INDEX idx_conversations_resident_id ON conversations(resident_id);
     CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
-    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0', '1.40.0', '1.41.0');
+    DELETE FROM schema_version WHERE version IN ('1.32.0', '1.33.0', '1.34.0', '1.35.0', '1.36.0', '1.37.0', '1.38.0', '1.39.0', '1.40.0', '1.41.0', '1.42.0');
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);

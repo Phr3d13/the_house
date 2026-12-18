@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.41.0';
+export const SCHEMA_VERSION = '1.42.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1719,6 +1719,23 @@ export const DATABASE_MIGRATIONS = [
     down: `
       DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     `,
+  },
+  {
+    version: '1.42.0',
+    up: `
+      -- Clearing a run removes it from ordinary work lists without deleting
+      -- its execution, checkpoint, interjection, or recovery history.
+      ALTER TABLE house_work_runs ADD COLUMN archived_at TEXT;
+      ALTER TABLE house_work_runs ADD COLUMN archived_by TEXT
+        CHECK(archived_by IS NULL OR archived_by IN ('owner','resident'));
+      CREATE INDEX idx_house_work_runs_resident_archive
+        ON house_work_runs(resident_id, archived_at, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_work_runs_resident_archive;
+      -- Archive metadata is retained because SQLite column removal is not
+      -- supported consistently across House's supported build targets.
+    `,
   }
 ];
 
@@ -1726,7 +1743,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.41.0',
+      version: '1.42.0',
     },
   },
 ];

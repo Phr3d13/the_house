@@ -10,7 +10,7 @@ import {
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
-import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
 import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
@@ -198,6 +198,10 @@ test('tool categories organize complete capability groups without granting acces
   assert.ok(Object.hasOwn(HOUSE_TOOL_CATEGORIES, 'recreation_creativity'));
   assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_read'));
   assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_write'));
+  assert.ok(getNativeToolCategoryNames('autonomy').includes('house_inspect_work_run'));
+  assert.ok(getNativeToolCategoryNames('autonomy').includes('house_manage_work_run'));
+  assert.ok(!RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_inspect_work_run'));
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_manage_work_run'));
   assert.equal(getNativeToolCategoryNames('not-a-category'), null);
 
   const visible = listNativeToolCategories([
