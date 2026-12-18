@@ -18,7 +18,7 @@ import {
   reconcileOrphanedAutoResumeCheckpoints,
   resolveCheckpointSourceTurn,
 } from './interrupted-work-recovery.js';
-import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
+import { buildResidentExperienceTimeline, readResidentExperienceNeighborhood } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/research.js';
 import { rankHouseRecords } from '../memory/retrieval.js';
 import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearning } from './resident-learning.js';
@@ -1016,27 +1016,44 @@ export class ToolExecutor {
             : 'Search examined all available active memory records for this resident, then added bounded one-hop related memories.',
         };
       } else if (capability === 'house_search_experiences') {
-        if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
-          throw new Error('Experience search query must be 2 to 200 characters');
-        }
-        const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
-        const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0, conversation_limit: 500, messages_per_conversation: 100, activity_limit: 1000, checkpoint_limit: 1000 });
-        const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
-          .map(item => ({
+        if (typeof args.experience_id === 'string' && args.experience_id.trim()) {
+          if (args.query !== undefined) {
+            throw new Error('Provide either query or experience_id for experience retrieval, not both');
+          }
+          data = readResidentExperienceNeighborhood(this.storage, residentId, args.experience_id.trim(), {
+            radius: Number.isInteger(args.radius) ? args.radius : 2,
+          });
+          data.events = (Array.isArray(data.events) ? data.events : []).map(item => ({
             id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
             conversation_id: item.conversation_id, occurred_at: item.occurred_at,
             content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
-            relevance: item.relevance,
           }));
-        data = {
-          matches,
-          searched_events: timeline?.events?.length || 0,
-          truncated: Boolean(timeline?.truncated_sources),
-          source_counts: timeline?.source_counts || {},
-          note: timeline?.truncated_sources
-            ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
-            : 'Search covered the currently available bounded House experience timeline.',
-        };
+        } else {
+          if (args.experience_id !== undefined) {
+            throw new Error('experience_id must be a non-empty namespaced House experience ID');
+          }
+          if (typeof args.query !== 'string' || args.query.trim().length < 2 || args.query.length > 200) {
+            throw new Error('Experience search query must be 2 to 200 characters');
+          }
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
+          const timeline = buildResidentExperienceTimeline(this.storage, residentId, { limit: 200, offset: 0, conversation_limit: 500, messages_per_conversation: 100, activity_limit: 1000, checkpoint_limit: 1000 });
+          const matches = rankHouseRecords(timeline?.events || [], args.query.trim(), { limit })
+            .map(item => ({
+              id: item.id, kind: item.kind, source: item.source, source_id: item.source_id,
+              conversation_id: item.conversation_id, occurred_at: item.occurred_at,
+              content: String(item.content || '').slice(0, 3000), metadata: item.metadata || {},
+              relevance: item.relevance,
+            }));
+          data = {
+            matches,
+            searched_events: timeline?.events?.length || 0,
+            truncated: Boolean(timeline?.truncated_sources),
+            source_counts: timeline?.source_counts || {},
+            note: timeline?.truncated_sources
+              ? 'The House experience timeline reached one or more retrieval bounds. No-match results do not prove that an event never occurred.'
+              : 'Search covered the currently available bounded House experience timeline.',
+          };
+        }
       } else if (capability === 'house_list_tool_history') {
         data = listResidentToolHistory(this.storage, residentId, args);
       } else if (capability === 'house_read_tool_call') {
