@@ -2255,6 +2255,8 @@ export class HouseAPI {
     const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
     let lifecycle = this.workStack?.list?.(residentId);
     if (!lifecycle) return { provider_outcomes: providers, capability_outcomes: capabilities };
+    const previouslySystemPaused = lifecycle.system_paused === true ||
+      SYSTEM_PAUSE_REASONS.has(lifecycle.reason);
     const targetReason = providers.length ? 'provider_outcome_uncertain'
       : capabilities.length ? 'capability_outcome_uncertain' : null;
     if (targetReason && lifecycle.reason !== targetReason) {
@@ -2278,7 +2280,7 @@ export class HouseAPI {
       });
     }
     const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
-    if (targetReason || ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
+    if (targetReason || previouslySystemPaused || SYSTEM_PAUSE_REASONS.has(lifecycle.reason)) {
       this.storage.updateResidentAutonomySettings?.(residentId, {
         ...settings, next_wake_at: null,
         last_status: targetReason ? 'blocked_uncertain' : 'owner_reconciled_interrupted_work',
@@ -3560,7 +3562,22 @@ export class HouseAPI {
       };
     }
 
-    if (options.source === 'autonomy' && isResidentPaused(this.workStack?.list?.(residentId))) {
+    const admissionLifecycle = this.workStack?.list?.(residentId);
+    if (admissionLifecycle?.system_paused === true) {
+      const hardSystemReason = SYSTEM_PAUSE_REASONS.has(admissionLifecycle.reason);
+      return {
+        success: false,
+        code: hardSystemReason
+          ? (admissionLifecycle.reason === 'capability_outcome_uncertain' ? 'CAPABILITY_OUTCOME_UNCERTAIN' : 'PROVIDER_OUTCOME_UNCERTAIN')
+          : 'SYSTEM_PAUSED',
+        error: hardSystemReason
+          ? 'House has placed this resident on a system safety hold. Resolve the safety outcome and explicitly resume before starting another agency cycle.'
+          : 'House has reconciled the safety outcome, but the resident remains paused. Explicitly resume before starting another agency cycle.',
+        data: { system_paused: true, system_pause_reason: admissionLifecycle.system_pause_reason || admissionLifecycle.reason || null },
+        timestamp: new Date().toISOString(),
+      };
+    }
+    if (options.source === 'autonomy' && isResidentPaused(admissionLifecycle)) {
       return {
         success: false,
         code: 'RESIDENT_PAUSED',
