@@ -25,7 +25,7 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'pick_up_category', 'put_down', 'put_down_category', 'put_down_all', 'list_categories']);
   assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.default, 1);
   assert.equal(MAX_RESIDENT_ACTIVE_TOOLS, 63);
-  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, MAX_RESIDENT_ACTIVE_TOOLS);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 32);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /checks authorization and any required owner approval again/);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/i);
 });

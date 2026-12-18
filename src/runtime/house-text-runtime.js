@@ -1221,7 +1221,7 @@ export class HouseTextResidentRuntime {
       messages.splice(2, 0, {
         role: 'system',
         content: catalogMode
-          ? 'HOUSE TOOL BENCH — PERSISTENT INVENTORY RULE: house_tool_catalog is the only House function initially callable for a resident who has no picked-up tools. Use action="pick_up" to add matching enabled tools, or action="pick_up_category" to acquire a complete named category. Once picked up, a tool remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts until you explicitly put it down. House automatically supplies the schemas for every currently permitted picked-up tool on every inference; do not call the catalog to recover a tool already in your toolkit. Use action="put_down" with exact tool names, action="put_down_category" to return a category, or action="put_down_all" to clear your toolkit. Use action="list_categories" to inspect the category shelves and currently enabled tools. For multi-step work within one domain, prefer picking up its category once rather than rediscovering each tool individually. Finishing a task or changing activities never returns tools automatically. House stores names only and rebuilds schemas from current grants; revoked tools are not callable, and execution checks current permission and required owner approval again. Categories organize tools; they do not grant permissions. Names shown by house_list_capabilities are inventory metadata, not callable tools. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
+          ? 'HOUSE TOOL BENCH — PERSISTENT INVENTORY RULE: house_tool_catalog is the only House function initially callable for a resident who has no picked-up tools. Use action="pick_up" to add matching enabled tools, or action="pick_up_category" to acquire a complete named category. Once picked up, a tool remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts until you explicitly put it down. House automatically supplies the schemas for up to 63 currently permitted picked-up tools on every inference; do not call the catalog to recover a tool already in your toolkit. Use action="put_down" with exact tool names, action="put_down_category" to return a category, or action="put_down_all" to clear your toolkit. Use action="list_categories" to inspect the category shelves and currently enabled tools. For multi-step work within one domain, prefer picking up its category once rather than rediscovering each tool individually. Finishing a task or changing activities never returns tools automatically. House stores names only and rebuilds schemas from current grants; revoked tools are not callable, and execution checks current permission and required owner approval again. Categories organize tools; they do not grant permissions. Names shown by house_list_capabilities are inventory metadata, not callable tools. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
           : [
               'HOUSE TOOL-USE CONTRACT:',
               'The function tools supplied with this request are real, executable House capabilities.',
@@ -1536,8 +1536,9 @@ export class HouseTextResidentRuntime {
         }
         const requestedLimit = isCategoryPickup ? MAX_RESIDENT_ACTIVE_TOOLS
           : Number.isSafeInteger(call.arguments?.limit) ? call.arguments.limit : 1;
-        if (requestedLimit < 1 || requestedLimit > MAX_RESIDENT_ACTIVE_TOOLS) {
-          const error = `House tool pickup limit must be between 1 and ${MAX_RESIDENT_ACTIVE_TOOLS}.`;
+        const maximumRequestedLimit = isCategoryPickup ? MAX_RESIDENT_ACTIVE_TOOLS : 32;
+        if (requestedLimit < 1 || requestedLimit > maximumRequestedLimit) {
+          const error = `House tool pickup limit must be between 1 and ${maximumRequestedLimit}.`;
           await reportToolStep({ status: 'not_executed', error });
           toolCalls.push(call.name);
           return { success: false, error };
@@ -1548,7 +1549,7 @@ export class HouseTextResidentRuntime {
             success: true,
             data: { action: catalogAction, category, picked_up_tools: [], already_loaded_tools: [],
               active_tools: getLoadedCapabilityNames(), available_slots: 0,
-              instruction: 'The resident toolkit is at its 100-tool schema limit. Put down tools that are no longer needed before acquiring more.' },
+              instruction: 'The resident toolkit is at its 63-tool schema limit; the catalog occupies one additional schema slot. Put down tools that are no longer needed before acquiring more.' },
           };
           await reportToolStep({ status: 'succeeded', result });
           toolCalls.push(call.name);
