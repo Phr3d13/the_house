@@ -159,12 +159,120 @@ test('native runtime exposes the exact omitted experience only as an optional re
   assert.match(broker.calls[0].messages[0].content, /message:omitted-message-id/);
   assert.match(broker.calls[0].messages[0].content, /not a reason to search automatically/);
   assert.match(broker.calls[0].messages[0].content, /current message and visible recent transcript/);
+  assert.match(broker.calls[0].messages[0].content, /Otherwise, discover it through house_tool_catalog/);
   assert.match(broker.calls[0].messages[1].content, /"experience_handoff"/);
   assert.match(broker.calls[0].messages[1].content, /"experience_id":"message:omitted-message-id"/);
   assert.match(broker.calls[0].messages.at(-2).content, /HOUSE HISTORY WINDOW BOUNDARY/);
   assert.match(broker.calls[0].messages.at(-2).content, /message:omitted-message-id/);
   assert.match(broker.calls[0].messages.at(-2).content, /do not retrieve it automatically/);
   assert.match(broker.calls[0].messages.at(-1).content, /Can you continue/);
+  await runtime.stop();
+});
+
+
+test('experience handoff uses an already-picked-up experience tool without catalog rediscovery', async () => {
+  const calls = [];
+  const executions = [];
+  let catalogLookups = 0;
+  const experienceSearchDefinition = {
+    type: 'function',
+    function: {
+      name: 'house_search_experiences',
+      description: 'Search or retrieve recorded House experiences.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', minLength: 2, maxLength: 200 },
+          experience_id: { type: 'string', minLength: 1, maxLength: 500 },
+          radius: { type: 'integer', minimum: 0, maximum: 5 },
+          limit: { type: 'integer', minimum: 1, maximum: 20 },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+    },
+  };
+  const broker = {
+    async execute(request, options) {
+      calls.push({
+        tools: structuredClone(request.tools || []),
+        messages: structuredClone(request.messages || []),
+      });
+      options.onDispatch?.();
+      if (calls.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'experience-handoff-pickup',
+            name: 'house_search_experiences',
+            arguments: { experience_id: 'message:omitted-message-id', radius: 2 },
+          },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: 'I picked up the omitted context directly.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-experience-handoff-tool' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-experience-handoff-tool',
+    resident_id: 'resident-experience-handoff-tool',
+    conversation_id: 'conversation-experience-handoff-tool',
+    house_context: Object.freeze({
+      ...houseContext('resident-experience-handoff-tool', 'conversation-experience-handoff-tool'),
+      experience_handoff: Object.freeze({
+        experience_id: 'message:omitted-message-id',
+        kind: 'conversation_message',
+        occurred_at: '2026-12-17T20:00:00.000Z',
+        reason: 'history_window_boundary',
+      }),
+    }),
+    input: { role: 'user', content: 'Can you continue?' },
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION, experienceSearchDefinition],
+    available_capabilities: ['house_search_experiences'],
+    capability_catalog: async () => {
+      catalogLookups += 1;
+      return [experienceSearchDefinition];
+    },
+    capability_executor: async (name, args) => {
+      executions.push({ name, args });
+      return { success: true, data: { events: [{ id: args.experience_id, content: 'The omitted context.' }] } };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(result.content, 'I picked up the omitted context directly.');
+  assert.equal(catalogLookups, 0, 'a picked-up retrieval tool must not be rediscovered');
+  assert.deepEqual(executions, [{
+    name: 'house_search_experiences',
+    args: { experience_id: 'message:omitted-message-id', radius: 2 },
+  }]);
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [
+    HOUSE_TOOL_CATALOG_NAME,
+    'house_search_experiences',
+  ]);
+  const system = calls[0].messages.filter(message => message.role === 'system')
+    .map(message => message.content).join('\\n');
+  assert.match(system, /invoke house_search_experiences directly in exact-ID mode/);
+  assert.match(system, /Otherwise, discover it through house_tool_catalog/);
+  assert.match(system, /PERSISTENT INVENTORY RULE/);
+  assert.match(system, /HOUSE HISTORY WINDOW BOUNDARY/);
+  assert.match(system, /message:omitted-message-id/);
   await runtime.stop();
 });
 
