@@ -13,19 +13,26 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.equal(HOUSE_TOOL_CATALOG_NAME, 'house_tool_catalog');
   assert.deepEqual(
     Object.keys(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties).sort(),
-    ['limit', 'query'],
+    ['action', 'keep_loaded', 'limit', 'query', 'tools'],
   );
-  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.required, ['query']);
+  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.required, ['action']);
+  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'put_down']);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.keep_loaded.default, false);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.default, 1);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 6);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /Discovery does not grant permission/);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
+  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.keep_loaded.description, /automatically puts each tool down after its first invocation/);
 });
 
 
 test('catalog-first prompt forbids calling names from the capability inventory before discovery', async () => {
   const runtimeSource = await readFile(new URL('../src/runtime/house-text-runtime.js', import.meta.url), 'utf8');
   assert.match(runtimeSource, /house_tool_catalog is the ONLY House function initially callable/);
-  assert.match(runtimeSource, /Names shown by house_list_capabilities are an inventory, not callable tools/);
-  assert.match(runtimeSource, /availability=discoverable means you MUST search house_tool_catalog first/);
+  assert.match(runtimeSource, /Names shown by house_list_capabilities are inventory metadata, not callable tools/);
+  assert.match(runtimeSource, /action="pick_up"/);
+  assert.match(runtimeSource, /action="put_down"/);
+  assert.match(runtimeSource, /automatically puts each one down after its first invocation/);
 });
 
 test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
@@ -107,8 +114,16 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
     },
   ];
 
-  const matches = searchNativeToolDefinitions(definitions, 'search the web for current sources', 1);
-  assert.deepEqual(matches.map(item => item.function.name), ['house_web_search']);
+  const matches = searchNativeToolDefinitions(definitions, 'search the web for current sources');
+  assert.deepEqual(matches.map(item => item.function.name), ['house_web_search'],
+    'default discovery should disclose only the single best matching definition');
+  const broaderMatches = searchNativeToolDefinitions(definitions, 'search the web for current sources', 3);
+  assert.equal(broaderMatches.length, 3,
+    'the caller may explicitly request multiple complementary definitions');
+  assert.throws(
+    () => searchNativeToolDefinitions(definitions, 'search the web', 7),
+    /limit must be an integer from 1 to 6/,
+  );
 
   const executor = Object.create(ToolExecutor.prototype);
   let queriedCapabilities = null;
@@ -120,7 +135,7 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
   const enabledOnly = executor.searchNativeToolDefinitions(
     'resident-catalog-test',
     ['house_web_read'],
-    { query: 'read a web page', limit: 12 },
+    { query: 'read a web page', limit: 1 },
   );
   assert.deepEqual(queriedCapabilities, ['house_web_read']);
   assert.deepEqual(enabledOnly.map(item => item.function.name), ['house_web_read']);

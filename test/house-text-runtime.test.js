@@ -2917,7 +2917,7 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
           data: {
             id: 'catalog-call-1',
             name: HOUSE_TOOL_CATALOG_NAME,
-            arguments: { query: 'search the web for current documentation' },
+            arguments: { action: 'pick_up', query: 'search the web for current documentation' },
           },
         });
         return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
@@ -2937,7 +2937,7 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'content.delta', occurred_at: new Date().toISOString(),
-        data: { text: calls.length === 3 ? 'I searched the web and found the documentation.' : 'Ordinary conversation needs no tool.' },
+        data: { text: calls.length === 3 ? 'I searched the web and House put the tool away.' : 'Ordinary conversation needs no tool.' },
       });
       return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
     },
@@ -2952,6 +2952,7 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     available_capabilities: ['house_web_search', 'house_save_memory'],
     capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
     capability_catalog: async args => {
+      assert.equal(args.action, 'pick_up');
       assert.equal(args.query, 'search the web for current documentation');
       // Even a faulty discovery source must not expose a tool absent from
       // the resident's already-filtered House capability set.
@@ -2978,19 +2979,21 @@ test('native runtime advertises only the tool catalog, exposes discovered schema
     input: { role: 'user', content: 'Find the current Ollama API documentation.' },
   });
 
-  assert.equal(first.content, 'I searched the web and found the documentation.');
+  assert.equal(first.content, 'I searched the web and House put the tool away.');
   assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
   assert.deepEqual(calls[1].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
   assert.equal(calls[1].tools.some(tool => tool.function.name === 'house_workspace_write'), false);
-  assert.deepEqual(journal[2].result.data.discovered_tools, ['house_web_search']);
-  assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.deepEqual(journal[2].result.data.picked_up_tools, ['house_web_search']);
+  assert.deepEqual(calls[2].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.ok(calls[2].messages.some(message => message.role === 'system' &&
+    message.content.includes('automatically put down these one-use tools: house_web_search')));
   assert.ok(calls[1].messages.some(message =>
     message.role === 'tool' && message.tool_call_id === 'catalog-call-1' &&
     message.content.includes('house_web_search')
   ));
   const initialSystem = calls[0].messages.filter(message => message.role === 'system')
     .map(message => message.content).join('\n');
-  assert.match(initialSystem, /HOUSE TOOL CATALOG/);
+  assert.match(initialSystem, /HOUSE TOOL BENCH/);
   assert.doesNotMatch(initialSystem, /HOUSE RECORD RETRIEVAL:/);
   assert.match(initialSystem, /RESPONSE CLOSURE:/);
   assert.deepEqual(executions, [{
@@ -3069,10 +3072,11 @@ test('native text runtime preserves distinct human speakers across group convers
 });
 
 
-test('native runtime does not repeat the same catalog discovery query during one turn', async () => {
+test('native runtime retains requested tools, puts them down, and allows later pickup', async () => {
   const calls = [];
   const journal = [];
   let catalogLookups = 0;
+  let toolExecutions = 0;
   const webSearchDefinition = {
     type: 'function',
     function: {
@@ -3083,48 +3087,78 @@ test('native runtime does not repeat the same catalog discovery query during one
   };
   const broker = {
     async execute(request, options) {
-      calls.push(request);
+      calls.push({ tools: structuredClone(request.tools || []), messages: structuredClone(request.messages || []) });
       await options.onDispatch?.();
-      if (calls.length <= 2) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: {
-            id: `catalog-repeat-${calls.length}`,
-            name: HOUSE_TOOL_CATALOG_NAME,
-            arguments: { query: 'find current meme references' },
-          },
-        });
+      const catalogCall = (id, arguments_) => options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id, name: HOUSE_TOOL_CATALOG_NAME, arguments: arguments_ },
+      });
+      const searchCall = id => options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'tool.call', occurred_at: new Date().toISOString(),
+        data: { id, name: 'house_web_search', arguments: { query: 'meme references' } },
+      });
+      if (calls.length === 1) {
+        await catalogCall('pickup-1', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
+      } else if (calls.length === 2) {
+        await catalogCall('pickup-duplicate', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
+      } else if (calls.length === 3) {
+        await searchCall('search-retained-1');
+      } else if (calls.length === 4) {
+        await catalogCall('putdown-1', { action: 'put_down', tools: ['house_web_search'] });
+      } else if (calls.length === 5) {
+        await catalogCall('pickup-2', { action: 'pick_up', query: 'find current meme references', keep_loaded: true });
+      } else if (calls.length === 6) {
+        await searchCall('search-after-repickup');
       } else {
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'I used the original discovery result and finished.' },
+          data: { text: 'I reused the retained tool, put it down, and picked it up again.' },
         });
       }
-      return { status: 'completed', terminal: { data: { finish_reason: calls.length <= 2 ? 'tool_calls' : 'stop' } } };
+      return {
+        status: 'completed',
+        terminal: { data: { finish_reason: calls.length <= 6 ? 'tool_calls' : 'stop' } },
+      };
     },
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
   await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-catalog-repeat' });
+  await runtime.provisionResident({ id: 'resident-catalog-lifecycle' });
   const execution = executionContext();
   const result = await runtime.executeTurn({
-    turn_id: 'turn-catalog-repeat',
-    resident_id: 'resident-catalog-repeat',
-    conversation_id: 'conversation-catalog-repeat',
-    house_context: houseContext('resident-catalog-repeat', 'conversation-catalog-repeat'),
-    input: { role: 'user', content: 'Tell me a joke about memes.' },
+    turn_id: 'turn-catalog-lifecycle',
+    resident_id: 'resident-catalog-lifecycle',
+    conversation_id: 'conversation-catalog-lifecycle',
+    house_context: houseContext('resident-catalog-lifecycle', 'conversation-catalog-lifecycle'),
+    input: { role: 'user', content: 'Find and compare current meme references.' },
     capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
     available_capabilities: ['house_web_search'],
-    capability_catalog: async () => { catalogLookups += 1; return [webSearchDefinition]; },
-    capability_executor: async () => ({ success: true, data: { results: [] } }),
+    capability_catalog: async () => {
+      catalogLookups += 1;
+      return [webSearchDefinition];
+    },
+    capability_executor: async () => {
+      toolExecutions += 1;
+      return { success: true, data: { results: [] } };
+    },
     tool_step_reporter: async step => journal.push(step),
     execution_context: execution.context,
   });
-  assert.equal(result.content, 'I used the original discovery result and finished.');
-  assert.equal(catalogLookups, 1, 'the same catalog query should only reach House discovery once');
-  assert.equal(calls.length, 3);
-  assert.equal(journal.some(step => step.capability === HOUSE_TOOL_CATALOG_NAME && step.status === 'not_executed'), true);
+
+  assert.equal(result.content, 'I reused the retained tool, put it down, and picked it up again.');
+  assert.equal(catalogLookups, 2, 'a cached query is reused while loaded and searched again after put_down');
+  assert.equal(toolExecutions, 2, 'a retained tool can be called more than once and again after re-pickup');
+  assert.deepEqual(calls[0].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  for (const index of [1, 2, 3]) {
+    assert.deepEqual(calls[index].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  }
+  assert.deepEqual(calls[4].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+  assert.deepEqual(calls[5].tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME, 'house_web_search']);
+  assert.equal(journal.some(step => step.result?.data?.already_loaded_tools?.includes('house_web_search')), true);
+  assert.equal(journal.some(step => step.result?.data?.put_down_tools?.includes('house_web_search')), true);
+  assert.equal(journal.some(step => step.result?.data?.picked_up_tools?.includes('house_web_search')), true);
   await runtime.stop();
 });

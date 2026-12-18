@@ -3116,7 +3116,7 @@ export class ToolExecutor {
           status: { type: 'string', enum: ['active', 'interrupted', 'completed', 'abandoned'] },
         }, required: ['checkpoint_id'],
       }],
-      ['house_manage_intention', 'Create, update, complete, abandon, or list your durable resident-owned intentions. Use an intention when you decide to pursue an objective across multiple bounded work turns. Update its next action as your understanding changes. Completing an intention fulfills its linked desire; abandoning an intention ends only this pursuit and returns its linked desire to considered, not declined.', {
+      ['house_manage_intention', 'Create, update, complete, abandon, or list your durable resident-owned intentions. Use an intention when you decide to pursue an objective across multiple bounded work turns. Update its next action as your understanding changes. Listing defaults to active intentions and compact records only; use status to inspect completed, abandoned, or all intentions. Use include_history: true only when source context and decision history are needed. Large result sets can be paged with limit and offset. Completing an intention fulfills its linked desire; abandoning an intention ends only this pursuit and returns its linked desire to considered, not declined.', {
         type: 'object', properties: {
           action: { type: 'string', enum: ['create', 'update', 'complete', 'abandon', 'list'] },
           intention_id: { type: 'string', minLength: 1, maxLength: 200 },
@@ -3124,6 +3124,10 @@ export class ToolExecutor {
           description: { type: 'string', maxLength: 2000 },
           next_action: { type: 'string', maxLength: 1000 },
           source_desire_id: { type: 'string', maxLength: 200 },
+          status: { type: 'string', enum: ['active', 'completed', 'abandoned', 'all'] },
+          include_history: { type: 'boolean' },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
       ['house_manage_interrupted_work', 'List actionable interrupted checkpoints (excluding completed recoveries and work-run checkpoints, which use the dedicated work-run controls) and any additional resident-wide capability outcomes that are not attached to a checkpoint. Those additional outcomes may represent a House change and require owner review; do not retry or replay them. When a checkpoint is safe, continue from it with a NEW bounded work item. The original turn and its tool calls are never replayed. Resume requires an explicit owner approval and queues a NEW continuation; it never replays the original turn or its tool calls. Resume is blocked while the owner has paused you, a provider outcome is uncertain, any prior capability side effect still needs owner review, the original attempt is still active, or the checkpoint belongs to a long-running work run. Use house_list_work_runs for those runs. A blocked checkpoint must remain blocked until the required owner reconciliation is complete.', {

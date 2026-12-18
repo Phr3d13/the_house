@@ -1,6 +1,6 @@
 /**
  * The single House capability advertised on ordinary native-runtime turns.
- * Full tool schemas are disclosed only after a resident searches this catalog.
+ * Full tool schemas are picked up on demand and released when the resident is done.
  */
 export const HOUSE_TOOL_CATALOG_NAME = 'house_tool_catalog';
 
@@ -8,25 +8,43 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
   type: 'function',
   function: {
     name: HOUSE_TOOL_CATALOG_NAME,
-    description: 'Search the House tool catalog for capabilities relevant to a task. This is the only House function initially callable in catalog mode: do not call or guess another House capability until its complete function definition is supplied on a later inference step. Names in house_list_capabilities are inventory metadata, not callable tools; when an entry says availability=discoverable, search this catalog using its exact capability name or describe the task. Only currently enabled tools are returned. Matching function definitions are supplied on your next inference step; invoke only an exact function supplied there. Discovery does not grant permission; House checks authorization and any required owner approval again when a tool runs. Use the catalog when a task genuinely needs a House capability; ordinary conversation usually needs no tool.',
+    description: 'House tool bench. This is the only House function initially callable in catalog mode. Use action=pick_up with a query to load matching enabled tool definitions for the next inference step. By default, House puts a picked-up tool down after its first invocation. Set keep_loaded=true when repeated calls are expected, then use action=put_down with exact tool names when finished. Released tools are no longer callable or included in later inference requests, and can be picked up again later. Names in house_list_capabilities are inventory metadata, not callable tools. Discovery does not grant permission; House checks authorization and any required owner approval again when a tool runs. Ordinary conversation usually needs no tool.',
     parameters: {
       type: 'object',
       properties: {
+        action: {
+          type: 'string',
+          enum: ['pick_up', 'put_down'],
+          description: 'Pick up matching tool definitions, or put down tools that are no longer needed.',
+        },
         query: {
           type: 'string',
           minLength: 2,
           maxLength: 300,
           description: 'Describe the task you need a House capability for, or provide an exact capability name.',
         },
+        keep_loaded: {
+          type: 'boolean',
+          default: false,
+          description: 'Keep picked-up tools available for repeated calls until explicitly put down. Defaults to false, so House automatically puts each tool down after its first invocation.',
+        },
+        tools: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 6,
+          uniqueItems: true,
+          items: { type: 'string', minLength: 1, maxLength: 128 },
+          description: 'Exact tool names to put down. Only currently loaded tools can be released.',
+        },
         limit: {
           type: 'integer',
           minimum: 1,
-          maximum: 12,
-          default: 6,
-          description: 'Maximum number of matching tools to discover. Defaults to 6.',
+          maximum: 6,
+          default: 1,
+          description: 'Maximum number of matching tool definitions to pick up. Defaults to the single best match.',
         },
       },
-      required: ['query'],
+      required: ['action'],
       additionalProperties: false,
     },
   },
@@ -104,14 +122,14 @@ function scoreDefinition(definition, terms) {
  * Return only enabled native tool definitions relevant to a resident's query.
  * The caller is responsible for creating the permission-filtered definition set.
  */
-export function searchNativeToolDefinitions(definitions, query, limit = 6) {
+export function searchNativeToolDefinitions(definitions, query, limit = 1) {
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     throw new TypeError('House tool catalog query must contain 2 to 300 characters');
   }
-  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 12)) {
-    throw new TypeError('House tool catalog limit must be an integer from 1 to 12');
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 6)) {
+    throw new TypeError('House tool catalog limit must be an integer from 1 to 6');
   }
-  const requestedLimit = limit ?? 6;
+  const requestedLimit = limit ?? 1;
   const queryTerms = tokenize(query);
   const expandedTerms = new Set(queryTerms);
   for (const term of queryTerms) {
