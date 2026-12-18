@@ -4,6 +4,9 @@ import { readFile } from 'node:fs/promises';
 import {
   HOUSE_TOOL_CATALOG_DEFINITION,
   HOUSE_TOOL_CATALOG_NAME,
+  HOUSE_TOOL_CATEGORIES,
+  getNativeToolCategoryNames,
+  listNativeToolCategories,
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
@@ -13,16 +16,14 @@ test('House advertises one compact catalog tool and validates focused search', (
   assert.equal(HOUSE_TOOL_CATALOG_NAME, 'house_tool_catalog');
   assert.deepEqual(
     Object.keys(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties).sort(),
-    ['action', 'keep_loaded', 'limit', 'query', 'tools'],
+    ['action', 'category', 'limit', 'query', 'tools'],
   );
   assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.required, ['action']);
-  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'put_down']);
-  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.keep_loaded.default, false);
+  assert.deepEqual(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.action.enum, ['pick_up', 'pick_up_category', 'put_down', 'put_down_category', 'put_down_all', 'list_categories']);
   assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.default, 1);
-  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 6);
+  assert.equal(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.limit.maximum, 32);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /Discovery does not grant permission/);
   assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.description, /ordinary conversation usually needs no tool/);
-  assert.match(HOUSE_TOOL_CATALOG_DEFINITION.function.parameters.properties.keep_loaded.description, /automatically puts each tool down after its first invocation/);
 });
 
 
@@ -32,7 +33,7 @@ test('catalog-first prompt forbids calling names from the capability inventory b
   assert.match(runtimeSource, /Names shown by house_list_capabilities are inventory metadata, not callable tools/);
   assert.match(runtimeSource, /action="pick_up"/);
   assert.match(runtimeSource, /action="put_down"/);
-  assert.match(runtimeSource, /By default House puts each tool down automatically after its first execution/);
+  assert.match(runtimeSource, /remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts/);
 });
 
 test('house_save_memory exposes the experience provenance field accepted by its executor', () => {
@@ -121,8 +122,8 @@ test('catalog search ranks relevant enabled tools and never returns tools outsid
   assert.equal(broaderMatches.length, 3,
     'the caller may explicitly request multiple complementary definitions');
   assert.throws(
-    () => searchNativeToolDefinitions(definitions, 'search the web', 7),
-    /limit must be an integer from 1 to 6/,
+    () => searchNativeToolDefinitions(definitions, 'search the web', 33),
+    /limit must be an integer from 1 to 32/,
   );
 
   const executor = Object.create(ToolExecutor.prototype);
@@ -174,9 +175,38 @@ test('catalog discovery is classified as a repeatable read for interrupted-turn 
 
 test('House API sends only the catalog initially and resolves schemas against resident grants', async () => {
   const apiSource = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
-  assert.match(apiSource, /capability_tools:\s*\[this\.toolExecutor\.getNativeToolCatalogDefinition\(\)\]/);
+  assert.match(apiSource, /capability_tools:\s*\[this\.toolExecutor\.getNativeToolCatalogDefinition\(\), \.\.\.heldToolDefinitions\]/);
   assert.match(apiSource, /this\.toolExecutor\.searchNativeToolDefinitions\(\s*residentId,\s*availableCapabilities/);
   assert.match(apiSource, /exposed_capabilities:\s*lifecycle\.exposed_capabilities/);
   assert.match(apiSource, /step\.capability !== HOUSE_TOOL_CATALOG_NAME/);
   assert.match(apiSource, /supportsOnDemandCatalog/);
+});
+
+test('tool categories organize complete capability groups without granting access', () => {
+  assert.ok(Object.hasOwn(HOUSE_TOOL_CATEGORIES, 'rest_sleep_dreaming'));
+  assert.ok(Object.hasOwn(HOUSE_TOOL_CATEGORIES, 'work'));
+  assert.ok(Object.hasOwn(HOUSE_TOOL_CATEGORIES, 'recreation_creativity'));
+  assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_read'));
+  assert.ok(getNativeToolCategoryNames('work').includes('house_workspace_write'));
+  assert.equal(getNativeToolCategoryNames('not-a-category'), null);
+
+  const visible = listNativeToolCategories([
+    { type: 'function', function: { name: 'house_workspace_read' } },
+    { type: 'function', function: { name: 'house_workspace_search' } },
+  ]);
+  const work = visible.find(category => category.id === 'work');
+  assert.deepEqual(work.available_tools, ['house_workspace_read', 'house_workspace_search']);
+  assert.equal(work.available_count, 2);
+  assert.ok(work.total_tools > work.available_count,
+    'category metadata reports only definitions actually supplied by the permission-filtered API');
+});
+
+test('file-reading catalog queries do not implicitly expand to workspace writes', () => {
+  const definitions = [
+    { type: 'function', function: { name: 'house_workspace_read', description: 'Read file contents from the workspace.' } },
+    { type: 'function', function: { name: 'house_workspace_search', description: 'Search files in the workspace.' } },
+    { type: 'function', function: { name: 'house_workspace_write', description: 'Create, update, or delete files in the workspace.' } },
+  ];
+  const matches = searchNativeToolDefinitions(definitions, 'read files from my workspace', 3);
+  assert.equal(matches.some(item => item.function.name === 'house_workspace_write'), false);
 });
