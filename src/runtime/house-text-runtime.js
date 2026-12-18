@@ -1456,7 +1456,7 @@ export class HouseTextResidentRuntime {
             success: true,
             data: { action: catalogAction, category, picked_up_tools: [], already_loaded_tools: [],
               active_tools: getLoadedCapabilityNames(), available_slots: 0,
-              instruction: 'The resident toolkit is at its 32-tool schema limit. Put down tools that are no longer needed before acquiring more.' },
+              instruction: 'The resident toolkit is at its 100-tool schema limit. Put down tools that are no longer needed before acquiring more.' },
           };
           await reportToolStep({ status: 'succeeded', result });
           toolCalls.push(call.name);
