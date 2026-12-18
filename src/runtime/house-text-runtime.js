@@ -15,10 +15,10 @@ import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
 import { compactCompletedToolHistory } from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
-import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
+import { HOUSE_TOOL_CATALOG_NAME, HOUSE_TOOL_CATEGORIES, getNativeToolCategoryNames } from '../tool/native-tool-catalog.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
-const MAX_ACTIVE_CATALOG_TOOLS = 6;
+const MAX_ACTIVE_CATALOG_TOOLS = 32;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
@@ -1124,43 +1124,22 @@ export class HouseTextResidentRuntime {
           tool?.type === 'function' &&
           typeof tool.function?.name === 'string' &&
           (catalogMode
-            ? tool.function.name === HOUSE_TOOL_CATALOG_NAME
+            ? tool.function.name === HOUSE_TOOL_CATALOG_NAME || availableCapabilities.includes(tool.function.name)
             : availableCapabilities.includes(tool.function.name))
         )
       : [];
-    // The map is local to this turn. Catalog discovery may add permission-
-    // filtered definitions for later inference invocations, but never mutates
-    // resident grants or carries tool schemas into the next turn.
+    // House supplies schemas for the resident's persistent toolkit on every
+    // turn. The API has already rebuilt those schemas from current grants.
     const activeToolDefinitions = new Map(initialTools.map(tool => [tool.function.name, tool]));
     const exposedToolNames = new Set(activeToolDefinitions.keys());
-    // Cache discovery results only while their returned tools remain loaded.
-    // A later put_down invalidates that cache entry naturally and permits pickup again.
-    const catalogDiscoveryCache = new Map();
-    const retainedToolNames = new Set();
-    const automaticallyReleasedTools = new Set();
     const getExposedToolDefinitions = () => [...activeToolDefinitions.values()];
     const getLoadedCapabilityNames = () => [...activeToolDefinitions.keys()]
       .filter(name => name !== HOUSE_TOOL_CATALOG_NAME);
-    const putDownTransientToolAfterUse = name => {
-      if (!catalogMode || name === HOUSE_TOOL_CATALOG_NAME ||
-          retainedToolNames.has(name) || !activeToolDefinitions.has(name)) return false;
-      activeToolDefinitions.delete(name);
-      exposedToolNames.delete(name);
-      automaticallyReleasedTools.add(name);
-      houseDebug.log('tools', 'catalog.tool_auto_put_down', {
-        turn_id: turnId,
-        resident_id: residentId,
-        capability: name,
-        active_tool_count: getLoadedCapabilityNames().length,
-      });
-      return true;
-    };
-
     if (initialTools.length) {
       messages.splice(2, 0, {
         role: 'system',
         content: catalogMode
-          ? 'HOUSE TOOL BENCH — STRICT PICKUP/PUTDOWN RULE: In catalog mode, house_tool_catalog is the ONLY House function initially callable. Pick up a capability with action="pick_up" and a focused query; its exact full definition becomes callable on the next inference step. By default House puts each tool down automatically after its first execution, so unused schemas do not accumulate and no extra cleanup inference is needed. Use keep_loaded=true only when you expect repeated calls to the same tool; later release retained or unused tools with action="put_down" and their exact names. Put-down removes their definitions from every later inference request in this turn; it does not revoke resident grants and never changes authorization. A released tool can be picked up again later. The bench holds at most six capability tools at a time. Names shown by house_list_capabilities are inventory metadata, not callable tools. Discovery does not grant permission: House checks each capability and any required owner approval again when it executes. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
+          ? 'HOUSE TOOL BENCH — PERSISTENT INVENTORY RULE: house_tool_catalog is the only House function initially callable for a resident who has no picked-up tools. Use action="pick_up" to add matching enabled tools, or action="pick_up_category" to acquire a complete named category. Once picked up, a tool remains in your persistent resident toolkit across prompts, tasks, continuations, pauses, rest, sleep, and House process restarts until you explicitly put it down. House automatically supplies the schemas for every currently permitted picked-up tool on every inference; do not call the catalog to recover a tool already in your toolkit. Use action="put_down" with exact tool names, action="put_down_category" to return a category, or action="put_down_all" to clear your toolkit. Use action="list_categories" to inspect the category shelves and currently enabled tools. Finishing a task or changing activities never returns tools automatically. House stores names only and rebuilds schemas from current grants; revoked tools are not callable, and execution checks current permission and required owner approval again. Categories organize tools; they do not grant permissions. Names shown by house_list_capabilities are inventory metadata, not callable tools. Ordinary conversation usually needs no tool. Never claim a tool ran unless you actually invoked it and inspected its result.'
           : [
               'HOUSE TOOL-USE CONTRACT:',
               'The function tools supplied with this request are real, executable House capabilities.',
@@ -1357,140 +1336,138 @@ export class HouseTextResidentRuntime {
         }
 
         const catalogAction = call.arguments?.action || 'pick_up';
-        if (!['pick_up', 'put_down'].includes(catalogAction)) {
-          const error = 'House tool catalog action must be pick_up or put_down.';
+        const supportedActions = ['pick_up', 'pick_up_category', 'put_down', 'put_down_category', 'put_down_all', 'list_categories'];
+        if (!supportedActions.includes(catalogAction)) {
+          const error = `Unsupported House tool catalog action: ${catalogAction}`;
           await reportToolStep({ status: 'not_executed', error });
           toolCalls.push(call.name);
           return { success: false, error };
         }
         await reportToolStep({ status: 'executing' });
 
-        if (catalogAction === 'put_down') {
-          const requestedNames = Array.isArray(call.arguments?.tools) ? call.arguments.tools : [];
-          if (!requestedNames.length || requestedNames.length > MAX_ACTIVE_CATALOG_TOOLS ||
-              requestedNames.some(name => typeof name !== 'string' || !name.trim())) {
-            const error = `House tool put_down requires 1 to ${MAX_ACTIVE_CATALOG_TOOLS} exact tool names.`;
-            await reportToolStep({ status: 'not_executed', error });
-            toolCalls.push(call.name);
-            return { success: false, error };
+        const persistToolBench = async (action, tools = []) => {
+          if (typeof request.capability_bench !== 'function') {
+            throw new Error('House persistent resident tool inventory is unavailable');
           }
-          const putDownTools = [];
-          const notLoadedTools = [];
-          for (const name of [...new Set(requestedNames)]) {
-            if (name === HOUSE_TOOL_CATALOG_NAME) {
-              notLoadedTools.push(name);
-              continue;
-            }
-            if (activeToolDefinitions.delete(name)) {
-              exposedToolNames.delete(name);
-              retainedToolNames.delete(name);
-              putDownTools.push(name);
-            } else {
-              notLoadedTools.push(name);
-            }
-          }
-          const activeTools = getLoadedCapabilityNames();
-          const result = {
-            success: true,
-            data: {
-              action: 'put_down',
-              put_down_tools: putDownTools,
-              not_loaded_tools: notLoadedTools,
-              active_tools: activeTools,
-              available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - activeTools.length),
-              instruction: putDownTools.length
-                ? 'Those tool definitions have been removed from subsequent inference requests. Pick them up again if they are needed later.'
-                : 'No currently loaded tools were released.',
-            },
-          };
-          houseDebug.log('tools', 'catalog.tools_put_down', {
-            turn_id: turnId,
-            resident_id: residentId,
-            put_down_tools: putDownTools,
-            active_tool_count: activeTools.length,
-          });
+          return request.capability_bench({ action, tools });
+        };
+
+        if (catalogAction === 'list_categories') {
+          const loaded = new Set(getLoadedCapabilityNames());
+          const categories = Object.entries(HOUSE_TOOL_CATEGORIES).map(([id, category]) => ({
+            id, label: category.label, description: category.description,
+            tools: category.tools.filter(name => availableCapabilities.includes(name)),
+            picked_up_tools: category.tools.filter(name => loaded.has(name)),
+          }));
+          const result = { success: true, data: { categories } };
           await reportToolStep({ status: 'succeeded', result });
           toolCalls.push(call.name);
           return result;
         }
 
+        if (['put_down', 'put_down_category', 'put_down_all'].includes(catalogAction)) {
+          let requestedNames = [];
+          if (catalogAction === 'put_down_all') {
+            requestedNames = getLoadedCapabilityNames();
+          } else if (catalogAction === 'put_down_category') {
+            const categoryNames = getNativeToolCategoryNames(call.arguments?.category);
+            if (!categoryNames) {
+              const error = 'House tool put_down_category requires a valid category name.';
+              await reportToolStep({ status: 'not_executed', error });
+              toolCalls.push(call.name);
+              return { success: false, error };
+            }
+            requestedNames = categoryNames.filter(name => getLoadedCapabilityNames().includes(name));
+          } else {
+            requestedNames = Array.isArray(call.arguments?.tools) ? call.arguments.tools : [];
+            if (!requestedNames.length || requestedNames.length > MAX_ACTIVE_CATALOG_TOOLS ||
+                requestedNames.some(name => typeof name !== 'string' || !name.trim())) {
+              const error = `House tool put_down requires 1 to ${MAX_ACTIVE_CATALOG_TOOLS} exact tool names.`;
+              await reportToolStep({ status: 'not_executed', error });
+              toolCalls.push(call.name);
+              return { success: false, error };
+            }
+          }
+          try {
+            if (catalogAction === 'put_down_all') {
+              await persistToolBench('put_down_all');
+            } else if (requestedNames.length) {
+              await persistToolBench('put_down', requestedNames);
+            }
+            for (const name of requestedNames) {
+              activeToolDefinitions.delete(name);
+              exposedToolNames.delete(name);
+            }
+            const result = {
+              success: true,
+              data: {
+                action: catalogAction,
+                category: call.arguments?.category || null,
+                put_down_tools: requestedNames,
+                active_tools: getLoadedCapabilityNames(),
+                available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
+                instruction: requestedNames.length
+                  ? 'These tools have been returned to the catalog and will not be supplied on later turns until picked up again.'
+                  : 'No tools from that selection were currently in your toolkit.',
+              },
+            };
+            houseDebug.log('tools', 'catalog.tools_put_down', {
+              turn_id: turnId, resident_id: residentId,
+              put_down_tools: requestedNames, active_tool_count: getLoadedCapabilityNames().length,
+            });
+            await reportToolStep({ status: 'succeeded', result });
+            toolCalls.push(call.name);
+            return result;
+          } catch (error) {
+            const message = String(error?.message || error || 'House could not update the persistent tool inventory').slice(0, 500);
+            await reportToolStep({ status: 'failed', error: message });
+            toolCalls.push(call.name);
+            return { success: false, error: message };
+          }
+        }
+
+        const isCategoryPickup = catalogAction === 'pick_up_category';
+        const category = isCategoryPickup ? call.arguments?.category : null;
+        if (isCategoryPickup && !getNativeToolCategoryNames(category)) {
+          const error = 'House tool pick_up_category requires a valid category name.';
+          await reportToolStep({ status: 'not_executed', error });
+          toolCalls.push(call.name);
+          return { success: false, error };
+        }
         const discoveryQuery = typeof call.arguments?.query === 'string'
-          ? call.arguments.query.trim().replace(/\s+/g, ' ').toLowerCase() : '';
-        if (discoveryQuery.length < 2 || discoveryQuery.length > 300) {
+          ? call.arguments.query.trim().replace(/\\s+/g, ' ').toLowerCase() : '';
+        if (!isCategoryPickup && (discoveryQuery.length < 2 || discoveryQuery.length > 300)) {
           const error = 'House tool pickup requires a query containing 2 to 300 characters.';
           await reportToolStep({ status: 'not_executed', error });
           toolCalls.push(call.name);
           return { success: false, error };
         }
-        const requestedLimit = Number.isSafeInteger(call.arguments?.limit)
-          ? call.arguments.limit : 1;
+        const requestedLimit = isCategoryPickup ? MAX_ACTIVE_CATALOG_TOOLS
+          : Number.isSafeInteger(call.arguments?.limit) ? call.arguments.limit : 1;
         if (requestedLimit < 1 || requestedLimit > MAX_ACTIVE_CATALOG_TOOLS) {
           const error = `House tool pickup limit must be between 1 and ${MAX_ACTIVE_CATALOG_TOOLS}.`;
           await reportToolStep({ status: 'not_executed', error });
           toolCalls.push(call.name);
           return { success: false, error };
         }
-
-        const cacheKey = `${discoveryQuery}::${requestedLimit}`;
-        const cachedNames = catalogDiscoveryCache.get(cacheKey);
-        if (cachedNames && cachedNames.every(name => activeToolDefinitions.has(name))) {
-          const activeTools = getLoadedCapabilityNames();
-          if (call.arguments.keep_loaded === true) {
-            for (const name of cachedNames) retainedToolNames.add(name);
-          } else {
-            for (const name of cachedNames) retainedToolNames.delete(name);
-          }
-          const result = {
-            success: true,
-            data: {
-              action: 'pick_up',
-              query: call.arguments.query,
-              keep_loaded: call.arguments.keep_loaded === true,
-              picked_up_tools: [],
-              already_loaded_tools: cachedNames,
-              retained_tools: activeTools.filter(name => retainedToolNames.has(name)),
-              active_tools: activeTools,
-              available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - activeTools.length),
-              instruction: cachedNames.length
-                ? call.arguments.keep_loaded === true
-                  ? 'The requested tools are already loaded and will remain available for repeated calls until you put them down.'
-                  : 'The requested tools are already loaded and will be put down automatically after their first invocation.'
-                : 'The previous search found no matching enabled tools. Try a more specific query only when needed.',
-            },
-          };
-          await reportToolStep({ status: 'succeeded', result });
-          toolCalls.push(call.name);
-          return result;
-        }
-
-        const currentlyLoaded = getLoadedCapabilityNames().length;
-        const availableSlots = Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - currentlyLoaded);
+        const availableSlots = Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length);
         if (availableSlots === 0) {
-          const activeTools = getLoadedCapabilityNames();
           const result = {
             success: true,
-            data: {
-              action: 'pick_up',
-              query: call.arguments.query,
-              picked_up_tools: [],
-              already_loaded_tools: [],
-              active_tools: activeTools,
-              available_slots: 0,
-              instruction: 'The tool bench is full. Put down one or more tools that are no longer needed before picking up another.',
-            },
+            data: { action: catalogAction, category, picked_up_tools: [], already_loaded_tools: [],
+              active_tools: getLoadedCapabilityNames(), available_slots: 0,
+              instruction: 'The resident toolkit is at its 32-tool schema limit. Put down tools that are no longer needed before acquiring more.' },
           };
           await reportToolStep({ status: 'succeeded', result });
           toolCalls.push(call.name);
           return result;
         }
 
-        const effectiveLimit = Math.min(requestedLimit, availableSlots);
         let discoveredDefinitions;
         try {
           discoveredDefinitions = await request.capability_catalog({
-            ...call.arguments,
-            action: 'pick_up',
-            limit: effectiveLimit,
+            action: catalogAction, query: discoveryQuery || undefined, category: category || undefined,
+            limit: Math.min(requestedLimit, availableSlots),
           }, turnSignal);
         } catch (error) {
           const message = String(error?.message || error || 'House tool pickup failed').slice(0, 500);
@@ -1501,59 +1478,55 @@ export class HouseTextResidentRuntime {
 
         const pickedUpTools = [];
         const alreadyLoadedTools = [];
+        const definitionsByName = new Map();
         for (const definition of Array.isArray(discoveredDefinitions) ? discoveredDefinitions : []) {
           const name = definition?.function?.name;
-          if (definition?.type !== 'function' ||
-              typeof name !== 'string' ||
-              name === HOUSE_TOOL_CATALOG_NAME ||
-              !availableCapabilities.includes(name) ||
-              !definition.function.parameters ||
-              typeof definition.function.parameters !== 'object') continue;
-          if (activeToolDefinitions.has(name)) {
-            if (call.arguments.keep_loaded === true) retainedToolNames.add(name);
-            else retainedToolNames.delete(name);
-            alreadyLoadedTools.push(name);
-            continue;
-          }
-          if (getLoadedCapabilityNames().length >= MAX_ACTIVE_CATALOG_TOOLS) break;
-          activeToolDefinitions.set(name, definition);
-          exposedToolNames.add(name);
-          if (call.arguments.keep_loaded === true) retainedToolNames.add(name);
-          else retainedToolNames.delete(name);
-          pickedUpTools.push(name);
+          if (definition?.type !== 'function' || typeof name !== 'string' ||
+              name === HOUSE_TOOL_CATALOG_NAME || !availableCapabilities.includes(name) ||
+              !definition.function.parameters || typeof definition.function.parameters !== 'object') continue;
+          definitionsByName.set(name, definition);
+          if (activeToolDefinitions.has(name)) alreadyLoadedTools.push(name);
+          else if (!pickedUpTools.includes(name)) pickedUpTools.push(name);
         }
-
-        const result = {
-          success: true,
-          data: {
-            action: 'pick_up',
-            query: call.arguments.query,
-            keep_loaded: call.arguments.keep_loaded === true,
-            picked_up_tools: pickedUpTools,
-            already_loaded_tools: alreadyLoadedTools,
-            retained_tools: getLoadedCapabilityNames().filter(name => retainedToolNames.has(name)),
-            // Retain this field for old journal readers; it now means tools
-            // newly picked up by this operation, not every catalog match.
-            discovered_tools: pickedUpTools,
-            active_tools: getLoadedCapabilityNames(),
-            available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
-            instruction: pickedUpTools.length || alreadyLoadedTools.length
-              ? call.arguments.keep_loaded === true
-                ? 'The picked-up tools are supplied on your next inference step and will remain loaded for repeated use until you put them down.'
-                : 'The picked-up tools are supplied on your next inference step. House automatically puts each one down after its first invocation; pick it up again if needed.'
-              : 'No enabled House tools matched that query. Try a different task description or exact capability name.',
-          },
-        };
-        catalogDiscoveryCache.set(cacheKey, [...pickedUpTools, ...alreadyLoadedTools]);
-        houseDebug.log('tools', 'catalog.tools_picked_up', {
-          turn_id: turnId,
-          resident_id: residentId,
-          picked_up_tools: pickedUpTools,
-          active_tool_count: getLoadedCapabilityNames().length,
-        });
-        await reportToolStep({ status: 'succeeded', result });
-        toolCalls.push(call.name);
-        return result;
+        if (pickedUpTools.length > availableSlots) {
+          const error = `The resident toolkit has ${availableSlots} free slots but this selection contains ${pickedUpTools.length} new tools. Put down tools before acquiring this set.`;
+          await reportToolStep({ status: 'not_executed', error });
+          toolCalls.push(call.name);
+          return { success: false, error };
+        }
+        try {
+          if (pickedUpTools.length) await persistToolBench('pick_up', pickedUpTools);
+          for (const name of pickedUpTools) {
+            activeToolDefinitions.set(name, definitionsByName.get(name));
+            exposedToolNames.add(name);
+          }
+          const result = {
+            success: true,
+            data: {
+              action: catalogAction, query: call.arguments?.query || null, category,
+              picked_up_tools: pickedUpTools, already_loaded_tools: alreadyLoadedTools,
+              active_tools: getLoadedCapabilityNames(),
+              available_slots: Math.max(0, MAX_ACTIVE_CATALOG_TOOLS - getLoadedCapabilityNames().length),
+              instruction: pickedUpTools.length || alreadyLoadedTools.length
+                ? 'These tools are now part of your persistent resident toolkit. House supplies their schemas automatically on every later inference until you explicitly put them down.'
+                : isCategoryPickup
+                  ? 'That category currently has no enabled tools available to this resident.'
+                  : 'No enabled House tools matched that query. Try a more specific task description or exact capability name.',
+            },
+          };
+          houseDebug.log('tools', 'catalog.tools_picked_up', {
+            turn_id: turnId, resident_id: residentId, picked_up_tools: pickedUpTools,
+            category, active_tool_count: getLoadedCapabilityNames().length,
+          });
+          await reportToolStep({ status: 'succeeded', result });
+          toolCalls.push(call.name);
+          return result;
+        } catch (error) {
+          const message = String(error?.message || error || 'House could not persist the tool pickup').slice(0, 500);
+          await reportToolStep({ status: 'failed', error: message });
+          toolCalls.push(call.name);
+          return { success: false, error: message };
+        }
       }
 
       if (typeof capabilityExecutor !== 'function' ||
@@ -1586,7 +1559,6 @@ export class HouseTextResidentRuntime {
         capabilityResult = await capabilityExecutor(call.name, call.arguments, turnSignal, lifecycle, call.id);
       } catch (error) {
         active.capabilityInFlight = false;
-        putDownTransientToolAfterUse(call.name);
         const capabilityMayHaveChangedHouse =
           !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
         if (capabilityMayHaveChangedHouse) {
@@ -1644,7 +1616,6 @@ export class HouseTextResidentRuntime {
       if (durableCapabilityResult?.success === true) {
         executedCapabilities.push(Object.freeze({ name: call.name, call_id: call.id, status: 'succeeded' }));
       }
-      putDownTransientToolAfterUse(call.name);
       toolCalls.push(call.name);
       return capabilityResult;
     };
@@ -2559,14 +2530,6 @@ export class HouseTextResidentRuntime {
             }
             break;
           }
-        }
-        if (automaticallyReleasedTools.size) {
-          const releasedNames = [...automaticallyReleasedTools];
-          automaticallyReleasedTools.clear();
-          messages.push({
-            role: 'system',
-            content: `HOUSE TOOL BENCH: House automatically put down these one-use tools after their execution: ${releasedNames.join(', ')}. They are no longer available in the next inference request. Pick up a tool again if you need another call; use keep_loaded=true when repeated calls are part of the same task.`,
-          });
         }
         if (terminalControl) {
           // The lifecycle decision is durable and the capability journal has
