@@ -236,6 +236,44 @@ test('House context rejects a conversation belonging to another resident', () =>
   }), /not an accepted conversation participant/);
 });
 
+test('history character budget preserves the newest exchanges before older history', () => {
+  const messages = [
+    { id: 'old-user', conversation_id: 'conversation-a', role: 'user', content: 'This old message should not consume the budget.' },
+    { id: 'recent-user', conversation_id: 'conversation-a', role: 'user', content: 'recent!!' },
+    { id: 'recent-assistant', conversation_id: 'conversation-a', role: 'assistant', content: 'newest!!' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Current turn' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(
+        options.offset || 0,
+        (options.offset || 0) + (options.limit || 50),
+      );
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: { history_messages: 4, history_message_chars: 8, history_total_chars: 16 },
+  });
+  assert.deepEqual(context.conversation_history.map(message => message.content), [
+    'recent!!',
+    'newest!!',
+  ]);
+});
+
 test('House context enforces history and content-size limits', () => {
   const messages = Array.from({ length: 8 }, (_, index) => ({
     id: `message-${index}`,
