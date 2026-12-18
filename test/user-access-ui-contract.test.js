@@ -41,23 +41,32 @@ test('inference metrics and Details share the conversation thread toolbar', () =
   assert.match(html, /\.house-conversation-toolbar \.inference-usage-details\s*\{[\s\S]*?padding: 8px 0 2px/);
 });
 
-test('server sidebar keeps management actions behind a collapsed accessible menu', () => {
+test('server navigation unifies workspace and owner destinations in one collapsed menu', () => {
   const sidebar = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>', html.indexOf('<aside class="sidebar">')));
   assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"[^>]*hidden/);
-  assert.match(sidebar, /<nav class="sidebar-menu" id="sidebarMenu"[^>]*hidden>/);
-  for (const id of ['houseSettingsBtn', 'terminalConfiguratorBtn', 'toolProposalsBtn', 'manageUsersBtn',
-    'toolApprovalsBtn', 'editResidentBtn', 'memoryPalaceBtn']) {
+  assert.match(sidebar, /<nav class="sidebar-menu" id="sidebarMenu" aria-label="House navigation" hidden>/);
+  for (const id of ['chatWorkspaceTab', 'socialWorkspaceTab', 'houseSettingsBtn', 'terminalConfiguratorBtn',
+    'toolProposalsBtn', 'manageUsersBtn', 'toolApprovalsBtn', 'editResidentBtn', 'memoryPalaceBtn']) {
     assert.match(sidebar, new RegExp('id="' + id + '"'));
     assert.ok(sidebar.indexOf('id="' + id + '"') > sidebar.indexOf('id="sidebarMenu"'),
-      id + ' should be inside the collapsed menu');
+      id + ' should be inside the single navigation menu');
   }
   assert.ok(sidebar.indexOf('id="residentList"') > sidebar.indexOf('id="sidebarMenu"'),
     'Residents should follow the collapsible menu and rise when it is hidden');
+  assert.doesNotMatch(html, /<nav class="house-workspace-tabs"/,
+    'separate top-level workspace tabs should be removed');
   assert.match(html, /\.sidebar-menu\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(html, /\.sidebar-menu \.btn\[aria-current="page"\]/);
   assert.match(client, /const sidebarMenuToggle = document\.getElementById\("sidebarMenuToggle"\)/);
   assert.match(client, /sidebarMenuToggle\?\.addEventListener\("click"/);
-  assert.match(client, /sidebarMenu\.hidden = expanded/);
-  assert.match(client, /"sidebarMenuToggle", "houseSettingsBtn"/);
+  assert.match(client, /sidebarMenu\.hidden = !expanded/);
+  const ownerOnlyIds = client.match(/const ownerOnlyIds = \[([\s\S]*?)\];/)?.[1] || '';
+  assert.doesNotMatch(ownerOnlyIds, /sidebarMenuToggle|chatWorkspaceTab|socialWorkspaceTab/,
+    'authenticated owners and human users share workspace navigation');
+  assert.match(ownerOnlyIds, /houseAdminMenuLabel/);
+  assert.match(client, /if \(sidebarMenuToggle\) sidebarMenuToggle\.hidden = false/);
+  assert.match(client, /sidebarMenu\?\.addEventListener\("click"/);
+  assert.match(client, /closeSidebarMenu\(\{ restoreFocus: true \}\)/);
 });
 
 test('server UI exposes owner-only account management with one-time key reveal', () => {
