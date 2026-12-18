@@ -2853,7 +2853,6 @@ function residentLifecycleLabel(state) {
         preparing_runtime: "Preparing runtime",
         outcome_uncertain: "Turn uncertain",
     };
-    if (state.live_turn_status && liveLabels[state.live_turn_status]) return liveLabels[state.live_turn_status];
     const ownerPaused = state.owner_paused === true;
     const systemPaused = state.system_paused === true || ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
     const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
@@ -2862,6 +2861,7 @@ function residentLifecycleLabel(state) {
     if (systemPaused) return activeSystemHold
         ? `Paused by House · ${describeSystemPauseReason(state.reason || state.system_pause_reason)}`
         : "Paused by House · review complete; owner resume required";
+    if (state.live_turn_status && liveLabels[state.live_turn_status]) return liveLabels[state.live_turn_status];
     if (state.scheduler?.inference_queued > 0) return "Queued for inference";
     if (state.scheduler?.deferred_busy) return "Waiting for active turn";
     // Resident-chosen rest is an explicit lifecycle decision, not stale
@@ -2948,8 +2948,11 @@ function appendResidentLifecycleControls(residentItem, resident) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label;
-        button.disabled = lifecycleControlInFlight.has(resident.id) || !state;
-        button.title = action === "stop"
+        const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state?.reason);
+        button.disabled = lifecycleControlInFlight.has(resident.id) || !state || (action === "resume" && activeSystemHold);
+        button.title = action === "resume" && activeSystemHold
+            ? `House safety hold: ${describeSystemPauseReason(state.reason)}. Resolve the outcome before resuming.`
+            : action === "stop"
             ? "Pause autonomy and cancel current autonomous work at a safe boundary."
             : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice. This is an owner pause and will not page the Doctor."
             : state?.system_paused

@@ -10,6 +10,8 @@ test('server distinguishes owner pauses from House safety holds in resident stat
   assert.match(ui, /Paused by owner/);
   assert.match(ui, /Paused by House/);
   assert.match(ui, /provider outcome needs review/);
+  assert.match(ui, /action === "resume" && activeSystemHold/);
+  assert.match(ui, /state.live_turn_status && liveLabels\[state.live_turn_status\]/);
   assert.match(ui, /capability outcome needs review/);
   assert.match(ui, /This is an owner pause and will not page the Doctor/);
 });

@@ -1247,6 +1247,9 @@ test('system safety holds are separate from owner pauses and require an explicit
   assert.equal(held.state.system_pause_reason, 'provider_outcome_uncertain');
   assert.equal(pages.length, 1);
   assert.equal(await stack.claimNext('resident-system-pause'), null);
+  const cannotWakeYet = await stack.setMode('resident-system-pause', 'awake', 'event_wake');
+  assert.equal(cannotWakeYet.success, false);
+  assert.equal(cannotWakeYet.code, 'SYSTEM_PAUSED');
 
   await stack.setMode('resident-system-pause', 'asleep', 'owner_reconciled_interrupted_work', {
     allowPending: true,
@@ -1260,6 +1263,8 @@ test('system safety holds are separate from owner pauses and require an explicit
   assert.equal(cleared.success, true);
   assert.equal(stack.list('resident-system-pause').system_paused, false);
   assert.equal(isResidentPaused(stack.list('resident-system-pause')), false);
+  const awake = await stack.setMode('resident-system-pause', 'awake', 'owner_resumed');
+  assert.equal(awake.success, true);
 });
 
 test('legacy system holds stored in the owner-pause field migrate to the system-pause field', async () => {
