@@ -47,7 +47,28 @@ jobs:
         working-directory: inference/daemon
         run: |
           go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle)$'
-          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence)$'
+          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests)
+
+  full-suite:
+    name: Run full vendored inference daemon Go test suite
+    if: github.event_name == 'workflow_dispatch' && inputs.full_suite == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: inference/daemon/go.mod
+          cache-dependency-path: inference/daemon/go.sum
+
+      - name: Run the full inference daemon test suite
+        working-directory: inference/daemon
+        run: go test ./...
+
 
   full-suite:
     name: Run full vendored inference daemon Go test suite
