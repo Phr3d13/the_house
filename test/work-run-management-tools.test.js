@@ -186,6 +186,6 @@ test('uncertain and active work runs cannot be cleared or hidden', async t => {
   assert.equal(uncertainResult.success, false);
   assert.equal(uncertainResult.code, 'WORK_RUN_NOT_CLEARABLE');
   assert.equal(storage.getWorkRun(uncertain.id).archived, false);
-  assert.equal(storage.listWorkRuns(resident.id).some(item => item.id === uncertain.id), true);
+  assert.equal(storage.listWorkRuns(uncertainResident.id).some(item => item.id === uncertain.id), true);
 });
 
