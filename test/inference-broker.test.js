@@ -118,7 +118,7 @@ test('late exact backend-idle proof settles uncertainty and releases the provide
     countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
       return [...attempts.values()].filter(attempt =>
         attempt.provider_id === provider_id && attempt.model_id === model_id &&
-        ['dispatching', 'running', 'uncertain'].includes(attempt.status)).length;
+        attempt.status === 'uncertain').length;
     },
     listProviderAttempts() { return [...attempts.values()]; },
   };
