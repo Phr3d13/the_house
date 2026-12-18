@@ -2817,6 +2817,10 @@ export class HouseTextResidentRuntime {
         `[House runtime] Closing local runtime with ${finalShutdownStatus.unconfirmed_backend_turns.length} provider outcome(s) still uncertain. Local streams are drained; backend termination is NOT confirmed.`,
       );
     }
+    // Drain any exact late-idle confirmations before House closes durable
+    // storage. The broker gives them a short grace window, then leaves all
+    // unconfirmed attempts persisted for observation after the next startup.
+    await this.broker.close?.();
     this.activeSessions.clear();
     this.activeTurns.clear();
     houseDebug.log('shutdown', 'runtime_stop_completed');

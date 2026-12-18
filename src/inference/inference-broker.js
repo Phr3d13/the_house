@@ -88,6 +88,7 @@ export class HouseInferenceBroker {
     this.uncertainProviderModelLanes = new Map();
     this.pendingBackendConfirmations = new Map();
     this.backendConfirmationWatchTimeoutMs = 24 * 60 * 60 * 1000;
+    this.backendConfirmationCloseGraceMs = 5_000;
     this.onProviderIdleConfirmed = null;
     this.closed = false;
     for (const adapter of adapters) this.registerAdapter(adapter);
@@ -171,7 +172,7 @@ export class HouseInferenceBroker {
         initialDelayMs: 500,
         maxDelayMs: 5_000,
       });
-      if (!confirmed || controller.signal.aborted || this.closed) return;
+      if (!confirmed || controller.signal.aborted) return;
 
       // Persist exact backend evidence before releasing any House-side hold.
       // SQLite may be briefly busy while a turn/checkpoint transaction settles;
@@ -1205,11 +1206,19 @@ export class HouseInferenceBroker {
   async close() {
     if (this.closePromise) return this.closePromise;
     this.closed = true;
-    for (const watcher of this.pendingBackendConfirmations.values()) {
-      watcher.controller.abort(new Error('Inference broker is closing'));
-    }
-    this.pendingBackendConfirmations.clear();
     const operation = (async () => {
+      // Allow late exact-slot confirmation a short shutdown window while the
+      // database is still open. Anything not proven idle remains durably
+      // uncertain and is re-observed on the next runtime startup.
+      const confirmationDeadline = Date.now() + this.backendConfirmationCloseGraceMs;
+      while (this.pendingBackendConfirmations.size > 0 && Date.now() < confirmationDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      for (const watcher of this.pendingBackendConfirmations.values()) {
+        watcher.controller.abort(new Error('Inference broker is closing'));
+      }
+      this.pendingBackendConfirmations.clear();
+
       const entries = [...this.adapters.entries()];
       const outcomes = await Promise.all(entries.map(async ([providerId, adapter]) => {
         try {
