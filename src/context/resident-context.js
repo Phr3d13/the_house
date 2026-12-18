@@ -50,7 +50,7 @@ function truncateAtNaturalBoundary(value, maxChars) {
     return candidate.slice(0, paragraphEnd).trimEnd();
   }
   let sentenceEnd = -1;
-  const sentencePattern = /[.!?](?:["'”’)}])?\\s/g;
+  const sentencePattern = /[.!?](?:["'”’)}])?\s/g;
   for (const match of candidate.matchAll(sentencePattern)) {
     const end = match.index + match[0].length;
     if (end >= minimumUsefulBoundary) sentenceEnd = end;
@@ -58,7 +58,7 @@ function truncateAtNaturalBoundary(value, maxChars) {
   if (sentenceEnd > 0) return candidate.slice(0, sentenceEnd).trimEnd();
   // The cutoff may land exactly after a complete word (before whitespace).
   // Preserve that complete word instead of backing up to the previous one.
-  if (/\\s$/.test(candidate) || /\\s/.test(value[maxChars] || '')) {
+  if (/\s$/.test(candidate) || /\s/.test(value[maxChars] || '')) {
     return candidate.trimEnd();
   }
   const wordEnd = Math.max(
