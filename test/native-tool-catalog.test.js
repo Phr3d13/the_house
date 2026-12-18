@@ -11,6 +11,7 @@ import {
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
+import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
 test('House advertises one compact catalog tool and validates focused search', () => {
   assert.equal(HOUSE_TOOL_CATALOG_NAME, 'house_tool_catalog');
@@ -167,9 +168,17 @@ test('opt-in Doctor role is discoverable only through its owner-granted capabili
   assert.equal(getCapabilityExecutionPolicy('house_doctor').effect_class, 'house_mutation');
 });
 
-test('catalog discovery is classified as a repeatable read for interrupted-turn recovery', () => {
-  assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.effect_class, 'read_only');
-  assert.equal(getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME)?.retry_requires_owner_review, false);
+test('persistent tool inventory is idempotent House configuration during interrupted-turn recovery', () => {
+  const policy = getCapabilityExecutionPolicy(HOUSE_TOOL_CATALOG_NAME);
+  assert.equal(policy?.effect_class, 'house_configuration');
+  assert.equal(policy?.repeatability, 'idempotent_configuration');
+  assert.equal(policy?.retry_requires_owner_review, false);
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: HOUSE_TOOL_CATALOG_NAME,
+    arguments: { action: 'pick_up', tools: ['house_workspace_read'] },
+    status: 'failed',
+    result: { success: false, error: 'simulated interruption after idempotent inventory write' },
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT);
 });
 
 
