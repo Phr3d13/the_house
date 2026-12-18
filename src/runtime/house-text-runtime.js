@@ -1377,7 +1377,7 @@ export class HouseTextResidentRuntime {
               toolCalls.push(call.name);
               return { success: false, error };
             }
-            requestedNames = categoryNames.filter(name => getLoadedCapabilityNames().includes(name));
+            requestedNames = [...categoryNames];
           } else {
             requestedNames = Array.isArray(call.arguments?.tools) ? call.arguments.tools : [];
             if (!requestedNames.length || requestedNames.length > MAX_ACTIVE_CATALOG_TOOLS ||
