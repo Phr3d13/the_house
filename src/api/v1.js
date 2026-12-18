@@ -15,7 +15,7 @@ import { ResidentWorkStack } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
-import { HOUSE_TOOL_CATALOG_NAME } from '../tool/native-tool-catalog.js';
+import { HOUSE_TOOL_CATALOG_NAME, getNativeToolCategoryNames, listNativeToolCategories } from '../tool/native-tool-catalog.js';
 import { createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
@@ -5439,14 +5439,38 @@ export class HouseAPI {
             let mutationAttempts = 0;
             const supportsOnDemandCatalog =
               typeof this.toolExecutor.getNativeToolCatalogDefinition === 'function' &&
-              typeof this.toolExecutor.searchNativeToolDefinitions === 'function';
+              typeof this.toolExecutor.searchNativeToolDefinitions === 'function' &&
+              typeof this.toolExecutor.getNativeToolDefinitions === 'function' &&
+              typeof this.workStack?.getToolBench === 'function' &&
+              typeof this.workStack?.updateToolBench === 'function';
+            const heldToolNames = supportsOnDemandCatalog
+              ? this.workStack.getToolBench(residentId).tools.filter(name =>
+                availableCapabilities.includes(name))
+              : [];
+            const heldToolDefinitions = heldToolNames.length
+              ? this.toolExecutor.getNativeToolDefinitions(residentId, heldToolNames)
+              : [];
             return {
               available_capabilities: availableCapabilities,
               ...(supportsOnDemandCatalog ? {
-                capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition()],
+                capability_tools: [this.toolExecutor.getNativeToolCatalogDefinition(), ...heldToolDefinitions],
+                capability_bench: async ({ action, tools = [] } = {}) => {
+                  return this.workStack.updateToolBench(residentId, { action, tools });
+                },
                 capability_catalog: (catalogRequest = {}, turnSignal = executionContext.signal) => {
                   if (turnSignal?.aborted) {
                     throw turnSignal.reason || new Error('Turn cancelled before House tool discovery');
+                  }
+                  if (catalogRequest.action === 'list_categories') {
+                    return listNativeToolCategories(
+                      this.toolExecutor.getNativeToolDefinitions(residentId, availableCapabilities),
+                    );
+                  }
+                  if (catalogRequest.action === 'pick_up_category') {
+                    const categoryNames = getNativeToolCategoryNames(catalogRequest.category);
+                    if (!categoryNames) throw new Error('Unknown House tool category');
+                    const enabledNames = categoryNames.filter(name => availableCapabilities.includes(name));
+                    return this.toolExecutor.getNativeToolDefinitions(residentId, enabledNames);
                   }
                   return this.toolExecutor.searchNativeToolDefinitions(
                     residentId,
