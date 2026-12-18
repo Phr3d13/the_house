@@ -14,7 +14,7 @@ import {
 import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
-import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT, isResidentCapability } from '../security/resident-capabilities.js';
 import {
   HOUSE_TOOL_CATALOG_NAME, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames, listNativeToolCategories,
 } from '../tool/native-tool-catalog.js';
@@ -1326,11 +1326,23 @@ export class HouseAPI {
     // owner UI can render it without one additional request per resident.
     const data = {
       ...result,
-      data: (result.data || []).map(resident => ({
-        ...resident,
-        sidebar_visible: resident.state?.house_ui?.sidebar_visible !== false,
-        autonomy: this.storage.getResidentAutonomySettings(resident.id),
-      })),
+      data: (result.data || []).map(resident => {
+        const capabilityOverrides = new Map(
+          this.storage.listResidentCapabilityControls(resident.id)
+            .map(item => [item.capability, item.enabled === true]),
+        );
+        const enabledCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
+          capabilityOverrides.has(capability)
+            ? capabilityOverrides.get(capability)
+            : !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability),
+        );
+        return {
+          ...resident,
+          sidebar_visible: resident.state?.house_ui?.sidebar_visible !== false,
+          autonomy: this.storage.getResidentAutonomySettings(resident.id),
+          enabled_capabilities: enabledCapabilities,
+        };
+      }),
     };
 
     return ApiResponseSchema.parse({
