@@ -199,7 +199,11 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
 }
 
 function experienceConversationVisibleToResident(storage, residentId, conversation) {
-  if (!conversation || conversation.resident_id !== residentId) return false;
+  if (!conversation) return false;
+  const ownsConversation = conversation.resident_id === residentId;
+  const isAcceptedParticipant = typeof storage.isConversationParticipant === 'function' &&
+    storage.isConversationParticipant(conversation.id, 'resident', residentId) === true;
+  if (!ownsConversation && !isAcceptedParticipant) return false;
   if (!hasDoctorConfidentiality(storage, residentId)) return true;
   if (conversation.kind === 'autonomy' || conversation.kind === 'social_direct' || conversation.room_id) return false;
   if (typeof storage.getConversationParticipants !== 'function') return false;
