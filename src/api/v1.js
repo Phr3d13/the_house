@@ -1391,12 +1391,16 @@ export class HouseAPI {
     }
 
     const config = body.configuration || {};
-    const priorConfig = existing.state?.configuration || {};
+    const stateForConfig = updates.state && typeof updates.state === "object" && !Array.isArray(updates.state)
+      ? updates.state
+      : (existing.state && typeof existing.state === "object" && !Array.isArray(existing.state) ? existing.state : {});
+    const priorConfig = stateForConfig.configuration && typeof stateForConfig.configuration === "object"
+      ? stateForConfig.configuration : {};
     const nextConfig = { ...priorConfig };
     for (const key of ['model', 'model_settings', 'context_window_limit']) if (config[key] !== undefined) nextConfig[key] = config[key];
     if (Object.keys(config).length) {
       if (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim())) throw new Error('configuration.model must be a non-empty model handle');
-      updates.state = { ...(existing.state || {}), configuration: nextConfig };
+      updates.state = { ...stateForConfig, configuration: nextConfig };
     }
     const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId);
     if (runtimeAssociation && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
