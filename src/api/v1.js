@@ -1328,6 +1328,7 @@ export class HouseAPI {
       ...result,
       data: (result.data || []).map(resident => ({
         ...resident,
+        sidebar_visible: resident.state?.house_ui?.sidebar_visible !== false,
         autonomy: this.storage.getResidentAutonomySettings(resident.id),
       })),
     };
@@ -1365,9 +1366,29 @@ export class HouseAPI {
 
     const updates = {};
     
+    if (body.sidebar_visible !== undefined && typeof body.sidebar_visible !== "boolean") {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: "sidebar_visible must be a boolean",
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     if (body.name !== undefined) updates.name = body.name;
     if (body.system_prompt !== undefined) updates.system_prompt = body.system_prompt;
     if (body.state !== undefined) updates.state = body.state;
+    if (body.sidebar_visible !== undefined) {
+      const state = updates.state && typeof updates.state === "object" && !Array.isArray(updates.state)
+        ? updates.state
+        : (existing.state && typeof existing.state === "object" && !Array.isArray(existing.state) ? existing.state : {});
+      updates.state = {
+        ...state,
+        house_ui: {
+          ...(state.house_ui && typeof state.house_ui === "object" && !Array.isArray(state.house_ui) ? state.house_ui : {}),
+          sidebar_visible: body.sidebar_visible,
+        },
+      };
+    }
 
     const config = body.configuration || {};
     const priorConfig = existing.state?.configuration || {};
@@ -1389,7 +1410,10 @@ export class HouseAPI {
 
     return ApiResponseSchema.parse({
       success: true,
-      data: updated,
+      data: updated ? {
+        ...updated,
+        sidebar_visible: updated.state?.house_ui?.sidebar_visible !== false,
+      } : null,
       timestamp: new Date().toISOString(),
     });
   }
