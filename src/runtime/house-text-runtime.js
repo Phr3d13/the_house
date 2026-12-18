@@ -1312,18 +1312,6 @@ export class HouseTextResidentRuntime {
       ? Math.max(0, deadlineMs - timeoutStartedAt) : null;
     const deadlineAt = Number.isFinite(deadlineMs)
       ? new Date(deadlineMs).toISOString() : null;
-    const active = {
-      turnId, residentId, controller: turnController, signal: turnSignal,
-      dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false,
-      capabilityInFlight: false, capabilityOutcomeUncertain: false, capabilityOutcomeReason: null,
-      finished, resolveFinished,
-    };
-    this.activeTurns.set(residentId, active);
-    const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
-      const timeoutError = new Error(`House turn exceeded its ${turnTimeoutMs}ms execution deadline`);
-      timeoutError.code = 'house_turn_timeout';
-      turnController.abort(timeoutError);
-    }, turnTimeoutMs) : null;
     // Match Letta's headless runner: a logical task has no hidden step limit
     // by default. Operators may still set explicit per-turn budgets; House's
     // cancellation, deadline, provider-idle, and side-effect recovery gates
@@ -1343,6 +1331,18 @@ export class HouseTextResidentRuntime {
     }
     const maxInferenceInvocations = configuredMaxInferenceInvocations ??
       (Number.isFinite(maxCapabilityCalls) ? maxCapabilityCalls * 2 + 1 : Number.POSITIVE_INFINITY);
+    const active = {
+      turnId, residentId, controller: turnController, signal: turnSignal,
+      dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false,
+      capabilityInFlight: false, capabilityOutcomeUncertain: false, capabilityOutcomeReason: null,
+      finished, resolveFinished,
+    };
+    this.activeTurns.set(residentId, active);
+    const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
+      const timeoutError = new Error(`House turn exceeded its ${turnTimeoutMs}ms execution deadline`);
+      timeoutError.code = 'house_turn_timeout';
+      turnController.abort(timeoutError);
+    }, turnTimeoutMs) : null;
     let inferenceInvocations = 0;
     // UI/event-stream notifications are observational. A disconnected SSE
     // consumer must never abort inference, tool execution, or turn recovery.
