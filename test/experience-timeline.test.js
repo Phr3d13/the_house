@@ -162,9 +162,11 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     summary: 'Conversation used to validate exact pickup.',
   });
   const messages = [
-    { id: '00000000-0000-4000-8000-000000000321', role: 'user', content: 'The earlier workshop question.' },
-    { id: '00000000-0000-4000-8000-000000000322', role: 'assistant', content: 'The exact omitted answer to pick up.' },
-    { id: '00000000-0000-4000-8000-000000000323', role: 'user', content: 'The next exchange after that answer.' },
+    // Deliberately non-sequential IDs: retrieval must preserve insertion order
+    // when several SQLite timestamps have only second-level precision.
+    { id: '00000000-0000-4000-8000-000000000323', role: 'user', content: 'The earlier workshop question.' },
+    { id: '00000000-0000-4000-8000-000000000321', role: 'assistant', content: 'The exact omitted answer to pick up.' },
+    { id: '00000000-0000-4000-8000-000000000322', role: 'user', content: 'The next exchange after that answer.' },
     { id: '00000000-0000-4000-8000-000000000324', role: 'user', content: 'Current prompt in this snapshot.' },
     { id: '00000000-0000-4000-8000-000000000325', role: 'user', content: 'Later queued message must not be read.' },
   ];
