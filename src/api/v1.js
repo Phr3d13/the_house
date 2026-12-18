@@ -2253,7 +2253,7 @@ export class HouseAPI {
   async #refreshResidentOutcomeHold(residentId) {
     const providers = this.#listResidentProviderRecovery(residentId);
     const capabilities = this.#listUnresolvedCapabilityOutcomes(residentId);
-    const lifecycle = this.workStack?.list?.(residentId);
+    let lifecycle = this.workStack?.list?.(residentId);
     if (!lifecycle) return { provider_outcomes: providers, capability_outcomes: capabilities };
     const targetReason = providers.length ? 'provider_outcome_uncertain'
       : capabilities.length ? 'capability_outcome_uncertain' : null;
@@ -2261,6 +2261,21 @@ export class HouseAPI {
       await this.workStack.setMode(residentId, 'asleep', targetReason, { allowPending: true });
     } else if (!targetReason && ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       await this.workStack.setMode(residentId, 'asleep', 'owner_reconciled_interrupted_work', { allowPending: true });
+    }
+    lifecycle = this.workStack?.list?.(residentId) || lifecycle;
+    const systemPauseReason = SYSTEM_PAUSE_REASONS.has(lifecycle.last_system_pause_reason)
+      ? lifecycle.last_system_pause_reason
+      : SYSTEM_PAUSE_REASONS.has(lifecycle.system_pause_reason) ? lifecycle.system_pause_reason
+        : SYSTEM_PAUSE_REASONS.has(lifecycle.reason) ? lifecycle.reason : null;
+    const systemPauseAt = lifecycle.last_system_pause_at || lifecycle.system_paused_at || lifecycle.changed_at || null;
+    const systemPauseId = lifecycle.last_system_pause_id || (systemPauseReason
+      ? `system-pause:${residentId}:legacy:${systemPauseAt || 'unknown'}` : null);
+    if (lifecycle.system_paused === true && systemPauseReason && systemPauseId) {
+      await this.#recordSystemPauseDoctorIncident(residentId, {
+        incident_id: systemPauseId,
+        pause_reason: systemPauseReason,
+        paused_at: systemPauseAt,
+      });
     }
     const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
     if (targetReason || ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {

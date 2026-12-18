@@ -180,6 +180,38 @@ test('owner resume cannot bypass an active system safety hold, but clears it aft
   assert.equal(resumed.data.lifecycle.system_paused, false);
 });
 
+test('House startup refresh backfills legacy system holds for already-appointed Doctors', async () => {
+  const fixture = makeDoctorPagerFixture({ appointedDoctors: ['doctor-a'] });
+  const previous = fixture.settings.get('patient-a');
+  const pauseAt = '2026-12-17T10:00:00.000Z';
+  fixture.settings.set('patient-a', {
+    ...previous,
+    lifecycle: {
+      ...previous.lifecycle,
+      mode: 'asleep',
+      reason: 'owner_reconciled_interrupted_work',
+      system_paused: true,
+      system_pause_reason: 'provider_outcome_uncertain',
+      system_paused_at: pauseAt,
+      last_system_pause_id: 'system-pause:patient-a:legacy-startup',
+      last_system_pause_at: pauseAt,
+      last_system_pause_reason: 'provider_outcome_uncertain',
+    },
+  });
+  fixture.storage.listResidents = () => ({
+    data: fixture.residents,
+    pagination: { total_pages: 1 },
+  });
+  const api = new HouseAPI(fixture.storage);
+
+  await api.refreshResidentOutcomeHolds();
+
+  const pages = api.workStack.list('doctor-a').items.filter(item => item.type === 'doctor_page');
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].payload.incident_id, 'system-pause:patient-a:legacy-startup');
+  assert.equal(pages[0].payload.page_kind, 'system_pause_review');
+});
+
 test('normal resident rest and owner-paused residents do not produce Doctor backfill pages', async () => {
   const fixture = makeDoctorPagerFixture({
     extraResidents: [{
