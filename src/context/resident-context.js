@@ -50,7 +50,7 @@ function truncateAtNaturalBoundary(value, maxChars) {
     return candidate.slice(0, paragraphEnd).trimEnd();
   }
   let sentenceEnd = -1;
-  const sentencePattern = /[.!?](?=(?:["'”’)}\\]]*)\\s)/g;
+  const sentencePattern = /[.!?](?:["'”’)}])?\\s/g;
   for (const match of candidate.matchAll(sentencePattern)) {
     const end = match.index + match[0].length;
     if (end >= minimumUsefulBoundary) sentenceEnd = end;
