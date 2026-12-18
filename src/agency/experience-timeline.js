@@ -295,9 +295,11 @@ export function readResidentExperienceNeighborhood(storage, residentId, experien
       limit: radius,
       offset: beforeOffset,
       before_message_id: target.id,
+      order_by_rowid: true,
     }) : [];
     const afterCursor = {
       after_message_id: target.id,
+      order_by_rowid: true,
       ...(boundaryMessage ? { before_message_id: boundaryMessage.id } : {}),
     };
     const afterCount = boundaryMessage
