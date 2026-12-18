@@ -119,7 +119,7 @@ test('tool history guidance never promises a disabled companion capability', () 
   assert.match(assessorOnly, /When house_read_tool_call is available/);
 });
 
-test('catalog-mode retrieval guidance requires discovery before reporting memory or experience tools unavailable', () => {
+test('catalog-mode retrieval guidance uses supplied retrieval tools and discovers only when absent', () => {
   const guidance = buildHouseTurnClosureGuidance([
     'house_search_memories',
     'house_list_memories',
@@ -127,13 +127,16 @@ test('catalog-mode retrieval guidance requires discovery before reporting memory
   ]);
 
   assert.match(guidance, /CATALOG-FIRST RETRIEVAL/);
-  assert.match(guidance, /absence from that first list is expected, not evidence that retrieval is unavailable/);
-  assert.match(guidance, /Do not tell the owner that no retrieval tool is loaded or that you cannot check until you have searched house_tool_catalog/);
+  assert.match(guidance, /If the exact retrieval function definition is present in the current inference request, invoke that supplied function directly/);
+  assert.match(guidance, /If it is absent, that is expected catalog-mode behavior, not evidence that retrieval is unavailable/);
+  assert.match(guidance, /Do not tell the owner that retrieval is unavailable before that check/);
   assert.match(guidance, /query="house_search_memories"/);
   assert.match(guidance, /query="house_list_memories"/);
   assert.match(guidance, /query="house_search_experiences"/);
   assert.match(guidance, /full definition on the next inference step/);
-  assert.match(guidance, /invoke the exact returned retrieval function and inspect its actual result/);
+  assert.match(guidance, /invoke that exact returned function and inspect its result/);
+  assert.match(guidance, /invoke house_search_experiences directly when its full function definition is already supplied/);
+  assert.match(guidance, /Otherwise, call house_tool_catalog with query="house_search_experiences"/);
   assert.match(guidance, /the catalog call itself is not a search of the records/);
 });
 
