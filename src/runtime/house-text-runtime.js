@@ -18,7 +18,7 @@ import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
 import { HOUSE_TOOL_CATALOG_NAME, HOUSE_TOOL_CATEGORIES, getNativeToolCategoryNames } from '../tool/native-tool-catalog.js';
 
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
-const MAX_ACTIVE_CATALOG_TOOLS = 32;
+const MAX_ACTIVE_CATALOG_TOOLS = 100;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
