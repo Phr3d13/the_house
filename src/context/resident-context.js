@@ -56,6 +56,11 @@ function truncateAtNaturalBoundary(value, maxChars) {
     if (end >= minimumUsefulBoundary) sentenceEnd = end;
   }
   if (sentenceEnd > 0) return candidate.slice(0, sentenceEnd).trimEnd();
+  // The cutoff may land exactly after a complete word (before whitespace).
+  // Preserve that complete word instead of backing up to the previous one.
+  if (/\\s$/.test(candidate) || /\\s/.test(value[maxChars] || '')) {
+    return candidate.trimEnd();
+  }
   const wordEnd = Math.max(
     candidate.lastIndexOf(' '),
     candidate.lastIndexOf('\n'),
