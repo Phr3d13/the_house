@@ -165,6 +165,8 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     { id: '00000000-0000-4000-8000-000000000321', role: 'user', content: 'The earlier workshop question.' },
     { id: '00000000-0000-4000-8000-000000000322', role: 'assistant', content: 'The exact omitted answer to pick up.' },
     { id: '00000000-0000-4000-8000-000000000323', role: 'user', content: 'The next exchange after that answer.' },
+    { id: '00000000-0000-4000-8000-000000000324', role: 'user', content: 'Current prompt in this snapshot.' },
+    { id: '00000000-0000-4000-8000-000000000325', role: 'user', content: 'Later queued message must not be read.' },
   ];
   for (const message of messages) {
     storage.createConversationMessage({
@@ -177,7 +179,7 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     summary: 'Another resident private conversation.',
   });
   storage.createConversationMessage({
-    id: '00000000-0000-4000-8000-000000000324',
+    id: '00000000-0000-4000-8000-000000000326',
     conversation_id: foreignConversation.id,
     role: 'assistant',
     content: 'This other resident content must remain private.',
@@ -190,6 +192,8 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     'house_search_experiences',
     { experience_id: 'message:' + messages[1].id, radius: 1 },
     principal,
+    null,
+    { conversation_id: conversation.id, source_message_id: messages[3].id },
   );
   assert.equal(pickup.success, true);
   assert.equal(pickup.data.found, true);
@@ -205,11 +209,26 @@ test('exact experience pickup returns a bounded chronological neighborhood witho
     'The next exchange after that answer.',
   ]);
   assert.equal(pickup.data.truncated, false);
+  assert.equal(pickup.data.events.some(item =>
+    item.content.includes('Current prompt') || item.content.includes('Later queued message'),
+  ), false, 'exact pickup must not cross the current turn snapshot boundary');
+
+  const queuedPickup = await executor.executeResidentCapability(
+    resident.id,
+    'house_search_experiences',
+    { experience_id: 'message:' + messages[4].id, radius: 1 },
+    principal,
+    null,
+    { conversation_id: conversation.id, source_message_id: messages[3].id },
+  );
+  assert.equal(queuedPickup.success, true);
+  assert.equal(queuedPickup.data.found, false,
+    'an experience after the current turn must not be retrievable in that turn');
 
   const foreignPickup = await executor.executeResidentCapability(
     resident.id,
     'house_search_experiences',
-    { experience_id: 'message:00000000-0000-4000-8000-000000000324', radius: 1 },
+    { experience_id: 'message:00000000-0000-4000-8000-000000000326', radius: 1 },
     principal,
   );
   assert.equal(foreignPickup.success, true);
