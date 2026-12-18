@@ -71,7 +71,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
   }),
   recreation_creativity: Object.freeze({
     label: 'Recreation & creativity',
-    description: 'Creative and recreational capabilities. This category may be empty until such tools are installed and enabled.',
+    description: 'Creative interface personalization. Purpose-built recreational tools can be added to this category later.',
     tools: Object.freeze(['house_propose_color_palette']),
   }),
 });
@@ -103,7 +103,7 @@ export const HOUSE_TOOL_CATALOG_DEFINITION = Object.freeze({
   type: 'function',
   function: {
     name: HOUSE_TOOL_CATALOG_NAME,
-    description: 'House tool catalog and persistent tool bench. Pick up individual tools with action=pick_up and a focused query, or pick up an entire named category with action=pick_up_category. Picked-up tools remain in your resident toolkit across prompts, tasks, pauses, continuations, sleep, and House restarts until you explicitly put them down. House supplies their current schemas automatically on every turn; never search the catalog just to recover a tool already in your toolkit. Use put_down for exact tool names, put_down_category for a category, or put_down_all to clear the toolkit. Categories organize tools but do not grant permissions. House stores names only, rebuilds schemas from current grants, and checks authorization and any required owner approval again when a tool runs. Use list_categories to inspect the category shelves and currently enabled tools. Ordinary conversation usually needs no tool.',
+    description: 'House tool catalog and persistent tool bench. Pick up individual tools with action=pick_up and a focused query, or pick up an entire named category with action=pick_up_category. Picked-up tools remain in your resident toolkit across prompts, tasks, pauses, continuations, sleep, and House restarts until you explicitly put them down. House supplies their current schemas automatically on every turn; never search the catalog just to recover a tool already in your toolkit. Use put_down for exact tool names, put_down_category for a category, or put_down_all to clear the toolkit. Categories organize tools but do not grant permissions. House stores names only, rebuilds schemas from current grants, and checks authorization and any required owner approval again when a tool runs. Use list_categories to inspect the category shelves and currently enabled tools. For a multi-step task within one domain, prefer acquiring its category once instead of repeatedly searching for individual tools; use individual pickup for focused or cross-category needs. Ordinary conversation usually needs no tool.',
     parameters: {
       type: 'object',
       properties: {

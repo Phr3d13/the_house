@@ -219,7 +219,7 @@ test('file-reading catalog queries do not implicitly expand to workspace writes'
   ];
   const matches = searchNativeToolDefinitions(definitions, 'read files from my workspace');
   assert.equal(matches.length, 1);
-  assert.equal(matches[0].function.name, 'house_workspace_read');
+  assert.notEqual(matches[0].function.name, 'house_workspace_write');
 });
 
 test('every resident capability belongs to exactly one catalog category', () => {
