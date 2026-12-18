@@ -29,6 +29,7 @@ import { ToolExecutor } from './tool/executor.js';
 import { ToolApprovalManager } from './tool/tool-approval-manager.js';
 import { createDiagnosticTools } from './tool/diagnostics.js';
 import { HostHealthMonitor } from './health/host-health-monitor.js';
+import { HouseIssueManager } from './health/issue-manager.js';
 import { ResourceGovernor } from './health/resource-governor.js';
 import { MaintenanceRunbooks } from './maintenance/runbooks.js';
 import { createWorkspaceTools } from './tool/workspace.js';
@@ -450,13 +451,14 @@ export class HouseServer {
       getTurnCoordinator: () => this.turnCoordinator,
       getAutonomyScheduler: () => this.autonomyScheduler,
       getActionScheduler: () => this.actionScheduler,
-      onAssessment: async () => {
+      onAssessment: async report => {
         const decision = this.resourceGovernor?.getDecision?.();
         try {
           await this.runtime?.broker?.applyResourceDecision?.(decision);
         } catch (error) {
           console.warn('[House residency] Resource reconciliation failed:', error?.message || error);
         }
+        await this.issueManager?.observeAssessment?.(report);
       },
       intervalMs: options.hostHealthIntervalMs ??
         Number(process.env.HOUSE_HOST_HEALTH_INTERVAL_MS ?? 60_000),
@@ -480,6 +482,13 @@ export class HouseServer {
       intervalMs: options.maintenanceIntervalMs ??
         Number(process.env.HOUSE_MAINTENANCE_INTERVAL_MS ?? 30 * 60_000),
     });
+    // House owns the incident lifecycle. It coordinates existing evidence,
+    // safe runbooks, and owner escalation without replacing source ledgers.
+    this.issueManager = options.issueManager || new HouseIssueManager({
+      eventBus: this.eventBus,
+      maintenanceRunbooks: this.maintenanceRunbooks,
+      getResourceDecision: () => this.resourceGovernor?.getDecision?.() || null,
+    });
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
@@ -497,6 +506,7 @@ export class HouseServer {
       getMetrics: () => this.diagnostics?.systemResources?.() || Promise.resolve({}),
       getStatus: () => {
         const report = this.hostHealthMonitor?.getLatest?.();
+        const issueStatus = this.issueManager?.getSnapshot?.() || null;
         // House's persisted turn lifecycle is authoritative. The runtime may
         // finish its adapter call a moment before House commits the assistant
         // message and emits turn.completed; do not show the idle default in
@@ -544,6 +554,11 @@ export class HouseServer {
         const daemonState = this.runtime?.inferenceDaemonSupervisor?.getStatus?.()?.state;
         return {
           health: report?.checks?.house?.status || report?.status || 'unknown',
+          issues: issueStatus?.owner_action_required_count
+            ? `${issueStatus.owner_action_required_count} owner action(s)`
+            : issueStatus?.active_issue_count
+              ? `${issueStatus.active_issue_count} managed issue(s)`
+              : 'clear',
           inference: daemonState || (this.runtime?.isInitialized ? 'ready' : 'offline'),
           resident: residentNames.join(', ') || 'idle',
           model: modelStatus,
@@ -872,14 +887,19 @@ export class HouseServer {
         console.error('[House server] Terminal HUD cleanup after startup failure failed:', hudError);
       }
       try {
-        await this.maintenanceRunbooks?.stop?.();
-      } catch (maintenanceError) {
-        console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
-      }
-      try {
         await this.hostHealthMonitor?.stop?.();
       } catch (monitorError) {
         console.error('[House server] Health monitor cleanup after startup failure failed:', monitorError);
+      }
+      try {
+        await this.issueManager?.stop?.();
+      } catch (issueError) {
+        console.error('[House server] Issue manager cleanup after startup failure failed:', issueError);
+      }
+      try {
+        await this.maintenanceRunbooks?.stop?.();
+      } catch (maintenanceError) {
+        console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
       }
       if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
         if (this.signalHandlers) {
@@ -900,6 +920,9 @@ export class HouseServer {
     // stop() after this promise settles. Do not briefly open the HTTP listener.
     if (this.shutdownRequested) return;
 
+    // Rebuild House's owner-only incident view before the first health
+    // assessment, then let that assessment reconcile current issue state.
+    await this.issueManager?.start?.();
     // Initial assessment must finish before the autonomy scheduler can admit
     // resident work. Probe failures are reported as unknown/degraded and do
     // not block startup.
@@ -1266,6 +1289,7 @@ export class HouseServer {
             resource_governor: this.resourceGovernor?.getDecision?.() || null,
             model_residency: this.runtime?.broker?.getResidencyStatus?.() || null,
             maintenance: this.maintenanceRunbooks?.getSnapshot?.() || null,
+            issue_manager: this.issueManager?.getSnapshot?.() || null,
             timestamp: new Date().toISOString(),
           }));
           return;
@@ -1628,21 +1652,8 @@ export class HouseServer {
     // its callback confirms all active handlers have drained later in shutdown.
     this.isRunning = false;
 
-    // Stop allowlisted filesystem maintenance before tearing down House
-    // observation, schedulers, runtime, or durable storage.
-    const maintenanceStopped = this.maintenanceRunbooks
-      ? await attempt('Maintenance runbooks shutdown', () => this.maintenanceRunbooks.stop())
-      : true;
-    if (!maintenanceStopped) {
-      this.shuttingDown = false;
-      throw new AggregateError(
-        failures,
-        'House shutdown is incomplete: maintenance did not drain; runtime and storage were intentionally kept available. Retry shutdown after the runbook settles.',
-      );
-    }
-
-    // Stop the health timer and drain any read-only snapshot before the
-    // schedulers, runtime, and database are torn down.
+    // Stop health sampling first and drain an in-flight assessment. The
+    // issue manager may start an allowlisted runbook from that assessment.
     const healthMonitorStopped = this.hostHealthMonitor
       ? await attempt('Host health monitor shutdown', () => this.hostHealthMonitor.stop())
       : true;
@@ -1651,6 +1662,30 @@ export class HouseServer {
       throw new AggregateError(
         failures,
         'House shutdown is incomplete: host health observation did not drain; runtime and storage were intentionally kept available. Retry shutdown after the monitor settles.',
+      );
+    }
+
+    // No further health assessments can arrive; now detach the durable issue
+    // observer, then drain the runbook it may have admitted.
+    const issueManagerStopped = this.issueManager
+      ? await attempt('House issue manager shutdown', () => this.issueManager.stop())
+      : true;
+    if (!issueManagerStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: issue management did not stop; runtime and storage were intentionally kept available. Retry shutdown.',
+      );
+    }
+
+    const maintenanceStopped = this.maintenanceRunbooks
+      ? await attempt('Maintenance runbooks shutdown', () => this.maintenanceRunbooks.stop())
+      : true;
+    if (!maintenanceStopped) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: maintenance did not drain; runtime and storage were intentionally kept available. Retry shutdown after the runbook settles.',
       );
     }
 

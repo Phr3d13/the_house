@@ -871,8 +871,8 @@ test('House runtime event stream is owner-authenticated and closes during shutdo
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^text\/event-stream/);
-  assert.equal(server.eventBus.subscriberCount, 2,
-    'the owner SSE stream and the resident Social admission listener are both subscribed');
+  assert.equal(server.eventBus.subscriberCount, 3,
+    'the owner SSE stream, resident Social admission listener, and House issue manager are subscribed');
 
   const reader = response.body.getReader();
   const first = await reader.read();

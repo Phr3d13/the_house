@@ -35,7 +35,26 @@ House already has durable pieces that should be connected rather than replaced:
 - src/api/v1.js has outcome holds and owner-facing recovery/review endpoints. The public health response is currently a liveness check, not a complete readiness or health assessment.
 - src/spaces/resident-spaces.js stores disposable scratch separately from Git-backed content. Expired scratch is now removed only by the fixed, bounded maintenance runbook; reads/listing never trigger deletion.
 
-The gap is coordination. Recovery, owner review, provider uncertainty, resource observation, and escalation are spread across existing components. This document defines how to connect them.
+The remaining gap is completing the coordination path and extending typed failure reporting to every subsystem. The first HouseIssueManager slice now connects host-health transitions, canonical turn failures/uncertainty, the existing resource governor, and the bounded maintenance runbook. It records compact issue lifecycle events in the existing House event journal rather than creating a second attempt ledger.
+
+## HouseIssueManager (first coordination implementation)
+
+`HouseServer` now owns a `HouseIssueManager`. It reconstructs active issues from the durable House event journal before the first health assessment, then consumes each HostHealthMonitor assessment and canonical conversation-turn terminal events.
+
+The manager currently:
+
+- Deduplicates health problems by subsystem and records owner-only `house.issue.opened`, `house.issue.updated`, and `house.issue.resolved` transitions.
+- Keeps the source of truth in its original subsystem: health snapshots, conversation turns, provider-attempt records, capability journals, work/checkpoint state, and maintenance runbook results are not copied into a parallel recovery ledger.
+- Retains bounded, content-free summaries of canonical `turn.failed` and `turn.uncertain` events. Subsequent successful turns can mark a retryable/ordinary failure as recovered; an uncertain side effect remains isolated and still requires its exact recovery evidence.
+- Uses the ResourceGovernor's existing admission policy. It does not add a competing scheduler, terminate processes, replay requests, or infer provider idleness from a closed stream.
+- When filesystem capacity is degraded, it runs the existing `prune_expired_disposable_space_scratch` runbook once for that incident. This runbook is restricted to individually validated expired disposable scratch; it cannot delete durable content, SQLite/WAL files, memories, identity, permissions, work journals, or user documents.
+- Waits for a later health assessment to verify cleanup. If capacity remains low after the bounded cleanup, the issue becomes an owner action because House cannot manufacture physical storage or silently delete durable data.
+- Treats database-integrity failures, uncorrectable memory errors, and GPU temperatures at or above 90°C as owner-boundary conditions. No database repair, hardware control, privileged action, or destructive cleanup is attempted.
+- Preserves an open issue when a later probe is unknown. Only an explicit healthy observation closes it. If journal history has been trimmed beyond the replay window, it reports `history_incomplete` rather than claiming there are no issues.
+
+The owner-authenticated `GET /api/v1/health` response includes an `issue_manager` snapshot with active issues, severity, evidence, House actions, unresolved owner actions, recent runtime failures, and journal coverage. The owner event stream receives the corresponding issue lifecycle events; ordinary user streams do not. The terminal HUD shows a count of managed issues or owner actions.
+
+**Current coverage is intentionally explicit:** this manager consumes structured host-health assessments and canonical turn failure/uncertainty events. It does not parse arbitrary console text or stack traces into automated repair decisions. Remaining work is to give important subsystems typed failure/reporting contracts, expand read-only probes and safe operation-specific runbooks, and connect each to deterministic verification. No new database schema migration is required for this phase.
 
 ## Health model
 
