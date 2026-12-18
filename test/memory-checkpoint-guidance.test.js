@@ -137,7 +137,7 @@ test('catalog-mode retrieval guidance uses supplied retrieval tools and discover
   assert.match(guidance, /invoke that exact returned function and inspect its result/);
   assert.match(guidance, /invoke house_search_experiences directly when its full function definition is already supplied/);
   assert.match(guidance, /Otherwise, call house_tool_catalog with query="house_search_experiences"/);
-  assert.match(guidance, /the catalog call itself is not a search of the records/);
+  assert.match(guidance, /the catalog call itself is not a search of the records/i);
 });
 
 test('catalog-mode retrieval guidance names only memory and experience capabilities enabled for the resident', () => {
