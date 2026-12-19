@@ -113,6 +113,7 @@ export class HouseTurnCoordinator {
     const tail = previous.then(() => residentGate);
     this.residentTails.set(residentId, tail);
 
+    const admissionSignal = AbortSignal.any([lease.signal, cooperativeYieldController.signal]);
     let inferenceAdmission = null;
     const reportPhase = async phase => {
       request.phase = phase;
@@ -120,11 +121,14 @@ export class HouseTurnCoordinator {
     };
     try {
       await reportPhase('resident_queue');
-      await this.#waitForPrevious(previous, lease.signal);
+      await this.#waitForPrevious(previous, admissionSignal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
       await reportPhase('inference_queue');
-      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal, lane });
+      const releaseInference = await this.inferenceScheduler.acquire({ signal: admissionSignal, lane });
       inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
+      if (cooperativeYieldController.signal.aborted) {
+        throw cooperativeYieldController.signal.reason || createCooperativeYieldError('human_interaction');
+      }
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
       request.admitted = true;
@@ -152,6 +156,9 @@ export class HouseTurnCoordinator {
         throw error;
       }
     } catch (error) {
+      if (!lease.signal.aborted && cooperativeYieldController.signal.aborted) {
+        throw cooperativeYieldController.signal.reason || createCooperativeYieldError('human_interaction');
+      }
       if (lease.signal.aborted) {
         const abortReason = lease.signal.reason;
         if (abortReason?.houseRuntimeDeadlineExceeded === true) throw abortReason;
