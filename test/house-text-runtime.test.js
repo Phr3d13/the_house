@@ -2893,7 +2893,7 @@ test('native runtime chains bounded output segments when the provider reports a 
   });
 
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls.map(call => call.options.max_output_tokens), [2048, 2048]);
+  assert.deepEqual(calls.map(call => call.options.max_output_tokens), [4096, 8192]);
   assert.equal(result.content, 'The first committed segment. The second segment completes the answer.');
   assert.equal(reported.filter(item => item.type === 'assistant.content.delta').length, 2);
   assert.ok(reported.some(item => item.data?.status === 'inference_segment_completed'));
