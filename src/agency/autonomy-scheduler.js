@@ -1259,11 +1259,35 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
-      const dreamingDeferred = autonomyEnabled && lifecycle.mode === 'asleep' &&
-        pendingWork.length === 0 && this.dreamingCoordinator &&
-        this.#shouldDeferScheduledDreaming();
-      if (autonomyEnabled && lifecycle.mode === 'asleep' &&
-          pendingWork.length === 0 && this.dreamingCoordinator && !dreamingDeferred) {
+      const dreamingEligible = autonomyEnabled && lifecycle.mode === 'asleep' &&
+        pendingWork.length === 0 && Boolean(this.dreamingCoordinator);
+      // Scheduled Dreaming is a House turn now, so it must respect the same
+      // attention and resident-FIFO gates as ordinary autonomous work. This
+      // block runs before the normal work admission checks below.
+      const dreamingDeferredByHuman = dreamingEligible &&
+        this.humanInteractionRegistry?.hasActiveForResident?.(resident.id) === true;
+      const dreamingTurnStats = dreamingEligible
+        ? this.turnCoordinator?.getResidentStats?.(resident.id) : null;
+      const dreamingDeferredByTurn = dreamingEligible && dreamingTurnStats &&
+        (dreamingTurnStats.active > 0 || dreamingTurnStats.queued > 0);
+      const dreamingDeferredByGovernor = dreamingEligible && this.#shouldDeferScheduledDreaming();
+      const dreamingDeferred = dreamingDeferredByHuman ||
+        dreamingDeferredByTurn || dreamingDeferredByGovernor;
+      if (dreamingDeferredByHuman || dreamingDeferredByTurn) {
+        this.deferredResidents.add(resident.id);
+        const latestSettings = this.storage.getResidentAutonomySettings(resident.id) || settings;
+        const lastStatus = dreamingDeferredByHuman
+          ? 'deferred_human_interaction' : 'deferred_busy';
+        if (latestSettings.last_status !== lastStatus) {
+          this.storage.updateResidentAutonomySettings(resident.id, {
+            ...latestSettings,
+            last_status: lastStatus,
+            last_error: null,
+          });
+        }
+        if (dreamingDeferredByTurn) this.#watchResidentIdle(resident.id);
+      }
+      if (dreamingEligible && !dreamingDeferred) {
         try {
           await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
           await this.dreamingCoordinator.runIfDue(resident.id);
@@ -1281,7 +1305,7 @@ export class AutonomyScheduler {
           lifecycle = this.workStack.list(resident.id);
         }
       }
-      if (dreamingDeferred) this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
+      if (dreamingDeferredByGovernor) this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
       const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
