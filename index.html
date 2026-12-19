@@ -1091,6 +1091,19 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+        .directory-access-grant-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+            gap: 12px;
+            align-items: center;
+            margin-top: 8px;
+        }
+        @media (max-width: 640px) {
+            .directory-access-grant-row {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 6px;
+            }
+        }
         .resident-manager-actions {
             display: flex;
             align-items: center;

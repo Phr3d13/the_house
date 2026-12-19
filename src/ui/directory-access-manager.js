@@ -96,7 +96,12 @@ export function mountDirectoryAccessManager({
         deleteButton.type = 'button';
         deleteButton.disabled = busy;
         deleteButton.addEventListener('click', async () => {
-          if (!window.confirm('Remove this shared directory and all resident grants? Files on disk will not be deleted.')) return;
+          if (deleteButton.dataset.confirm !== 'true') {
+            deleteButton.dataset.confirm = 'true';
+            deleteButton.textContent = 'Confirm remove';
+            setStatus('Click “Confirm remove” to revoke this share and all its resident grants. Files on disk will not be deleted.');
+            return;
+          }
           await mutate(async () => {
             await request('/directories/' + encodeURIComponent(directory.id), { method: 'DELETE' });
           }, 'Directory share removed. The files on disk were not changed.');
