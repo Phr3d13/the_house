@@ -98,6 +98,7 @@ export class DreamingCoordinator {
     batchSize = 20,
     concurrency = 1,
     failureBackoffMs = DEFAULT_FAILURE_BACKOFF_MS,
+    turnCoordinator = null,
   } = {}) {
     if (!storage || typeof storage.getResidentAutonomySettings !== 'function' ||
         typeof storage.updateResidentAutonomySettings !== 'function') {
@@ -130,18 +131,176 @@ export class DreamingCoordinator {
     this.batchSize = batchSize;
     this.concurrency = concurrency;
     this.failureBackoffMs = failureBackoffMs;
+    this.turnCoordinator = turnCoordinator;
     this.active = new Map();
   }
 
-  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming') {
+  #ensureAutonomyConversation(residentId) {
+    const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+    let conversation = settings.conversation_id
+      ? this.storage.getConversation?.(settings.conversation_id)
+      : null;
+    if (!conversation || conversation.resident_id !== residentId || conversation.kind !== 'autonomy') {
+      conversation = this.storage.createConversation({
+        resident_id: residentId,
+        // This is an internal execution container, not a resident experience.
+        summary: null,
+        kind: 'autonomy',
+      });
+      this.storage.updateResidentAutonomySettings(residentId, {
+        ...settings,
+        conversation_id: conversation.id,
+      });
+    }
+    return conversation;
+  }
+
+  async #settleScheduledTurnResult(turnId, sessionId, result) {
+    const turn = this.storage.getConversationTurn?.(turnId);
+    if (!turn || turn.status !== 'running') return turn;
+    if (result?.status === 'cancelled') {
+      return this.storage.cancelConversationTurn?.(
+        turnId,
+        result.error || 'Scheduled dreaming was cancelled',
+      );
+    }
+    const memoryCount = Number.isSafeInteger(result?.memory_count) ? result.memory_count : 0;
+    const desireCount = Number.isSafeInteger(result?.desire_count) ? result.desire_count : 0;
+    const outcome = result?.status === 'partial' ? 'partially completed' : 'completed';
+    return this.storage.completeConversationTurn(turnId, {
+      id: randomUUID(),
+      content: `House Dreaming session ${outcome}. Created ${memoryCount} memories and ${desireCount} desires.`,
+      metadata: {
+        source: 'house-dreaming',
+        dreaming_lifecycle: true,
+        session_id: sessionId,
+        dreaming_status: result?.status || 'completed',
+      },
+    });
+  }
+
+  async #settleScheduledTurnError(turnId, residentId, error, signal) {
+    const turn = this.storage.getConversationTurn?.(turnId);
+    if (!turn || !['pending', 'running'].includes(turn.status)) return turn;
+    const uncertain = error?.houseRuntimeOutcomeUncertain === true ||
+      error?.cancellationConfirmed === false ||
+      error?.code === 'inference_cancellation_unconfirmed' ||
+      error?.code === 'provider_outcome_uncertain';
+    if (uncertain) {
+      const reason = String(error?.message || 'Dreaming provider outcome is uncertain');
+      this.storage.markConversationTurnUncertain?.(turnId, reason);
+      const interrupted = this.storage.interruptConversationTurnForRecovery?.(turnId, reason);
+      await this.workStack.setMode?.(residentId, 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+      return interrupted || this.storage.getConversationTurn?.(turnId);
+    }
+    if (signal?.aborted) {
+      return this.storage.cancelConversationTurn?.(
+        turnId,
+        signal.reason?.message || 'Scheduled dreaming was cancelled',
+      );
+    }
+    return this.storage.failConversationTurn?.(turnId, error?.message || 'Scheduled dreaming failed');
+  }
+
+  async #runScheduledTurn(residentId, { signal, provenance, prepared, sessionId }) {
+    if (!this.turnCoordinator || typeof this.turnCoordinator.runTurn !== 'function') {
+      throw new Error('Scheduled dreaming requires the House turn coordinator');
+    }
+    const conversation = prepared.conversation || this.#ensureAutonomyConversation(residentId);
+    const turnId = randomUUID();
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(
+      signal?.reason instanceof Error ? signal.reason : new Error('Scheduled dreaming was cancelled'),
+    );
+    signal?.addEventListener('abort', abortFromCaller, { once: true });
+    if (signal?.aborted) abortFromCaller();
+    controller.houseTurnId = turnId;
+    this.active.set(residentId, controller);
+
+    try {
+      if (controller.signal.aborted) throw controller.signal.reason || new Error('Scheduled dreaming was cancelled');
+      this.storage.createConversationTurn({
+        resident_id: residentId,
+        conversation_id: conversation.id,
+        idempotency_key: `dreaming:${sessionId}`,
+        user_message: {
+          id: turnId,
+          content: 'House scheduled Dreaming: reflect on the resident’s unprocessed experiences and identify any genuine interests or questions worth pursuing.',
+          metadata: {
+            source: 'house-dreaming',
+            dreaming_lifecycle: true,
+            trigger: 'scheduled',
+            session_id: sessionId,
+          },
+        },
+      });
+      const started = this.storage.startConversationTurn(turnId);
+      if (!started?.started) {
+        throw new Error('House could not start the durable scheduled Dreaming turn');
+      }
+
+      const result = await this.turnCoordinator.runTurn({
+        turnId,
+        residentId,
+        inferenceLane: 'dreaming',
+      }, async executionContext => {
+        const abortFromTurn = () => controller.abort(
+          executionContext.signal.reason instanceof Error
+            ? executionContext.signal.reason
+            : new Error('House scheduled Dreaming turn was cancelled'),
+        );
+        executionContext.signal.addEventListener('abort', abortFromTurn, { once: true });
+        if (executionContext.signal.aborted) abortFromTurn();
+        let admissionLease = executionContext.inferenceAdmission || null;
+        const houseTurn = {
+          id: turnId,
+          sessionId,
+          takeAdmissionLease() {
+            const lease = admissionLease;
+            admissionLease = null;
+            return lease;
+          },
+        };
+        try {
+          return await this.#run(residentId, {
+            trigger: 'scheduled',
+            signal: controller.signal,
+            provenance: {
+              ...provenance,
+              conversation_id: conversation.id,
+              turn_id: turnId,
+            },
+            houseTurn,
+            prepared: { ...prepared, conversation },
+            activeController: controller,
+          });
+        } finally {
+          executionContext.signal.removeEventListener('abort', abortFromTurn);
+        }
+      });
+      await this.#settleScheduledTurnResult(turnId, sessionId, result);
+      return result;
+    } catch (error) {
+      await this.#settleScheduledTurnError(turnId, residentId, error, controller.signal);
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', abortFromCaller);
+      if (this.active.get(residentId) === controller) this.active.delete(residentId);
+    }
+  }
+
+  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null) {
     const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
+    if (typeof turnId !== 'string' || !turnId.trim()) {
+      throw new Error('Dreaming inference requires a running House turn ID');
+    }
     const startedAt = Date.now();
     let content = '';
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
       await this.broker.execute({
       request_id: requestId,
-      turn_id: requestId,
+      turn_id: turnId,
       resident_id: residentId,
       model,
       messages: [
@@ -165,6 +324,7 @@ export class DreamingCoordinator {
       signal,
       }, {
         lane,
+        ...(admissionLease ? { admissionLease } : {}),
         onEvent: event => {
           if (event.type === 'content.delta') content += event.data.text;
         },
@@ -199,24 +359,27 @@ export class DreamingCoordinator {
     });
   }
 
-  async #run(residentId, { trigger, signal = null, provenance = {} } = {}) {
+  async #run(residentId, {
+    trigger, signal = null, provenance = {}, houseTurn = null,
+    prepared = null, activeController = null,
+  } = {}) {
     const debugDreamStartedAt = Date.now();
     houseDebug.log('dreaming', 'run_requested', { resident_id: residentId, trigger });
-    if (this.active.has(residentId)) {
+    if (!activeController && this.active.has(residentId)) {
       return { status: 'skipped', reason: 'dreaming_already_active' };
     }
     if (signal?.aborted) {
       return { status: 'cancelled', error: signal.reason?.message || 'Dreaming was cancelled' };
     }
-    const resident = this.storage.getResident(residentId);
+    const resident = prepared?.resident || this.storage.getResident(residentId);
     if (!resident) return { status: 'skipped', reason: 'resident_not_found' };
-    const model = residentModel(resident, this.model);
-    const settings = this.storage.getResidentAutonomySettings(residentId);
+    const model = prepared?.model || residentModel(resident, this.model);
+    const settings = prepared?.settings || this.storage.getResidentAutonomySettings(residentId);
     if (trigger === 'scheduled' && !settings?.enabled) {
       return { status: 'skipped', reason: 'autonomy_disabled' };
     }
 
-    const now = this.now();
+    const now = prepared?.now || this.now();
     const lastDreamed = settings?.last_dreamed_at ? timestampMs(settings.last_dreamed_at) : NaN;
     const nextRetryAt = settings?.last_dream_next_retry_at
       ? timestampMs(settings.last_dream_next_retry_at) : NaN;
@@ -228,24 +391,34 @@ export class DreamingCoordinator {
         next_retry_at: new Date(nextRetryAt).toISOString(),
       };
     }
-    // Use a durable event cursor when available. Legacy residents fall back
-    // to the old last_dreamed_at timestamp until their first successful run.
-    const dreamCursor = getMemoryDreamingCursor(this.storage, residentId);
-    const cursorAt = dreamCursor?.last_event_at || settings?.last_dreamed_at || null;
-    const cursorId = dreamCursor?.last_event_id || '';
-    const timeline = buildResidentExperienceTimeline(this.storage, residentId, {
-      limit: this.maxRecords,
-      offset: 0,
-      sort: 'asc',
-      after_occurred_at: cursorAt,
-      after_event_id: cursorId,
-      conversation_limit: 1000,
-      messages_per_conversation: 100,
-      activity_limit: 2000,
-      checkpoint_limit: 2000,
-    });
-    if (!timeline) return { status: 'skipped', reason: 'resident_not_found' };
-    const experiences = timeline.events.map(boundedEvent);
+    let conversation = prepared?.conversation || null;
+    if (!prepared && trigger === 'scheduled') {
+      conversation = this.#ensureAutonomyConversation(residentId);
+    }
+    let timeline;
+    let experiences;
+    if (prepared) {
+      ({ timeline, experiences } = prepared);
+    } else {
+      // Use a durable event cursor when available. Legacy residents fall back
+      // to the old last_dreamed_at timestamp until their first successful run.
+      const dreamCursor = getMemoryDreamingCursor(this.storage, residentId);
+      const cursorAt = dreamCursor?.last_event_at || settings?.last_dreamed_at || null;
+      const cursorId = dreamCursor?.last_event_id || '';
+      timeline = buildResidentExperienceTimeline(this.storage, residentId, {
+        limit: this.maxRecords,
+        offset: 0,
+        sort: 'asc',
+        after_occurred_at: cursorAt,
+        after_event_id: cursorId,
+        conversation_limit: 1000,
+        messages_per_conversation: 100,
+        activity_limit: 2000,
+        checkpoint_limit: 2000,
+      });
+      if (!timeline) return { status: 'skipped', reason: 'resident_not_found' };
+      experiences = timeline.events.map(boundedEvent);
+    }
 
     if (trigger === 'scheduled' && experiences.length < this.minExperiences) {
       // A successful run may have processed only one bounded slice. If work
@@ -270,15 +443,37 @@ export class DreamingCoordinator {
       };
     }
 
-    const sessionId = randomUUID();
+    if (trigger === 'scheduled' && !houseTurn) {
+      const sessionId = randomUUID();
+      return this.#runScheduledTurn(residentId, {
+        signal,
+        provenance,
+        sessionId,
+        prepared: { resident, model, settings, now, timeline, experiences, conversation },
+      });
+    }
+    if (trigger === 'manual') {
+      const parentTurn = this.storage.getConversationTurn?.(provenance.turn_id);
+      if (!parentTurn || parentTurn.resident_id !== residentId || parentTurn.status !== 'running') {
+        throw new Error('Resident-initiated dreaming must belong to the resident’s running House turn');
+      }
+    }
+
+    const sessionId = houseTurn?.sessionId || randomUUID();
     const stageResults = [];
-    const controller = new AbortController();
+    const ownsController = !activeController;
+    const controller = activeController || new AbortController();
     const abortFromCaller = () => controller.abort(
       signal?.reason instanceof Error ? signal.reason : new Error('Dreaming was cancelled with the resident turn'),
     );
-    signal?.addEventListener('abort', abortFromCaller, { once: true });
-    if (signal?.aborted) abortFromCaller();
-    this.active.set(residentId, controller);
+    if (ownsController) {
+      signal?.addEventListener('abort', abortFromCaller, { once: true });
+      if (signal?.aborted) abortFromCaller();
+      controller.houseTurnId = provenance.turn_id || null;
+      this.active.set(residentId, controller);
+    }
+    const houseTurnId = houseTurn?.id || provenance.turn_id;
+    const takeAdmissionLease = () => houseTurn?.takeAdmissionLease?.() || null;
     let dreamRunStarted = false;
     const recordActivity = (status, summary, details = {}) => {
       try {
@@ -335,7 +530,8 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'reflect_batch', {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
-            }, controller.signal, model, sessionId, stageResults, inferenceLane);
+            }, controller.signal, model, sessionId, stageResults, inferenceLane,
+            houseTurnId, takeAdmissionLease());
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
@@ -348,7 +544,8 @@ export class DreamingCoordinator {
             return await this.#infer(residentId, 'consolidate_reflections', {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
-            }, controller.signal, model, sessionId, stageResults, inferenceLane);
+            }, controller.signal, model, sessionId, stageResults, inferenceLane,
+            houseTurnId, takeAdmissionLease());
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
@@ -371,7 +568,8 @@ export class DreamingCoordinator {
             'Each desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
-        }, controller.signal, model, sessionId, stageResults, inferenceLane);
+        }, controller.signal, model, sessionId, stageResults, inferenceLane,
+        houseTurnId, takeAdmissionLease());
         const allowedSources = new Set(experiences.map(event => event.id));
         for (const proposal of proposals.slice(0, 3)) {
           if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
@@ -392,21 +590,22 @@ export class DreamingCoordinator {
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const completedAt = this.now().toISOString();
       const reflectionFailed = reflectionErrors.length > 0;
-      const failureCount = reflectionFailed
+      const sessionIncomplete = reflectionFailed || Boolean(desireError);
+      const failureCount = sessionIncomplete
         ? Math.min(30, (Number.isSafeInteger(latest.last_dream_failure_count)
           ? latest.last_dream_failure_count : 0) + 1)
         : 0;
-      const retryDelay = reflectionFailed
+      const retryDelay = sessionIncomplete
         ? Math.min(MAX_FAILURE_BACKOFF_MS, this.failureBackoffMs * (2 ** Math.min(20, failureCount - 1)))
         : null;
       this.storage.updateResidentAutonomySettings(residentId, {
         ...latest,
         last_dream_attempted_at: completedAt,
-        ...(reflectionFailed ? {} : { last_dreamed_at: completedAt }),
-        last_dream_status: reflectionFailed ? 'partial' : 'completed',
+        ...(sessionIncomplete ? {} : { last_dreamed_at: completedAt }),
+        last_dream_status: sessionIncomplete ? 'partial' : 'completed',
         last_dream_trigger: trigger,
-        last_dream_error: reflectionFailed
-          ? reflectionErrors.map(item => item.error).join('; ').slice(0, 2000)
+        last_dream_error: sessionIncomplete
+          ? [...reflectionErrors.map(item => item.error), ...(desireError ? [`desire formation: ${desireError}`] : [])].join('; ').slice(0, 2000)
           : null,
         last_dream_failure_count: failureCount,
         last_dream_next_retry_at: retryDelay
@@ -419,14 +618,14 @@ export class DreamingCoordinator {
       finishMemoryDreamingRun(this.storage, {
         id: sessionId,
         residentId,
-        status: reflectionFailed ? 'partial' : 'completed',
+        status: sessionIncomplete ? 'partial' : 'completed',
         events: experiences,
         stageResults,
         timelineTruncated: timeline.truncated_sources,
         error: reflectionFailed ? reflectionErrors.map(item => item.error).join('; ') : null,
       });
       dreamRunStarted = false;
-      recordActivity(reflectionErrors.length ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${reflectionErrors.length ? 'partially completed' : 'completed'}`, {
+      recordActivity(sessionIncomplete ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${sessionIncomplete ? 'partially completed' : 'completed'}`, {
         experience_count: result.source_count,
         memory_count: result.memory_count,
         desire_count: desires.length,
@@ -435,9 +634,9 @@ export class DreamingCoordinator {
         reflected_at: completedAt,
         reflection_errors: reflectionErrors,
       });
-      houseDebug.log('dreaming', 'run_completed', { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, status: reflectionErrors.length ? 'partial' : 'completed', experience_count: result.source_count, memory_count: result.memory_count, desire_count: desires.length, reflection_error_count: reflectionErrors.length, stages: stageResults });
+      houseDebug.log('dreaming', 'run_completed', { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, status: sessionIncomplete ? 'partial' : 'completed', experience_count: result.source_count, memory_count: result.memory_count, desire_count: desires.length, reflection_error_count: reflectionErrors.length, desire_error: Boolean(desireError), stages: stageResults });
       return {
-        status: reflectionErrors.length ? 'partial' : 'completed',
+        status: sessionIncomplete ? 'partial' : 'completed',
         session_id: sessionId,
         reflection_errors: reflectionErrors,
         trigger,
@@ -495,13 +694,18 @@ export class DreamingCoordinator {
       }
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abortFromCaller);
-      this.active.delete(residentId);
+      if (ownsController) {
+        signal?.removeEventListener('abort', abortFromCaller);
+        if (this.active.get(residentId) === controller) this.active.delete(residentId);
+      }
     }
   }
 
   async cancelAll(reason = 'House shutdown') {
-    for (const controller of this.active.values()) {
+    for (const [residentId, controller] of this.active) {
+      if (controller.houseTurnId) {
+        this.turnCoordinator?.cancelBeforeDispatch?.(controller.houseTurnId, reason);
+      }
       if (!controller.signal.aborted) controller.abort(new Error(reason));
     }
   }
