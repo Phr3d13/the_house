@@ -1477,6 +1477,59 @@ test('each clean House owner chat receives an isolated runtime context', async (
 });
 
 
+
+test('scheduled Dreaming defers while a resident has human attention or another House turn', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const ids = ['resident-human-attention', 'resident-busy-turn'];
+  const settings = new Map(ids.map(id => [id, {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1, mode: 'asleep', reason: 'no_pending_work',
+      desires: [], intentions: [], items: [],
+    },
+  }]));
+  const storage = {
+    listResidents: () => ids.map(id => ({ id, status: 'active' })),
+    getResidentAutonomySettings: id => structuredClone(settings.get(id)),
+    updateResidentAutonomySettings: (id, value) => settings.set(id, structuredClone(value)),
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const workStack = new ResidentWorkStack({ storage, now: clock.now });
+  const dreamCalls = [];
+  const dreamingCoordinator = {
+    async runIfDue(id) { dreamCalls.push(id); return { status: 'completed' }; },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { assert.fail('No autonomous work should be dispatched'); } },
+    workStack,
+    dreamingCoordinator,
+    humanInteractionRegistry: {
+      hasActiveForResident: id => id === 'resident-human-attention',
+    },
+    turnCoordinator: {
+      getResidentStats: id => id === 'resident-busy-turn'
+        ? { active: 1, queued: 0 } : { active: 0, queued: 0 },
+    },
+    now: clock.now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.deepEqual(dreamCalls, [], 'Dreaming must not jump ahead of human attention or an active/queued House turn');
+  assert.equal(settings.get('resident-human-attention').last_status, 'deferred_human_interaction');
+  assert.equal(settings.get('resident-busy-turn').last_status, 'deferred_busy');
+  assert.equal(workStack.list('resident-human-attention').mode, 'asleep');
+  assert.equal(workStack.list('resident-busy-turn').mode, 'asleep');
+});
+
 test('autonomy scheduler invokes the separate dreaming coordinator after a completed cycle', async () => {
   const now = new Date('2026-12-10T12:00:00.000Z');
   let settings = {
