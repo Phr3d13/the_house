@@ -155,13 +155,24 @@ function makeStorage({ events, settings = { enabled: true } }) {
       if (!turn || turn.resident_id !== options.residentId || turn.status !== 'running') {
         throw new Error('Test turn coordinator received a non-running House turn');
       }
+      const inferenceAdmission = {
+        claimed: false,
+        released: false,
+        claim() {
+          if (this.claimed || this.released) throw new Error('Test admission lease was already consumed');
+          this.claimed = true;
+          return () => this.release();
+        },
+        release() {
+          if (this.released) return false;
+          this.released = true;
+          return true;
+        },
+        getSnapshot() { return { claimed: this.claimed, released: this.released }; },
+      };
       return operation({
         signal: new AbortController().signal,
-        inferenceAdmission: {
-          claimed: false,
-          claim() { this.claimed = true; return () => {}; },
-          release() {},
-        },
+        inferenceAdmission,
       });
     },
   };
@@ -177,29 +188,35 @@ function responseBroker({ desires = [], failDesires = false, onExecute = null } 
     async execute(request, options = {}) {
       requests.push(request);
       admissionLeases.push(options.admissionLease || null);
-      onExecute?.(request, options);
       const payload = JSON.parse(request.messages[1].content);
-      if (failDesires && payload.purpose === 'identify_desires') {
-        throw new Error('Test desire formation failure');
+      let releaseAdmission = null;
+      try {
+        onExecute?.(request, options);
+        releaseAdmission = options.admissionLease?.claim?.() || null;
+        if (failDesires && payload.purpose === 'identify_desires') {
+          throw new Error('Test desire formation failure');
+        }
+        const { onEvent } = options;
+        let result;
+        if (payload.purpose === 'identify_desires') {
+          result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));
+        } else if (payload.purpose === 'reflect_batch') {
+          result = [{
+            type: 'lesson',
+            content: 'A durable lesson supported by the recorded experience.',
+            source_ids: payload.experiences.map(event => event.id),
+          }];
+        } else {
+          result = payload.proposals;
+        }
+        await onEvent({
+          type: 'content.delta',
+          data: { text: JSON.stringify(result) },
+        });
+        return { status: 'completed' };
+      } finally {
+        releaseAdmission?.();
       }
-      const { onEvent } = options;
-      let result;
-      if (payload.purpose === 'identify_desires') {
-        result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));
-      } else if (payload.purpose === 'reflect_batch') {
-        result = [{
-          type: 'lesson',
-          content: 'A durable lesson supported by the recorded experience.',
-          source_ids: payload.experiences.map(event => event.id),
-        }];
-      } else {
-        result = payload.proposals;
-      }
-      await onEvent({
-        type: 'content.delta',
-        data: { text: JSON.stringify(result) },
-      });
-      return { status: 'completed' };
     },
   };
 }
@@ -645,6 +662,54 @@ test('dreaming preserves valid reflection batches when another batch is malforme
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
 });
 
+
+
+test('scheduled Dreaming reuses its admission lease when broker validation fails before claim', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `pre-claim-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  let rejectBeforeClaim = true;
+  let firstAdmissionLease = null;
+  const broker = responseBroker({
+    onExecute(request, options) {
+      const payload = JSON.parse(request.messages[1].content);
+      if (payload.purpose === 'reflect_batch' && rejectBeforeClaim) {
+        rejectBeforeClaim = false;
+        firstAdmissionLease = options.admissionLease;
+        throw new Error('Simulated broker validation rejection before admission claim');
+      }
+      if (payload.purpose === 'identify_desires') {
+        assert.equal(options.admissionLease, firstAdmissionLease,
+          'the next stage must retain the coordinator permit when the first broker call never claimed it');
+      }
+    },
+  });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'partial');
+  assert.equal(result.reflection_errors.length, 1);
+  assert.ok(firstAdmissionLease);
+  assert.equal(broker.admissionLeases[0], firstAdmissionLease);
+  assert.equal(broker.admissionLeases[1], firstAdmissionLease);
+  assert.equal(firstAdmissionLease.getSnapshot().claimed, true,
+    'the follow-up stage should consume and release the retained permit');
+  assert.equal(firstAdmissionLease.getSnapshot().released, true);
+  const houseTurnId = broker.requests[0].turn_id;
+  assert.equal(storage.getConversationTurn(houseTurnId).status, 'completed');
+  assert.equal(storage.turnAdmissions.length, 1);
+});
 
 test('a desire-stage failure leaves scheduled dreaming partial and does not consume its experience cursor', async () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
