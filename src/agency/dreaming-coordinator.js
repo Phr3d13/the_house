@@ -397,7 +397,7 @@ export class DreamingCoordinator {
       });
       // The current provider request was allowed to finish. Discard this
       // stage's uncommitted result and yield before starting another request.
-      if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
+      if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
       const items = extractJsonArray(content);
       const stage = { stage: purpose, request_id: requestId, status: 'completed', elapsed_ms: Date.now() - startedAt, item_count: items.length };
       stageResults.push(stage);
@@ -641,7 +641,7 @@ export class DreamingCoordinator {
       // A stage callback can finish at the same moment a human interaction
       // requests a yield. Re-check at the pipeline boundary so reflection
       // cannot be downgraded to a partial run or proceed into desire formation.
-      if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
+      if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
       // Dreams may surface a small number of grounded, actionable desires.
       // A desire is not a task assigned by House: it is a resident-owned reason
       // to wake and choose what to pursue next. Empty output is a valid result.
