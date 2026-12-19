@@ -676,6 +676,11 @@ test('a desire-stage failure leaves scheduled dreaming partial and does not cons
   );
   assert.equal(storage.turns.get(broker.requests[0].turn_id).status, 'completed',
     'the House execution turn is terminal even though the Dreaming session is partial');
+  const durableRun = storage.db.prepare(
+    'SELECT status, error FROM memory_dreaming_runs WHERE resident_id = ?',
+  ).get('resident-a');
+  assert.equal(durableRun.status, 'partial');
+  assert.match(durableRun.error, /desire formation: Test desire formation failure/);
 });
 
 test('dreaming can create grounded desires that wake a sleeping resident', async () => {
