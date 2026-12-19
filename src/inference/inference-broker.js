@@ -927,10 +927,11 @@ export class HouseInferenceBroker {
       if (dispatchObservation && typeof dispatchObservation.then === 'function') {
         await dispatchObservation;
       }
-      if (queueSignal?.aborted) {
-        throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
-      }
-      // Re-check after the dispatch observer. House's native observer is
+      // Crossing the dispatch observer is the final turn-ownership boundary.
+      // In particular, a human interaction arriving after the House turn is
+      // marked dispatched must not retract a request that is now committed to
+      // the provider. Only queueing work is cooperatively withdrawable.
+      // Re-check provider lane state after the dispatch observer. House's native observer is
       // synchronous, so its state transition and this check cannot be split by
       // a slow progress consumer; custom async observers are revalidated too.
       this.#assertProviderModelLaneAvailable(
