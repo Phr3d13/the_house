@@ -406,7 +406,9 @@ test('scheduled Dreaming safely cancels an active provider request for human int
     model: { provider_id: 'fake', model_id: 'fake-model' },
     minIntervalMs: 0,
     minExperiences: 1,
-    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    // The real broker compares deadline_at with the wall clock. Keep this
+    // integration test's injected Dreaming clock in the same time domain.
+    now: () => new Date(),
     batchSize: 20,
   });
   t.after(() => {
@@ -482,7 +484,9 @@ test('scheduled Dreaming preserves provider uncertainty when a human yield canno
     model: { provider_id: 'fake', model_id: 'fake-model' },
     minIntervalMs: 0,
     minExperiences: 1,
-    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    // Match the broker's wall-clock deadline checks; a frozen historical
+    // clock makes every request expire before provider dispatch.
+    now: () => new Date(),
   });
   t.after(() => {
     turnCoordinator.close(new Error('Unconfirmed Dreaming yield test cleanup'));
