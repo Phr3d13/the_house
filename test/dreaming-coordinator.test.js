@@ -316,6 +316,12 @@ test('scheduled dreaming uses a real running House turn for every durable provid
     metadata: { source: 'test' },
   });
 
+  let scheduledTurnOptions = null;
+  const originalRunTurn = turnCoordinator.runTurn.bind(turnCoordinator);
+  turnCoordinator.runTurn = (options, operation) => {
+    scheduledTurnOptions = options;
+    return originalRunTurn(options, operation);
+  };
   const coordinator = new DreamingCoordinator({
     storage,
     broker,
@@ -329,6 +335,12 @@ test('scheduled dreaming uses a real running House turn for every durable provid
   const result = await coordinator.runIfDue(resident.id);
 
   assert.equal(result.status, 'completed');
+  assert.equal(scheduledTurnOptions?.cooperativeYieldable, true);
+  assert.equal(scheduledTurnOptions?.cooperativeYieldOnHumanInteraction, true);
+  assert.ok(adapterRequests.every(request => {
+    const remaining = Date.parse(request.deadline_at) - Date.now();
+    return Number.isFinite(remaining) && remaining > 9 * 60 * 1000 && remaining <= 10 * 60 * 1000;
+  }), 'each provider stage receives the configured ten-minute absolute deadline');
   assert.ok(adapterRequests.length >= 3, 'reflection, consolidation, and desire stages reached the provider');
   const requestIds = new Set(adapterRequests.map(request => request.request_id));
   const turnIds = new Set(adapterRequests.map(request => request.turn_id));
@@ -346,6 +358,58 @@ test('scheduled dreaming uses a real running House turn for every durable provid
   }
   assert.equal(scheduler.getStats().active, 0, 'the one-shot House admission permit is released after the session');
   assert.equal(scheduler.getStats().queued, 0);
+});
+
+test('scheduled Dreaming yields at a safe stage boundary for human interaction', async t => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `yield-experience-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  storage.turnCoordinator = turnCoordinator;
+  const broker = responseBroker({
+    onExecute() {
+      assert.equal(
+        turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
+        true,
+        'the scheduled House turn must be registered and yieldable while its provider stage is running',
+      );
+    },
+  });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator,
+    broker,
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    minIntervalMs: 0,
+    minExperiences: 1,
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    batchSize: 20,
+  });
+  t.after(() => {
+    turnCoordinator.close(new Error('Dreaming yield test cleanup'));
+    scheduler.close(new Error('Dreaming yield test cleanup'));
+    storage.db.close();
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.yielded, true);
+  assert.equal(broker.requests.length, 1, 'no later Dreaming stage may dispatch after the yield');
+  assert.equal(storage.memories.length, 0, 'an incomplete reflection pass must not persist uncommitted memories');
+  assert.equal(storage.getConversationTurn(
+    [...storage.turns.values()].find(turn => turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial')?.id,
+  )?.status, 'cancelled');
+  const runs = storage.db.prepare('SELECT status FROM memory_dreaming_runs').all();
+  assert.deepEqual(runs.map(run => run.status), ['cancelled']);
+  assert.equal(storage.db.prepare('SELECT COUNT(*) AS count FROM memory_dreaming_cursors').get().count, 0,
+    'yielding must not advance the Dreaming cursor');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_failure_count, 0,
+    'a cooperative yield is not a provider failure');
 });
 
 test('scheduled dreaming reflects accumulated resident experiences and records its durable outcome', async () => {
