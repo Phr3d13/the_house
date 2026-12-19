@@ -48,6 +48,7 @@ function createFakeStorage(residents = [
       }
       const directory = {
         ...input,
+        id: input.id || 'directory-' + (directories.size + 1),
         active: true,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
