@@ -391,7 +391,7 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
         let stat;
         try {
           real = await fs.realpath(absolutePath);
-          if (!isWithinRoot(start.root, real)) continue;
+          if (!isWithinRoot(start.root, real) || isExcludedAbsolutePath(real)) continue;
           stat = await fs.stat(real);
         } catch { continue; }
         if (!stat.isFile()) continue;
@@ -523,7 +523,7 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
           const candidateStat = await fs.lstat(absolutePath);
           if (candidateStat.isSymbolicLink() || !candidateStat.isFile()) continue;
           realPath = await fs.realpath(absolutePath);
-          if (!isWithinRoot(start.root, realPath)) continue;
+          if (!isWithinRoot(start.root, realPath) || isExcludedAbsolutePath(realPath)) continue;
           stat = await fs.stat(realPath);
         } catch { continue; }
         if (!stat.isFile() || stat.mtimeMs < cutoff) continue;

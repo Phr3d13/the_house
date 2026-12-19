@@ -275,13 +275,24 @@ export class DirectoryAccessManager {
       throw new Error('The registered directory now resolves to a different path; an owner must review and register it again');
     }
 
+    // The filesystem validation above is asynchronous. Read the grant again
+    // afterwards so revocation or downgrade during that work is effective
+    // before the operation is admitted.
+    const confirmedGrant = this.storage.getResidentSharedDirectory(selectedId, residentId);
+    if (!confirmedGrant) {
+      throw new Error('This shared directory was revoked or disabled before the operation could begin');
+    }
+    if (write && confirmedGrant.permission !== 'read_write') {
+      throw new Error('This resident has read-only access to the selected directory');
+    }
+
     return {
       selectionRequired: false,
       directory: {
-        id: directory.id,
-        name: directory.name,
-        permission: directory.permission,
-        canonical_path: directory.canonical_path,
+        id: confirmedGrant.id,
+        name: confirmedGrant.name,
+        permission: confirmedGrant.permission,
+        canonical_path: confirmedGrant.canonical_path,
       },
       tools: createWorkspaceTools({
         rootDir: directory.canonical_path,
