@@ -3138,6 +3138,100 @@ test('native runtime resumes a retryable interrupted stream from its partial tai
 });
 
 
+
+async function assertRetryFailureSideEffectClassification({
+  residentId, capability, args, parameters, expectedSideEffects,
+}) {
+  const requests = [];
+  const executions = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: {
+            id: 'call-' + residentId,
+            name: capability,
+            arguments: args,
+          },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      const error = new Error('simulated retryable stream interruption');
+      error.code = 'ollama_transport_error';
+      error.retryable = true;
+      throw error;
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: residentId });
+  try {
+    await assert.rejects(runtime.executeTurn({
+      turn_id: 'turn-' + residentId,
+      resident_id: residentId,
+      conversation_id: 'conversation-' + residentId,
+      house_context: houseContext(residentId, 'conversation-' + residentId),
+      input: { role: 'user', content: 'Run the capability and finish the task.' },
+      available_capabilities: [capability],
+      capability_tools: [{
+        type: 'function',
+        function: {
+          name: capability,
+          description: 'A capability used to test retry safety classification.',
+          parameters,
+        },
+      }],
+      capability_executor: async name => {
+        executions.push(name);
+        return { success: true, data: { completed: true } };
+      },
+      options: { max_inference_invocations: 10 },
+      execution_context: executionContext().context,
+    }), error => {
+      assert.equal(error.retryable, true);
+      assert.equal(error.houseRuntimeSideEffects, expectedSideEffects);
+      return true;
+    });
+    assert.equal(requests.length, 5,
+      'the runtime should exhaust its three bounded stream-resume attempts');
+    assert.deepEqual(executions, [capability]);
+  } finally {
+    await runtime.stop();
+  }
+}
+
+test('native runtime keeps successful read-only capability calls eligible for safe autonomy retry', async () => {
+  await assertRetryFailureSideEffectClassification({
+    residentId: 'resident-read-only-retry',
+    capability: 'house_datetime',
+    args: {},
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    expectedSideEffects: false,
+  });
+});
+
+test('native runtime still blocks automatic retry after a successful mutating capability', async () => {
+  await assertRetryFailureSideEffectClassification({
+    residentId: 'resident-mutating-retry',
+    capability: 'house_create_goal',
+    args: { title: 'A durable test goal' },
+    parameters: {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      required: ['title'],
+      additionalProperties: false,
+    },
+    expectedSideEffects: true,
+  });
+});
+
 test('native runtime forwards authoritative work-run state into inference context', async () => {
   const broker = makeBroker();
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
