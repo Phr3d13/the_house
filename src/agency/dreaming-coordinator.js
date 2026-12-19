@@ -255,10 +255,16 @@ export class DreamingCoordinator {
         const houseTurn = {
           id: turnId,
           sessionId,
-          takeAdmissionLease() {
-            const lease = admissionLease;
-            admissionLease = null;
-            return lease;
+          getAdmissionLease() {
+            const state = admissionLease?.getSnapshot?.();
+            if (!admissionLease || state?.claimed || state?.released) {
+              admissionLease = null;
+              return null;
+            }
+            // Broker validation can reject before it claims this lease. Keep
+            // it available for the next stage; once claimed, the broker owns
+            // its release and later stages acquire their own scheduler permits.
+            return admissionLease;
           },
         };
         try {
@@ -473,7 +479,7 @@ export class DreamingCoordinator {
       this.active.set(residentId, controller);
     }
     const houseTurnId = houseTurn?.id || provenance.turn_id;
-    const takeAdmissionLease = () => houseTurn?.takeAdmissionLease?.() || null;
+    const getAdmissionLease = () => houseTurn?.getAdmissionLease?.() || null;
     let dreamRunStarted = false;
     const recordActivity = (status, summary, details = {}) => {
       try {
@@ -531,7 +537,7 @@ export class DreamingCoordinator {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, takeAdmissionLease());
+            houseTurnId, getAdmissionLease());
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
@@ -545,7 +551,7 @@ export class DreamingCoordinator {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, takeAdmissionLease());
+            houseTurnId, getAdmissionLease());
           } catch (error) {
             if (controller.signal.aborted) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
@@ -569,7 +575,7 @@ export class DreamingCoordinator {
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
         }, controller.signal, model, sessionId, stageResults, inferenceLane,
-        houseTurnId, takeAdmissionLease());
+        houseTurnId, getAdmissionLease());
         const allowedSources = new Set(experiences.map(event => event.id));
         for (const proposal of proposals.slice(0, 3)) {
           if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
