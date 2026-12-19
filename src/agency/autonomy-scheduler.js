@@ -232,24 +232,9 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(residentId);
       };
 
-      // The total run deadline is authoritative even when its lifecycle item
-      // is still pending or holds an unexpired lease. Check it before deciding
-      // that outstanding work should keep the run queued.
-      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
-        for (const item of this.workStack.list(residentId).items.filter(entry =>
-          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
-          await this.workStack.settlePending(residentId, item.id, 'failed', {
-            reason: 'work_run_deadline_expired', work_run_id: run.id,
-          });
-        }
-        this.storage.updateWorkRun(run.id, {
-          status: 'expired',
-          error: 'The approved work run reached its total time budget.',
-        });
-        lifecycle = this.workStack.list(residentId);
-        continue;
-      }
-
+      // A deadline stops admission of new slices, but it must not bypass
+      // reconciliation of the preceding slice's exact provider/tool outcome.
+      // Keep this decision below the shared uncertainty checks.
       // A live claim still belongs to an active worker. Expired claims,
       // however, must be reconciled even when another slice is already pending;
       // otherwise pending work can hide an ambiguous lease and run beside it.
@@ -386,6 +371,21 @@ export class AutonomyScheduler {
       if (previousTurn && !['completed', 'interrupted', 'failed', 'cancelled', 'running', 'queued'].includes(previousTurn.status)) {
         const message = `The last work slice has an unknown lifecycle state (${previousTurn.status}); owner review is required before further inference.`;
         await blockRunForOwnerAttestation(message);
+        continue;
+      }
+
+      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
+        for (const item of this.workStack.list(residentId).items.filter(entry =>
+          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
+          await this.workStack.settlePending(residentId, item.id, 'failed', {
+            reason: 'work_run_deadline_expired', work_run_id: run.id,
+          });
+        }
+        this.storage.updateWorkRun(run.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        lifecycle = this.workStack.list(residentId);
         continue;
       }
 
