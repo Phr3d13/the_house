@@ -2171,6 +2171,53 @@ test('runAgencyCycle fails closed when its initial exact idempotency lookup is u
   assert.equal(conversationCreates, 0, 'an inconclusive lookup must not create a second attempt');
 });
 
+
+test('runAgencyCycle fails closed when a terminal turn recovery journal cannot be inspected', async () => {
+  let lookups = 0;
+  const terminalTurn = {
+    id: 'agency-cycle-journal-unreadable-turn',
+    resident_id: 'resident-journal-unreadable',
+    conversation_id: 'agency-cycle-journal-unreadable-conversation',
+    idempotency_key: 'journal-unreadable-attempt',
+    status: 'failed',
+    error: 'A setup step failed after the House turn was created.',
+  };
+  let settings = {};
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+    getConversationTurnByIdempotencyKey() {
+      lookups += 1;
+      return lookups === 1 ? null : terminalTurn;
+    },
+    createConversation: input => ({
+      id: 'agency-cycle-journal-unreadable-conversation',
+      resident_id: input.resident_id,
+      kind: input.kind,
+    }),
+    listConversationTurnToolCalls() {
+      throw new Error('Simulated capability journal read failure.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  api.addConversationMessage = async () => {
+    throw new Error('Simulated post-turn setup failure.');
+  };
+  const result = await api.runAgencyCycle('resident-journal-unreadable', { timeout: 60000 }, {
+    idempotency_key: 'journal-unreadable-attempt',
+    source: 'autonomy',
+    work_item: { id: 'journal-unreadable-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
+  assert.match(result.data.recovery_inspection_error, /capability journal read failure/);
+});
+
 test('runAgencyCycle keeps an exception outcome uncertain when the catch-path exact lookup fails', async () => {
   let lookups = 0;
   const storage = {
