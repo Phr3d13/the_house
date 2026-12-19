@@ -360,7 +360,7 @@ test('scheduled dreaming uses a real running House turn for every durable provid
   assert.equal(scheduler.getStats().queued, 0);
 });
 
-test('scheduled Dreaming yields at a safe stage boundary for human interaction', async t => {
+test('scheduled Dreaming safely cancels an active provider request for human interaction', async t => {
   const events = Array.from({ length: 5 }, (_, index) => ({
     id: `yield-experience-${index}`,
     content: `Experience ${index}`,
@@ -370,15 +370,29 @@ test('scheduled Dreaming yields at a safe stage boundary for human interaction',
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   storage.turnCoordinator = turnCoordinator;
-  const broker = responseBroker({
-    onExecute() {
+  let startedRequest = null;
+  let cancelCalls = 0;
+  let closeCalls = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      startedRequest = request;
       assert.equal(
         turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
         true,
-        'the scheduled House turn must be registered and yieldable while its provider stage is running',
+        'the scheduled House turn must be registered and yieldable while its provider request is active',
       );
+      assert.equal(request.signal.aborted, true,
+        'the cooperative signal must reach the active provider request');
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelCalls += 1; return true; },
+        async close() { closeCalls += 1; return true; },
+      };
     },
-  });
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
   const coordinator = new DreamingCoordinator({
     storage,
     turnCoordinator,
@@ -399,11 +413,16 @@ test('scheduled Dreaming yields at a safe stage boundary for human interaction',
 
   assert.equal(result.status, 'cancelled');
   assert.equal(result.yielded, true);
-  assert.equal(broker.requests.length, 1, 'no later Dreaming stage may dispatch after the yield');
+  assert.ok(startedRequest, 'the active provider request was actually started');
+  assert.equal(cancelCalls, 1, 'the broker asked the provider to cancel');
+  assert.equal(closeCalls, 1, 'the broker closed the cancelled provider handle');
+  assert.equal(scheduler.getStats().active, 0, 'confirmed backend idle releases the global inference permit');
   assert.equal(storage.memories.length, 0, 'an incomplete reflection pass must not persist uncommitted memories');
-  assert.equal(storage.getConversationTurn(
-    [...storage.turns.values()].find(turn => turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial')?.id,
-  )?.status, 'cancelled');
+  const scheduledTurn = [...storage.turns.values()].find(turn =>
+    turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial'
+  );
+  assert.ok(scheduledTurn, 'the scheduled House turn was persisted');
+  assert.equal(scheduledTurn.status, 'cancelled');
   const runs = storage.db.prepare('SELECT status FROM memory_dreaming_runs').all();
   assert.deepEqual(runs.map(run => run.status), ['cancelled']);
   assert.equal(storage.db.prepare('SELECT COUNT(*) AS count FROM memory_dreaming_cursors').get().count, 0,
