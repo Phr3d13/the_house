@@ -54,6 +54,13 @@ function residentModel(resident, fallback) {
   };
 }
 
+function isProviderOutcomeUncertain(error) {
+  return error?.houseRuntimeOutcomeUncertain === true ||
+    error?.cancellationConfirmed === false ||
+    error?.code === 'inference_cancellation_unconfirmed' ||
+    error?.code === 'provider_outcome_uncertain';
+}
+
 function timestampMs(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
   const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
@@ -539,7 +546,7 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease());
           } catch (error) {
-            if (controller.signal.aborted) throw error;
+            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
             return [];
           }
@@ -553,7 +560,7 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease());
           } catch (error) {
-            if (controller.signal.aborted) throw error;
+            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
             return proposals.slice(0, MAX_EXPERIENCES);
           }
@@ -589,7 +596,7 @@ export class DreamingCoordinator {
           if (!added.duplicate) desires.push(added.desire);
         }
       } catch (error) {
-        if (controller.signal.aborted) throw error;
+        if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
         desireError = error.message;
         console.warn(`[House dreaming] Desire formation failed for resident ${residentId}: ${error.message}`);
       }
