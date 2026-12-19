@@ -78,6 +78,9 @@ export async function validateSharedDirectoryPath(input, { protectedPaths = [] }
   }
 
   const canonicalPath = await fs.realpath(requestedPath);
+  if (canonicalPath === path.parse(canonicalPath).root) {
+    throw new Error('The filesystem root cannot be registered as a shared directory');
+  }
   const stat = await fs.stat(canonicalPath);
   if (!stat.isDirectory()) {
     throw new Error('The selected shared path is not a directory');
@@ -282,6 +285,7 @@ export class DirectoryAccessManager {
       },
       tools: createWorkspaceTools({
         rootDir: directory.canonical_path,
+        expectedRoot: directory.canonical_path,
         excludedPaths: validated.excluded_paths,
       }),
     };

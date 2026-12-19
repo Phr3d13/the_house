@@ -149,7 +149,7 @@ function decodeTextChunk(buffer) {
   };
 }
 
-export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = [] } = {}) {
+export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = [], expectedRoot = null } = {}) {
   let rootPromise = null;
   const normalizedExcludedPaths = (Array.isArray(excludedPaths) ? excludedPaths : [])
     .filter(value => typeof value === 'string' && value.trim())
@@ -166,7 +166,24 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
   async function getRoot() {
     if (!rootDir) throw new Error('No workspace root is configured');
     if (!rootPromise) {
-      rootPromise = fs.realpath(path.resolve(rootDir)).catch(error => {
+      rootPromise = (async () => {
+        const candidate = path.resolve(rootDir);
+        if (expectedRoot) {
+          const rootStat = await fs.lstat(candidate);
+          if (rootStat.isSymbolicLink()) throw new Error('A registered workspace root cannot be a symbolic link');
+          if (!rootStat.isDirectory()) throw new Error('A registered workspace root is not a directory');
+        }
+        const canonical = await fs.realpath(candidate);
+        if (expectedRoot) {
+          const expected = path.resolve(expectedRoot);
+          const actualComparable = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+          const expectedComparable = process.platform === 'win32' ? expected.toLowerCase() : expected;
+          if (actualComparable !== expectedComparable) {
+            throw new Error('Registered workspace root no longer resolves to its owner-approved path');
+          }
+        }
+        return canonical;
+      })().catch(error => {
         rootPromise = null;
         throw new Error('Workspace root is unavailable: ' + error.message);
       });
