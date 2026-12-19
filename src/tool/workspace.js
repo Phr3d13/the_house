@@ -235,7 +235,16 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
       if (!item.isDirectory() && !item.isFile()) continue;
       const itemPath = path.join(entry.absolutePath, item.name);
       if (isExcludedAbsolutePath(itemPath)) continue;
-      const stat = await fs.stat(itemPath);
+      let actualPath;
+      let stat;
+      try {
+        actualPath = await fs.realpath(itemPath);
+        if (!isWithinRoot(entry.root, actualPath) || isExcludedAbsolutePath(actualPath)) continue;
+        stat = await fs.stat(actualPath);
+      } catch {
+        continue;
+      }
+      if (item.isDirectory() ? !stat.isDirectory() : !stat.isFile()) continue;
       visible.push({
         name: item.name,
         path: entry.relativePath === '.' ? item.name : entry.relativePath + '/' + item.name,
