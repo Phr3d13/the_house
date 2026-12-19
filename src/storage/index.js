@@ -1797,13 +1797,16 @@ export class DatabaseStorage {
       }
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
+    const lifecycleClause = options.excludeDreamingLifecycle === true
+      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      : '';
     const order = orderByRowid
       ? ' ORDER BY rowid ASC'
       : hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
     return this.db.prepare(
       `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
        FROM conversation_messages WHERE conversation_id = :conversation_id` + cursorClause +
-       order + ' LIMIT :limit OFFSET :offset'
+       lifecycleClause + order + ' LIMIT :limit OFFSET :offset'
     ).all(params).map(row => ({
       ...row,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
@@ -1833,8 +1836,11 @@ export class DatabaseStorage {
       }
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
+    const lifecycleClause = options.excludeDreamingLifecycle === true
+      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      : '';
     const row = this.db.prepare(
-      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause
+      'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause + lifecycleClause
     ).get(params);
     return Number(row?.count || 0);
   }
@@ -3492,9 +3498,12 @@ export class DatabaseStorage {
         cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
       }
     }
+    const lifecycleClause = options.excludeDreamingLifecycle === true
+      ? " AND CASE WHEN json_valid(details) THEN COALESCE(json_extract(details, '$.source'), '') ELSE '' END != 'house-dreaming'"
+      : '';
     const order = hasCursor ? " ORDER BY created_at ASC, ('activity:' || id) ASC" : ' ORDER BY created_at DESC';
     return this.db.prepare(
-      'SELECT * FROM house_agency_activity WHERE resident_id = :resident_id' + cursorClause + order +
+      'SELECT * FROM house_agency_activity WHERE resident_id = :resident_id' + cursorClause + lifecycleClause + order +
       ' LIMIT :limit OFFSET :offset'
     ).all(params).map(row => ({ ...row, details: JSON.parse(row.details) }));
   }
