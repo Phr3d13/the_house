@@ -703,6 +703,7 @@ export class HouseServer {
             broker: this.runtime.broker,
             model: this.runtime.model,
             workStack: this.autonomyScheduler.workStack,
+            turnCoordinator: this.turnCoordinator,
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);

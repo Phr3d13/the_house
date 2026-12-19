@@ -25,6 +25,14 @@ function timestampMs(value) {
   return Date.parse(normalized);
 }
 
+function isDreamingLifecycleMessage(message) {
+  let metadata = message?.metadata;
+  if (typeof metadata === 'string') {
+    try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+  }
+  return metadata?.source === 'house-dreaming' && metadata?.dreaming_lifecycle === true;
+}
+
 function event({ id, resident_id, kind, source, source_id, occurred_at, content, metadata = {}, conversation_id = null }) {
   return {
     id,
@@ -93,16 +101,20 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       }));
       sourceCounts.conversations++;
     }
-    const messageCount = storage.countConversationMessages(conversation.id, cursorOptions);
+    const experienceOptions = { ...cursorOptions, excludeDreamingLifecycle: true };
+    const messageCount = storage.countConversationMessages(conversation.id, experienceOptions);
     const messageOffset = Number.isFinite(afterAt)
       ? 0 : Math.max(messageCount - messagesPerConversation, 0);
     if (messageCount > messagesPerConversation) messagesTruncated = true;
     const messages = storage.listConversationMessages(conversation.id, {
       limit: messagesPerConversation,
       offset: messageOffset,
-      ...cursorOptions,
+      ...experienceOptions,
     });
     for (const message of messages) {
+      // Internal Dreaming turn prompts/results are lifecycle bookkeeping, not
+      // experiences to feed back into the next reflection pass.
+      if (isDreamingLifecycleMessage(message)) continue;
       candidates.push(event({
         id: `message:${message.id}`,
         resident_id: residentId,
@@ -119,9 +131,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   }
 
   const allActivities = storage.listAgencyActivity(residentId, {
-    limit: activityLimit, offset: 0, ...cursorOptions,
+    limit: activityLimit, offset: 0, ...cursorOptions, excludeDreamingLifecycle: true,
   });
-  const activities = allActivities.filter(activity => !isDoctorPrivateActivity(activity));
+  const activities = allActivities.filter(activity =>
+    !isDoctorPrivateActivity(activity) && activity?.details?.source !== 'house-dreaming');
   for (const activity of activities) {
     candidates.push(event({
       id: `activity:${activity.id}`,

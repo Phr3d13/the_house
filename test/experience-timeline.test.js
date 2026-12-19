@@ -7,6 +7,7 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
+import { buildResidentExperienceTimeline } from '../src/agency/experience-timeline.js';
 
 test('resident experience timeline combines original records without crossing resident boundaries', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-experience-timeline-'));
@@ -51,6 +52,18 @@ test('resident experience timeline combines original records without crossing re
     role: 'assistant',
     content: 'I should inspect the task list.',
   });
+  for (const [id, role, content] of [
+    ['00000000-0000-4000-8000-000000000053', 'user', 'Internal Dreaming prompt must not enter experience history.'],
+    ['00000000-0000-4000-8000-000000000054', 'assistant', 'Internal Dreaming result must not enter experience history.'],
+  ]) {
+    storage.createConversationMessage({
+      id,
+      conversation_id: autonomy.id,
+      role,
+      content,
+      metadata: { source: 'house-dreaming', dreaming_lifecycle: true },
+    });
+  }
 
   const activity = storage.addAgencyActivity({
     resident_id: resident.id,
@@ -58,6 +71,13 @@ test('resident experience timeline combines original records without crossing re
     status: 'completed',
     summary: 'Selected the next workshop task',
     details: { source: 'test' },
+  });
+  storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'note',
+    status: 'completed',
+    summary: 'Internal Dreaming bookkeeping must not enter experience history.',
+    details: { source: 'house-dreaming', run_id: 'dreaming-test-run' },
   });
   const checkpoint = storage.createWorkCheckpoint({
     resident_id: resident.id,
@@ -97,6 +117,21 @@ test('resident experience timeline combines original records without crossing re
   assert.equal(source_counts.agency_activity, 1);
   assert.equal(source_counts.checkpoints, 1);
   assert.ok(!events.some(item => item.content.includes('Other resident')));
+  assert.ok(!events.some(item => item.content.includes('Internal Dreaming')));
+  assert.ok(!events.some(item => item.content.includes('Internal Dreaming bookkeeping')));
+
+  const boundedTimeline = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 200,
+    messages_per_conversation: 1,
+    activity_limit: 1,
+  });
+  assert.ok(boundedTimeline.events.some(item =>
+    item.id === 'message:00000000-0000-4000-8000-000000000052',
+  ), 'internal Dreaming messages must be removed before per-conversation pagination');
+  assert.ok(!boundedTimeline.events.some(item => item.content.includes('Internal Dreaming')));
+  assert.ok(boundedTimeline.events.some(item =>
+    item.source_id === activity.id && item.kind === 'agency_activity',
+  ), 'Dreaming activities must be filtered before the bounded activity query as well');
 
   const page = api.listExperiences(resident.id, { limit: 2, offset: 1 });
   assert.equal(page.data.events.length, 2);
