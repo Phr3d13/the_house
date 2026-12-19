@@ -702,7 +702,7 @@ export class DreamingCoordinator {
   }
 
   async cancelAll(reason = 'House shutdown') {
-    for (const [residentId, controller] of this.active) {
+    for (const controller of this.active.values()) {
       if (controller.houseTurnId) {
         this.turnCoordinator?.cancelBeforeDispatch?.(controller.houseTurnId, reason);
       }
