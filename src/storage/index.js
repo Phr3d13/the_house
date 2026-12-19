@@ -3124,6 +3124,127 @@ export class DatabaseStorage {
     return this.getConversationTurnToolCall(turn_id, call_id);
   }
 
+  // ==================== Shared Directory Access ====================
+
+  listSharedDirectories() {
+    const rows = this.db.prepare(
+      'SELECT id, name, canonical_path, active, source, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_shared_directories ORDER BY created_at ASC, name COLLATE NOCASE ASC'
+    ).all();
+    const grants = this.db.prepare(
+      'SELECT directory_id, resident_id, permission, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_directory_resident_grants WHERE directory_id = :directory_id ORDER BY resident_id'
+    );
+    return rows.map(row => ({
+      ...row,
+      active: row.active === 1,
+      grants: grants.all({ ':directory_id': row.id }),
+    }));
+  }
+
+  getSharedDirectory(directoryId) {
+    if (typeof directoryId !== 'string' || !directoryId.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT id, name, canonical_path, active, source, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_shared_directories WHERE id = :id'
+    ).get({ ':id': directoryId });
+    if (!row) return null;
+    const grants = this.db.prepare(
+      'SELECT directory_id, resident_id, permission, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_directory_resident_grants WHERE directory_id = :directory_id ORDER BY resident_id'
+    ).all({ ':directory_id': row.id });
+    return { ...row, active: row.active === 1, grants };
+  }
+
+  createSharedDirectory({ id = createId(), name, canonical_path, source = 'owner' } = {}) {
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+      throw new Error('Directory name must contain 1 to 80 characters');
+    }
+    if (typeof canonical_path !== 'string' || !canonical_path.trim()) {
+      throw new Error('A canonical directory path is required');
+    }
+    if (!['owner', 'legacy_workspace'].includes(source)) {
+      throw new Error('Unsupported shared directory source');
+    }
+    this.db.prepare(
+      'INSERT INTO house_shared_directories (id, name, canonical_path, active, source, created_at, updated_at) VALUES (:id, :name, :canonical_path, 1, :source, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)'
+    ).run({
+      ':id': id,
+      ':name': name.trim(),
+      ':canonical_path': canonical_path,
+      ':source': source,
+    });
+    return this.getSharedDirectory(id);
+  }
+
+  updateSharedDirectory(directoryId, updates = {}) {
+    const existing = this.getSharedDirectory(directoryId);
+    if (!existing) return null;
+    const fields = [];
+    const params = { ':id': directoryId };
+    if (updates.name !== undefined) {
+      if (typeof updates.name !== 'string' || !updates.name.trim() || updates.name.trim().length > 80) {
+        throw new Error('Directory name must contain 1 to 80 characters');
+      }
+      fields.push('name = :name');
+      params[':name'] = updates.name.trim();
+    }
+    if (updates.active !== undefined) {
+      if (typeof updates.active !== 'boolean') throw new Error('Directory active state must be a boolean');
+      fields.push('active = :active');
+      params[':active'] = updates.active ? 1 : 0;
+    }
+    if (!fields.length) return existing;
+    fields.push('updated_at = CURRENT_TIMESTAMP');
+    this.db.prepare(
+      'UPDATE house_shared_directories SET ' + fields.join(', ') + ' WHERE id = :id'
+    ).run(params);
+    return this.getSharedDirectory(directoryId);
+  }
+
+  deleteSharedDirectory(directoryId) {
+    if (!this.getSharedDirectory(directoryId)) return false;
+    return Number(this.db.prepare(
+      'DELETE FROM house_shared_directories WHERE id = :id'
+    ).run({ ':id': directoryId }).changes) === 1;
+  }
+
+  setSharedDirectoryGrant(directoryId, residentId, permission) {
+    if (!this.getSharedDirectory(directoryId)) throw new Error('Shared directory not found');
+    if (!this.getResident(residentId)) throw new Error('Resident not found');
+    if (permission === null) {
+      this.db.prepare(
+        'DELETE FROM house_directory_resident_grants WHERE directory_id = :directory_id AND resident_id = :resident_id'
+      ).run({ ':directory_id': directoryId, ':resident_id': residentId });
+      return null;
+    }
+    if (!['read', 'read_write'].includes(permission)) {
+      throw new Error('Directory permission must be read or read_write');
+    }
+    this.db.prepare(
+      'INSERT INTO house_directory_resident_grants (directory_id, resident_id, permission, created_at, updated_at) VALUES (:directory_id, :resident_id, :permission, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(directory_id, resident_id) DO UPDATE SET permission = excluded.permission, updated_at = CURRENT_TIMESTAMP'
+    ).run({
+      ':directory_id': directoryId,
+      ':resident_id': residentId,
+      ':permission': permission,
+    });
+    return this.db.prepare(
+      'SELECT directory_id, resident_id, permission, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_directory_resident_grants WHERE directory_id = :directory_id AND resident_id = :resident_id'
+    ).get({ ':directory_id': directoryId, ':resident_id': residentId }) || null;
+  }
+
+  getResidentSharedDirectory(directoryId, residentId) {
+    if (typeof directoryId !== 'string' || !directoryId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT d.id, d.name, d.canonical_path, d.source, d.active, g.permission FROM house_shared_directories d JOIN house_directory_resident_grants g ON g.directory_id = d.id WHERE d.id = :directory_id AND g.resident_id = :resident_id AND d.active = 1'
+    ).get({ ':directory_id': directoryId, ':resident_id': residentId });
+    return row ? { ...row, active: row.active === 1 } : null;
+  }
+
+  listResidentSharedDirectories(residentId) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return [];
+    return this.db.prepare(
+      'SELECT d.id, d.name, d.canonical_path, d.source, g.permission FROM house_shared_directories d JOIN house_directory_resident_grants g ON g.directory_id = d.id WHERE g.resident_id = :resident_id AND d.active = 1 ORDER BY d.name COLLATE NOCASE ASC, d.id ASC'
+    ).all({ ':resident_id': residentId });
+  }
+
   // ==================== Resident Capability Controls ====================
 
   listResidentCapabilityControls(residentId) {
