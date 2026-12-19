@@ -622,7 +622,9 @@ export class DreamingCoordinator {
         events: experiences,
         stageResults,
         timelineTruncated: timeline.truncated_sources,
-        error: reflectionFailed ? reflectionErrors.map(item => item.error).join('; ') : null,
+        error: sessionIncomplete
+          ? [...reflectionErrors.map(item => item.error), ...(desireError ? [`desire formation: ${desireError}`] : [])].join('; ').slice(0, 4000)
+          : null,
       });
       dreamRunStarted = false;
       recordActivity(sessionIncomplete ? 'partial' : 'completed', `Resident ${trigger} dreaming reflection pass ${sessionIncomplete ? 'partially completed' : 'completed'}`, {
