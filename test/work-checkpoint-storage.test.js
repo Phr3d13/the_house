@@ -703,6 +703,9 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
+    // Phase 1 directory-access tables must also be removed before replaying 1.43.0.
+    DROP TABLE IF EXISTS house_directory_resident_grants;
+    DROP TABLE IF EXISTS house_shared_directories;
     DROP INDEX IF EXISTS idx_conversations_resident_kind_created;
     DROP INDEX IF EXISTS idx_conversations_resident_id;
     CREATE TABLE conversations_legacy (
@@ -1172,6 +1175,9 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
+    // Phase 1 directory-access tables must also be removed before replaying 1.43.0.
+    DROP TABLE IF EXISTS house_directory_resident_grants;
+    DROP TABLE IF EXISTS house_shared_directories;
     -- Rewind the work-run archive migration using the portable parent-table
     -- rebuild strategy. House deliberately retains these columns in its real
     -- migration down path because SQLite column removal is not portable.
