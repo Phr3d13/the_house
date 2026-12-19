@@ -133,6 +133,12 @@ test('shared-directory root validation rejects unsafe or non-directory roots', a
     const valid = await validateSharedDirectoryPath(root, { protectedPaths: [protectedRoot] });
     assert.equal(valid.canonical_path, await (await import('node:fs/promises')).realpath(root));
     assert.deepEqual(valid.excluded_paths, []);
+
+    const ordinaryDataRoot = path.join(parent, 'data', 'shared-books');
+    await mkdir(ordinaryDataRoot, { recursive: true });
+    const allowedDataRoot = await validateSharedDirectoryPath(ordinaryDataRoot);
+    assert.equal(allowedDataRoot.canonical_path, ordinaryDataRoot,
+      'unrelated user-managed data mounts remain eligible to share');
   });
 });
 
