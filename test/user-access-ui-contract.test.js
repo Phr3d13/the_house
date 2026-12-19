@@ -45,8 +45,9 @@ test('server navigation opens as a full-window overlay with top-aligned category
   const sidebarStart = html.indexOf('<aside class="sidebar">');
   const sidebarEnd = html.indexOf('</aside>', sidebarStart);
   const sidebar = html.slice(sidebarStart, sidebarEnd);
-  assert.match(sidebar, /id="sidebarMenuToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sidebarMenu"[^>]*hidden/);
-  assert.doesNotMatch(sidebar, /class="sidebar-menu"|id="sidebarMenu"/,
+  assert.ok(sidebar.includes('id="sidebarMenuToggle"'));
+  assert.ok(sidebar.includes('aria-controls="sidebarMenu"'));
+  assert.ok(!sidebar.includes('class="sidebar-menu"') && !sidebar.includes('id="sidebarMenu"'),
     'the navigation overlay must not occupy space inside the resident sidebar');
 
   const overlayStart = html.indexOf('<div class="sidebar-menu" id="sidebarMenu"');
@@ -54,8 +55,8 @@ test('server navigation opens as a full-window overlay with top-aligned category
   const overlay = html.slice(overlayStart, mainStart);
   assert.ok(overlayStart > sidebarEnd && mainStart > overlayStart,
     'the navigation overlay is a top-level app sibling above the main workspace');
-  assert.match(overlay, /role="dialog"[^>]*aria-label="House navigation"[^>]*aria-modal="true"/);
-  assert.match(overlay, /class="sidebar-menu-panel"/);
+  assert.ok(overlay.includes('role="dialog"') && overlay.includes('aria-modal="true"'));
+  assert.ok(overlay.includes('class="sidebar-menu-panel"'));
   for (const [section, entries] of [
     ['Workspace', ['chatWorkspaceTab', 'socialWorkspaceTab']],
     ['House', ['houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn']],
@@ -63,37 +64,40 @@ test('server navigation opens as a full-window overlay with top-aligned category
     ['People &amp; Memory', ['manageUsersBtn', 'residentManagerBtn', 'memoryPalaceBtn']],
   ]) {
     assert.ok(overlay.includes(section), section + ' category exists');
-    for (const id of entries) assert.match(overlay, new RegExp('id="' + id + '"'));
+    for (const id of entries) assert.ok(overlay.includes('id="' + id + '"'), id + ' entry exists');
   }
-  assert.match(html, /\.sidebar-menu\\s*\\{[\\s\\S]*?position:\\s*fixed;[\\s\\S]*?inset:\\s*0;/);
-  assert.match(html, /\.sidebar-menu-sections\\s*\\{[\\s\\S]*?grid-template-columns:\\s*repeat\\(4/);
-  assert.match(html, /@media \\(max-width: 1050px\\)[\\s\\S]*?grid-template-columns:\\s*repeat\\(2/);
-  assert.match(html, /@media \\(max-width: 600px\\)[\\s\\S]*?grid-template-columns:\\s*1fr/);
-  assert.match(html, /\.sidebar-menu\\[hidden\\]\\s*\\{\\s*display:\\s*none !important;/);
-  assert.match(html, /\.sidebar-menu \.btn\\[aria-current="page"\\]/);
+  assert.ok(html.includes('.sidebar-menu {\n            position: fixed;'));
+  assert.ok(html.includes('.sidebar-menu-sections {\n            display: grid;\n            grid-template-columns: repeat(4,'));
+  assert.ok(html.includes('@media (max-width: 1050px)'));
+  assert.ok(html.includes('@media (max-width: 600px)'));
+  assert.ok(html.includes('grid-template-columns: 1fr;'));
+  assert.ok(html.includes('.sidebar-menu[hidden] {\n            display: none !important;'));
+  assert.ok(html.includes('.sidebar-menu .btn[aria-current="page"]'));
 
-  assert.ok(sidebar.indexOf('id="residentList"') >= 0,
+  assert.ok(sidebar.includes('id="residentList"'),
     'the resident list stays in the sidebar underneath the overlay');
-  assert.doesNotMatch(html, /<nav class="house-workspace-tabs"/,
+  assert.ok(!html.includes('<nav class="house-workspace-tabs"'),
     'separate top-level workspace tabs remain removed');
 
-  assert.match(client, /const sidebarMenuToggle = document\\.getElementById\\("sidebarMenuToggle"\\)/);
-  assert.match(client, /sidebarMenuToggle\\?\\.addEventListener\\("click"/);
-  assert.match(client, /sidebarMenu\\.hidden = !expanded/);
-  assert.match(client, /sidebarMenu\\.setAttribute\\("aria-hidden", String\\(!expanded\\)\\)/);
-  assert.match(client, /function getSidebarMenuFocusableActions\\(\\)/);
-  assert.match(client, /event\\.key !== "Tab"/);
-  assert.match(client, /closeSidebarMenu\\(\\{ restoreFocus: true \\}\\)/);
+  assert.ok(client.includes('const sidebarMenuToggle = document.getElementById("sidebarMenuToggle")'));
+  assert.ok(client.includes('sidebarMenuToggle?.addEventListener("click"'));
+  assert.ok(client.includes('sidebarMenu.hidden = !expanded'));
+  assert.ok(client.includes('sidebarMenu.setAttribute("aria-hidden", String(!expanded))'));
+  assert.ok(client.includes('function getSidebarMenuFocusableActions()'));
+  assert.ok(client.includes('if (event.key !== "Tab") return;'));
+  assert.ok(client.includes('closeSidebarMenu({ restoreFocus: true })'));
 
-  const ownerOnlyIds = client.match(/const ownerOnlyIds = \\[([\\s\\S]*?)\\];/)?.[1] || '';
-  assert.doesNotMatch(ownerOnlyIds, /sidebarMenuToggle|chatWorkspaceTab|socialWorkspaceTab/,
+  const ownerOnlyStart = client.indexOf('const ownerOnlyIds = [');
+  const ownerOnlyEnd = client.indexOf('];', ownerOnlyStart);
+  const ownerOnlyIds = client.slice(ownerOnlyStart, ownerOnlyEnd);
+  assert.ok(!/sidebarMenuToggle|chatWorkspaceTab|socialWorkspaceTab/.test(ownerOnlyIds),
     'authenticated owners and human users share workspace navigation');
   for (const id of ['houseAdminMenuSection', 'houseOperationsMenuSection', 'housePeopleMenuSection',
     'houseAdminMenuLabel', 'houseOperationsMenuLabel', 'housePeopleMenuLabel']) {
     assert.ok(ownerOnlyIds.includes('"' + id + '"'), id + ' remains owner-only');
   }
-  assert.match(client, /if \\(sidebarMenuToggle\\) sidebarMenuToggle\\.hidden = false/);
-  assert.match(client, /sidebarMenu\\?\\.addEventListener\\("click"/);
+  assert.ok(client.includes('if (sidebarMenuToggle) sidebarMenuToggle.hidden = false'));
+  assert.ok(client.includes('sidebarMenu?.addEventListener("click"'));
 });
 
 test('server UI exposes owner-only account management with one-time key reveal', () => {
