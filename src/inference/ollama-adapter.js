@@ -52,6 +52,13 @@ function isContextWindowFailure(message) {
   ].some(pattern => pattern.test(value));
 }
 
+function isQwenXmlToolCallParseFailure(message) {
+  // The vendored Qwen parsers use Go's encoding/xml for structured tool calls.
+  // A malformed or truncated tool-call block can be resumed by House's bounded
+  // continuation path; ordinary provider errors remain non-retryable.
+  return /^XML syntax error on line \d+:/i.test(String(message || '').trim());
+}
+
 function readNonNegativeSafeInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -538,7 +545,7 @@ export class OllamaInferenceAdapter {
             yield emit('failed', {
               code: isContextWindowFailure(chunk.error) ? 'inference_context_window_exceeded' : 'ollama_stream_error',
               message: chunk.error,
-              retryable: false,
+              retryable: isQwenXmlToolCallParseFailure(chunk.error),
             });
             return;
           }

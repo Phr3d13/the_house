@@ -116,6 +116,38 @@ test('Ollama adapter translates HTTP errors into normalized failures', async () 
   );
 });
 
+test('Ollama marks Qwen XML tool-call parser failures retryable for House stream recovery', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'I will check that now.' }, done: false },
+      { error: 'XML syntax error on line 10: unexpected EOF' },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_stream_error' &&
+    error.retryable === true &&
+    /XML syntax error on line 10: unexpected EOF/.test(error.message) &&
+    error.inferenceResult?.events?.some(item =>
+      item.type === 'content.delta' && item.data.text === 'I will check that now.'
+    ),
+  );
+});
+
+test('Ollama keeps unrelated provider stream errors non-retryable', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { error: 'model execution failed unexpectedly' },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_stream_error' &&
+    error.retryable === false &&
+    /model execution failed unexpectedly/.test(error.message),
+  );
+});
+
 test('Ollama adapter preserves underlying transport error diagnostics', async () => {
   const root = new Error('fetch failed');
   root.cause = Object.assign(new Error('socket hang up'), {
