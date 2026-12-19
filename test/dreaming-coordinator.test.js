@@ -371,12 +371,14 @@ test('scheduled Dreaming safely cancels an active provider request for human int
   const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   storage.turnCoordinator = turnCoordinator;
   let startedRequest = null;
+  let startCalls = 0;
   let cancelCalls = 0;
   let closeCalls = 0;
   const adapter = {
     providerId: 'fake',
     contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
     async startInference(request) {
+      startCalls += 1;
       startedRequest = request;
       assert.equal(
         turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
@@ -414,6 +416,7 @@ test('scheduled Dreaming safely cancels an active provider request for human int
   assert.equal(result.status, 'cancelled');
   assert.equal(result.yielded, true);
   assert.ok(startedRequest, 'the active provider request was actually started');
+  assert.equal(startCalls, 1, 'yielding reflection must not start a later inference stage');
   assert.equal(cancelCalls, 1, 'the broker asked the provider to cancel');
   assert.equal(closeCalls, 1, 'the broker closed the cancelled provider handle');
   assert.equal(scheduler.getStats().active, 0, 'confirmed backend idle releases the global inference permit');
