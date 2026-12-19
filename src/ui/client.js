@@ -17,6 +17,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
 import { HouseSocialWorkspace } from "./social-workspace.js";
+import { mountDirectoryAccessManager } from "./directory-access-manager.js";
 import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
@@ -114,7 +115,7 @@ function setAccessRole(role) {
         "houseOperationsMenuSection", "houseOperationsMenuLabel",
         "housePeopleMenuSection", "housePeopleMenuLabel",
         "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
-        "toolApprovalsBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
+        "toolApprovalsBtn", "residentManagerBtn", "directoryAccessManagerBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus", "doctorReportNotifications"
     ];
@@ -7450,6 +7451,13 @@ async function init() {
         if (session?.data?.authenticated) setAccessRole(session.data.role);
     } catch {}
     await fetchResidents();
+    mountDirectoryAccessManager({
+        button: document.getElementById("directoryAccessManagerBtn"),
+        modal: document.getElementById("directoryAccessManagerModal"),
+        apiFetch,
+        apiBaseUrl: API_BASE_URL,
+        getAccessRole: () => currentAccessRole,
+    });
     try {
         if (currentAccessRole !== "user") {
             const settingsResponse = await apiFetch(`${API_BASE_URL}/settings`, { cache: "no-store" });
