@@ -337,11 +337,66 @@ test('cooperative yield only targets active autonomy/background turns and never 
   assert.equal(coordinator.isCooperativeYieldRequested('autonomy-yield'), true);
   assert.deepEqual(context.getYieldRequest(), { reason: 'owner_message' });
   assert.equal(context.shouldYield(), true);
+  assert.equal(context.cooperativeYieldSignal.aborted, true,
+    'cooperative yield must withdraw queued provider work');
+  assert.equal(context.cooperativeYieldSignal.reason.houseCooperativeYield, true);
   assert.equal(context.signal.aborted, false, 'cooperative yield must not abort an in-flight provider request');
 
   gate.resolve();
   assert.equal(await running, 'settled');
   assert.equal(coordinator.requestCooperativeYield('resident-yield'), false);
+  assert.equal(coordinator.getStats().active, 0);
+  scheduler.close();
+});
+
+test('cooperative yield withdraws a Dreaming turn waiting for a global inference permit', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const blocker = await scheduler.acquire({ lane: 'interactive' });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let operationStarted = false;
+  const queued = coordinator.runTurn({
+    turnId: 'dreaming-global-queue',
+    residentId: 'resident-global-queue',
+    inferenceLane: 'dreaming',
+    cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
+  }, async () => {
+    operationStarted = true;
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(scheduler.getStats().queued, 1);
+  assert.equal(coordinator.requestCooperativeYield('resident-global-queue', 'owner_message'), true);
+  await assert.rejects(queued, error => error.houseCooperativeYield === true);
+  assert.equal(operationStarted, false,
+    'a Dreaming turn that has not acquired its House admission permit must not start');
+  blocker();
+  assert.deepEqual(scheduler.getStats(), {
+    maxConcurrent: 1, active: 0, queued: 0, closed: false,
+  });
+  scheduler.close();
+});
+
+test('cooperative yield does not mask uncertain cancellation from an active operation', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const uncertain = new Error('backend cancellation could not be confirmed');
+  uncertain.code = 'inference_cancellation_unconfirmed';
+  uncertain.cancellationConfirmed = false;
+
+  const active = coordinator.runTurn({
+    turnId: 'dreaming-active-uncertain',
+    residentId: 'resident-active-uncertain',
+    inferenceLane: 'dreaming',
+    cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
+  }, async () => {
+    assert.equal(coordinator.requestCooperativeYield('resident-active-uncertain', 'owner_message'), true);
+    throw uncertain;
+  });
+
+  await assert.rejects(active, error => error === uncertain,
+    'an active provider uncertainty must not be rewritten as a successful cooperative yield');
   assert.equal(coordinator.getStats().active, 0);
   scheduler.close();
 });
@@ -369,11 +424,11 @@ test('cooperative yield does not interrupt interactive turns', async () => {
 });
 
 
-test('cooperative yield reaches an autonomous turn already waiting in the resident FIFO', async () => {
+test('cooperative yield withdraws an autonomous turn waiting in the resident FIFO', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
   const activeGate = deferred();
-  let queuedContext;
+  let queuedDispatched = false;
   const active = coordinator.runTurn({
     turnId: 'human-turn-active',
     residentId: 'resident-queued-yield',
@@ -387,17 +442,16 @@ test('cooperative yield reaches an autonomous turn already waiting in the reside
     inferenceLane: 'work_run',
     cooperativeYieldable: true,
     cooperativeYieldOnHumanInteraction: true,
-  }, async context => {
-    queuedContext = context;
+  }, async () => {
+    queuedDispatched = true;
     return 'observed';
   });
 
   assert.equal(coordinator.requestCooperativeYield('resident-queued-yield', 'owner_message'), true);
   activeGate.resolve();
-  await Promise.all([active, queued]);
-
-  assert.equal(queuedContext.shouldYield(), true);
-  assert.deepEqual(queuedContext.getYieldRequest(), { reason: 'owner_message' });
+  await active;
+  await assert.rejects(queued, error => error.houseCooperativeYield === true);
+  assert.equal(queuedDispatched, false, 'a queued autonomous turn must yield before runtime/provider dispatch');
   assert.equal(coordinator.getStats().active, 0);
   scheduler.close();
 });
@@ -454,7 +508,8 @@ test('targeted conversation interjection requests yield only for the exact resid
   ), false);
 
   gate.resolve();
-  await Promise.all([active, autonomy, queued]);
+  await Promise.all([active, queued]);
+  await assert.rejects(autonomy, error => error.houseCooperativeYield === true);
   assert.equal(activeSawYield, true);
   assert.equal(queuedSawYield, false,
     'an interjection for one turn must not mark later FIFO turns for yielding');
@@ -469,19 +524,15 @@ test('targeted interjection yield survives the turn-registration race', async ()
     'turn-not-registered-yet', 'resident-race', 'human_interjection',
   ), true);
 
-  let observed;
-  await coordinator.runTurn({
+  let executed = false;
+  await assert.rejects(coordinator.runTurn({
     turnId: 'turn-not-registered-yet',
     residentId: 'resident-race',
     cooperativeYieldable: true,
-  }, async context => {
-    observed = {
-      shouldYield: context.shouldYield(),
-      request: context.getYieldRequest(),
-    };
-  });
-  assert.equal(observed.shouldYield, true);
-  assert.deepEqual(observed.request, { reason: 'human_interjection' });
+  }, async () => {
+    executed = true;
+  }), error => error.houseCooperativeYield === true);
+  assert.equal(executed, false, 'a targeted interjection arriving before admission must prevent provider work from starting');
   assert.equal(coordinator.pendingCooperativeYields.size, 0);
   scheduler.close();
 });

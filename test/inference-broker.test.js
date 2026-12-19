@@ -355,6 +355,48 @@ test('broker rejects queued requests when their caller cancels before dispatch',
   assert.equal(scheduler.getStats().active, 0);
 });
 
+test('broker cooperative yield cancels queued admission but never an active provider request', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const blocker = await scheduler.acquire();
+  let starts = 0;
+  const broker = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({ onStart: () => starts++ })],
+  });
+  const queuedYield = new AbortController();
+  const yielded = new Error('owner interaction requested a safe Dreaming yield');
+  yielded.code = 'house_cooperative_yield';
+  yielded.houseCooperativeYield = true;
+  const pending = broker.execute(request({ request_id: 'queued-dream-yield' }), {
+    queueSignal: queuedYield.signal,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(scheduler.getStats().queued, 1);
+  queuedYield.abort(yielded);
+  await assert.rejects(pending, error => error === yielded);
+  assert.equal(starts, 0, 'a yielded queued request must never reach the provider');
+  blocker();
+  assert.deepEqual(scheduler.getStats(), {
+    maxConcurrent: 1, active: 0, queued: 0, closed: false,
+  });
+
+  const activeYield = new AbortController();
+  const activeBroker = new HouseInferenceBroker({
+    scheduler,
+    adapters: [fakeAdapter({
+      onStart: () => activeYield.abort(yielded),
+    })],
+  });
+  const activeResult = await activeBroker.execute(
+    request({ request_id: 'active-dream-yield' }),
+    { queueSignal: activeYield.signal },
+  );
+  assert.equal(activeResult.status, 'completed',
+    'a yield arriving after provider dispatch must not abort the active request');
+  assert.equal(scheduler.getStats().active, 0);
+  scheduler.close();
+});
+
 test('broker requires a terminal event and propagates normalized backend failures', async () => {
   const scheduler = new InferenceScheduler();
   const noTerminal = new HouseInferenceBroker({

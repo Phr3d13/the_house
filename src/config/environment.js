@@ -14,6 +14,8 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   HOUSE_TLS_CERT_FILE: '',
   HOUSE_CONVERSATION_TURN_TIMEOUT_MS: 0,
   HOUSE_INFERENCE_IDLE_TIMEOUT_MS: 30 * 60 * 1000,
+  // Absolute timeout for each scheduled Dreaming provider stage.
+  HOUSE_DREAMING_STAGE_TIMEOUT_MS: 10 * 60 * 1000,
   HOUSE_MAX_CONCURRENT_INFERENCE: 1,
   // Managed Ollama daemon settings. These are read only when House starts.
   HOUSE_INFERENCE_CONTEXT_LENGTH: 65_536,
@@ -233,6 +235,7 @@ function isLoopbackBindHost(host) {
 function validateOperationalSettings(values, env = process.env) {
   const turn = values.HOUSE_CONVERSATION_TURN_TIMEOUT_MS;
   const idle = values.HOUSE_INFERENCE_IDLE_TIMEOUT_MS;
+  const dreamingStageTimeout = values.HOUSE_DREAMING_STAGE_TIMEOUT_MS;
   const concurrent = values.HOUSE_MAX_CONCURRENT_INFERENCE;
   const contextLength = values.HOUSE_INFERENCE_CONTEXT_LENGTH;
   const parallel = values.HOUSE_INFERENCE_NUM_PARALLEL;
@@ -258,6 +261,8 @@ function validateOperationalSettings(values, env = process.env) {
     throw new TypeError('HOUSE_CONVERSATION_TURN_TIMEOUT_MS must be 0 (disabled) or between 1000 and 86400000');
   if (!Number.isSafeInteger(idle) || idle < 1000 || idle > 24 * 60 * 60 * 1000)
     throw new TypeError('HOUSE_INFERENCE_IDLE_TIMEOUT_MS must be between 1000 and 86400000');
+  if (!Number.isSafeInteger(dreamingStageTimeout) || dreamingStageTimeout < 30_000 || dreamingStageTimeout > 30 * 60 * 1000)
+    throw new TypeError('HOUSE_DREAMING_STAGE_TIMEOUT_MS must be between 30000 and 1800000');
   if (!Number.isSafeInteger(concurrent) || concurrent < 1 || concurrent > 16)
     throw new TypeError('HOUSE_MAX_CONCURRENT_INFERENCE must be an integer between 1 and 16');
   if (!Number.isSafeInteger(contextLength) || contextLength < 2048 || contextLength > 1_048_576)
@@ -429,6 +434,7 @@ export function createHouseSettingsStore(options = {}) {
       server_tls_cert_file: settings.HOUSE_TLS_CERT_FILE,
       conversation_turn_timeout_ms: settings.HOUSE_CONVERSATION_TURN_TIMEOUT_MS,
       inference_idle_timeout_ms: settings.HOUSE_INFERENCE_IDLE_TIMEOUT_MS,
+      dreaming_stage_timeout_ms: settings.HOUSE_DREAMING_STAGE_TIMEOUT_MS,
       max_concurrent_inference: settings.HOUSE_MAX_CONCURRENT_INFERENCE,
       inference_context_length: settings.HOUSE_INFERENCE_CONTEXT_LENGTH,
       inference_flash_attention: settings.HOUSE_INFERENCE_FLASH_ATTENTION,
@@ -467,6 +473,7 @@ export function createHouseSettingsStore(options = {}) {
     if (updates.server_tls_cert_file !== undefined) mapped.HOUSE_TLS_CERT_FILE = String(updates.server_tls_cert_file).trim();
     if (updates.conversation_turn_timeout_ms !== undefined) mapped.HOUSE_CONVERSATION_TURN_TIMEOUT_MS = updates.conversation_turn_timeout_ms;
     if (updates.inference_idle_timeout_ms !== undefined) mapped.HOUSE_INFERENCE_IDLE_TIMEOUT_MS = updates.inference_idle_timeout_ms;
+    if (updates.dreaming_stage_timeout_ms !== undefined) mapped.HOUSE_DREAMING_STAGE_TIMEOUT_MS = updates.dreaming_stage_timeout_ms;
     if (updates.max_concurrent_inference !== undefined) mapped.HOUSE_MAX_CONCURRENT_INFERENCE = updates.max_concurrent_inference;
     if (updates.inference_context_length !== undefined) mapped.HOUSE_INFERENCE_CONTEXT_LENGTH = updates.inference_context_length;
     if (updates.inference_flash_attention !== undefined) mapped.HOUSE_INFERENCE_FLASH_ATTENTION = updates.inference_flash_attention;
@@ -563,6 +570,7 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_TLS_CERT_FILE: settings.server_tls_cert_file,
     HOUSE_CONVERSATION_TURN_TIMEOUT_MS: settings.conversation_turn_timeout_ms,
     HOUSE_INFERENCE_IDLE_TIMEOUT_MS: settings.inference_idle_timeout_ms,
+    HOUSE_DREAMING_STAGE_TIMEOUT_MS: settings.dreaming_stage_timeout_ms,
     HOUSE_MAX_CONCURRENT_INFERENCE: settings.max_concurrent_inference,
     HOUSE_INFERENCE_CONTEXT_LENGTH: settings.inference_context_length,
     HOUSE_INFERENCE_FLASH_ATTENTION: settings.inference_flash_attention,

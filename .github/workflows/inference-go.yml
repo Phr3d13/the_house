@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   targeted:
-    name: Run cancellation and backend-idle regression tests
+    name: Run inference parser and cancellation regression tests
     if: github.event_name != 'workflow_dispatch' || inputs.full_suite != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -44,11 +44,16 @@ jobs:
           go-version-file: inference/daemon/go.mod
           cache-dependency-path: inference/daemon/go.sum
 
+      - name: Run targeted llama-server tool argument regression tests
+        working-directory: inference/daemon
+        run: |
+          go test ./llm -run '^(TestAccumulatedToolCallsRejectsInvalidArguments|TestAccumulatedToolCallsDropsIncompleteArgumentsOnLength|TestAccumulatedToolCallsPreservesCompleteSiblingsOnLength|TestAccumulatedToolCallsDropsEmptyArgumentsOnLength|TestAccumulatedToolCallsStillAcceptsValidArgumentsOnStop)$'
+
       - name: Run targeted cancellation regression tests
         working-directory: inference/daemon
         run: |
           go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle)$'
-          go test ./server -run "^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests)$"
+          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests)$'
 
   full-suite:
     name: Run full vendored inference daemon Go test suite

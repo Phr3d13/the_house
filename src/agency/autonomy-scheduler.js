@@ -128,6 +128,7 @@ export class AutonomyScheduler {
     this.isStopping = false;
     this.tickPromise = null;
     this.activeResidents = new Set();
+    this.dreamingRuns = new Map();
     this.deferredResidents = new Set();
     this.idleWaitResidents = new Set();
     this.pendingWakeResidents = new Set();
@@ -520,6 +521,63 @@ export class AutonomyScheduler {
       throw new TypeError('Dreaming coordinator must expose runIfDue()');
     }
     this.dreamingCoordinator = coordinator;
+  }
+
+  #startScheduledDreaming(residentId) {
+    if (this.dreamingRuns.has(residentId) || !this.isRunning || this.isStopping) return false;
+    let shouldWakeAfterDream = false;
+    let operation;
+    operation = Promise.resolve().then(async () => {
+      if (!this.isRunning || this.isStopping) return null;
+      let result = null;
+      try {
+        await this.workStack.setPhase(residentId, 'dreaming', { reason: 'scheduled_dreaming' });
+        if (!this.isRunning || this.isStopping) return null;
+        result = await this.dreamingCoordinator.runIfDue(residentId);
+        if (result?.status === 'completed') {
+          console.log(`[Autonomy scheduler] Sleeping resident ${residentId} completed a dreaming pass (${result.memory_count || 0} memories, ${result.desire_count || 0} desires)`);
+        }
+      } catch (error) {
+        console.error(`[Autonomy scheduler] Sleeping resident ${residentId} dreaming failed: ${error.message}`);
+        result = { status: 'failed', error: error.message };
+      }
+
+      if (this.isRunning && !this.isStopping) {
+        try {
+          const lifecycle = this.workStack.list(residentId);
+          const pendingWork = lifecycle.items
+            .filter(isRecoverable)
+            .filter(isRunnableWorkItem);
+          if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
+            const phaseReason = result?.yielded
+              ? 'dreaming_yielded_for_human_interaction'
+              : result?.status === 'failed' ? 'dreaming_failed'
+                : result?.status === 'partial' ? 'dreaming_partial'
+                  : result?.status === 'cancelled' ? 'dreaming_cancelled'
+                    : 'dreaming_complete_no_desire';
+            await this.workStack.setPhase(residentId, 'asleep', { reason: phaseReason });
+          }
+        } catch (error) {
+          console.error(`[Autonomy scheduler] Could not settle post-Dreaming lifecycle for ${residentId}: ${error.message}`);
+        }
+      }
+      shouldWakeAfterDream = ['completed', 'partial'].includes(result?.status);
+      return result;
+    }).finally(() => {
+      if (this.dreamingRuns.get(residentId) === operation) this.dreamingRuns.delete(residentId);
+      if (shouldWakeAfterDream && this.isRunning && !this.isStopping) {
+        this.pendingWakeResidents.add(residentId);
+        queueMicrotask(() => {
+          if (this.isRunning && !this.isStopping) {
+            void this.tick().catch(error => {
+              console.error(`[Autonomy scheduler] Follow-up Dreaming lifecycle tick failed: ${error.message}`);
+            });
+          }
+        });
+      }
+    });
+    this.dreamingRuns.set(residentId, operation);
+    return true;
   }
 
   setResourceGovernor(governor) {
@@ -932,6 +990,29 @@ export class AutonomyScheduler {
       }
     }
 
+    // Scheduled Dreaming runs independently of the fleet scan. Drain those
+    // tracked operations too; their provider cancellation still follows the
+    // broker's backend-idle confirmation contract.
+    const pendingDreaming = [...this.dreamingRuns.values()];
+    if (pendingDreaming.length > 0) {
+      let dreamingTimeout;
+      try {
+        await Promise.race([
+          Promise.allSettled(pendingDreaming),
+          new Promise((_, reject) => {
+            dreamingTimeout = setTimeout(
+              () => reject(new Error(
+                `Scheduled Dreaming did not drain within ${this.stopTimeoutMs}ms after shutdown cancellation`,
+              )),
+              this.stopTimeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(dreamingTimeout);
+      }
+    }
+
     // Do not release runtime or storage ownership while a scheduled cycle is
     // still unwinding and persisting its terminal House turn outcome.
     const pending = this.tickPromise;
@@ -1058,7 +1139,7 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
-      if (this.activeResidents.has(resident.id)) continue;
+      if (this.activeResidents.has(resident.id) || this.dreamingRuns.has(resident.id)) continue;
 
       const initialLifecycle = this.workStack.list(resident.id);
       // Existing turn-linked uncertainty short-circuits *before* work-run
@@ -1288,22 +1369,10 @@ export class AutonomyScheduler {
         if (dreamingDeferredByTurn) this.#watchResidentIdle(resident.id);
       }
       if (dreamingEligible && !dreamingDeferred) {
-        try {
-          await this.workStack.setPhase(resident.id, 'dreaming', { reason: 'scheduled_dreaming' });
-          await this.dreamingCoordinator.runIfDue(resident.id);
-        } catch (dreamError) {
-          console.error(`[Autonomy scheduler] Sleeping resident ${resident.id} dreaming failed: ${dreamError.message}`);
-        }
-        lifecycle = this.workStack.list(resident.id);
-        pendingWork = lifecycle.items
-          .filter(isRecoverable)
-          .filter(isRunnableWorkItem)
-          .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId)
-          .sort((a, b) => b.priority - a.priority || Date.parse(a.created_at) - Date.parse(b.created_at));
-        if (lifecycle.mode === 'asleep' && pendingWork.length === 0 && !dreamingDeferred) {
-          await this.workStack.setPhase(resident.id, 'asleep', { reason: 'dreaming_complete_no_desire' });
-          lifecycle = this.workStack.list(resident.id);
-        }
+        // Scheduled Dreaming is an independent resident operation. Track it so
+        // later residents can be evaluated during a long reflection stage.
+        this.#startScheduledDreaming(resident.id);
+        continue;
       }
       if (dreamingDeferredByGovernor && !dreamingDeferredByHuman && !dreamingDeferredByTurn) {
         this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');

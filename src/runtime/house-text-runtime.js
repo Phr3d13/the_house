@@ -24,7 +24,8 @@ import {
 } from '../tool/native-tool-catalog.js';
 import { MAX_INFERENCE_TOOL_DEFINITIONS } from '../inference/contract.js';
 
-const INFERENCE_SEGMENT_TOKEN_LIMIT = 2048;
+const INFERENCE_SEGMENT_TOKEN_LIMIT = 4096;
+const MAX_INFERENCE_SEGMENT_TOKEN_LIMIT = 8192;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
@@ -1260,15 +1261,18 @@ export class HouseTextResidentRuntime {
       if (options[key] !== undefined) inferenceOptions[key] = options[key];
     }
     // A logical House turn is a chain of bounded model segments, not one
-    // potentially half-hour provider generation. A smaller owner-supplied
-    // output limit is honored; larger limits are split into chained segments.
+    // unbounded provider generation. Start with a useful structured-output
+    // budget, then grow only after the provider reports length exhaustion.
+    // Smaller caller budgets remain hard ceilings; the default can recover up
+    // to a finite 8192-token segment without disabling the loop guard.
     const requestedSegmentTokens = Number.isSafeInteger(options.max_output_tokens) &&
       options.max_output_tokens > 0
-      ? options.max_output_tokens : INFERENCE_SEGMENT_TOKEN_LIMIT;
-    inferenceOptions.max_output_tokens = Math.min(
+      ? options.max_output_tokens : MAX_INFERENCE_SEGMENT_TOKEN_LIMIT;
+    const segmentTokenCeiling = Math.min(
       requestedSegmentTokens,
-      INFERENCE_SEGMENT_TOKEN_LIMIT,
+      MAX_INFERENCE_SEGMENT_TOKEN_LIMIT,
     );
+    let segmentTokenLimit = Math.min(segmentTokenCeiling, INFERENCE_SEGMENT_TOKEN_LIMIT);
     // HouseInferenceBroker supplies the current resource-aware residency hint.
     // Runtime turns must not impose unconditional long keep-alive windows.
 
@@ -1995,7 +1999,7 @@ export class HouseTextResidentRuntime {
           ? [] : getExposedToolDefinitions();
         const contextCharBudget = contextCompactionBudgetChars({
           contextWindow: activeContextWindow,
-          outputTokens: inferenceOptions.max_output_tokens,
+          outputTokens: segmentTokenLimit,
           toolSchemaChars: JSON.stringify(contextToolDefinitions).length,
         });
         const preserveRecentContextMessages = activeContextWindow === null
@@ -2087,7 +2091,7 @@ export class HouseTextResidentRuntime {
           resident_id: residentId,
           model: effectiveModel,
           messages,
-          options: inferenceOptions,
+          options: { ...inferenceOptions, max_output_tokens: segmentTokenLimit },
           ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
           tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions(),
           deadline_at: deadlineAt,
@@ -2399,6 +2403,23 @@ export class HouseTextResidentRuntime {
               throw new Error(
                 `House native runtime stopped after ${MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS} consecutive output-limited segments without visible text or a tool call; review the model's thinking settings or output budget.`,
               );
+            }
+            const previousSegmentTokenLimit = segmentTokenLimit;
+            segmentTokenLimit = Math.min(
+              segmentTokenCeiling,
+              Math.max(segmentTokenLimit + 1024, segmentTokenLimit * 2),
+            );
+            if (segmentTokenLimit > previousSegmentTokenLimit) {
+              houseDebug.log('inference', 'output_budget_increased', {
+                turn_id: turnId,
+                resident_id: residentId,
+                model: effectiveModel.model_id,
+                source_request_id: sourceRequestId,
+                continuation_request_id: `${turnId}:continuation:${inferenceInvocations}`,
+                previous_max_output_tokens: previousSegmentTokenLimit,
+                max_output_tokens: segmentTokenLimit,
+                ceiling: segmentTokenCeiling,
+              });
             }
             appendInferenceResumeTail(messages, segmentText, 'length');
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;

@@ -3811,12 +3811,91 @@ func TestAccumulatedToolCallsRejectsInvalidArguments(t *testing.T) {
 			name:      "weather",
 			arguments: `{"city":`,
 		},
-	})
+	}, "stop")
 	if err == nil {
 		t.Fatal("expected invalid tool call arguments to return an error")
 	}
 	if !strings.Contains(err.Error(), "weather") {
 		t.Fatalf("expected function name in error, got %v", err)
+	}
+}
+
+func TestAccumulatedToolCallsDropsIncompleteArgumentsOnLength(t *testing.T) {
+	calls, err := accumulatedToolCalls(map[int]*llamaServerToolCallAccumulator{
+		0: {
+			name:      "house_doctor",
+			arguments: `{"diagnosis":"incomplete`,
+		},
+	}, "length")
+	if err != nil {
+		t.Fatalf("length-terminated partial call should be discarded, got %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected incomplete call to be discarded, got %#v", calls)
+	}
+}
+
+func TestAccumulatedToolCallsPreservesCompleteSiblingsOnLength(t *testing.T) {
+	calls, err := accumulatedToolCalls(map[int]*llamaServerToolCallAccumulator{
+		0: {
+			index:     0,
+			id:        "complete-call",
+			name:      "house_datetime",
+			arguments: `{"timezone":"UTC"}`,
+		},
+		1: {
+			index:     1,
+			id:        "partial-call",
+			name:      "house_doctor",
+			arguments: `{"diagnosis":`,
+		},
+	}, "length")
+	if err != nil {
+		t.Fatalf("complete sibling should survive a truncated call, got %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected only the complete call, got %#v", calls)
+	}
+	if calls[0].ID != "complete-call" || calls[0].Function.Name != "house_datetime" {
+		t.Fatalf("unexpected preserved call: %#v", calls[0])
+	}
+	if value, ok := calls[0].Function.Arguments.Get("timezone"); !ok || value != "UTC" {
+		t.Fatalf("complete arguments were not preserved: %#v", calls[0].Function.Arguments)
+	}
+}
+
+func TestAccumulatedToolCallsDropsEmptyArgumentsOnLength(t *testing.T) {
+	calls, err := accumulatedToolCalls(map[int]*llamaServerToolCallAccumulator{
+		0: {
+			name:      "house_doctor",
+			arguments: "",
+		},
+	}, "length")
+	if err != nil {
+		t.Fatalf("empty length-terminated arguments should be discarded, got %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected empty incomplete call to be discarded, got %#v", calls)
+	}
+}
+
+func TestAccumulatedToolCallsStillAcceptsValidArgumentsOnStop(t *testing.T) {
+	calls, err := accumulatedToolCalls(map[int]*llamaServerToolCallAccumulator{
+		0: {
+			index:     0,
+			id:        "complete-call",
+			name:      "house_datetime",
+			arguments: `{"timezone":"UTC"}`,
+		},
+	}, "stop")
+	if err != nil {
+		t.Fatalf("valid tool call should be accepted, got %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("unexpected parsed tool call: %#v", calls)
+	}
+	if value, ok := calls[0].Function.Arguments.Get("timezone"); !ok || value != "UTC" {
+		t.Fatalf("valid arguments were not preserved: %#v", calls[0].Function.Arguments)
 	}
 }
 

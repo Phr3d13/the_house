@@ -10,6 +10,22 @@ import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
 import { normalizeInferenceLane } from '../inference/inference-scheduler.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
+function createCooperativeYieldError(reason) {
+  const error = new Error('House safely yielded queued inference for ' + reason);
+  error.code = 'house_cooperative_yield';
+  error.houseCooperativeYield = true;
+  error.houseCooperativeYieldReason = reason;
+  return error;
+}
+
+function markCooperativeYield(request, reason) {
+  request.cooperativeYieldRequested = true;
+  request.cooperativeYieldReason = reason;
+  if (!request.cooperativeYieldController.signal.aborted) {
+    request.cooperativeYieldController.abort(createCooperativeYieldError(reason));
+  }
+}
+
 export class HouseTurnCoordinator {
   constructor({ inferenceScheduler } = {}) {
     if (!inferenceScheduler || typeof inferenceScheduler.acquire !== 'function') {
@@ -71,6 +87,7 @@ export class HouseTurnCoordinator {
     if (pendingYield) this.pendingCooperativeYields.delete(turnId);
     const pendingYieldMatches = pendingYield?.residentId === residentId &&
       pendingYield.expiresAt > Date.now() && cooperativeYieldable === true;
+    const cooperativeYieldController = new AbortController();
     const request = {
       turnId,
       residentId,
@@ -81,9 +98,13 @@ export class HouseTurnCoordinator {
       inferenceLane: lane,
       cooperativeYieldable: cooperativeYieldable === true,
       cooperativeYieldOnHumanInteraction: cooperativeYieldOnHumanInteraction === true,
+      cooperativeYieldController,
       cooperativeYieldRequested: Boolean(pendingYieldMatches),
       cooperativeYieldReason: pendingYieldMatches ? pendingYield.reason : null,
     };
+    if (pendingYieldMatches) {
+      cooperativeYieldController.abort(createCooperativeYieldError(pendingYield.reason));
+    }
     this.requests.set(turnId, request);
 
     const previous = this.residentTails.get(residentId) || Promise.resolve();
@@ -92,18 +113,23 @@ export class HouseTurnCoordinator {
     const tail = previous.then(() => residentGate);
     this.residentTails.set(residentId, tail);
 
+    const admissionSignal = AbortSignal.any([lease.signal, cooperativeYieldController.signal]);
     let inferenceAdmission = null;
+    let operationStarted = false;
     const reportPhase = async phase => {
       request.phase = phase;
       if (onPhase) await withTrace(() => onPhase(phase, lease.getSnapshot()));
     };
     try {
       await reportPhase('resident_queue');
-      await this.#waitForPrevious(previous, lease.signal);
+      await this.#waitForPrevious(previous, admissionSignal);
       if (this.closed) throw new Error('House turn coordinator is shutting down');
       await reportPhase('inference_queue');
-      const releaseInference = await this.inferenceScheduler.acquire({ signal: lease.signal, lane });
+      const releaseInference = await this.inferenceScheduler.acquire({ signal: admissionSignal, lane });
       inferenceAdmission = new HouseInferenceAdmissionLease(releaseInference);
+      if (cooperativeYieldController.signal.aborted) {
+        throw cooperativeYieldController.signal.reason || createCooperativeYieldError('human_interaction');
+      }
       if (this.closed) throw new Error('House turn coordinator is shutting down');
 
       request.admitted = true;
@@ -113,6 +139,10 @@ export class HouseTurnCoordinator {
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
+        // Broker callers may combine this with the turn signal for a provider
+        // request. Any active-request abort must go through the broker's normal
+        // cancellation and exact backend-idle confirmation path.
+        cooperativeYieldSignal: cooperativeYieldController.signal,
         shouldYield: () => request.cooperativeYieldRequested === true,
         getYieldRequest: () => request.cooperativeYieldRequested
           ? Object.freeze({ reason: request.cooperativeYieldReason || 'human_interaction' })
@@ -120,6 +150,7 @@ export class HouseTurnCoordinator {
       });
       withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase, inference_lane: lane }));
       try {
+        operationStarted = true;
         const result = await withTrace(() => operation(executionContext));
         withTrace(() => houseDebug.log('turn', 'execution_completed', { phase: request.phase }));
         return result;
@@ -128,6 +159,9 @@ export class HouseTurnCoordinator {
         throw error;
       }
     } catch (error) {
+      if (!operationStarted && !lease.signal.aborted && cooperativeYieldController.signal.aborted) {
+        throw cooperativeYieldController.signal.reason || createCooperativeYieldError('human_interaction');
+      }
       if (lease.signal.aborted) {
         const abortReason = lease.signal.reason;
         if (abortReason?.houseRuntimeDeadlineExceeded === true) throw abortReason;
@@ -192,10 +226,7 @@ export class HouseTurnCoordinator {
     );
     if (!targets.length) return false;
     const normalizedReason = String(reason || 'human_interaction').slice(0, 120);
-    for (const request of targets) {
-      request.cooperativeYieldRequested = true;
-      request.cooperativeYieldReason = normalizedReason;
-    }
+    for (const request of targets) markCooperativeYield(request, normalizedReason);
     return true;
   }
 
@@ -206,8 +237,7 @@ export class HouseTurnCoordinator {
     const request = this.requests.get(turnId);
     if (request) {
       if (request.residentId !== residentId || request.cooperativeYieldable !== true) return false;
-      request.cooperativeYieldRequested = true;
-      request.cooperativeYieldReason = normalizedReason;
+      markCooperativeYield(request, normalizedReason);
       return true;
     }
     // A turn.started event can reach the UI just before the API registers its

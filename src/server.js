@@ -703,6 +703,7 @@ export class HouseServer {
             broker: this.runtime.broker,
             model: this.runtime.model,
             workStack: this.autonomyScheduler.workStack,
+            stageTimeoutMs: houseConfiguration.settings.dreaming_stage_timeout_ms,
             turnCoordinator: this.turnCoordinator,
           })
         : null;

@@ -2492,7 +2492,7 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 				resp.PromptEvalDuration = time.Duration(lsResp.Timings.PromptMS * float64(time.Millisecond))
 				resp.EvalCount = lsResp.Timings.PredictN
 				resp.EvalDuration = time.Duration(lsResp.Timings.PredictMS * float64(time.Millisecond))
-				toolCalls, err := accumulatedToolCalls(toolCalls)
+				toolCalls, err := accumulatedToolCalls(toolCalls, *choice.FinishReason)
 				if err != nil {
 					return err
 				}
@@ -2569,7 +2569,7 @@ type llamaServerChatToolCall struct {
 	} `json:"function"`
 }
 
-func accumulatedToolCalls(accs map[int]*llamaServerToolCallAccumulator) ([]api.ToolCall, error) {
+func accumulatedToolCalls(accs map[int]*llamaServerToolCallAccumulator, finishReason string) ([]api.ToolCall, error) {
 	if len(accs) == 0 {
 		return nil, nil
 	}
@@ -2587,10 +2587,20 @@ func accumulatedToolCalls(accs map[int]*llamaServerToolCallAccumulator) ([]api.T
 		}
 
 		var args api.ToolCallFunctionArguments
-		if strings.TrimSpace(acc.arguments) != "" {
-			if err := json.Unmarshal([]byte(acc.arguments), &args); err != nil {
-				return nil, fmt.Errorf("llama-server returned invalid tool call arguments for %q: %w", acc.name, err)
+		if strings.TrimSpace(acc.arguments) == "" {
+			if finishReason == "length" {
+				// A length-terminated stream can stop before this function call
+				// has supplied any arguments. Do not turn an incomplete call into
+				// an empty-argument invocation.
+				continue
 			}
+		} else if err := json.Unmarshal([]byte(acc.arguments), &args); err != nil {
+			if finishReason == "length" {
+				// Keep complete sibling calls, but never repair or execute partial
+				// JSON. House receives the length finish reason and can continue.
+				continue
+			}
+			return nil, fmt.Errorf("llama-server returned invalid tool call arguments for %q: %w", acc.name, err)
 		}
 
 		toolCalls = append(toolCalls, api.ToolCall{

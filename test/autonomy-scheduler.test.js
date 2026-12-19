@@ -1663,6 +1663,65 @@ test('evidence-only work does not wake a resting resident or dispatch autonomous
   assert.equal(stack.list('resident-event-wake').items.find(item => item.id === 'tool-result-wake').status, 'pending');
 });
 
+test('a long sleeping-resident Dreaming run does not block admission for other residents', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const ids = ['resident-dreaming-slow', 'resident-dreaming-next'];
+  const settings = new Map(ids.map(id => [id, {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1, mode: 'asleep', reason: 'no_pending_work',
+      desires: [], intentions: [], items: [],
+    },
+  }]));
+  const storage = {
+    listResidents: () => ids.map(id => ({ id, status: 'active' })),
+    getResidentAutonomySettings: id => structuredClone(settings.get(id)),
+    updateResidentAutonomySettings: (id, value) => settings.set(id, structuredClone(value)),
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const workStack = new ResidentWorkStack({ storage, now: clock.now });
+  let releaseSlow;
+  const slowGate = new Promise(resolve => { releaseSlow = resolve; });
+  let resolveSlowStarted;
+  let resolveNextStarted;
+  const slowStarted = new Promise(resolve => { resolveSlowStarted = resolve; });
+  const nextStarted = new Promise(resolve => { resolveNextStarted = resolve; });
+  const dreamCalls = [];
+  const dreamingCoordinator = {
+    async runIfDue(id) {
+      dreamCalls.push(id);
+      if (id === 'resident-dreaming-slow') {
+        resolveSlowStarted();
+        return slowGate;
+      }
+      resolveNextStarted();
+      return { status: 'skipped', reason: 'not_enough_new_experience' };
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { assert.fail('Sleeping Dreaming must not dispatch ordinary work'); } },
+    workStack,
+    dreamingCoordinator,
+    now: clock.now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await waitForSignal(slowStarted, 'the first resident Dreaming run to start');
+  await waitForSignal(nextStarted, 'the second resident to receive its Dreaming admission');
+  assert.deepEqual(dreamCalls, ids,
+    'a slow Dreaming run for one sleeping resident must not hold the fleet scan');
+
+  releaseSlow({ status: 'skipped', reason: 'not_enough_new_experience' });
+  await scheduler.stop();
+});
+
 test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
@@ -1682,16 +1741,20 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
     async runIfDue() {
       dreams += 1;
       if (dreams > 1) return { status: 'skipped', reason: 'minimum_interval_not_elapsed' };
-      return stack.addDesire('resident-dream-wake', {
+      const result = await stack.addDesire('resident-dream-wake', {
         content: 'Investigate a question that surfaced in a recent experience',
         source_ids: ['experience-dream-1'],
       });
+      return { status: 'completed', ...result };
     },
   };
   const calls = [];
+  let resolveWorkStarted;
+  const workStarted = new Promise(resolve => { resolveWorkStarted = resolve; });
   const api = {
     async runAgencyCycle(id, body, options) {
       calls.push(options.work_item);
+      resolveWorkStarted();
       return { success: true, data: { status: 'completed' } };
     },
   };
@@ -1700,6 +1763,7 @@ test('a dream-created desire wakes a sleeping resident into one bounded work tur
   });
   scheduler.start();
   await scheduler.tick();
+  await waitForSignal(workStarted, 'the Dreaming-created desire to be admitted as one bounded work turn');
   await scheduler.stop();
 
   assert.equal(dreams, 2, 'one sleeping dream pass and one post-work throttled check');

@@ -17,6 +17,7 @@ import { getMemoryDreamingCursor, startMemoryDreamingRun, finishMemoryDreamingRu
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
 const DEFAULT_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
+export const DEFAULT_DREAMING_STAGE_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const MAX_EXPERIENCES = 60;
 const MAX_EVENT_CHARS = 2500;
@@ -54,11 +55,43 @@ function residentModel(resident, fallback) {
   };
 }
 
+function isDreamingYieldRequested(houseTurn, signal = null) {
+  return houseTurn?.shouldYield?.() === true ||
+    Boolean(houseTurn?.getYieldRequest?.()) ||
+    houseTurn?.cooperativeYieldSignal?.aborted === true ||
+    signal?.reason?.houseCooperativeYield === true;
+}
+
+function createDreamingYieldError(houseTurn) {
+  const request = houseTurn?.getYieldRequest?.();
+  const signalReason = houseTurn?.cooperativeYieldSignal?.reason;
+  const reason = request?.reason ||
+    signalReason?.houseCooperativeYieldReason ||
+    'human_interaction';
+  const error = new Error(`Dreaming yielded safely between inference stages for ${reason}`);
+  error.code = 'house_cooperative_yield';
+  error.houseCooperativeYield = true;
+  error.houseCooperativeYieldReason = reason;
+  return error;
+}
+
 function isProviderOutcomeUncertain(error) {
   return error?.houseRuntimeOutcomeUncertain === true ||
     error?.cancellationConfirmed === false ||
     error?.code === 'inference_cancellation_unconfirmed' ||
     error?.code === 'provider_outcome_uncertain';
+}
+
+function rethrowStageControlError(error, { signal, houseTurn } = {}) {
+  // Preserve provider uncertainty before considering a human-requested yield.
+  // A requested yield is successful only after the broker has confirmed the
+  // provider outcome; the broker marks an unconfirmed cancellation explicitly.
+  if (isProviderOutcomeUncertain(error)) throw error;
+  if (isDreamingYieldRequested(houseTurn) ||
+      signal?.reason?.houseCooperativeYield === true) {
+    throw createDreamingYieldError(houseTurn);
+  }
+  if (signal?.aborted || error?.houseCooperativeYield === true) throw error;
 }
 
 function timestampMs(value) {
@@ -105,6 +138,7 @@ export class DreamingCoordinator {
     batchSize = 20,
     concurrency = 1,
     failureBackoffMs = DEFAULT_FAILURE_BACKOFF_MS,
+    stageTimeoutMs = DEFAULT_DREAMING_STAGE_TIMEOUT_MS,
     turnCoordinator = null,
   } = {}) {
     if (!storage || typeof storage.getResidentAutonomySettings !== 'function' ||
@@ -127,6 +161,9 @@ export class DreamingCoordinator {
         failureBackoffMs > MAX_FAILURE_BACKOFF_MS) {
       throw new TypeError(`failureBackoffMs must be between 1000 and ${MAX_FAILURE_BACKOFF_MS}`);
     }
+    if (!Number.isSafeInteger(stageTimeoutMs) || stageTimeoutMs < 30_000 || stageTimeoutMs > 30 * 60 * 1000) {
+      throw new TypeError('stageTimeoutMs must be between 30000ms and 1800000ms');
+    }
     this.storage = storage;
     this.workStack = workStack || new ResidentWorkStack({ storage, now });
     this.broker = broker;
@@ -138,6 +175,7 @@ export class DreamingCoordinator {
     this.batchSize = batchSize;
     this.concurrency = concurrency;
     this.failureBackoffMs = failureBackoffMs;
+    this.stageTimeoutMs = stageTimeoutMs;
     this.turnCoordinator = turnCoordinator;
     this.active = new Map();
   }
@@ -250,18 +288,42 @@ export class DreamingCoordinator {
         turnId,
         residentId,
         inferenceLane: 'dreaming',
+        cooperativeYieldable: true,
+        cooperativeYieldOnHumanInteraction: true,
       }, async executionContext => {
         const abortFromTurn = () => controller.abort(
           executionContext.signal.reason instanceof Error
             ? executionContext.signal.reason
             : new Error('House scheduled Dreaming turn was cancelled'),
         );
+        const cooperativeYieldSignal = executionContext.cooperativeYieldSignal || null;
+        let cooperativeYieldRequest = null;
+        const abortFromCooperativeYield = () => {
+          const reason = cooperativeYieldSignal?.reason;
+          cooperativeYieldRequest = executionContext.getYieldRequest?.() || {
+            reason: reason?.houseCooperativeYieldReason || 'human_interaction',
+          };
+          controller.abort(
+            reason instanceof Error ? reason : createDreamingYieldError({
+              getYieldRequest: () => cooperativeYieldRequest,
+            }),
+          );
+        };
         executionContext.signal.addEventListener('abort', abortFromTurn, { once: true });
+        cooperativeYieldSignal?.addEventListener(
+          'abort', abortFromCooperativeYield, { once: true },
+        );
         if (executionContext.signal.aborted) abortFromTurn();
+        if (cooperativeYieldSignal?.aborted) abortFromCooperativeYield();
         let admissionLease = executionContext.inferenceAdmission || null;
         const houseTurn = {
           id: turnId,
           sessionId,
+          shouldYield: () => cooperativeYieldRequest !== null ||
+            executionContext.shouldYield?.() === true,
+          getYieldRequest: () => cooperativeYieldRequest ||
+            executionContext.getYieldRequest?.() || null,
+          cooperativeYieldSignal,
           getAdmissionLease() {
             const state = admissionLease?.getSnapshot?.();
             if (!admissionLease || state?.claimed || state?.released) {
@@ -289,11 +351,25 @@ export class DreamingCoordinator {
           });
         } finally {
           executionContext.signal.removeEventListener('abort', abortFromTurn);
+          cooperativeYieldSignal?.removeEventListener(
+            'abort', abortFromCooperativeYield,
+          );
         }
       });
       await this.#settleScheduledTurnResult(turnId, sessionId, result);
       return result;
     } catch (error) {
+      if (error?.houseCooperativeYield === true) {
+        const result = {
+          status: 'cancelled',
+          yielded: true,
+          trigger: 'scheduled',
+          session_id: sessionId,
+          error: error.message,
+        };
+        await this.#settleScheduledTurnResult(turnId, sessionId, result);
+        return result;
+      }
       await this.#settleScheduledTurnError(turnId, residentId, error, controller.signal);
       throw error;
     } finally {
@@ -302,13 +378,17 @@ export class DreamingCoordinator {
     }
   }
 
-  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null) {
+  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null, houseTurn = null) {
     const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
     if (typeof turnId !== 'string' || !turnId.trim()) {
       throw new Error('Dreaming inference requires a running House turn ID');
     }
     const startedAt = Date.now();
     let content = '';
+    if (isDreamingYieldRequested(houseTurn, signal)) throw createDreamingYieldError(houseTurn);
+    const inferenceSignal = houseTurn?.cooperativeYieldSignal
+      ? AbortSignal.any([signal, houseTurn.cooperativeYieldSignal])
+      : signal;
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
       await this.broker.execute({
@@ -333,27 +413,49 @@ export class DreamingCoordinator {
       options: { temperature: 0.2, max_output_tokens: 1800 },
       response_format: DREAMING_RESPONSE_SCHEMA,
       tools: [],
-      deadline_at: new Date(this.now().getTime() + 120_000).toISOString(),
-      signal,
+      deadline_at: new Date(this.now().getTime() + this.stageTimeoutMs).toISOString(),
+      signal: inferenceSignal,
       }, {
         lane,
         ...(admissionLease ? { admissionLease } : {}),
+        ...(houseTurn?.cooperativeYieldSignal ? { queueSignal: houseTurn.cooperativeYieldSignal } : {}),
         onEvent: event => {
           if (event.type === 'content.delta') content += event.data.text;
         },
       });
+      // The current provider request was allowed to finish. Discard this
+      // stage's uncommitted result and yield before starting another request.
+      if (isDreamingYieldRequested(houseTurn, inferenceSignal)) {
+        throw createDreamingYieldError(houseTurn);
+      }
       const items = extractJsonArray(content);
       const stage = { stage: purpose, request_id: requestId, status: 'completed', elapsed_ms: Date.now() - startedAt, item_count: items.length };
       stageResults.push(stage);
       houseDebug.log('dreaming', 'stage_completed', { session_id: sessionId, resident_id: residentId, ...stage });
       return items;
     } catch (cause) {
-      const error = cause instanceof SyntaxError
+      const normalizedError = cause instanceof SyntaxError
         ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
         : cause;
-      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
+      // A human interaction may safely abort an in-flight Dreaming request,
+      // but only a broker-confirmed backend idle result becomes a yield. An
+      // unconfirmed cancellation remains uncertain and must not be hidden.
+      const yieldRequested = isDreamingYieldRequested(houseTurn, inferenceSignal);
+      const error = yieldRequested && !isProviderOutcomeUncertain(normalizedError)
+        ? createDreamingYieldError(houseTurn)
+        : normalizedError;
+      if (error !== normalizedError) error.cause = normalizedError;
+      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || isDreamingYieldRequested(houseTurn, inferenceSignal) || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
-      houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
+      if (error?.houseCooperativeYield === true) {
+        houseDebug.log('dreaming', 'stage_yielded', {
+          session_id: sessionId, resident_id: residentId,
+          stage: purpose, request_id: requestId, elapsed_ms: Date.now() - startedAt,
+          reason: error.houseCooperativeYieldReason || 'human_interaction',
+        });
+      } else {
+        houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
+      }
       throw error;
     }
   }
@@ -538,15 +640,17 @@ export class DreamingCoordinator {
         batchSize: this.batchSize,
         concurrency: this.concurrency,
         maxRecords: this.maxRecords,
+        shouldYield: () => isDreamingYieldRequested(houseTurn, controller.signal),
+        createYieldError: () => createDreamingYieldError(houseTurn),
         reflectBatch: async (batch, { batchIndex }) => {
           try {
             return await this.#infer(residentId, 'reflect_batch', {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, getAdmissionLease());
+            houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+            rethrowStageControlError(error, { signal: controller.signal, houseTurn });
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
             return [];
           }
@@ -558,15 +662,22 @@ export class DreamingCoordinator {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, getAdmissionLease());
+            houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+            rethrowStageControlError(error, { signal: controller.signal, houseTurn });
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
             return proposals.slice(0, MAX_EXPERIENCES);
           }
         },
         now: () => this.now().toISOString(),
       });
+      // A stage callback can finish at the same moment a human interaction
+      // requests a yield. Re-check at the pipeline boundary so reflection
+      // cannot be downgraded to a partial run or proceed into desire formation.
+      if (isDreamingYieldRequested(houseTurn) ||
+          controller.signal.reason?.houseCooperativeYield === true) {
+        throw createDreamingYieldError(houseTurn);
+      }
       // Dreams may surface a small number of grounded, actionable desires.
       // A desire is not a task assigned by House: it is a resident-owned reason
       // to wake and choose what to pursue next. Empty output is a valid result.
@@ -582,7 +693,7 @@ export class DreamingCoordinator {
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
         }, controller.signal, model, sessionId, stageResults, inferenceLane,
-        houseTurnId, getAdmissionLease());
+        houseTurnId, getAdmissionLease(), houseTurn);
         const allowedSources = new Set(experiences.map(event => event.id));
         for (const proposal of proposals.slice(0, 3)) {
           if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
@@ -596,7 +707,7 @@ export class DreamingCoordinator {
           if (!added.duplicate) desires.push(added.desire);
         }
       } catch (error) {
-        if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+        rethrowStageControlError(error, { signal: controller.signal, houseTurn });
         desireError = error.message;
         console.warn(`[House dreaming] Desire formation failed for resident ${residentId}: ${error.message}`);
       }
@@ -662,7 +773,17 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
-      const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+      // A cooperative-yield abort also aborts this run controller so every
+      // reflection stage sees the same cancellation. That must not disguise
+      // an unconfirmed provider cancellation: uncertainty always wins.
+      const providerOutcomeUncertain = isProviderOutcomeUncertain(error);
+      const cooperativeYield = !providerOutcomeUncertain && (
+        error?.houseCooperativeYield === true ||
+        controller.signal.reason?.houseCooperativeYield === true
+      );
+      const cancelled = !providerOutcomeUncertain &&
+        (controller.signal.aborted || cooperativeYield);
+      const failureStatus = cancelled ? 'cancelled' : 'failed';
       if (dreamRunStarted) {
         try {
           finishMemoryDreamingRun(this.storage, {
@@ -679,12 +800,25 @@ export class DreamingCoordinator {
           console.error('[House dreaming] Could not persist failed run outcome:', runRecordError.message);
         }
       }
-      houseDebug.error('dreaming', 'run_failed', error, { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults });
+      if (cooperativeYield) {
+        houseDebug.log('dreaming', 'run_yielded', {
+          session_id: sessionId, resident_id: residentId, trigger,
+          elapsed_ms: Date.now() - debugDreamStartedAt,
+          reason: error.houseCooperativeYieldReason || 'human_interaction',
+          stages: stageResults,
+        });
+      } else {
+        houseDebug.error('dreaming', 'run_failed', error, {
+          session_id: sessionId, resident_id: residentId, trigger,
+          elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults,
+        });
+      }
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failedAt = this.now();
-      const failureCount = Math.min(30,
-        (Number.isSafeInteger(latest.last_dream_failure_count) ? latest.last_dream_failure_count : 0) + 1);
-      const retryDelay = Math.min(
+      const previousFailureCount = Number.isSafeInteger(latest.last_dream_failure_count)
+        ? latest.last_dream_failure_count : 0;
+      const failureCount = cooperativeYield ? previousFailureCount : Math.min(30, previousFailureCount + 1);
+      const retryDelay = cooperativeYield ? null : Math.min(
         MAX_FAILURE_BACKOFF_MS,
         this.failureBackoffMs * (2 ** Math.min(20, failureCount - 1)),
       );
@@ -693,19 +827,29 @@ export class DreamingCoordinator {
         last_dream_attempted_at: failedAt.toISOString(),
         last_dream_status: failureStatus,
         last_dream_trigger: trigger,
-        last_dream_error: error.message,
+        last_dream_error: cooperativeYield ? null : error.message,
         last_dream_failure_count: failureCount,
-        last_dream_next_retry_at: new Date(failedAt.getTime() + retryDelay).toISOString(),
+        last_dream_next_retry_at: retryDelay
+          ? new Date(failedAt.getTime() + retryDelay).toISOString()
+          : null,
       });
       recordActivity(
         failureStatus,
-        controller.signal.aborted
-          ? `Resident ${trigger} dreaming reflection was cancelled`
-          : `Resident ${trigger} dreaming reflection failed`,
-        { error: error.message },
+        cooperativeYield
+          ? `Resident ${trigger} dreaming yielded for human interaction at a safe stage boundary`
+          : cancelled
+            ? `Resident ${trigger} dreaming reflection was cancelled`
+            : `Resident ${trigger} dreaming reflection failed`,
+        { ...(cooperativeYield ? { yielded: true, reason: error.houseCooperativeYieldReason || 'human_interaction' } : {}), error: error.message },
       );
-      if (controller.signal.aborted) {
-        return { status: 'cancelled', trigger, session_id: sessionId, error: error.message };
+      if (cancelled) {
+        return {
+          status: 'cancelled',
+          trigger,
+          session_id: sessionId,
+          ...(cooperativeYield ? { yielded: true } : {}),
+          error: error.message,
+        };
       }
       throw error;
     } finally {

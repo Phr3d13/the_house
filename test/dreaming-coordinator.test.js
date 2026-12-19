@@ -316,6 +316,12 @@ test('scheduled dreaming uses a real running House turn for every durable provid
     metadata: { source: 'test' },
   });
 
+  let scheduledTurnOptions = null;
+  const originalRunTurn = turnCoordinator.runTurn.bind(turnCoordinator);
+  turnCoordinator.runTurn = (options, operation) => {
+    scheduledTurnOptions = options;
+    return originalRunTurn(options, operation);
+  };
   const coordinator = new DreamingCoordinator({
     storage,
     broker,
@@ -329,6 +335,12 @@ test('scheduled dreaming uses a real running House turn for every durable provid
   const result = await coordinator.runIfDue(resident.id);
 
   assert.equal(result.status, 'completed');
+  assert.equal(scheduledTurnOptions?.cooperativeYieldable, true);
+  assert.equal(scheduledTurnOptions?.cooperativeYieldOnHumanInteraction, true);
+  assert.ok(adapterRequests.every(request => {
+    const remaining = Date.parse(request.deadline_at) - Date.now();
+    return Number.isFinite(remaining) && remaining > 9 * 60 * 1000 && remaining <= 10 * 60 * 1000;
+  }), 'each provider stage receives the configured ten-minute absolute deadline');
   assert.ok(adapterRequests.length >= 3, 'reflection, consolidation, and desire stages reached the provider');
   const requestIds = new Set(adapterRequests.map(request => request.request_id));
   const turnIds = new Set(adapterRequests.map(request => request.turn_id));
@@ -346,6 +358,160 @@ test('scheduled dreaming uses a real running House turn for every durable provid
   }
   assert.equal(scheduler.getStats().active, 0, 'the one-shot House admission permit is released after the session');
   assert.equal(scheduler.getStats().queued, 0);
+});
+
+test('scheduled Dreaming safely cancels an active provider request for human interaction', async t => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `yield-experience-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  storage.turnCoordinator = turnCoordinator;
+  let startedRequest = null;
+  let startCalls = 0;
+  let cancelCalls = 0;
+  let closeCalls = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      startCalls += 1;
+      startedRequest = request;
+      assert.equal(
+        turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
+        true,
+        'the scheduled House turn must be registered and yieldable while its provider request is active',
+      );
+      assert.equal(turnCoordinator.isCooperativeYieldRequested(request.turn_id), true,
+        'the active House turn must retain its cooperative-yield request');
+      assert.equal(request.signal.aborted, true,
+        'the cooperative signal must reach the active provider request');
+      assert.equal(request.signal.reason?.houseCooperativeYield, true,
+        'the provider cancellation reason must identify a cooperative yield');
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelCalls += 1; return true; },
+        async close() { closeCalls += 1; return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator,
+    broker,
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    minIntervalMs: 0,
+    minExperiences: 1,
+    // The real broker compares deadline_at with the wall clock. Keep this
+    // integration test's injected Dreaming clock in the same time domain.
+    now: () => new Date(),
+    batchSize: 20,
+  });
+  t.after(() => {
+    turnCoordinator.close(new Error('Dreaming yield test cleanup'));
+    scheduler.close(new Error('Dreaming yield test cleanup'));
+    storage.db.close();
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'cancelled',
+    `expected a safe Dreaming yield; received ${JSON.stringify({
+      result,
+      startCalls,
+      cancelCalls,
+      closeCalls,
+      yieldRequested: startedRequest
+        ? turnCoordinator.isCooperativeYieldRequested(startedRequest.turn_id)
+        : null,
+    })}`);
+  assert.equal(result.yielded, true);
+  assert.ok(startedRequest, 'the active provider request was actually started');
+  assert.equal(startCalls, 1, 'yielding reflection must not start a later inference stage');
+  assert.equal(cancelCalls, 1, 'the broker asked the provider to cancel');
+  assert.equal(closeCalls, 1, 'the broker closed the cancelled provider handle');
+  assert.equal(scheduler.getStats().active, 0, 'confirmed backend idle releases the global inference permit');
+  assert.equal(storage.memories.length, 0, 'an incomplete reflection pass must not persist uncommitted memories');
+  const scheduledTurn = [...storage.turns.values()].find(turn =>
+    turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial'
+  );
+  assert.ok(scheduledTurn, 'the scheduled House turn was persisted');
+  assert.equal(scheduledTurn.status, 'cancelled');
+  const runs = storage.db.prepare('SELECT status FROM memory_dreaming_runs').all();
+  assert.deepEqual(runs.map(run => run.status), ['cancelled']);
+  assert.equal(storage.db.prepare('SELECT COUNT(*) AS count FROM memory_dreaming_cursors').get().count, 0,
+    'yielding must not advance the Dreaming cursor');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_failure_count, 0,
+    'a cooperative yield is not a provider failure');
+});
+
+test('scheduled Dreaming preserves provider uncertainty when a human yield cannot confirm backend idle', async t => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `uncertain-yield-experience-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  storage.turnCoordinator = turnCoordinator;
+  let cancelCalls = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      assert.equal(
+        turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
+        true,
+      );
+      assert.equal(request.signal.aborted, true);
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelCalls += 1; return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator,
+    broker,
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    minIntervalMs: 0,
+    minExperiences: 1,
+    // Match the broker's wall-clock deadline checks; a frozen historical
+    // clock makes every request expire before provider dispatch.
+    now: () => new Date(),
+  });
+  t.after(() => {
+    turnCoordinator.close(new Error('Unconfirmed Dreaming yield test cleanup'));
+    scheduler.close(new Error('Unconfirmed Dreaming yield test cleanup'));
+    storage.db.close();
+  });
+
+  let runError = null;
+  let runResult = null;
+  try {
+    runResult = await coordinator.runIfDue('resident-a');
+  } catch (error) {
+    runError = error;
+  }
+  assert.ok(runError,
+    `expected uncertain provider cancellation to reject; returned ${JSON.stringify(runResult)}`);
+  assert.equal(runError.code, 'inference_cancellation_unconfirmed');
+  assert.equal(runError.cancellationConfirmed, false);
+  assert.equal(cancelCalls, 1, 'the broker attempted cancellation exactly once');
+  const scheduledTurn = [...storage.turns.values()].find(turn =>
+    turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial'
+  );
+  assert.equal(scheduledTurn?.status, 'interrupted',
+    'an unconfirmed provider outcome must remain an interrupted House turn');
+  assert.match(scheduledTurn?.error || '', /could not be confirmed/i);
 });
 
 test('scheduled dreaming reflects accumulated resident experiences and records its durable outcome', async () => {

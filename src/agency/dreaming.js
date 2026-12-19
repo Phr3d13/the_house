@@ -41,6 +41,15 @@ function normalizeProposal(proposal, sourceIds, maxLength) {
   return { type, content, source_ids: cited };
 }
 
+function assertDreamingContinuationAllowed(shouldYield, createYieldError) {
+  if (typeof shouldYield !== 'function' || !shouldYield()) return;
+  if (typeof createYieldError === 'function') throw createYieldError();
+  const error = new Error('Dreaming yielded at a safe pipeline boundary');
+  error.code = 'house_cooperative_yield';
+  error.houseCooperativeYield = true;
+  throw error;
+}
+
 /**
  * Run a bounded reflection pass. reflectBatch and aggregate are injected by
  * the runtime so this module remains model/provider independent and testable.
@@ -57,6 +66,8 @@ export async function runDreaming({
   maxRecords,
   maxMemoryLength,
   now = () => new Date().toISOString(),
+  shouldYield = null,
+  createYieldError = null,
 }) {
   if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('residentId is required');
   if (!Array.isArray(experiences)) throw new TypeError('experiences must be an array');
@@ -64,6 +75,13 @@ export async function runDreaming({
     throw new TypeError('reflectBatch and aggregate callbacks are required');
   }
   if (!storage || typeof storage.createMemory !== 'function') throw new TypeError('House memory storage is required');
+  if (shouldYield !== null && typeof shouldYield !== 'function') {
+    throw new TypeError('shouldYield must be a function when provided');
+  }
+  if (createYieldError !== null && typeof createYieldError !== 'function') {
+    throw new TypeError('createYieldError must be a function when provided');
+  }
+  const assertCanContinue = () => assertDreamingContinuationAllowed(shouldYield, createYieldError);
 
   const limits = {
     batchSize: boundedInteger(batchSize, DEFAULTS.batchSize, 1, 50, 'batchSize'),
@@ -80,17 +98,22 @@ export async function runDreaming({
   let next = 0;
   const workers = Array.from({ length: Math.min(limits.concurrency, batches.length) }, async () => {
     while (next < batches.length) {
+      assertCanContinue();
       const index = next++;
       const result = await reflectBatch(Object.freeze(batches[index]), { residentId, batchIndex: index });
+      assertCanContinue();
       outputs[index] = Array.isArray(result) ? result : [];
     }
   });
   await Promise.all(workers);
+  assertCanContinue();
 
   const proposals = outputs.flat()
     .map(item => normalizeProposal(item, sourceIds, limits.maxMemoryLength))
     .filter(Boolean);
+  assertCanContinue();
   const consolidated = await aggregate(Object.freeze(proposals), { residentId });
+  assertCanContinue();
   if (!Array.isArray(consolidated)) throw new TypeError('aggregate must return an array');
 
   const approved = consolidated
@@ -98,7 +121,9 @@ export async function runDreaming({
     .filter(Boolean);
   const created = [];
   const persistedIds = new Set();
+  assertCanContinue();
   for (const memory of approved) {
+    assertCanContinue();
     const sourceIds = [...memory.source_ids].sort();
     const id = createHash('sha256')
       .update(JSON.stringify({ resident_id: residentId, content: memory.content, source_ids: sourceIds }))
