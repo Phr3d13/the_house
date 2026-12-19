@@ -751,7 +751,7 @@ export class HouseInferenceBroker {
     return status;
   }
 
-  async execute(request, { onEvent, onDispatch, onAdmissionState, onLifecycle, admissionLease = null, lane = 'standard' } = {}) {
+  async execute(request, { onEvent, onDispatch, onAdmissionState, onLifecycle, admissionLease = null, queueSignal = null, lane = 'standard' } = {}) {
     if (this.closed) throw new Error('House inference broker is closed');
     if (onEvent !== undefined && typeof onEvent !== 'function') {
       throw new TypeError('Inference onEvent must be a function');
@@ -764,6 +764,11 @@ export class HouseInferenceBroker {
     }
     if (onLifecycle !== undefined && typeof onLifecycle !== 'function') {
       throw new TypeError('Inference onLifecycle must be a function');
+    }
+    if (queueSignal !== null && (typeof queueSignal?.addEventListener !== 'function' ||
+        typeof queueSignal?.removeEventListener !== 'function' ||
+        typeof queueSignal.aborted !== 'boolean')) {
+      throw new TypeError('Inference queueSignal must be an AbortSignal');
     }
 
     const inferenceLane = normalizeInferenceLane(lane);
@@ -808,6 +813,11 @@ export class HouseInferenceBroker {
     if (!adapter) throw new Error(`No inference adapter registered for provider: ${normalized.model.provider_id}`);
 
     const controller = new AbortController();
+    // A cooperative yield can withdraw work that is still waiting for an
+    // inference slot, but it must never abort a provider request after dispatch.
+    const admissionSignal = queueSignal
+      ? AbortSignal.any([controller.signal, queueSignal])
+      : controller.signal;
     const externalSignal = normalized.signal;
     const abortFromExternal = () => controller.abort(
       externalSignal.reason ?? new Error('Inference cancelled by caller'),
@@ -845,6 +855,9 @@ export class HouseInferenceBroker {
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
       }
+      if (queueSignal?.aborted) {
+        throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
+      }
       this.#assertProviderModelLaneAvailable(
         normalized.model.provider_id,
         normalized.model.model_id,
@@ -856,11 +869,14 @@ export class HouseInferenceBroker {
         admissionStartedAt = Date.now();
         reportLifecycle('admission.waiting');
         await onAdmissionState?.('waiting');
-        release = await this.scheduler.acquire({ signal: controller.signal, lane: inferenceLane });
+        release = await this.scheduler.acquire({ signal: admissionSignal, lane: inferenceLane });
         acquiredFromScheduler = true;
       }
       if (controller.signal.aborted) {
         throw this.#abortError(controller.signal, false);
+      }
+      if (queueSignal?.aborted) {
+        throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
       }
       if (acquiredFromScheduler) {
         reportLifecycle('admission.acquired', {
@@ -877,6 +893,9 @@ export class HouseInferenceBroker {
       // unload the model between admission and provider start.
       await this.#awaitResidencyUpdate(modelKey);
       if (controller.signal.aborted) throw this.#abortError(controller.signal, false);
+      if (queueSignal?.aborted) {
+        throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
+      }
       // Another request may have become uncertain while this one waited for
       // admission or model-residency work. Re-check immediately pre-dispatch.
       this.#assertProviderModelLaneAvailable(
@@ -907,6 +926,9 @@ export class HouseInferenceBroker {
       const dispatchObservation = onDispatch?.();
       if (dispatchObservation && typeof dispatchObservation.then === 'function') {
         await dispatchObservation;
+      }
+      if (queueSignal?.aborted) {
+        throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
       }
       // Re-check after the dispatch observer. House's native observer is
       // synchronous, so its state transition and this check cannot be split by
