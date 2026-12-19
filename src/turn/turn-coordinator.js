@@ -115,6 +115,7 @@ export class HouseTurnCoordinator {
 
     const admissionSignal = AbortSignal.any([lease.signal, cooperativeYieldController.signal]);
     let inferenceAdmission = null;
+    let operationStarted = false;
     const reportPhase = async phase => {
       request.phase = phase;
       if (onPhase) await withTrace(() => onPhase(phase, lease.getSnapshot()));
@@ -138,8 +139,9 @@ export class HouseTurnCoordinator {
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
-        // This signal is admission-only: broker callers may use it to withdraw
-        // a queued request, but they must not wire it to an active provider.
+        // Broker callers may combine this with the turn signal for a provider
+        // request. Any active-request abort must go through the broker's normal
+        // cancellation and exact backend-idle confirmation path.
         cooperativeYieldSignal: cooperativeYieldController.signal,
         shouldYield: () => request.cooperativeYieldRequested === true,
         getYieldRequest: () => request.cooperativeYieldRequested
@@ -148,6 +150,7 @@ export class HouseTurnCoordinator {
       });
       withTrace(() => houseDebug.log('turn', 'execution_started', { phase: request.phase, inference_lane: lane }));
       try {
+        operationStarted = true;
         const result = await withTrace(() => operation(executionContext));
         withTrace(() => houseDebug.log('turn', 'execution_completed', { phase: request.phase }));
         return result;
@@ -156,7 +159,7 @@ export class HouseTurnCoordinator {
         throw error;
       }
     } catch (error) {
-      if (!lease.signal.aborted && cooperativeYieldController.signal.aborted) {
+      if (!operationStarted && !lease.signal.aborted && cooperativeYieldController.signal.aborted) {
         throw cooperativeYieldController.signal.reason || createCooperativeYieldError('human_interaction');
       }
       if (lease.signal.aborted) {
