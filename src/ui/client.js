@@ -110,7 +110,9 @@ function setAccessRole(role) {
     }
     socialWorkspace?.setRole(currentAccessRole);
     const ownerOnlyIds = [
-        "houseAdminMenuLabel", "houseAdminMenuDivider",
+        "houseAdminMenuSection", "houseAdminMenuLabel",
+        "houseOperationsMenuSection", "houseOperationsMenuLabel",
+        "housePeopleMenuSection", "housePeopleMenuLabel",
         "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
         "toolApprovalsBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
@@ -137,15 +139,30 @@ function setAccessRole(role) {
 const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
 const sidebarMenu = document.getElementById("sidebarMenu");
 
+function getSidebarMenuFocusableActions() {
+    if (!sidebarMenu) return [];
+    return [...sidebarMenu.querySelectorAll("button:not(:disabled)")].filter(button =>
+        !button.hidden && !button.closest("[hidden]") && button.getClientRects().length > 0
+    );
+}
+
 function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     if (!sidebarMenu || !sidebarMenuToggle) return;
     const expanded = Boolean(open) && !sidebarMenuToggle.hidden;
     sidebarMenu.hidden = !expanded;
+    sidebarMenu.setAttribute("aria-hidden", String(!expanded));
     sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
     const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
-    if (restoreFocus && !sidebarMenuToggle.hidden) sidebarMenuToggle.focus();
+    if (expanded) {
+        requestAnimationFrame(() => {
+            if (sidebarMenu.hidden) return;
+            getSidebarMenuFocusableActions()[0]?.focus();
+        });
+    } else if (restoreFocus && !sidebarMenuToggle.hidden) {
+        sidebarMenuToggle.focus();
+    }
 }
 
 function closeSidebarMenu(options) {
@@ -158,9 +175,13 @@ sidebarMenuToggle?.addEventListener("click", () => {
 });
 
 sidebarMenu?.addEventListener("click", event => {
+    if (event.target === sidebarMenu) {
+        closeSidebarMenu({ restoreFocus: true });
+        return;
+    }
     const action = event.target.closest("button");
-    if (!action || action.disabled || action.hidden) return;
-    closeSidebarMenu();
+    if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
+    closeSidebarMenu({ restoreFocus: true });
 });
 
 document.addEventListener("pointerdown", event => {
@@ -170,8 +191,26 @@ document.addEventListener("pointerdown", event => {
 });
 
 document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || sidebarMenu?.hidden) return;
-    closeSidebarMenu({ restoreFocus: true });
+    if (sidebarMenu?.hidden) return;
+    if (event.key === "Escape") {
+        closeSidebarMenu({ restoreFocus: true });
+        return;
+    }
+    if (event.key !== "Tab") return;
+    const actions = getSidebarMenuFocusableActions();
+    if (!actions.length) {
+        event.preventDefault();
+        return;
+    }
+    const first = actions[0];
+    const last = actions[actions.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !sidebarMenu.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    }
 });
 
 const ownerLoginModal = document.getElementById("ownerLoginModal");
