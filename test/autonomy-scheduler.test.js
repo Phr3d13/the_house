@@ -2170,6 +2170,67 @@ test('owner pause racing with autonomy dispatch preserves the claimed work for r
   );
 });
 
+
+test('autonomy defers a cycle already in progress without failing the work item', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-11T19:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-cycle-busy', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-cycle-busy', {
+    id: 'cycle-busy-work',
+    type: 'continuation',
+    source_id: 'event:cycle-busy',
+    payload: { reason: 'preserve work while another cycle owns admission' },
+  });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            success: false,
+            code: 'AGENCY_CYCLE_IN_PROGRESS',
+            error: 'A planning cycle is already running for this resident.',
+          };
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let item = stack.list('resident-cycle-busy').items.find(entry => entry.id === 'cycle-busy-work');
+  assert.equal(calls, 1);
+  assert.equal(item.status, 'pending');
+  assert.equal(settings.last_status, 'retry_scheduled');
+  assert.equal(settings.last_error, null);
+  assert.equal(Date.parse(item.available_at), Date.parse('2026-12-11T20:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+  item = stack.list('resident-cycle-busy').items.find(entry => entry.id === 'cycle-busy-work');
+  assert.equal(calls, 2);
+  assert.equal(item.status, 'completed');
+});
+
 test('owner lifecycle pause and resume are durable and do not override resident rest', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-owner-lifecycle-control-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
