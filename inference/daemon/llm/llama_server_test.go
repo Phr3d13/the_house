@@ -3859,7 +3859,7 @@ func TestAccumulatedToolCallsPreservesCompleteSiblingsOnLength(t *testing.T) {
 	if calls[0].ID != "complete-call" || calls[0].Function.Name != "house_datetime" {
 		t.Fatalf("unexpected preserved call: %#v", calls[0])
 	}
-	if calls[0].Function.Arguments["timezone"] != "UTC" {
+	if value, ok := calls[0].Function.Arguments.Get("timezone"); !ok || value != "UTC" {
 		t.Fatalf("complete arguments were not preserved: %#v", calls[0].Function.Arguments)
 	}
 }
@@ -3891,8 +3891,11 @@ func TestAccumulatedToolCallsStillAcceptsValidArgumentsOnStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid tool call should be accepted, got %v", err)
 	}
-	if len(calls) != 1 || calls[0].Function.Arguments["timezone"] != "UTC" {
+	if len(calls) != 1 {
 		t.Fatalf("unexpected parsed tool call: %#v", calls)
+	}
+	if value, ok := calls[0].Function.Arguments.Get("timezone"); !ok || value != "UTC" {
+		t.Fatalf("valid arguments were not preserved: %#v", calls[0].Function.Arguments)
 	}
 }
 
