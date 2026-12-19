@@ -634,6 +634,8 @@ export class DreamingCoordinator {
         batchSize: this.batchSize,
         concurrency: this.concurrency,
         maxRecords: this.maxRecords,
+        shouldYield: () => isDreamingYieldRequested(houseTurn, controller.signal),
+        createYieldError: () => createDreamingYieldError(houseTurn),
         reflectBatch: async (batch, { batchIndex }) => {
           try {
             return await this.#infer(residentId, 'reflect_batch', {
