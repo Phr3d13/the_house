@@ -82,6 +82,20 @@ function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true
   };
 }
 
+test('broker exposes the provider-reported active context window without requiring every adapter to support it', async () => {
+  const adapter = fakeAdapter();
+  adapter.getContextWindow = async modelId => modelId === 'fake-model' ? 16384 : null;
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  assert.equal(await broker.getModelContextWindow({ provider_id: 'fake', model_id: 'fake-model' }), 16384);
+  assert.equal(await broker.getModelContextWindow({ provider_id: 'fake', model_id: 'other-model' }), null);
+  assert.equal(await broker.getModelContextWindow({ provider_id: 'missing', model_id: 'model' }), null);
+  assert.equal(await broker.getModelContextWindow(null), null);
+});
+
 test('late exact backend-idle proof settles uncertainty and releases the provider/model lane', async () => {
   const attempts = new Map();
   const invocations = new Map();

@@ -523,6 +523,22 @@ export class HouseInferenceBroker {
     });
   }
 
+  async getModelContextWindow(model) {
+    if (!model || typeof model !== 'object' ||
+        typeof model.provider_id !== 'string' || typeof model.model_id !== 'string') return null;
+    const adapter = this.adapters.get(model.provider_id);
+    if (typeof adapter?.getContextWindow !== 'function') return null;
+    try {
+      const contextWindow = await adapter.getContextWindow(model.model_id);
+      return Number.isSafeInteger(contextWindow) && contextWindow > 0
+        ? contextWindow : null;
+    } catch {
+      // Provider context discovery must never turn a valid inference into a
+      // failure. Runtime callers retain their conservative fallback budget.
+      return null;
+    }
+  }
+
   async listAvailableModels(providerId = null) {
     const adapters = providerId ? [this.adapters.get(providerId)].filter(Boolean) : [...this.adapters.values()];
     const results = [];

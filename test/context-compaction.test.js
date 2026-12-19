@@ -2,9 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compactCompletedToolHistory,
+  contextCompactionBudgetChars,
   estimateContextMessageChars,
   DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES,
 } from '../src/runtime/context-compaction.js';
+
+test('context compaction budget follows the active context window and preserves the legacy fallback when unknown', () => {
+  assert.equal(contextCompactionBudgetChars({}), 80_000);
+  assert.equal(contextCompactionBudgetChars({ contextWindow: 65_536 }), 80_000);
+  const smallWindow = contextCompactionBudgetChars({
+    contextWindow: 8_192,
+    outputTokens: 2_048,
+    toolSchemaChars: 2_000,
+  });
+  assert.equal(smallWindow, 13_360);
+  assert.ok(smallWindow < 80_000);
+  assert.equal(contextCompactionBudgetChars({
+    contextWindow: 8_192,
+    outputTokens: 2_048,
+    toolSchemaChars: 40_000,
+  }), 1_000, 'the floor keeps the compactor valid when fixed tool schemas consume the estimated budget');
+  assert.throws(() => contextCompactionBudgetChars({ maxChars: 999 }), /at least 1000/);
+});
 
 function toolExchange(id, name, result) {
   return [

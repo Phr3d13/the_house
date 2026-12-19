@@ -42,6 +42,16 @@ function event(requestId, sequence, type, data) {
   };
 }
 
+function isContextWindowFailure(message) {
+  const value = String(message || '').toLowerCase();
+  return [
+    /(?:context|n_ctx).{0,100}(?:exceed|too long|too large|too many|limit|maximum|overflow)/,
+    /(?:exceed|too long|too large|overflow).{0,100}(?:context|n_ctx|token)/,
+    /prompt (?:is )?too (?:long|large)/,
+    /input (?:is )?too (?:long|large)/,
+  ].some(pattern => pattern.test(value));
+}
+
 function readNonNegativeSafeInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -122,6 +132,7 @@ export class OllamaInferenceAdapter {
     this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
     this.dispatcherClosePromise = null;
     this.visionCapabilityCache = new Map();
+    this.contextWindowCache = new Map();
   }
 
   /**
@@ -266,6 +277,37 @@ export class OllamaInferenceAdapter {
     const vision = Array.isArray(metadata.capabilities) && metadata.capabilities.includes('vision');
     this.visionCapabilityCache.set(modelId, { vision, capabilities: Array.isArray(metadata.capabilities) ? metadata.capabilities : [], checkedAt: Date.now() });
     if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
+  }
+
+  /**
+   * Return the context window actually allocated to a running model.
+   * Ollama's /api/ps value reflects the loaded allocation, unlike the model's
+   * native context length reported by /api/show or /api/tags.
+   */
+  async getContextWindow(modelId) {
+    if (typeof modelId !== 'string' || !modelId.trim()) return null;
+    try {
+      const response = await this.fetch(this.baseUrl + '/api/ps', {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!response.ok) return null;
+      const body = await response.json();
+      if (!Array.isArray(body.models)) return null;
+      const model = body.models.find(item => item?.name === modelId || item?.model === modelId);
+      if (Number.isSafeInteger(model?.context_length) && model.context_length > 0) {
+        this.contextWindowCache.set(modelId, model.context_length);
+        return model.context_length;
+      }
+      // A slow capability call may let Ollama unload the model between steps.
+      // Keep the last observed allocation for that model; House's daemon
+      // configuration is stable for the lifetime of this adapter.
+      return this.contextWindowCache.get(modelId) ?? null;
+    } catch {
+      // Context discovery is best-effort. The caller keeps House's conservative
+      // fallback budget when Ollama cannot report the loaded allocation.
+      return null;
+    }
   }
 
   /** Discover installed models and provider-declared capabilities without loading them. */
@@ -471,10 +513,11 @@ export class OllamaInferenceAdapter {
             if (typeof body.error === 'string') detail = body.error;
           } catch { /* keep status-derived detail */ }
           terminal = true;
+          const contextWindowFailure = isContextWindowFailure(detail);
           yield emit('failed', {
-            code: `ollama_http_${response.status}`,
+            code: contextWindowFailure ? 'inference_context_window_exceeded' : `ollama_http_${response.status}`,
             message: detail,
-            retryable: response.status === 429 || response.status >= 500,
+            retryable: !contextWindowFailure && (response.status === 429 || response.status >= 500),
           });
           return;
         }
@@ -492,7 +535,11 @@ export class OllamaInferenceAdapter {
         })) {
           if (typeof chunk.error === 'string') {
             terminal = true;
-            yield emit('failed', { code: 'ollama_stream_error', message: chunk.error, retryable: false });
+            yield emit('failed', {
+              code: isContextWindowFailure(chunk.error) ? 'inference_context_window_exceeded' : 'ollama_stream_error',
+              message: chunk.error,
+              retryable: false,
+            });
             return;
           }
           if (typeof chunk.message?.thinking === 'string' && chunk.message.thinking.length) {

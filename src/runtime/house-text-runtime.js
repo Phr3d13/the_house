@@ -13,7 +13,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { HouseInferenceBroker } from '../inference/inference-broker.js';
 import { RUNTIME_ADAPTER_CONTRACT_VERSION } from './contract.js';
-import { compactCompletedToolHistory } from './context-compaction.js';
+import {
+  compactCompletedToolHistory,
+  contextCompactionBudgetChars,
+  estimateContextMessageChars,
+} from './context-compaction.js';
 import { isCapabilityReadOnlyInvocation } from '../tool/capability-recovery.js';
 import {
   HOUSE_TOOL_CATALOG_NAME, HOUSE_TOOL_CATEGORIES, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames,
@@ -1308,6 +1312,25 @@ export class HouseTextResidentRuntime {
       ? Math.max(0, deadlineMs - timeoutStartedAt) : null;
     const deadlineAt = Number.isFinite(deadlineMs)
       ? new Date(deadlineMs).toISOString() : null;
+    // Match Letta's headless runner: a logical task has no hidden step limit
+    // by default. Operators may still set explicit per-turn budgets; House's
+    // cancellation, deadline, provider-idle, and side-effect recovery gates
+    // remain authoritative independently of these optional ceilings.
+    const configuredMaxCapabilityCalls = options.max_capability_calls ?? null;
+    if (configuredMaxCapabilityCalls !== null &&
+        (!Number.isSafeInteger(configuredMaxCapabilityCalls) ||
+         configuredMaxCapabilityCalls < 1 ||
+         configuredMaxCapabilityCalls > Math.floor((Number.MAX_SAFE_INTEGER - 1) / 2))) {
+      throw new TypeError('House max_capability_calls must be a positive safe integer');
+    }
+    const maxCapabilityCalls = configuredMaxCapabilityCalls ?? Number.POSITIVE_INFINITY;
+    const configuredMaxInferenceInvocations = options.max_inference_invocations ?? null;
+    if (configuredMaxInferenceInvocations !== null &&
+        (!Number.isSafeInteger(configuredMaxInferenceInvocations) || configuredMaxInferenceInvocations < 1)) {
+      throw new TypeError('House max_inference_invocations must be a positive safe integer');
+    }
+    const maxInferenceInvocations = configuredMaxInferenceInvocations ??
+      (Number.isFinite(maxCapabilityCalls) ? maxCapabilityCalls * 2 + 1 : Number.POSITIVE_INFINITY);
     const active = {
       turnId, residentId, controller: turnController, signal: turnSignal,
       dispatched: false, inferenceInFlight: false, backendCancellationConfirmed: false,
@@ -1320,11 +1343,6 @@ export class HouseTextResidentRuntime {
       timeoutError.code = 'house_turn_timeout';
       turnController.abort(timeoutError);
     }, turnTimeoutMs) : null;
-    // Keep a generous runaway-loop safeguard for substantial multi-hour work.
-    // Completed older tool exchanges are compacted before continuation; this
-    // is a safety ceiling, not a session-duration limit.
-    const maxCapabilityCalls = 100;
-    const maxInferenceInvocations = maxCapabilityCalls * 2 + 1;
     let inferenceInvocations = 0;
     // UI/event-stream notifications are observational. A disconnected SSE
     // consumer must never abort inference, tool execution, or turn recovery.
@@ -1963,6 +1981,51 @@ export class HouseTextResidentRuntime {
         } else {
           effectiveModel = activeModelHandoff?.model || assignedModel;
         }
+        // Compact completed tool exchanges before every model step. Prefer
+        // the active allocation reported by the provider (not the model's
+        // advertised maximum); unknown allocations keep the conservative
+        // legacy 80k-character budget.
+        let activeContextWindow = null;
+        try {
+          activeContextWindow = await this.broker.getModelContextWindow?.(effectiveModel) ?? null;
+        } catch {
+          activeContextWindow = null;
+        }
+        const contextToolDefinitions = activeModelHandoff && !activeModelHandoff.supportsTools
+          ? [] : getExposedToolDefinitions();
+        const contextCharBudget = contextCompactionBudgetChars({
+          contextWindow: activeContextWindow,
+          outputTokens: inferenceOptions.max_output_tokens,
+          toolSchemaChars: JSON.stringify(contextToolDefinitions).length,
+        });
+        const preserveRecentContextMessages = activeContextWindow === null
+          ? 10
+          : Math.max(2, Math.min(10, Math.floor(activeContextWindow / 8192) * 2));
+        const contextCompaction = compactCompletedToolHistory(messages, {
+          maxChars: contextCharBudget,
+          preserveRecentMessages: preserveRecentContextMessages,
+        });
+        if (contextCompaction.changed) {
+          messages.splice(0, messages.length, ...contextCompaction.messages);
+          houseDebug.log('runtime', 'context_compacted', {
+            turn_id: turnId,
+            resident_id: residentId,
+            compacted_groups: contextCompaction.compacted_groups,
+            before_chars: contextCompaction.before_chars,
+            after_chars: contextCompaction.after_chars,
+            context_window_tokens: activeContextWindow,
+            context_budget_chars: contextCharBudget,
+            trigger: 'pre_inference_context_pressure',
+          });
+          await reportEvent('turn.progress', {
+            status: 'context_compacted',
+            phase: 'context_management',
+            compacted_groups: contextCompaction.compacted_groups,
+            before_chars: contextCompaction.before_chars,
+            after_chars: contextCompaction.after_chars,
+            context_window_tokens: activeContextWindow,
+          });
+        }
         // Measure the exact provider-neutral payload at each inference
         // boundary. Character counts are deterministic and tokenizer-neutral;
         // image payloads are counted as decoded bytes. Never log prompt text,
@@ -2104,6 +2167,47 @@ export class HouseTextResidentRuntime {
         // successful segments and receive a new durable inference request ID.
         inferenceInvocations += 1;
         if (invocationError) {
+          // A context-window rejection occurs before provider output is
+          // committed. Compact only complete prior tool exchanges and retry
+          // only when this failed step emitted no text or tool calls; never
+          // replay a partially emitted action batch or duplicate streamed text.
+          if (invocationError.code === 'inference_context_window_exceeded' &&
+              !turnSignal.aborted &&
+              invocationContent.length === 0 &&
+              invocationCalls.length === 0 &&
+              inferenceInvocations < maxInferenceInvocations) {
+            const beforeChars = estimateContextMessageChars(messages);
+            const overflowCompaction = compactCompletedToolHistory(messages, {
+              maxChars: Math.max(1000, Math.floor(beforeChars * 0.55)),
+              // A context-overflow response proves even the normal recent
+              // exchange window is too large. Completed tool calls are already
+              // journaled, so allow the safe digest to replace every complete
+              // exchange rather than retrying with the same oversized result.
+              preserveRecentMessages: 0,
+            });
+            if (overflowCompaction.changed && overflowCompaction.after_chars < beforeChars) {
+              messages.splice(0, messages.length, ...overflowCompaction.messages);
+              nextRequestId = `${turnId}:context-recovery:${inferenceInvocations}`;
+              houseDebug.log('runtime', 'context_overflow_recovered', {
+                turn_id: turnId,
+                resident_id: residentId,
+                request_id: nextRequestId,
+                before_chars: beforeChars,
+                after_chars: overflowCompaction.after_chars,
+                compacted_groups: overflowCompaction.compacted_groups,
+                context_window_tokens: activeContextWindow,
+              });
+              await reportEvent('turn.progress', {
+                status: 'context_overflow_recovered',
+                phase: 'context_management',
+                before_chars: beforeChars,
+                after_chars: overflowCompaction.after_chars,
+                compacted_groups: overflowCompaction.compacted_groups,
+                context_window_tokens: activeContextWindow,
+              });
+              continue;
+            }
+          }
           // The provider stream failed without a backend cancellation
           // acknowledgement. A cancellation during the recovery gap must
           // therefore remain outcome-uncertain until a later segment settles.
@@ -2664,24 +2768,6 @@ export class HouseTextResidentRuntime {
               images: invocationEphemeralImages,
             });
           }
-        }
-        const contextCompaction = compactCompletedToolHistory(messages);
-        if (contextCompaction.changed) {
-          messages.splice(0, messages.length, ...contextCompaction.messages);
-          await reportEvent('turn.progress', {
-            status: 'context_compacted',
-            phase: 'context_management',
-            compacted_groups: contextCompaction.compacted_groups,
-            before_chars: contextCompaction.before_chars,
-            after_chars: contextCompaction.after_chars,
-          });
-          houseDebug.log('runtime', 'context_compacted', {
-            turn_id: turnId,
-            resident_id: residentId,
-            compacted_groups: contextCompaction.compacted_groups,
-            before_chars: contextCompaction.before_chars,
-            after_chars: contextCompaction.after_chars,
-          });
         }
         // A yield is cooperative, not cancellation: allow the current
         // provider request and every tool in its emitted batch to settle, then
