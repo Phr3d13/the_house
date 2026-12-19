@@ -3719,9 +3719,22 @@ export class HouseAPI {
     // Lightweight storage adapters used by validation/isolated tests may
     // not implement durable idempotency lookup. In that case, continue with
     // the normal single-cycle guard rather than failing before input validation.
-    const existingTurn = typeof this.storage.getConversationTurnByIdempotencyKey === 'function'
-      ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
-      : null;
+    let existingTurn = null;
+    if (typeof this.storage.getConversationTurnByIdempotencyKey === 'function') {
+      try {
+        existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey) || null;
+      } catch (error) {
+        // If exact idempotency evidence is unavailable, never start a new turn
+        // that could duplicate an earlier attempt we cannot see.
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: error?.message || 'The exact agency-cycle attempt lookup failed.',
+          data: { status: 'failed', outcome_uncertain: true, dispatch_state: 'uncertain' },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
     if (existingTurn) {
       // A retry with the same key returns the durable attempt as-is. Do not
       // regenerate the work prompt or pass it through message creation: after
