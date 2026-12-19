@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import sqlite from 'node:sqlite';
 import { DreamingCoordinator } from '../src/agency/dreaming-coordinator.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import {
+  INFERENCE_ADAPTER_CONTRACT_VERSION,
+  INFERENCE_EVENT_SCHEMA_VERSION,
+} from '../src/inference/contract.js';
 
 function makeStorage({ events, settings = { enabled: true } }) {
   const db = new sqlite.Database(':memory:');
@@ -193,6 +204,127 @@ function responseBroker({ desires = [], failDesires = false, onExecute = null } 
   };
 }
 
+
+test('scheduled dreaming uses a real running House turn for every durable provider attempt', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-dreaming-turn-lifecycle-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const adapterRequests = [];
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      adapterRequests.push(request);
+      const turn = storage.getConversationTurn(request.turn_id);
+      const attempt = storage.getProviderAttempt(request.request_id);
+      assert.equal(turn?.status, 'running', 'the House turn must be running before provider dispatch');
+      assert.equal(turn?.resident_id, request.resident_id);
+      assert.equal(attempt?.turn_id, request.turn_id);
+      assert.equal(attempt?.status, 'dispatching', 'provider-attempt accounting must exist before adapter dispatch');
+
+      const payload = JSON.parse(request.messages[1].content);
+      const items = payload.purpose === 'reflect_batch'
+        ? [{
+            type: 'lesson',
+            content: 'A durable lesson supported by this experience.',
+            source_ids: payload.experiences.map(experience => experience.id),
+          }]
+        : payload.purpose === 'consolidate_reflections'
+          ? payload.proposals
+          : [];
+      return {
+        events: (async function* () {
+          yield {
+            schema_version: INFERENCE_EVENT_SCHEMA_VERSION,
+            request_id: request.request_id,
+            sequence: 1,
+            type: 'content.delta',
+            occurred_at: new Date().toISOString(),
+            data: { text: JSON.stringify({ items }) },
+          };
+          yield {
+            schema_version: INFERENCE_EVENT_SCHEMA_VERSION,
+            request_id: request.request_id,
+            sequence: 2,
+            type: 'completed',
+            occurred_at: new Date().toISOString(),
+            data: { finish_reason: 'stop' },
+          };
+        })(),
+        async cancel() { return true; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler,
+    adapters: [adapter],
+    storage,
+    idleTimeoutMs: 5000,
+  });
+  t.after(async () => {
+    turnCoordinator.close(new Error('Dreaming lifecycle test cleanup'));
+    scheduler.close(new Error('Dreaming lifecycle test cleanup'));
+    if (storage.db) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000901',
+    name: 'Dreaming Lifecycle Resident',
+    system_prompt: 'Test',
+    state: {},
+  });
+  const settings = storage.getResidentAutonomySettings(resident.id);
+  storage.updateResidentAutonomySettings(resident.id, { ...settings, enabled: true });
+  const conversation = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000902',
+    resident_id: resident.id,
+    summary: 'A useful experience worth reflecting on.',
+  });
+  storage.createConversationMessage({
+    id: '00000000-0000-4000-8000-000000000903',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'I found a useful way to organize the workshop.',
+    metadata: { source: 'test' },
+  });
+
+  const coordinator = new DreamingCoordinator({
+    storage,
+    broker,
+    turnCoordinator,
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    minIntervalMs: 0,
+    minExperiences: 1,
+    batchSize: 20,
+  });
+
+  const result = await coordinator.runIfDue(resident.id);
+
+  assert.equal(result.status, 'completed');
+  assert.ok(adapterRequests.length >= 3, 'reflection, consolidation, and desire stages reached the provider');
+  const requestIds = new Set(adapterRequests.map(request => request.request_id));
+  const turnIds = new Set(adapterRequests.map(request => request.turn_id));
+  assert.equal(requestIds.size, adapterRequests.length, 'provider request IDs remain unique per stage');
+  assert.equal(turnIds.size, 1, 'all stages belong to one durable House turn');
+  const houseTurnId = adapterRequests[0].turn_id;
+  assert.notEqual(houseTurnId, adapterRequests[0].request_id);
+  assert.equal(storage.getConversationTurn(houseTurnId)?.status, 'completed');
+  for (const request of adapterRequests) {
+    const attempt = storage.getProviderAttempt(request.request_id);
+    assert.equal(attempt?.turn_id, houseTurnId);
+    assert.equal(attempt?.resident_id, resident.id);
+    assert.equal(attempt?.status, 'completed');
+    assert.equal(storage.getInferenceInvocation(request.request_id)?.turn_id, houseTurnId);
+  }
+  assert.equal(scheduler.getStats().active, 0, 'the one-shot House admission permit is released after the session');
+  assert.equal(scheduler.getStats().queued, 0);
+});
+
 test('scheduled dreaming reflects accumulated resident experiences and records its durable outcome', async () => {
   const events = Array.from({ length: 6 }, (_, index) => ({
     id: `message-${index}`,
@@ -289,6 +421,8 @@ test('resident-initiated dreaming bypasses scheduled autonomy, interval, and exp
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_trigger, 'manual');
   assert.equal(storage.activities[0].details.conversation_id, 'conversation-manual');
   assert.equal(storage.activities[0].details.turn_id, 'turn-manual');
+  assert.ok(broker.requests.every(request => request.turn_id === 'turn-manual'));
+  assert.equal(storage.turnAdmissions.length, 0, 'manual dreaming must reuse its parent turn without nested House admission');
   assert.equal(storage.activities[0].details.source_message_id, 'message-manual');
   assert.deepEqual(
     storage.activities.map(activity => [activity.status, activity.details.trigger]),
