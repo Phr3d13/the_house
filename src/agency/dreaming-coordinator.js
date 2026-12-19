@@ -314,6 +314,17 @@ export class DreamingCoordinator {
       await this.#settleScheduledTurnResult(turnId, sessionId, result);
       return result;
     } catch (error) {
+      if (error?.houseCooperativeYield === true) {
+        const result = {
+          status: 'cancelled',
+          yielded: true,
+          trigger: 'scheduled',
+          session_id: sessionId,
+          error: error.message,
+        };
+        await this.#settleScheduledTurnResult(turnId, sessionId, result);
+        return result;
+      }
       await this.#settleScheduledTurnError(turnId, residentId, error, controller.signal);
       throw error;
     } finally {
@@ -378,7 +389,15 @@ export class DreamingCoordinator {
         : cause;
       const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
-      houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
+      if (error?.houseCooperativeYield === true) {
+        houseDebug.log('dreaming', 'stage_yielded', {
+          session_id: sessionId, resident_id: residentId,
+          stage: purpose, request_id: requestId, elapsed_ms: Date.now() - startedAt,
+          reason: error.houseCooperativeYieldReason || 'human_interaction',
+        });
+      } else {
+        houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
+      }
       throw error;
     }
   }
@@ -571,7 +590,8 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+            if (controller.signal.aborted || error?.houseCooperativeYield === true ||
+                isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
             return [];
           }
@@ -585,7 +605,8 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+            if (controller.signal.aborted || error?.houseCooperativeYield === true ||
+                isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
             return proposals.slice(0, MAX_EXPERIENCES);
           }
@@ -621,7 +642,8 @@ export class DreamingCoordinator {
           if (!added.duplicate) desires.push(added.desire);
         }
       } catch (error) {
-        if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
+        if (controller.signal.aborted || error?.houseCooperativeYield === true ||
+            isProviderOutcomeUncertain(error)) throw error;
         desireError = error.message;
         console.warn(`[House dreaming] Desire formation failed for resident ${residentId}: ${error.message}`);
       }
