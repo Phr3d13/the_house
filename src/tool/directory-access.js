@@ -21,7 +21,7 @@ const READ_CAPABILITIES = Object.freeze([
 const BLOCKED_ROOT_SEGMENTS = new Set([
   'data', 'logs', 'node_modules', 'vendor', 'dist', 'build', 'coverage',
   '.git', '.ssh', '.gnupg', '.config', '.cache', '.letta',
-  'secrets', 'secret', 'credentials', 'credential', 'private', 'keys',
+  'secrets', 'secret', 'credentials', 'credential', 'keys',
   'certs', 'certificates', 'auth', '__pycache__',
 ]);
 
