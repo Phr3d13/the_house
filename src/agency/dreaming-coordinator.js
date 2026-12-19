@@ -297,11 +297,15 @@ export class DreamingCoordinator {
             : new Error('House scheduled Dreaming turn was cancelled'),
         );
         const cooperativeYieldSignal = executionContext.cooperativeYieldSignal || null;
+        let cooperativeYieldRequest = null;
         const abortFromCooperativeYield = () => {
           const reason = cooperativeYieldSignal?.reason;
+          cooperativeYieldRequest = executionContext.getYieldRequest?.() || {
+            reason: reason?.houseCooperativeYieldReason || 'human_interaction',
+          };
           controller.abort(
             reason instanceof Error ? reason : createDreamingYieldError({
-              getYieldRequest: executionContext.getYieldRequest,
+              getYieldRequest: () => cooperativeYieldRequest,
             }),
           );
         };
@@ -315,8 +319,10 @@ export class DreamingCoordinator {
         const houseTurn = {
           id: turnId,
           sessionId,
-          shouldYield: executionContext.shouldYield,
-          getYieldRequest: executionContext.getYieldRequest,
+          shouldYield: () => cooperativeYieldRequest !== null ||
+            executionContext.shouldYield?.() === true,
+          getYieldRequest: () => cooperativeYieldRequest ||
+            executionContext.getYieldRequest?.() || null,
           cooperativeYieldSignal,
           getAdmissionLease() {
             const state = admissionLease?.getSnapshot?.();
