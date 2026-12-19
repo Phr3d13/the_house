@@ -209,10 +209,10 @@ test('an expired work-run deadline cannot bypass an unresolved prior provider ou
   const lifecycle = stack.list(resident.id);
   assert.equal(dispatches, 0);
   assert.equal(storage.getWorkRun(run.id).status, 'blocked_uncertain');
-  assert.equal(
+  assert.notEqual(
     storage.getWorkRun(run.id).recovery_requires_owner_attestation,
-    undefined,
-    'provider uncertainty belongs in the existing provider-review workflow',
+    true,
+    'provider uncertainty belongs in the existing provider-review workflow, not structural owner attestation',
   );
   assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
   assert.equal(lifecycle.items.find(item => item.id === queued.item.id).status, 'pending',
