@@ -523,6 +523,45 @@ export class AutonomyScheduler {
     this.dreamingCoordinator = coordinator;
   }
 
+  #isRecoverableWorkItem(item, nowMs = this.now().getTime()) {
+    if (item?.status === 'claimed') {
+      const expiresAt = Date.parse(item.lease_expires_at || '');
+      // Missing or malformed expiry data cannot prove that a worker still
+      // owns the lease. Recover it rather than strand the item forever.
+      return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
+    }
+    if (item?.status !== 'pending') return false;
+    if (!item.available_at) return true;
+    const availableAt = Date.parse(item.available_at);
+    return !Number.isFinite(availableAt) || availableAt <= nowMs;
+  }
+
+  #isRunnableWorkItem(residentId, item, {
+    autonomyEnabled,
+    ownerApprovedRecoveryId = null,
+  } = {}) {
+    if (ownerApprovedRecoveryId && item?.id === ownerApprovedRecoveryId) {
+      return item.type === 'continuation' &&
+        typeof item.payload?.recovery_checkpoint_id === 'string';
+    }
+    if (item?.type === 'social_request') {
+      const socialRequest = this.#inspectSocialRequestWorkItem(residentId, item);
+      if (!autonomyEnabled || !socialRequest ||
+          this.storage.isResidentCapabilityEnabled?.(residentId, socialRequest.capability) !== true) return false;
+      return socialRequest.requestKind !== 'message' ||
+        this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
+    }
+    if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
+      // Doctor work is sensitive operational authority. Re-check the explicit
+      // grant at dispatch time so revocation leaves pages pending.
+      return autonomyEnabled &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_doctor') === true;
+    }
+    if (!isWorkRunWorkItem(item)) return autonomyEnabled;
+    const run = this.storage.getWorkRun?.(workRunIdFor(item));
+    return Boolean(run && ['queued', 'running'].includes(run.status));
+  }
+
   #startScheduledDreaming(residentId) {
     if (this.dreamingRuns.has(residentId) || !this.isRunning || this.isStopping) return false;
     let shouldWakeAfterDream = false;
@@ -545,9 +584,19 @@ export class AutonomyScheduler {
       if (this.isRunning && !this.isStopping) {
         try {
           const lifecycle = this.workStack.list(residentId);
+          const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+          const autonomyEnabled = settings.enabled === true;
+          const ownerApprovedRecoveryId = lifecycle.owner_paused === true &&
+            lifecycle.system_paused !== true &&
+            typeof lifecycle.owner_approved_work_item_id === 'string'
+            ? lifecycle.owner_approved_work_item_id : null;
+          const nowMs = this.now().getTime();
           const pendingWork = lifecycle.items
-            .filter(isRecoverable)
-            .filter(isRunnableWorkItem);
+            .filter(item => this.#isRecoverableWorkItem(item, nowMs))
+            .filter(item => this.#isRunnableWorkItem(residentId, item, {
+              autonomyEnabled, ownerApprovedRecoveryId,
+            }))
+            .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId);
           if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
             const phaseReason = result?.yielded
               ? 'dreaming_yielded_for_human_interaction'
@@ -1287,40 +1336,10 @@ export class AutonomyScheduler {
       // A still-live lease belongs to the previous bounded worker. Wait for
       // expiry before recovering it; never start a second slice alongside it.
       if (hasUnexpiredClaim) continue;
-      const isRecoverable = item => {
-        if (item.status === 'claimed') {
-          const expiresAt = Date.parse(item.lease_expires_at || '');
-          // Missing or malformed expiry data cannot prove that a worker still
-          // owns the lease. Recover it rather than strand the item forever.
-          return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
-        }
-        if (item.status !== 'pending') return false;
-        if (!item.available_at) return true;
-        const availableAt = Date.parse(item.available_at);
-        return !Number.isFinite(availableAt) || availableAt <= nowMs;
-      };
-      const isRunnableWorkItem = item => {
-        if (ownerApprovedRecoveryId && item.id === ownerApprovedRecoveryId) {
-          return item.type === 'continuation' &&
-            typeof item.payload?.recovery_checkpoint_id === 'string';
-        }
-        if (item.type === 'social_request') {
-          const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
-          if (!autonomyEnabled || !socialRequest ||
-              this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
-          return socialRequest.requestKind !== 'message' ||
-            this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
-        }
-        if (item.type === 'doctor_page' || item.type === 'doctor_action') {
-          // Doctor work is sensitive operational authority. Re-check the
-          // explicit grant at dispatch time so revocation leaves pages pending.
-          return autonomyEnabled &&
-            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
-        }
-        if (!isWorkRunWorkItem(item)) return autonomyEnabled;
-        const run = this.storage.getWorkRun?.(workRunIdFor(item));
-        return run && ['queued', 'running'].includes(run.status);
-      };
+      const isRecoverable = item => this.#isRecoverableWorkItem(item, nowMs);
+      const isRunnableWorkItem = item => this.#isRunnableWorkItem(resident.id, item, {
+        autonomyEnabled, ownerApprovedRecoveryId,
+      });
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .filter(isRunnableWorkItem)
