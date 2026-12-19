@@ -1722,6 +1722,64 @@ test('a long sleeping-resident Dreaming run does not block admission for other r
   await scheduler.stop();
 });
 
+
+test('scheduled Dreaming settles its lifecycle without referencing scheduler-local predicates', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'no_pending_work',
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dream-post-settle', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    dreamingCoordinator: {
+      async runIfDue() {
+        return { status: 'skipped', reason: 'not_enough_new_experience' };
+      },
+    },
+    api: { async runAgencyCycle() { throw new Error('No work should be dispatched.'); } },
+  });
+
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(' '));
+  try {
+    scheduler.start();
+    await scheduler.tick();
+    for (let index = 0; index < 50 && scheduler.dreamingRuns.size > 0; index += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await scheduler.stop();
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(settings.lifecycle.phase, 'asleep');
+  assert.equal(settings.lifecycle.reason, 'dreaming_complete_no_desire');
+  assert.equal(errors.length, 0, 'post-Dreaming lifecycle settlement should not fail');
+});
+
 test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
