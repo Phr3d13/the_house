@@ -55,8 +55,17 @@ function residentModel(resident, fallback) {
   };
 }
 
+function isDreamingYieldRequested(houseTurn) {
+  return houseTurn?.shouldYield?.() === true ||
+    houseTurn?.cooperativeYieldSignal?.aborted === true;
+}
+
 function createDreamingYieldError(houseTurn) {
-  const reason = houseTurn?.getYieldRequest?.()?.reason || 'human_interaction';
+  const request = houseTurn?.getYieldRequest?.();
+  const signalReason = houseTurn?.cooperativeYieldSignal?.reason;
+  const reason = request?.reason ||
+    signalReason?.houseCooperativeYieldReason ||
+    'human_interaction';
   const error = new Error(`Dreaming yielded safely between inference stages for ${reason}`);
   error.code = 'house_cooperative_yield';
   error.houseCooperativeYield = true;
@@ -76,7 +85,7 @@ function rethrowStageControlError(error, { signal, houseTurn } = {}) {
   // A requested yield is successful only after the broker has confirmed the
   // provider outcome; the broker marks an unconfirmed cancellation explicitly.
   if (isProviderOutcomeUncertain(error)) throw error;
-  if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
+  if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
   if (signal?.aborted || error?.houseCooperativeYield === true) throw error;
 }
 
@@ -349,7 +358,7 @@ export class DreamingCoordinator {
     }
     const startedAt = Date.now();
     let content = '';
-    if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
+    if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
       await this.broker.execute({
@@ -401,11 +410,11 @@ export class DreamingCoordinator {
       // A human interaction may safely abort an in-flight Dreaming request,
       // but only a broker-confirmed backend idle result becomes a yield. An
       // unconfirmed cancellation remains uncertain and must not be hidden.
-      const error = houseTurn?.shouldYield?.() && !isProviderOutcomeUncertain(normalizedError)
+      const error = isDreamingYieldRequested(houseTurn) && !isProviderOutcomeUncertain(normalizedError)
         ? createDreamingYieldError(houseTurn)
         : normalizedError;
       if (error !== normalizedError) error.cause = normalizedError;
-      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
+      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || isDreamingYieldRequested(houseTurn) || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
       if (error?.houseCooperativeYield === true) {
         houseDebug.log('dreaming', 'stage_yielded', {
