@@ -82,14 +82,9 @@ function isProviderOutcomeUncertain(error) {
     error?.code === 'provider_outcome_uncertain';
 }
 
-function createParentTurnNotRunningError(storage, residentId, turnId, purpose, cause = null) {
-  let turn = null;
-  let lookupError = null;
-  try {
-    turn = storage.getConversationTurn?.(turnId) || null;
-  } catch (error) {
-    lookupError = error;
-  }
+function createParentTurnNotRunningError(
+  residentId, turnId, purpose, { turn = null, lookupError = null, cause = null } = {},
+) {
   const observedStatus = lookupError ? 'unavailable' : turn?.status || 'missing';
   const observedResident = turn?.resident_id || null;
   const error = new Error(
@@ -417,9 +412,18 @@ export class DreamingCoordinator {
       : signal;
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
-      const parentTurn = this.storage.getConversationTurn?.(turnId) || null;
-      if (!parentTurn || parentTurn.resident_id !== residentId || parentTurn.status !== 'running') {
-        throw createParentTurnNotRunningError(this.storage, residentId, turnId, purpose);
+      let parentTurn = null;
+      let parentTurnLookupError = null;
+      try {
+        parentTurn = this.storage.getConversationTurn?.(turnId) || null;
+      } catch (error) {
+        parentTurnLookupError = error;
+      }
+      if (parentTurnLookupError || !parentTurn ||
+          parentTurn.resident_id !== residentId || parentTurn.status !== 'running') {
+        throw createParentTurnNotRunningError(residentId, turnId, purpose, {
+          turn: parentTurn, lookupError: parentTurnLookupError,
+        });
       }
       await this.broker.execute({
       request_id: requestId,
@@ -466,8 +470,19 @@ export class DreamingCoordinator {
     } catch (cause) {
       const isParentTurnGuardFailure =
         cause?.message === "Provider attempt must belong to the resident's running House turn";
+      let parentTurn = null;
+      let parentTurnLookupError = null;
+      if (isParentTurnGuardFailure) {
+        try {
+          parentTurn = this.storage.getConversationTurn?.(turnId) || null;
+        } catch (error) {
+          parentTurnLookupError = error;
+        }
+      }
       const normalizedError = isParentTurnGuardFailure
-        ? createParentTurnNotRunningError(this.storage, residentId, turnId, purpose, cause)
+        ? createParentTurnNotRunningError(residentId, turnId, purpose, {
+            turn: parentTurn, lookupError: parentTurnLookupError, cause,
+          })
         : cause instanceof SyntaxError
           ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
           : cause;
