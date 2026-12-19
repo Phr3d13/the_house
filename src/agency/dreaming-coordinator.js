@@ -763,8 +763,17 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
-      const cooperativeYield = error?.houseCooperativeYield === true;
-      const failureStatus = controller.signal.aborted || cooperativeYield ? 'cancelled' : 'failed';
+      // A cooperative-yield abort also aborts this run controller so every
+      // reflection stage sees the same cancellation. That must not disguise
+      // an unconfirmed provider cancellation: uncertainty always wins.
+      const providerOutcomeUncertain = isProviderOutcomeUncertain(error);
+      const cooperativeYield = !providerOutcomeUncertain && (
+        error?.houseCooperativeYield === true ||
+        controller.signal.reason?.houseCooperativeYield === true
+      );
+      const cancelled = !providerOutcomeUncertain &&
+        (controller.signal.aborted || cooperativeYield);
+      const failureStatus = cancelled ? 'cancelled' : 'failed';
       if (dreamRunStarted) {
         try {
           finishMemoryDreamingRun(this.storage, {
@@ -818,12 +827,12 @@ export class DreamingCoordinator {
         failureStatus,
         cooperativeYield
           ? `Resident ${trigger} dreaming yielded for human interaction at a safe stage boundary`
-          : controller.signal.aborted
+          : cancelled
             ? `Resident ${trigger} dreaming reflection was cancelled`
             : `Resident ${trigger} dreaming reflection failed`,
         { ...(cooperativeYield ? { yielded: true, reason: error.houseCooperativeYieldReason || 'human_interaction' } : {}), error: error.message },
       );
-      if (controller.signal.aborted || cooperativeYield) {
+      if (cancelled) {
         return {
           status: 'cancelled',
           trigger,
