@@ -2055,6 +2055,61 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
 });
 
 
+
+test('runAgencyCycle reports a proven pre-turn exception as safe to retry, not interrupted work', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey: () => null,
+    createConversation() {
+      throw new Error('Simulated conversation setup failure before turn creation.');
+    },
+    addAgencyActivity: activity => {
+      activities.push(activity);
+      return activity;
+    },
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-pre-turn-failure', { timeout: 60000 }, {
+    idempotency_key: 'pre-turn-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'pre-turn-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_NOT_DISPATCHED');
+  assert.equal(result.data.dispatch_state, 'not_dispatched');
+  assert.equal(result.data.safe_to_retry, true);
+  assert.equal(activities.length, 1);
+});
+
+test('runAgencyCycle refuses safe retry when its exact turn lookup is unavailable', async () => {
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey() {
+      throw new Error('Simulated exact attempt lookup outage.');
+    },
+    createConversation() {
+      throw new Error('Simulated conversation setup failure.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-unknown-pre-turn-failure', { timeout: 60000 }, {
+    idempotency_key: 'unknown-pre-turn-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'unknown-pre-turn-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
+  assert.notEqual(result.data.safe_to_retry, true);
+});
+
 test('owner pause prevents scheduler admission and preserves queued work until resume', async () => {
   const clock = fakeClock('2026-12-11T20:00:00.000Z');
   let settings = {
