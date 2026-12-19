@@ -129,6 +129,9 @@ test('resident experience timeline combines original records without crossing re
     item.id === 'message:00000000-0000-4000-8000-000000000052',
   ), 'internal Dreaming messages must be removed before per-conversation pagination');
   assert.ok(!boundedTimeline.events.some(item => item.content.includes('Internal Dreaming')));
+  assert.ok(boundedTimeline.events.some(item =>
+    item.source_id === activity.id && item.kind === 'agency_activity',
+  ), 'Dreaming activities must be filtered before the bounded activity query as well');
 
   const page = api.listExperiences(resident.id, { limit: 2, offset: 1 });
   assert.equal(page.data.events.length, 2);
