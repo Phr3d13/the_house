@@ -4024,7 +4024,24 @@ export class HouseAPI {
           timestamp: new Date().toISOString(),
         };
       }
-      const recovery = inspectTurnRecoveryAttempts(this.storage, turn);
+      let recovery;
+      try {
+        recovery = inspectTurnRecoveryAttempts(this.storage, turn);
+      } catch (inspectionError) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: errorMessage,
+          data: {
+            turn,
+            status: turn.status,
+            outcome_uncertain: true,
+            dispatch_state: 'uncertain',
+            recovery_inspection_error: inspectionError?.message || String(inspectionError),
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
       if (recovery.providerUncertain || recovery.unresolvedToolCalls.length > 0) {
         return {
           success: false,
