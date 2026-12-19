@@ -75,44 +75,163 @@
             height: 19px;
         }
         .sidebar-menu {
-            display: grid;
-            flex: 0 0 auto;
-            gap: 6px;
-            max-height: min(70vh, 560px);
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: clamp(12px, 3vh, 32px) clamp(12px, 3vw, 40px);
             overflow-y: auto;
             overscroll-behavior: contain;
-            padding: 9px 12px 11px;
+            background: rgba(4, 8, 14, .76);
+            -webkit-backdrop-filter: blur(10px);
+            backdrop-filter: blur(10px);
+        }
+        .sidebar-menu[hidden] {
+            display: none !important;
+        }
+        .sidebar-menu-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 22px;
+            width: min(100%, 1840px);
+            height: min(86vh, 860px);
+            min-height: min(480px, calc(100vh - 24px));
+            padding: clamp(18px, 2.5vw, 34px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            border: 1px solid var(--house-border, #3b4654);
+            border-radius: 18px;
+            background: var(--house-surface, #171d26);
+            box-shadow: 0 28px 90px rgba(0, 0, 0, .5);
+        }
+        .sidebar-menu-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 20px;
+            padding-bottom: 18px;
             border-bottom: 1px solid var(--house-border, #333);
-            background: var(--house-surface, #1a1a1a);
+        }
+        .sidebar-menu-kicker {
+            display: block;
+            margin-bottom: 4px;
+            color: var(--house-primary, #7eb6f0);
+            font-size: .68rem;
+            font-weight: 750;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+        .sidebar-menu-heading {
+            margin: 0;
+            color: var(--house-text, #eee);
+            font-size: clamp(1.25rem, 2.4vw, 1.8rem);
+            font-weight: 720;
+            letter-spacing: -.035em;
+        }
+        .sidebar-menu-description {
+            margin: 5px 0 0;
+            color: var(--house-muted, #999);
+            font-size: .88rem;
+        }
+        .sidebar-menu-close {
+            display: inline-flex;
+            flex: 0 0 42px;
+            align-items: center;
+            justify-content: center;
+            width: 42px;
+            height: 42px;
+            padding: 0;
+            border: 1px solid var(--house-border, #444);
+            border-radius: 10px;
+            background: transparent;
+            color: var(--house-text, #e0e0e0);
+            cursor: pointer;
+        }
+        .sidebar-menu-close:hover {
+            border-color: var(--house-primary, #4a90d9);
+            background: var(--house-user-message, #2a2a2a);
+        }
+        .sidebar-menu-close svg {
+            width: 19px;
+            height: 19px;
+        }
+        .sidebar-menu-sections {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            align-items: start;
+            gap: 14px;
+        }
+        .sidebar-menu-section {
+            min-width: 0;
+            padding: 16px;
+            border: 1px solid var(--house-border, #343d49);
+            border-radius: 13px;
+            background: color-mix(in srgb, var(--house-panel, #202833) 72%, transparent);
+        }
+        .sidebar-menu-section[hidden] {
+            display: none !important;
         }
         .sidebar-menu-label {
-            padding: 5px 3px 1px;
-            color: var(--house-muted, #999);
-            font-size: .65rem;
-            font-weight: 750;
+            margin: 0 0 13px;
+            padding: 0 0 10px;
+            border-bottom: 1px solid var(--house-border, #383838);
+            color: var(--house-muted, #a2aab5);
+            font-size: .7rem;
+            font-weight: 780;
             letter-spacing: .1em;
             text-transform: uppercase;
         }
-        .sidebar-menu-divider {
-            height: 1px;
-            margin: 4px 0;
-            background: var(--house-border, #383838);
+        .sidebar-menu-entries {
+            display: grid;
+            gap: 8px;
         }
         .sidebar-menu .btn {
+            display: flex;
+            align-items: center;
             width: 100%;
-            min-height: 36px;
+            min-height: 43px;
             margin: 0 !important;
-            padding: 7px 10px;
+            padding: 9px 12px;
+            border-radius: 9px;
             text-align: left;
-            font-size: .82rem;
+            font-size: .86rem;
         }
         .sidebar-menu .btn[aria-current="page"] {
             color: var(--house-text, #eee);
             border-color: var(--house-primary, #4a90d9);
             background: var(--house-assistant-message, #303944);
         }
-        .sidebar-menu[hidden] {
-            display: none !important;
+        @media (max-width: 1050px) {
+            .sidebar-menu-sections {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+        @media (max-width: 600px) {
+            .sidebar-menu {
+                align-items: stretch;
+                padding: 8px;
+            }
+            .sidebar-menu-panel {
+                width: 100%;
+                height: calc(100svh - 16px);
+                min-height: 0;
+                gap: 16px;
+                padding: 17px 14px;
+                border-radius: 13px;
+            }
+            .sidebar-menu-sections {
+                grid-template-columns: 1fr;
+                gap: 10px;
+            }
+            .sidebar-menu-section {
+                padding: 13px;
+            }
+            .sidebar-menu-description {
+                max-width: 32ch;
+                font-size: .78rem;
+            }
         }
 
         .resident-list {
@@ -1797,24 +1916,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     </button>
                 </div>
             </div>
-            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House navigation" hidden>
-                <div class="sidebar-menu-label">Workspace</div>
-                <button class="btn btn-secondary" id="chatWorkspaceTab" type="button"
-                    aria-current="page">Chat &amp; Work</button>
-                <button class="btn btn-secondary" id="socialWorkspaceTab" type="button"
-                    aria-current="false" hidden>Social</button>
-                <div class="sidebar-menu-divider" id="houseAdminMenuDivider" role="separator" hidden></div>
-                <div class="sidebar-menu-label" id="houseAdminMenuLabel" hidden>Administration</div>
-                <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
-                <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
-                <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
-                <button class="btn btn-secondary" id="terminalConfiguratorBtn">Terminal Configurator</button>
-                <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
-                <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
-                <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
-                <button class="btn btn-secondary" id="residentManagerBtn">Resident Manager</button>
-                <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
-            </nav>
+
             <div class="resident-list" id="residentList">
                 <!-- Residents will be rendered here -->
             </div>
@@ -1838,6 +1940,61 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 + Add Resident
             </button>
         </aside>
+        <div class="sidebar-menu" id="sidebarMenu" role="dialog" aria-label="House navigation"
+            aria-modal="true" aria-hidden="true" hidden>
+            <div class="sidebar-menu-panel">
+                <div class="sidebar-menu-header">
+                    <div>
+                        <span class="sidebar-menu-kicker">The House</span>
+                        <h2 class="sidebar-menu-heading">Navigation</h2>
+                        <p class="sidebar-menu-description">Choose a workspace or an administration area.</p>
+                    </div>
+                    <button class="sidebar-menu-close" type="button" aria-label="Close navigation menu"
+                        title="Close navigation menu">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" aria-hidden="true">
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                        </svg>
+                    </button>
+                </div>
+                <nav class="sidebar-menu-sections" aria-label="Navigation categories">
+                    <section class="sidebar-menu-section" aria-label="Workspace">
+                        <h3 class="sidebar-menu-label">Workspace</h3>
+                        <div class="sidebar-menu-entries">
+                            <button class="btn btn-secondary" id="chatWorkspaceTab" type="button"
+                                aria-current="page">Chat &amp; Work</button>
+                            <button class="btn btn-secondary" id="socialWorkspaceTab" type="button"
+                                aria-current="false" hidden>Social</button>
+                        </div>
+                    </section>
+                    <section class="sidebar-menu-section" id="houseAdminMenuSection" aria-label="House" hidden>
+                        <h3 class="sidebar-menu-label" id="houseAdminMenuLabel">House</h3>
+                        <div class="sidebar-menu-entries">
+                            <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
+                            <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
+                            <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
+                        </div>
+                    </section>
+                    <section class="sidebar-menu-section" id="houseOperationsMenuSection" aria-label="Operations" hidden>
+                        <h3 class="sidebar-menu-label" id="houseOperationsMenuLabel">Operations</h3>
+                        <div class="sidebar-menu-entries">
+                            <button class="btn btn-secondary" id="terminalConfiguratorBtn">Terminal Configurator</button>
+                            <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
+                            <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
+                        </div>
+                    </section>
+                    <section class="sidebar-menu-section" id="housePeopleMenuSection" aria-label="People and memory" hidden>
+                        <h3 class="sidebar-menu-label" id="housePeopleMenuLabel">People &amp; Memory</h3>
+                        <div class="sidebar-menu-entries">
+                            <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
+                            <button class="btn btn-secondary" id="residentManagerBtn">Resident Manager</button>
+                            <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
+                        </div>
+                    </section>
+                </nav>
+            </div>
+        </div>
         <main class="main">
             <header class="workspace-header" aria-label="Resident workspace">
                 <div class="workspace-heading">
