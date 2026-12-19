@@ -179,7 +179,7 @@ function makeStorage({ events, settings = { enabled: true } }) {
   return storage;
 }
 
-function responseBroker({ desires = [], failDesires = false, onExecute = null } = {}) {
+function responseBroker({ desires = [], failDesires = false, uncertainPurpose = null, onExecute = null } = {}) {
   const requests = [];
   const admissionLeases = [];
   return {
@@ -193,6 +193,12 @@ function responseBroker({ desires = [], failDesires = false, onExecute = null } 
       try {
         onExecute?.(request, options);
         releaseAdmission = options.admissionLease?.claim?.() || null;
+        if (uncertainPurpose === payload.purpose) {
+          const error = new Error('Simulated provider cancellation could not be confirmed');
+          error.code = 'inference_cancellation_unconfirmed';
+          error.cancellationConfirmed = false;
+          throw error;
+        }
         if (failDesires && payload.purpose === 'identify_desires') {
           throw new Error('Test desire formation failure');
         }
@@ -663,6 +669,39 @@ test('dreaming preserves valid reflection batches when another batch is malforme
 });
 
 
+
+
+test('scheduled Dreaming preserves an uncertain provider attempt as an interrupted House turn', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `uncertain-dream-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const broker = responseBroker({ uncertainPurpose: 'reflect_batch' });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  await assert.rejects(
+    coordinator.runIfDue('resident-a'),
+    error => error.code === 'inference_cancellation_unconfirmed' &&
+      error.cancellationConfirmed === false,
+  );
+
+  const houseTurnId = broker.requests[0].turn_id;
+  assert.equal(storage.getConversationTurn(houseTurnId).status, 'interrupted');
+  assert.match(storage.getConversationTurn(houseTurnId).error, /could not be confirmed/i);
+  const lifecycle = storage.getResidentAutonomySettings('resident-a').lifecycle;
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.reason, 'provider_outcome_uncertain');
+  assert.equal(lifecycle.system_paused, true);
+});
 
 test('scheduled Dreaming reuses its admission lease when broker validation fails before claim', async () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
