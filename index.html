@@ -78,9 +78,25 @@
             display: grid;
             flex: 0 0 auto;
             gap: 6px;
+            max-height: min(70vh, 560px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
             padding: 9px 12px 11px;
             border-bottom: 1px solid var(--house-border, #333);
             background: var(--house-surface, #1a1a1a);
+        }
+        .sidebar-menu-label {
+            padding: 5px 3px 1px;
+            color: var(--house-muted, #999);
+            font-size: .65rem;
+            font-weight: 750;
+            letter-spacing: .1em;
+            text-transform: uppercase;
+        }
+        .sidebar-menu-divider {
+            height: 1px;
+            margin: 4px 0;
+            background: var(--house-border, #383838);
         }
         .sidebar-menu .btn {
             width: 100%;
@@ -89,6 +105,11 @@
             padding: 7px 10px;
             text-align: left;
             font-size: .82rem;
+        }
+        .sidebar-menu .btn[aria-current="page"] {
+            color: var(--house-text, #eee);
+            border-color: var(--house-primary, #4a90d9);
+            background: var(--house-assistant-message, #303944);
         }
         .sidebar-menu[hidden] {
             display: none !important;
@@ -855,6 +876,134 @@
             line-height: 1.4;
         }
         .resident-editor-footer .form-actions { flex: 0 0 auto; margin: 0; }
+        .resident-manager-content {
+            display: flex;
+            flex-direction: column;
+            width: min(980px, calc(100vw - 32px));
+            max-width: calc(100vw - 32px);
+            max-height: min(900px, calc(100vh - 32px));
+            padding: 0;
+            overflow: hidden;
+        }
+        .resident-manager-header {
+            flex: 0 0 auto;
+            margin: 0;
+            padding: 18px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-toolbar {
+            display: flex;
+            flex: 0 0 auto;
+            align-items: center;
+            gap: 12px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-toolbar .form-input { min-width: 0; }
+        .resident-manager-status {
+            color: var(--house-muted, #999);
+            font-size: .8rem;
+            min-height: 1.2em;
+        }
+        .resident-manager-list {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            display: grid;
+            align-content: start;
+            gap: 11px;
+            padding: 18px 24px 24px;
+        }
+        .resident-manager-card {
+            min-width: 0;
+            padding: 14px;
+            border: 1px solid var(--house-border, #3b3b3b);
+            border-radius: 11px;
+            background: var(--house-surface, #1a1a1a);
+        }
+        .resident-manager-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 14px;
+        }
+        .resident-manager-card-title {
+            min-width: 0;
+            color: var(--house-text, #eee);
+            font-weight: 650;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-card-meta {
+            margin-top: 3px;
+            color: var(--house-muted, #999);
+            font-size: .76rem;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-details {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 9px 18px;
+            margin-top: 13px;
+        }
+        .resident-manager-detail { min-width: 0; }
+        .resident-manager-detail-label {
+            display: block;
+            color: var(--house-muted, #999);
+            font-size: .68rem;
+            font-weight: 700;
+            letter-spacing: .06em;
+            text-transform: uppercase;
+        }
+        .resident-manager-detail-value {
+            display: block;
+            margin-top: 2px;
+            color: var(--house-text, #ddd);
+            font-size: .84rem;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-prompt {
+            margin-top: 11px;
+            padding-top: 10px;
+            border-top: 1px solid var(--house-border, #333);
+            color: var(--house-muted, #aaa);
+            font-size: .78rem;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .resident-manager-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 13px;
+            padding-top: 11px;
+            border-top: 1px solid var(--house-border, #333);
+        }
+        .resident-manager-visible {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--house-text, #ddd);
+            font-size: .84rem;
+            cursor: pointer;
+        }
+        .resident-manager-visible input { accent-color: var(--house-primary, #4a90d9); }
+        .resident-manager-visible-note {
+            display: block;
+            margin-left: 24px;
+            color: var(--house-muted, #888);
+            font-size: .72rem;
+        }
+        @media (max-width: 640px) {
+            .resident-manager-content { width: calc(100vw - 20px); max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); }
+            .resident-manager-header, .resident-manager-toolbar { padding-left: 16px; padding-right: 16px; }
+            .resident-manager-list { padding: 13px 16px 18px; }
+            .resident-manager-details { grid-template-columns: minmax(0, 1fr); }
+            .resident-manager-card-header { flex-direction: column; }
+        }
         @media (max-width: 640px) {
             .resident-editor-content {
                 width: calc(100vw - 20px);
@@ -1093,10 +1242,6 @@
         @media (max-width: 520px) { .terminal-hud-option-grid { grid-template-columns: 1fr; } }
         [hidden] { display: none !important; }
 
-        .house-workspace-tabs { display:flex; gap:8px; padding:10px clamp(16px,3vw,32px); border-bottom:1px solid var(--house-border); background:var(--house-surface); }
-        .house-workspace-tabs button { border:1px solid transparent; border-radius:999px; padding:8px 15px; background:transparent; color:var(--house-muted); cursor:pointer; font:inherit; }
-        .house-workspace-tabs button.is-active { color:var(--house-text); border-color:var(--house-border); background:var(--house-bg); }
-        .house-workspace-tabs button[hidden] { display:none; }
         .house-workspace-panel { min-width:0; min-height:0; flex:1 1 auto; display:flex; flex-direction:column; overflow:auto; }
         .house-workspace-panel[hidden] { display:none; }
         .house-social-shell { min-width:0; padding:clamp(14px,2.5vw,28px); color:var(--house-text); }
@@ -1652,7 +1797,14 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     </button>
                 </div>
             </div>
-            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House management" hidden>
+            <nav class="sidebar-menu" id="sidebarMenu" aria-label="House navigation" hidden>
+                <div class="sidebar-menu-label">Workspace</div>
+                <button class="btn btn-secondary" id="chatWorkspaceTab" type="button"
+                    aria-current="page">Chat &amp; Work</button>
+                <button class="btn btn-secondary" id="socialWorkspaceTab" type="button"
+                    aria-current="false" hidden>Social</button>
+                <div class="sidebar-menu-divider" id="houseAdminMenuDivider" role="separator" hidden></div>
+                <div class="sidebar-menu-label" id="houseAdminMenuLabel" hidden>Administration</div>
                 <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
                 <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
                 <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
@@ -1660,7 +1812,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
                 <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
                 <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
-                <button class="btn btn-secondary" id="editResidentBtn" disabled>Edit Selected Resident</button>
+                <button class="btn btn-secondary" id="residentManagerBtn">Resident Manager</button>
                 <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
             </nav>
             <div class="resident-list" id="residentList">
@@ -1707,10 +1859,6 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </header>
             <section class="doctor-report-notifications" id="doctorReportNotifications"
                 aria-label="Confidential Doctor reports" aria-live="polite" hidden></section>
-            <nav class="house-workspace-tabs" id="houseWorkspaceTabs" aria-label="Workspace">
-                <button type="button" id="chatWorkspaceTab" class="is-active" aria-current="page">Chat &amp; Work</button>
-                <button type="button" id="socialWorkspaceTab" hidden>Social</button>
-            </nav>
             <section id="chatWorkspacePanel" class="house-workspace-panel">
             <section class="inference-usage" id="inferenceUsagePanel" aria-label="Inference usage" hidden>
                 <div class="inference-usage-summary">
@@ -2114,11 +2262,30 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             </div>
         </div>
     </div>
+    <div class="modal hidden" id="residentManagerModal" role="dialog" aria-modal="true" aria-labelledby="residentManagerTitle">
+        <div class="modal-content resident-manager-content">
+            <div class="modal-header resident-manager-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="residentManagerTitle">Resident Manager</h2>
+                    <p class="resident-editor-subtitle">Review every resident, manage sidebar visibility, and open the full profile, autonomy, and permissions editor.</p>
+                </div>
+                <button class="close-btn" id="closeResidentManagerBtn" type="button" aria-label="Close Resident Manager">&times;</button>
+            </div>
+            <div class="resident-manager-toolbar">
+                <input class="form-input" id="residentManagerSearch" type="search" maxlength="120"
+                    placeholder="Find a resident…" aria-label="Find a resident">
+                <div class="resident-manager-status" id="residentManagerStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="resident-manager-list" id="residentManagerList" aria-live="polite">
+                <p class="resident-editor-section-description">Loading residents…</p>
+            </div>
+        </div>
+    </div>
     <div class="modal hidden" id="editResidentModal" role="dialog" aria-modal="true" aria-labelledby="editResidentTitle">
         <div class="modal-content resident-editor-content">
             <div class="modal-header resident-editor-header">
                 <div class="resident-editor-heading">
-                    <h2 class="modal-title" id="editResidentTitle">Edit Selected Resident</h2>
+                    <h2 class="modal-title" id="editResidentTitle">Edit Resident</h2>
                     <p class="resident-editor-subtitle">Update this resident's profile, model, autonomy, and House permissions.</p>
                 </div>
                 <button class="close-btn" id="closeEditResidentBtn" type="button" aria-label="Close resident editor">&times;</button>

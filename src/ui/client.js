@@ -89,6 +89,7 @@ function setWorkspaceMode(mode) {
     socialWorkspaceTab.classList.toggle("is-active", next === "social");
     chatWorkspaceTab.setAttribute("aria-current", next === "chat" ? "page" : "false");
     socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
+    closeSidebarMenu();
     if (next === "social") {
         setHumanInteractionEngaged(false);
         socialWorkspace?.show();
@@ -109,8 +110,9 @@ function setAccessRole(role) {
     }
     socialWorkspace?.setRole(currentAccessRole);
     const ownerOnlyIds = [
-        "sidebarMenuToggle", "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
-        "toolApprovalsBtn", "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
+        "houseAdminMenuLabel", "houseAdminMenuDivider",
+        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
+        "toolApprovalsBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus", "doctorReportNotifications"
     ];
@@ -125,26 +127,51 @@ function setAccessRole(role) {
         doctorReports.clear();
         renderDoctorReports();
     }
-    if (currentAccessRole !== "owner") {
-        const menu = document.getElementById("sidebarMenu");
-        if (menu) menu.hidden = true;
-        const toggle = document.getElementById("sidebarMenuToggle");
-        toggle?.setAttribute("aria-expanded", "false");
-        toggle?.setAttribute("aria-label", "Open navigation menu");
-        if (toggle) toggle.title = "Open navigation menu";
-    }
+    // The owner may have hidden residents in the sidebar. Human-user sessions
+    // intentionally show every resident granted to that account.
+    renderResidentList();
+    if (sidebarMenuToggle) sidebarMenuToggle.hidden = false;
+    if (currentAccessRole !== "owner") closeSidebarMenu();
 }
 
 const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
 const sidebarMenu = document.getElementById("sidebarMenu");
-sidebarMenuToggle?.addEventListener("click", () => {
-    if (!sidebarMenu || currentAccessRole !== "owner") return;
-    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
-    sidebarMenu.hidden = expanded;
-    sidebarMenuToggle.setAttribute("aria-expanded", String(!expanded));
-    const label = expanded ? "Open navigation menu" : "Close navigation menu";
+
+function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
+    if (!sidebarMenu || !sidebarMenuToggle) return;
+    const expanded = Boolean(open) && !sidebarMenuToggle.hidden;
+    sidebarMenu.hidden = !expanded;
+    sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
+    const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
+    if (restoreFocus && !sidebarMenuToggle.hidden) sidebarMenuToggle.focus();
+}
+
+function closeSidebarMenu(options) {
+    setSidebarMenuOpen(false, options);
+}
+
+sidebarMenuToggle?.addEventListener("click", () => {
+    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
+    setSidebarMenuOpen(!expanded);
+});
+
+sidebarMenu?.addEventListener("click", event => {
+    const action = event.target.closest("button");
+    if (!action || action.disabled || action.hidden) return;
+    closeSidebarMenu();
+});
+
+document.addEventListener("pointerdown", event => {
+    if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
+        sidebarMenuToggle?.contains(event.target)) return;
+    closeSidebarMenu();
+});
+
+document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || sidebarMenu?.hidden) return;
+    closeSidebarMenu({ restoreFocus: true });
 });
 
 const ownerLoginModal = document.getElementById("ownerLoginModal");
@@ -1147,7 +1174,12 @@ const terminalConfiguratorBtn = document.getElementById("terminalConfiguratorBtn
 const terminalHudModal = document.getElementById("terminalHudModal");
 const terminalHudPreview = document.getElementById("terminalHudPreview");
 const terminalHudStatus = document.getElementById("terminalHudStatus");
-const editResidentBtn = document.getElementById("editResidentBtn");
+const residentManagerBtn = document.getElementById("residentManagerBtn");
+const residentManagerModal = document.getElementById("residentManagerModal");
+const residentManagerList = document.getElementById("residentManagerList");
+const residentManagerStatus = document.getElementById("residentManagerStatus");
+const residentManagerSearch = document.getElementById("residentManagerSearch");
+let residentManagerReturnPending = false;
 const toolProposalsBtn = document.getElementById("toolProposalsBtn");
 const toolProposalsModal = document.getElementById("toolProposalsModal");
 const toolProposalsList = document.getElementById("toolProposalsList");
@@ -1231,6 +1263,7 @@ const editAutonomyTimeoutStatus = document.getElementById("editResidentAutonomyT
 const editAutonomyStatus = document.getElementById("editResidentAutonomyStatus");
 const editResidentBody = document.getElementById("residentEditorBody");
 let residentEditorOriginal = null;
+let editingResidentId = null;
 let availableModels = [];
 let modelOptionDetails = new Map();
 
@@ -2564,18 +2597,29 @@ function hasUnsavedResidentProfileChanges() {
         current.model !== residentEditorOriginal.model;
 }
 
+function restoreResidentManagerAfterEditor() {
+    editingResidentId = null;
+    if (!residentManagerReturnPending) return;
+    residentManagerReturnPending = false;
+    renderResidentManager();
+    residentManagerModal.classList.remove("hidden");
+}
+
 function closeResidentEditor() {
     if (hasUnsavedResidentProfileChanges() &&
         !window.confirm("Discard unsaved resident profile changes?")) {
         return false;
     }
     editModal.classList.add("hidden");
+    restoreResidentManagerAfterEditor();
     return true;
 }
 
-async function openResidentEditor() {
-    const resident = residents.find(item => item.id === selectedResidentId);
+async function openResidentEditor(residentId = selectedResidentId) {
+    const resident = residents.find(item => item.id === residentId);
     if (!resident) return;
+    editingResidentId = resident.id;
+    document.getElementById("editResidentTitle").textContent = "Edit " + (resident.name || "Resident");
 
     await loadModels();
     editNameInput.value = resident.name || "";
@@ -2637,8 +2681,188 @@ async function openResidentEditor() {
         capabilityStatus.textContent = error.message;
     }
 }
+
+function managerDetail(label, value) {
+    const detail = document.createElement("div");
+    detail.className = "resident-manager-detail";
+    const heading = document.createElement("span");
+    heading.className = "resident-manager-detail-label";
+    heading.textContent = label;
+    const content = document.createElement("span");
+    content.className = "resident-manager-detail-value";
+    content.textContent = value;
+    detail.append(heading, content);
+    return detail;
+}
+
+function renderResidentManager() {
+    if (!residentManagerList) return;
+    const query = (residentManagerSearch?.value || "").trim().toLocaleLowerCase();
+    const ordered = [...residents].sort((left, right) =>
+        String(left.name || "").localeCompare(String(right.name || "")),
+    );
+    const filtered = ordered.filter(resident =>
+        !query || [resident.name, resident.id, resident.system_prompt]
+            .some(value => String(value || "").toLocaleLowerCase().includes(query)),
+    );
+    residentManagerList.replaceChildren();
+
+    if (!filtered.length) {
+        const empty = document.createElement("p");
+        empty.className = "resident-editor-section-description";
+        empty.textContent = residents.length
+            ? "No residents match this search."
+            : "No residents have been created yet.";
+        residentManagerList.appendChild(empty);
+        if (residentManagerStatus) residentManagerStatus.textContent = "0 residents shown";
+        return;
+    }
+
+    for (const resident of filtered) {
+        const card = document.createElement("section");
+        card.className = "resident-manager-card";
+        const header = document.createElement("div");
+        header.className = "resident-manager-card-header";
+        const heading = document.createElement("div");
+        heading.className = "resident-manager-card-title";
+        heading.textContent = resident.name || "Unnamed resident";
+        const meta = document.createElement("div");
+        meta.className = "resident-manager-card-meta";
+        meta.textContent = resident.id;
+        const headingGroup = document.createElement("div");
+        headingGroup.append(heading, meta);
+        const lifecycle = resident.status === "active"
+            ? "Active"
+            : resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown");
+        const autonomyEnabled = resident.autonomy?.enabled === true;
+        const model = resident.state?.configuration?.model || "Default / not recorded";
+        const timeoutMinutes = Math.max(1, Math.round((resident.autonomy?.timeout_ms ?? 1800000) / 60000));
+        const visible = resident.sidebar_visible !== false;
+        const details = document.createElement("div");
+        details.className = "resident-manager-details";
+        details.append(
+            managerDetail("Participation", lifecycle),
+            managerDetail("Assigned model", model),
+            managerDetail("Scheduled autonomy", autonomyEnabled ? "Enabled" : "Disabled"),
+            managerDetail("Autonomous turn budget", timeoutMinutes + " minutes"),
+        );
+        header.appendChild(headingGroup);
+        card.append(header, details);
+
+        const enabledCapabilities = Array.isArray(resident.enabled_capabilities)
+            ? resident.enabled_capabilities : [];
+        const permissions = document.createElement("div");
+        permissions.className = "resident-manager-prompt";
+        const permissionsHeading = document.createElement("strong");
+        permissionsHeading.textContent = "Enabled House permissions";
+        const permissionsList = document.createElement("div");
+        permissionsList.style.marginTop = "5px";
+        permissionsList.textContent = enabledCapabilities.length
+            ? enabledCapabilities.map(capability =>
+                capabilityDisplayNames[capability] ||
+                capability.replace(/^house_/, "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase()),
+            ).join(" · ")
+            : "No House capabilities are currently enabled.";
+        permissions.append(permissionsHeading, permissionsList);
+        card.appendChild(permissions);
+
+        if (resident.system_prompt) {
+            const prompt = document.createElement("p");
+            prompt.className = "resident-manager-prompt";
+            prompt.textContent = resident.system_prompt.length > 500
+                ? resident.system_prompt.slice(0, 500) + "…"
+                : resident.system_prompt;
+            prompt.title = resident.system_prompt;
+            card.appendChild(prompt);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "resident-manager-actions";
+        const visibilityGroup = document.createElement("div");
+        const visibleLabel = document.createElement("label");
+        visibleLabel.className = "resident-manager-visible";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = visible;
+        checkbox.setAttribute("aria-label", "Show " + (resident.name || "resident") + " in the owner sidebar");
+        const labelText = document.createElement("span");
+        labelText.textContent = "Visible";
+        visibleLabel.append(checkbox, labelText);
+        const note = document.createElement("span");
+        note.className = "resident-manager-visible-note";
+        note.textContent = "Show this resident in the left sidebar. Does not change participation or access.";
+        visibilityGroup.append(visibleLabel, note);
+
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "btn btn-secondary";
+        editButton.textContent = "Edit profile, autonomy & permissions";
+        checkbox.addEventListener("change", () => {
+            void updateResidentSidebarVisibility(resident, checkbox);
+        });
+        editButton.addEventListener("click", () => {
+            residentManagerModal.classList.add("hidden");
+            residentManagerReturnPending = true;
+            openResidentEditor(resident.id).catch(error => {
+                residentManagerReturnPending = false;
+                residentManagerModal.classList.remove("hidden");
+                residentManagerStatus.textContent = "Resident editor could not open: " + error.message;
+            });
+        });
+        actions.append(visibilityGroup, editButton);
+        card.appendChild(actions);
+        residentManagerList.appendChild(card);
+    }
+    if (residentManagerStatus) {
+        residentManagerStatus.textContent = filtered.length === residents.length
+            ? residents.length + " resident(s)"
+            : filtered.length + " of " + residents.length + " resident(s)";
+    }
+}
+
+async function updateResidentSidebarVisibility(resident, checkbox) {
+    const previous = resident.sidebar_visible !== false;
+    checkbox.disabled = true;
+    if (residentManagerStatus) residentManagerStatus.textContent = "Saving sidebar visibility…";
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(resident.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sidebar_visible: checkbox.checked }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not update resident visibility");
+        }
+        resident.sidebar_visible = result.data?.sidebar_visible !== false;
+        renderResidentList();
+        renderResidentManager();
+        if (residentManagerStatus) {
+            residentManagerStatus.textContent = resident.sidebar_visible
+                ? (resident.name || "Resident") + " is visible in the owner sidebar."
+                : (resident.name || "Resident") + " is hidden from the owner sidebar.";
+        }
+    } catch (error) {
+        checkbox.checked = previous;
+        checkbox.disabled = false;
+        if (residentManagerStatus) residentManagerStatus.textContent = "Visibility change failed: " + error.message;
+        return;
+    }
+    checkbox.disabled = false;
+}
+
+async function openResidentManager() {
+    if (currentAccessRole !== "owner") return;
+    residentManagerModal.classList.remove("hidden");
+    if (residentManagerSearch) residentManagerSearch.value = "";
+    if (residentManagerStatus) residentManagerStatus.textContent = "Loading all residents…";
+    renderResidentManager();
+    await fetchResidents({ quiet: true });
+    renderResidentManager();
+}
+
 async function updateResidentAutonomy() {
-    const resident = residents.find(item => item.id === selectedResidentId);
+    const resident = residents.find(item => item.id === editingResidentId);
     if (!resident) return;
     const requestedEnabled = editAutonomyCheckbox.checked;
     editAutonomyCheckbox.disabled = true;
@@ -2670,7 +2894,7 @@ async function updateResidentAutonomy() {
 editAutonomyCheckbox?.addEventListener("change", updateResidentAutonomy);
 
 async function updateResidentAutonomyTimeout() {
-    const resident = residents.find(item => item.id === selectedResidentId);
+    const resident = residents.find(item => item.id === editingResidentId);
     if (!resident || !editAutonomyTimeoutInput || !editAutonomyTimeoutStatus) return;
     const minutes = Number(editAutonomyTimeoutInput.value);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) {
@@ -2759,7 +2983,7 @@ async function saveSettings() {
     showSystemMessage("House settings saved." + (catalogCredentialChanged ? (result.data.ollamadb_api_key_configured ? " OllamaDB credential updated." : " OllamaDB credential removed.") : "") + " Any network listener, HTTPS, or managed-daemon startup changes require a House restart. Existing residents keep their assigned models.");
 }
 async function saveResidentConfiguration() {
-    const resident = residents.find(item => item.id === selectedResidentId);
+    const resident = residents.find(item => item.id === editingResidentId);
     if (!resident) return;
 
     const response = await apiFetch(`${API_BASE_URL}/residents/${resident.id}`, {
@@ -2780,6 +3004,7 @@ async function saveResidentConfiguration() {
     residentEditorOriginal = residentEditorProfileValues();
     renderResidentList();
     editModal.classList.add("hidden");
+    restoreResidentManagerAfterEditor();
     showSystemMessage("Resident configuration saved and applied to the existing runtime agent.");
 }
 
@@ -2800,12 +3025,25 @@ async function fetchResidents({ quiet = false } = {}) {
     if (residentsRefreshInFlight) return;
     residentsRefreshInFlight = true;
     try {
-        const response = await apiFetch(`${API_BASE_URL}/residents`, { cache: "no-store" });
-        if (!response.ok) throw new Error(`Failed to fetch residents: ${response.status}`);
-        const result = await response.json();
-        // API returns {success: true, data: {data: [...], pagination: {...}}}
-        residents = result.data?.data || result.data || [];
+        const firstResponse = await apiFetch(`${API_BASE_URL}/residents?page=1&perPage=200`, { cache: "no-store" });
+        if (!firstResponse.ok) throw new Error(`Failed to fetch residents: ${firstResponse.status}`);
+        const firstResult = await firstResponse.json();
+        if (!firstResult.success) throw new Error(firstResult.error || "Resident list unavailable");
+        const firstPage = firstResult.data?.data || firstResult.data || [];
+        const totalPages = Math.max(1, Number(firstResult.data?.pagination?.total_pages) || 1);
+        const allResidents = [...firstPage];
+        for (let page = 2; page <= totalPages; page += 1) {
+            const response = await apiFetch(`${API_BASE_URL}/residents?page=${page}&perPage=200`, { cache: "no-store" });
+            if (!response.ok) throw new Error(`Failed to fetch residents page ${page}: ${response.status}`);
+            const result = await response.json();
+            if (!result.success) throw new Error(result.error || `Resident page ${page} unavailable`);
+            const pageResidents = result.data?.data || result.data || [];
+            if (!Array.isArray(pageResidents) || pageResidents.length === 0) break;
+            allResidents.push(...pageResidents);
+        }
+        residents = allResidents;
         renderResidentList();
+        if (residentManagerModal && !residentManagerModal.classList.contains("hidden")) renderResidentManager();
         if (currentAccessRole !== "user") void refreshResidentLifecycles();
     } catch (error) {
         console.error("Error fetching residents:", error);
@@ -2843,7 +3081,17 @@ function renderResidentList() {
         return;
     }
 
-    residents.forEach(resident => {
+    const visibleResidents = residents.filter(resident =>
+        currentAccessRole === "user" || resident.sidebar_visible !== false,
+    );
+    if (visibleResidents.length === 0) {
+        residentList.textContent = residents.length
+            ? "No residents are visible in this sidebar. Open Resident Manager to show one."
+            : 'No residents yet. Click "+ Add Resident" to create one.';
+        return;
+    }
+
+    visibleResidents.forEach(resident => {
         const residentItem = document.createElement("div");
         residentItem.className = "resident-item";
         if (resident.id === selectedResidentId) {
@@ -4054,7 +4302,6 @@ async function selectResident(residentId) {
     conversations = [];
     beginResidentLoad(residentId);
     updateSendButton();
-    editResidentBtn.disabled = !residentId;
     memoryPalaceBtn.disabled = !residentId;
     chatContainer.innerHTML = "";
     renderResidentList();
@@ -7191,7 +7438,16 @@ async function init() {
     toolProposalsModal.addEventListener("click", (event) => {
         if (event.target === toolProposalsModal) toolProposalsModal.classList.add("hidden");
     });
-    editResidentBtn.addEventListener('click', () => openResidentEditor().catch(e => alert(e.message)));
+    residentManagerBtn?.addEventListener("click", () => {
+        openResidentManager().catch(error => {
+            residentManagerStatus.textContent = "Resident Manager could not load: " + error.message;
+        });
+    });
+    document.getElementById("closeResidentManagerBtn")?.addEventListener("click", () => residentManagerModal.classList.add("hidden"));
+    residentManagerModal?.addEventListener("click", event => {
+        if (event.target === residentManagerModal) residentManagerModal.classList.add("hidden");
+    });
+    residentManagerSearch?.addEventListener("input", renderResidentManager);
     memoryPalaceBtn.addEventListener("click", openMemoryPalace);
     closeMemoryPalaceBtn.addEventListener("click", closeMemoryPalace);
     memoryPalaceModal.addEventListener("click", event => { if (event.target === memoryPalaceModal) closeMemoryPalace(); });

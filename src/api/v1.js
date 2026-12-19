@@ -14,7 +14,7 @@ import {
 import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
-import { RESIDENT_CAPABILITIES, isResidentCapability } from '../security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT, isResidentCapability } from '../security/resident-capabilities.js';
 import {
   HOUSE_TOOL_CATALOG_NAME, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames, listNativeToolCategories,
 } from '../tool/native-tool-catalog.js';
@@ -1326,10 +1326,25 @@ export class HouseAPI {
     // owner UI can render it without one additional request per resident.
     const data = {
       ...result,
-      data: (result.data || []).map(resident => ({
-        ...resident,
-        autonomy: this.storage.getResidentAutonomySettings(resident.id),
-      })),
+      data: (result.data || []).map(resident => {
+        const controls = typeof this.storage.listResidentCapabilityControls === "function"
+          ? this.storage.listResidentCapabilityControls(resident.id)
+          : [];
+        const capabilityOverrides = new Map(
+          controls.map(item => [item.capability, item.enabled === true]),
+        );
+        const enabledCapabilities = RESIDENT_CAPABILITIES.filter(capability =>
+          capabilityOverrides.has(capability)
+            ? capabilityOverrides.get(capability)
+            : !RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability),
+        );
+        return {
+          ...resident,
+          sidebar_visible: resident.state?.house_ui?.sidebar_visible !== false,
+          autonomy: this.storage.getResidentAutonomySettings(resident.id),
+          enabled_capabilities: enabledCapabilities,
+        };
+      }),
     };
 
     return ApiResponseSchema.parse({
@@ -1365,17 +1380,41 @@ export class HouseAPI {
 
     const updates = {};
     
+    if (body.sidebar_visible !== undefined && typeof body.sidebar_visible !== "boolean") {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: "sidebar_visible must be a boolean",
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     if (body.name !== undefined) updates.name = body.name;
     if (body.system_prompt !== undefined) updates.system_prompt = body.system_prompt;
     if (body.state !== undefined) updates.state = body.state;
+    if (body.sidebar_visible !== undefined) {
+      const state = updates.state && typeof updates.state === "object" && !Array.isArray(updates.state)
+        ? updates.state
+        : (existing.state && typeof existing.state === "object" && !Array.isArray(existing.state) ? existing.state : {});
+      updates.state = {
+        ...state,
+        house_ui: {
+          ...(state.house_ui && typeof state.house_ui === "object" && !Array.isArray(state.house_ui) ? state.house_ui : {}),
+          sidebar_visible: body.sidebar_visible,
+        },
+      };
+    }
 
     const config = body.configuration || {};
-    const priorConfig = existing.state?.configuration || {};
+    const stateForConfig = updates.state && typeof updates.state === "object" && !Array.isArray(updates.state)
+      ? updates.state
+      : (existing.state && typeof existing.state === "object" && !Array.isArray(existing.state) ? existing.state : {});
+    const priorConfig = stateForConfig.configuration && typeof stateForConfig.configuration === "object"
+      ? stateForConfig.configuration : {};
     const nextConfig = { ...priorConfig };
     for (const key of ['model', 'model_settings', 'context_window_limit']) if (config[key] !== undefined) nextConfig[key] = config[key];
     if (Object.keys(config).length) {
       if (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim())) throw new Error('configuration.model must be a non-empty model handle');
-      updates.state = { ...(existing.state || {}), configuration: nextConfig };
+      updates.state = { ...stateForConfig, configuration: nextConfig };
     }
     const runtimeAssociation = getRuntimeAssociation(existing.runtime_info, this.runtime?.adapterId);
     if (runtimeAssociation && (Object.keys(config).length || body.name !== undefined || body.system_prompt !== undefined)) {
@@ -1389,7 +1428,10 @@ export class HouseAPI {
 
     return ApiResponseSchema.parse({
       success: true,
-      data: updated,
+      data: updated ? {
+        ...updated,
+        sidebar_visible: updated.state?.house_ui?.sidebar_visible !== false,
+      } : null,
       timestamp: new Date().toISOString(),
     });
   }
