@@ -4093,3 +4093,45 @@ test('an explicit owner denial or expired Doctor action approval resolves the fo
   }
 });
 
+
+
+test('autonomy scheduler clears a stale busy deferral when the turn lane is idle and no work is due', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  const residentId = 'resident-idle-no-work';
+  const settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-09T12:30:00.000Z',
+    lifecycle: {
+      version: 1,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'no_work',
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: residentId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: () => structuredClone(settings),
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { throw new Error('No work is due in this regression test'); } },
+    workStack: stack,
+    turnCoordinator: { getResidentStats: () => ({ active: 0, queued: 0, turn_ids: [] }) },
+    now: clock.now,
+  });
+
+  scheduler.deferredResidents.add(residentId);
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.deepEqual(scheduler.getStats().deferred_busy_residents, [],
+    'the idle resident must not retain a stale Waiting for active turn marker');
+});

@@ -1525,7 +1525,21 @@ export class AutonomyScheduler {
       }
       const dueAt = Date.parse(settings.next_wake_at || '');
       const scheduledDue = autonomyEnabled && lifecycle.mode !== 'asleep' && Number.isFinite(dueAt) && dueAt <= nowMs;
-      if (!hasPendingWork && !scheduledDue) continue;
+      if (!hasPendingWork && !scheduledDue) {
+        // A resident may have been marked deferred while an owner turn was
+        // occupying its FIFO lane. The idle watcher schedules a fresh tick,
+        // but there may be no work due by the time that tick runs. Clear the
+        // transient marker once neither the turn lane nor a human lease is busy.
+        const currentTurnStats = this.turnCoordinator?.getResidentStats?.(resident.id);
+        const turnLaneBusy = (currentTurnStats?.active || 0) > 0 ||
+          (currentTurnStats?.queued || 0) > 0;
+        const humanInteractionActive =
+          this.humanInteractionRegistry?.hasActiveForResident?.(resident.id) === true;
+        if (!turnLaneBusy && !humanInteractionActive) {
+          this.deferredResidents.delete(resident.id);
+        }
+        continue;
+      }
 
       // A visible human conversation holds the resident's attention even
       // between individual messages. The expiring lease aggregates tabs and

@@ -435,3 +435,42 @@ test('owner recovery distinguishes prior-attempt turn lineage from a missing cur
     'the owner-approved continuation must become available when the exact current attempt has no House turn');
   assert.equal(record.blockers.length, 0);
 });
+
+
+test('resident lifecycle only reports deferred-busy while the turn coordinator still has work', () => {
+  const settings = new Map([['resident-a', {
+    enabled: true,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1, mode: 'asleep', phase: 'asleep', reason: 'no_work',
+      desires: [], intentions: [], items: [],
+    },
+  }]]);
+  const storage = {
+    getResident: id => id === 'resident-a' ? { id, status: 'active' } : null,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+  };
+  let turnStats = { active: 0, queued: 0 };
+  const api = new HouseAPI(storage, {
+    turnCoordinator: { getResidentStats: () => ({ ...turnStats }) },
+  });
+  api.autonomyScheduler = {
+    getStats: () => ({
+      running: true,
+      tick_active: false,
+      active_residents: [],
+      deferred_busy_residents: ['resident-a'],
+      pending_wake_residents: [],
+    }),
+  };
+
+  assert.equal(api.getResidentLifecycle('resident-a').data.scheduler.deferred_busy, false,
+    'a leftover scheduler marker is not proof that a turn remains active');
+  turnStats = { active: 1, queued: 0 };
+  assert.equal(api.getResidentLifecycle('resident-a').data.scheduler.deferred_busy, true,
+    'a scheduler deferral remains visible while the turn coordinator confirms the lane is occupied');
+});
