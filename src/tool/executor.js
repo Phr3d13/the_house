@@ -783,7 +783,7 @@ export class ToolExecutor {
              (capability === 'house_doctor' && args.action === 'reconcile_stale_work')
             ? null : provenance.conversation_id,
           description: capability === 'house_workspace_write'
-            ? 'Modify files inside the selected shared directory. Review the share name, relative target path, operation, and proposed content carefully. This approval applies to this one invocation only.'
+            ? `Modify files inside shared directory "${workspaceAccess?.directory?.name || 'selected directory'}" (directory ID ${workspaceAccess?.directory?.id || String(args.directory_id || 'unknown')}). Review the relative target path, operation, and proposed content carefully. This approval applies to this one invocation only.`
             : doctorActionAuditContext
               ? `Doctor report ${doctorActionAuditContext.report_id} requests one-use approval to reconcile exact work item ${doctorActionAuditContext.target_work_item_id} for patient ${doctorActionAuditContext.patient_resident_id}. Review that report in the owner Doctor inbox before deciding. House rechecks the attempt evidence and safety conditions after approval; the patient remains owner-paused and no provider/tool request is replayed.`
               : ({
