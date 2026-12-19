@@ -2142,7 +2142,8 @@ test('runAgencyCycle reports a proven pre-turn exception as safe to retry, not i
   assert.equal(activities.length, 1);
 });
 
-test('runAgencyCycle refuses safe retry when its exact turn lookup is unavailable', async () => {
+test('runAgencyCycle fails closed when its initial exact idempotency lookup is unavailable', async () => {
+  let conversationCreates = 0;
   const storage = {
     getResident: id => ({ id, status: 'active' }),
     getResidentAutonomySettings: () => ({}),
@@ -2150,7 +2151,8 @@ test('runAgencyCycle refuses safe retry when its exact turn lookup is unavailabl
       throw new Error('Simulated exact attempt lookup outage.');
     },
     createConversation() {
-      throw new Error('Simulated conversation setup failure.');
+      conversationCreates += 1;
+      throw new Error('House must not create a conversation after an inconclusive idempotency lookup.');
     },
     addAgencyActivity: activity => activity,
   };
@@ -2166,6 +2168,35 @@ test('runAgencyCycle refuses safe retry when its exact turn lookup is unavailabl
   assert.equal(result.data.outcome_uncertain, true);
   assert.equal(result.data.dispatch_state, 'uncertain');
   assert.notEqual(result.data.safe_to_retry, true);
+  assert.equal(conversationCreates, 0, 'an inconclusive lookup must not create a second attempt');
+});
+
+test('runAgencyCycle keeps an exception outcome uncertain when the catch-path exact lookup fails', async () => {
+  let lookups = 0;
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey() {
+      lookups += 1;
+      if (lookups === 1) return null;
+      throw new Error('Exact attempt lookup failed while reconciling the setup exception.');
+    },
+    createConversation() {
+      throw new Error('Simulated conversation setup failure.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-unknown-catch-failure', { timeout: 60000 }, {
+    idempotency_key: 'unknown-catch-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'unknown-catch-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
 });
 
 test('owner pause prevents scheduler admission and preserves queued work until resume', async () => {
