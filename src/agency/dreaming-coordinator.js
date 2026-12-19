@@ -71,6 +71,15 @@ function isProviderOutcomeUncertain(error) {
     error?.code === 'provider_outcome_uncertain';
 }
 
+function rethrowStageControlError(error, { signal, houseTurn } = {}) {
+  // Preserve provider uncertainty before considering a human-requested yield.
+  // A requested yield is successful only after the broker has confirmed the
+  // provider outcome; the broker marks an unconfirmed cancellation explicitly.
+  if (isProviderOutcomeUncertain(error)) throw error;
+  if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
+  if (signal?.aborted || error?.houseCooperativeYield === true) throw error;
+}
+
 function timestampMs(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
   const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
@@ -599,8 +608,7 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || error?.houseCooperativeYield === true ||
-                isProviderOutcomeUncertain(error)) throw error;
+            rethrowStageControlError(error, { signal: controller.signal, houseTurn });
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
             return [];
           }
@@ -614,8 +622,7 @@ export class DreamingCoordinator {
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
             houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
-            if (controller.signal.aborted || error?.houseCooperativeYield === true ||
-                isProviderOutcomeUncertain(error)) throw error;
+            rethrowStageControlError(error, { signal: controller.signal, houseTurn });
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
             return proposals.slice(0, MAX_EXPERIENCES);
           }
@@ -651,8 +658,7 @@ export class DreamingCoordinator {
           if (!added.duplicate) desires.push(added.desire);
         }
       } catch (error) {
-        if (controller.signal.aborted || error?.houseCooperativeYield === true ||
-            isProviderOutcomeUncertain(error)) throw error;
+        rethrowStageControlError(error, { signal: controller.signal, houseTurn });
         desireError = error.message;
         console.warn(`[House dreaming] Desire formation failed for resident ${residentId}: ${error.message}`);
       }
