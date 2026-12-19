@@ -55,9 +55,11 @@ function residentModel(resident, fallback) {
   };
 }
 
-function isDreamingYieldRequested(houseTurn) {
+function isDreamingYieldRequested(houseTurn, signal = null) {
   return houseTurn?.shouldYield?.() === true ||
-    houseTurn?.cooperativeYieldSignal?.aborted === true;
+    Boolean(houseTurn?.getYieldRequest?.()) ||
+    houseTurn?.cooperativeYieldSignal?.aborted === true ||
+    signal?.reason?.houseCooperativeYield === true;
 }
 
 function createDreamingYieldError(houseTurn) {
@@ -294,8 +296,9 @@ export class DreamingCoordinator {
             ? executionContext.signal.reason
             : new Error('House scheduled Dreaming turn was cancelled'),
         );
+        const cooperativeYieldSignal = executionContext.cooperativeYieldSignal || null;
         const abortFromCooperativeYield = () => {
-          const reason = executionContext.cooperativeYieldSignal.reason;
+          const reason = cooperativeYieldSignal?.reason;
           controller.abort(
             reason instanceof Error ? reason : createDreamingYieldError({
               getYieldRequest: executionContext.getYieldRequest,
@@ -303,18 +306,18 @@ export class DreamingCoordinator {
           );
         };
         executionContext.signal.addEventListener('abort', abortFromTurn, { once: true });
-        executionContext.cooperativeYieldSignal.addEventListener(
+        cooperativeYieldSignal?.addEventListener(
           'abort', abortFromCooperativeYield, { once: true },
         );
         if (executionContext.signal.aborted) abortFromTurn();
-        if (executionContext.cooperativeYieldSignal.aborted) abortFromCooperativeYield();
+        if (cooperativeYieldSignal?.aborted) abortFromCooperativeYield();
         let admissionLease = executionContext.inferenceAdmission || null;
         const houseTurn = {
           id: turnId,
           sessionId,
           shouldYield: executionContext.shouldYield,
           getYieldRequest: executionContext.getYieldRequest,
-          cooperativeYieldSignal: executionContext.cooperativeYieldSignal,
+          cooperativeYieldSignal,
           getAdmissionLease() {
             const state = admissionLease?.getSnapshot?.();
             if (!admissionLease || state?.claimed || state?.released) {
@@ -342,7 +345,7 @@ export class DreamingCoordinator {
           });
         } finally {
           executionContext.signal.removeEventListener('abort', abortFromTurn);
-          executionContext.cooperativeYieldSignal.removeEventListener(
+          cooperativeYieldSignal?.removeEventListener(
             'abort', abortFromCooperativeYield,
           );
         }
@@ -376,7 +379,10 @@ export class DreamingCoordinator {
     }
     const startedAt = Date.now();
     let content = '';
-    if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
+    if (isDreamingYieldRequested(houseTurn, signal)) throw createDreamingYieldError(houseTurn);
+    const inferenceSignal = houseTurn?.cooperativeYieldSignal
+      ? AbortSignal.any([signal, houseTurn.cooperativeYieldSignal])
+      : signal;
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
       await this.broker.execute({
@@ -402,9 +408,7 @@ export class DreamingCoordinator {
       response_format: DREAMING_RESPONSE_SCHEMA,
       tools: [],
       deadline_at: new Date(this.now().getTime() + this.stageTimeoutMs).toISOString(),
-      signal: houseTurn?.cooperativeYieldSignal
-        ? AbortSignal.any([signal, houseTurn.cooperativeYieldSignal])
-        : signal,
+      signal: inferenceSignal,
       }, {
         lane,
         ...(admissionLease ? { admissionLease } : {}),
@@ -415,8 +419,7 @@ export class DreamingCoordinator {
       });
       // The current provider request was allowed to finish. Discard this
       // stage's uncommitted result and yield before starting another request.
-      if (isDreamingYieldRequested(houseTurn) ||
-          signal?.reason?.houseCooperativeYield === true) {
+      if (isDreamingYieldRequested(houseTurn, inferenceSignal)) {
         throw createDreamingYieldError(houseTurn);
       }
       const items = extractJsonArray(content);
@@ -431,13 +434,12 @@ export class DreamingCoordinator {
       // A human interaction may safely abort an in-flight Dreaming request,
       // but only a broker-confirmed backend idle result becomes a yield. An
       // unconfirmed cancellation remains uncertain and must not be hidden.
-      const yieldRequested = isDreamingYieldRequested(houseTurn) ||
-        signal?.reason?.houseCooperativeYield === true;
+      const yieldRequested = isDreamingYieldRequested(houseTurn, inferenceSignal);
       const error = yieldRequested && !isProviderOutcomeUncertain(normalizedError)
         ? createDreamingYieldError(houseTurn)
         : normalizedError;
       if (error !== normalizedError) error.cause = normalizedError;
-      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || isDreamingYieldRequested(houseTurn) || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
+      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || isDreamingYieldRequested(houseTurn, inferenceSignal) || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
       if (error?.houseCooperativeYield === true) {
         houseDebug.log('dreaming', 'stage_yielded', {
