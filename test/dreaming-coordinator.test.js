@@ -385,8 +385,12 @@ test('scheduled Dreaming safely cancels an active provider request for human int
         true,
         'the scheduled House turn must be registered and yieldable while its provider request is active',
       );
+      assert.equal(turnCoordinator.isCooperativeYieldRequested(request.turn_id), true,
+        'the active House turn must retain its cooperative-yield request');
       assert.equal(request.signal.aborted, true,
         'the cooperative signal must reach the active provider request');
+      assert.equal(request.signal.reason?.houseCooperativeYield, true,
+        'the provider cancellation reason must identify a cooperative yield');
       return {
         events: (async function* () { await new Promise(() => {}); })(),
         async cancel() { cancelCalls += 1; return true; },
