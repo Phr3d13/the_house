@@ -85,7 +85,10 @@ function rethrowStageControlError(error, { signal, houseTurn } = {}) {
   // A requested yield is successful only after the broker has confirmed the
   // provider outcome; the broker marks an unconfirmed cancellation explicitly.
   if (isProviderOutcomeUncertain(error)) throw error;
-  if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
+  if (isDreamingYieldRequested(houseTurn) ||
+      signal?.reason?.houseCooperativeYield === true) {
+    throw createDreamingYieldError(houseTurn);
+  }
   if (signal?.aborted || error?.houseCooperativeYield === true) throw error;
 }
 
@@ -291,8 +294,20 @@ export class DreamingCoordinator {
             ? executionContext.signal.reason
             : new Error('House scheduled Dreaming turn was cancelled'),
         );
+        const abortFromCooperativeYield = () => {
+          const reason = executionContext.cooperativeYieldSignal.reason;
+          controller.abort(
+            reason instanceof Error ? reason : createDreamingYieldError({
+              getYieldRequest: executionContext.getYieldRequest,
+            }),
+          );
+        };
         executionContext.signal.addEventListener('abort', abortFromTurn, { once: true });
+        executionContext.cooperativeYieldSignal.addEventListener(
+          'abort', abortFromCooperativeYield, { once: true },
+        );
         if (executionContext.signal.aborted) abortFromTurn();
+        if (executionContext.cooperativeYieldSignal.aborted) abortFromCooperativeYield();
         let admissionLease = executionContext.inferenceAdmission || null;
         const houseTurn = {
           id: turnId,
@@ -327,6 +342,9 @@ export class DreamingCoordinator {
           });
         } finally {
           executionContext.signal.removeEventListener('abort', abortFromTurn);
+          executionContext.cooperativeYieldSignal.removeEventListener(
+            'abort', abortFromCooperativeYield,
+          );
         }
       });
       await this.#settleScheduledTurnResult(turnId, sessionId, result);
@@ -397,7 +415,10 @@ export class DreamingCoordinator {
       });
       // The current provider request was allowed to finish. Discard this
       // stage's uncommitted result and yield before starting another request.
-      if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
+      if (isDreamingYieldRequested(houseTurn) ||
+          signal?.reason?.houseCooperativeYield === true) {
+        throw createDreamingYieldError(houseTurn);
+      }
       const items = extractJsonArray(content);
       const stage = { stage: purpose, request_id: requestId, status: 'completed', elapsed_ms: Date.now() - startedAt, item_count: items.length };
       stageResults.push(stage);
@@ -410,7 +431,9 @@ export class DreamingCoordinator {
       // A human interaction may safely abort an in-flight Dreaming request,
       // but only a broker-confirmed backend idle result becomes a yield. An
       // unconfirmed cancellation remains uncertain and must not be hidden.
-      const error = isDreamingYieldRequested(houseTurn) && !isProviderOutcomeUncertain(normalizedError)
+      const yieldRequested = isDreamingYieldRequested(houseTurn) ||
+        signal?.reason?.houseCooperativeYield === true;
+      const error = yieldRequested && !isProviderOutcomeUncertain(normalizedError)
         ? createDreamingYieldError(houseTurn)
         : normalizedError;
       if (error !== normalizedError) error.cause = normalizedError;
@@ -641,7 +664,10 @@ export class DreamingCoordinator {
       // A stage callback can finish at the same moment a human interaction
       // requests a yield. Re-check at the pipeline boundary so reflection
       // cannot be downgraded to a partial run or proceed into desire formation.
-      if (isDreamingYieldRequested(houseTurn)) throw createDreamingYieldError(houseTurn);
+      if (isDreamingYieldRequested(houseTurn) ||
+          controller.signal.reason?.houseCooperativeYield === true) {
+        throw createDreamingYieldError(houseTurn);
+      }
       // Dreams may surface a small number of grounded, actionable desires.
       // A desire is not a task assigned by House: it is a resident-owned reason
       // to wake and choose what to pursue next. Empty output is a valid result.
