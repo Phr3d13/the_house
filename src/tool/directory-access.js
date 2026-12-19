@@ -149,33 +149,51 @@ export class DirectoryAccessManager {
    * enabled for residents who previously lacked workspace access.
    */
   async initializeLegacyWorkspace(rootDir) {
-    if (this.storage.getSharedDirectory(LEGACY_DIRECTORY_ID)) {
-      return { created: false, directory_id: LEGACY_DIRECTORY_ID };
-    }
     try {
       const validated = await this.#validatePath(rootDir);
-      const directory = this.storage.createSharedDirectory({
-        id: LEGACY_DIRECTORY_ID,
-        name: 'Existing workspace',
-        canonical_path: validated.canonical_path,
-        source: 'legacy_workspace',
-      });
-      const residents = this.storage.listResidents({ page: 1, perPage: 5000 }).data || [];
-      let grantsCreated = 0;
-      for (const resident of residents) {
-        const canRead = READ_CAPABILITIES.some(capability =>
-          this.storage.isResidentCapabilityEnabled(resident.id, capability),
-        );
-        const canWrite = this.storage.isResidentCapabilityEnabled(resident.id, 'house_workspace_write');
-        if (!canRead && !canWrite) continue;
-        this.storage.setSharedDirectoryGrant(
-          directory.id,
-          resident.id,
-          canWrite ? 'read_write' : 'read',
-        );
-        grantsCreated += 1;
+      const database = this.storage.getDatabase?.();
+      let transactionStarted = false;
+      try {
+        if (database?.exec) {
+          database.exec('BEGIN IMMEDIATE');
+          transactionStarted = true;
+        }
+        // Recheck inside the transaction. The legacy record and its imported
+        // capability-derived grants are committed atomically, so a crash
+        // cannot leave a half-migrated root that future startups skip.
+        if (this.storage.getSharedDirectory(LEGACY_DIRECTORY_ID)) {
+          if (transactionStarted) database.exec('COMMIT');
+          return { created: false, directory_id: LEGACY_DIRECTORY_ID };
+        }
+        const directory = this.storage.createSharedDirectory({
+          id: LEGACY_DIRECTORY_ID,
+          name: 'Existing workspace',
+          canonical_path: validated.canonical_path,
+          source: 'legacy_workspace',
+        });
+        const residents = this.storage.listResidents({ page: 1, perPage: 5000 }).data || [];
+        let grantsCreated = 0;
+        for (const resident of residents) {
+          const canRead = READ_CAPABILITIES.some(capability =>
+            this.storage.isResidentCapabilityEnabled(resident.id, capability),
+          );
+          const canWrite = this.storage.isResidentCapabilityEnabled(resident.id, 'house_workspace_write');
+          if (!canRead && !canWrite) continue;
+          this.storage.setSharedDirectoryGrant(
+            directory.id,
+            resident.id,
+            canWrite ? 'read_write' : 'read',
+          );
+          grantsCreated += 1;
+        }
+        if (transactionStarted) database.exec('COMMIT');
+        return { created: true, directory_id: directory.id, grants_created: grantsCreated };
+      } catch (error) {
+        if (transactionStarted) {
+          try { database.exec('ROLLBACK'); } catch {}
+        }
+        throw error;
       }
-      return { created: true, directory_id: directory.id, grants_created: grantsCreated };
     } catch (error) {
       // A missing or newly protected legacy root must not prevent House startup.
       return { created: false, error: error.message };

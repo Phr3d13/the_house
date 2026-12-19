@@ -281,9 +281,11 @@ export class HouseServer {
     this.modelSpaceRuntimeRoot = options.modelSpaceRuntimeRoot ||
       process.env.HOUSE_MODEL_SPACE_RUNTIME_ROOT ||
       resolve(this.dataDir, 'model-space', 'runtimes');
-    this.workspaceRoot = options.workspaceRoot ||
+    this.workspaceRoot = resolve(
+      options.workspaceRoot ||
       process.env.HOUSE_WORKSPACE_ROOT ||
-      resolve(SERVER_SOURCE_DIR, '..');
+      resolve(SERVER_SOURCE_DIR, '..'),
+    );
     this.directoryAccessManager = new DirectoryAccessManager({
       storage: this.storage,
       protectedPaths: [
