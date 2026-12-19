@@ -1722,6 +1722,64 @@ test('a long sleeping-resident Dreaming run does not block admission for other r
   await scheduler.stop();
 });
 
+
+test('scheduled Dreaming settles its lifecycle without referencing scheduler-local predicates', async () => {
+  const clock = fakeClock('2026-12-09T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'no_pending_work',
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-dream-post-settle', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    dreamingCoordinator: {
+      async runIfDue() {
+        return { status: 'skipped', reason: 'not_enough_new_experience' };
+      },
+    },
+    api: { async runAgencyCycle() { throw new Error('No work should be dispatched.'); } },
+  });
+
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(' '));
+  try {
+    scheduler.start();
+    await scheduler.tick();
+    for (let index = 0; index < 50 && scheduler.dreamingRuns.size > 0; index += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await scheduler.stop();
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(settings.lifecycle.phase, 'asleep');
+  assert.equal(settings.lifecycle.reason, 'dreaming_complete_no_desire');
+  assert.equal(errors.length, 0, 'post-Dreaming lifecycle settlement should not fail');
+});
+
 test('a dream-created desire wakes a sleeping resident into one bounded work turn', async () => {
   const clock = fakeClock('2026-12-09T12:00:00.000Z');
   let settings = {
@@ -2055,6 +2113,139 @@ test('scheduler wake admission ignores a same-turn continuation but accepts a la
 });
 
 
+
+test('runAgencyCycle reports a proven pre-turn exception as safe to retry, not interrupted work', async () => {
+  const activities = [];
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey: () => null,
+    createConversation() {
+      throw new Error('Simulated conversation setup failure before turn creation.');
+    },
+    addAgencyActivity: activity => {
+      activities.push(activity);
+      return activity;
+    },
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-pre-turn-failure', { timeout: 60000 }, {
+    idempotency_key: 'pre-turn-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'pre-turn-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_NOT_DISPATCHED');
+  assert.equal(result.data.dispatch_state, 'not_dispatched');
+  assert.equal(result.data.safe_to_retry, true);
+  assert.equal(activities.length, 1);
+});
+
+test('runAgencyCycle fails closed when its initial exact idempotency lookup is unavailable', async () => {
+  let conversationCreates = 0;
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey() {
+      throw new Error('Simulated exact attempt lookup outage.');
+    },
+    createConversation() {
+      conversationCreates += 1;
+      throw new Error('House must not create a conversation after an inconclusive idempotency lookup.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-unknown-pre-turn-failure', { timeout: 60000 }, {
+    idempotency_key: 'unknown-pre-turn-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'unknown-pre-turn-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
+  assert.notEqual(result.data.safe_to_retry, true);
+  assert.equal(conversationCreates, 0, 'an inconclusive lookup must not create a second attempt');
+});
+
+
+test('runAgencyCycle fails closed when a terminal turn recovery journal cannot be inspected', async () => {
+  let lookups = 0;
+  const terminalTurn = {
+    id: 'agency-cycle-journal-unreadable-turn',
+    resident_id: 'resident-journal-unreadable',
+    conversation_id: 'agency-cycle-journal-unreadable-conversation',
+    idempotency_key: 'journal-unreadable-attempt',
+    status: 'failed',
+    error: 'A setup step failed after the House turn was created.',
+  };
+  let settings = {};
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({ ...settings }),
+    updateResidentAutonomySettings: (_id, value) => { settings = { ...value }; },
+    getConversationTurnByIdempotencyKey() {
+      lookups += 1;
+      return lookups === 1 ? null : terminalTurn;
+    },
+    createConversation: input => ({
+      id: 'agency-cycle-journal-unreadable-conversation',
+      resident_id: input.resident_id,
+      kind: input.kind,
+    }),
+    listConversationTurnToolCalls() {
+      throw new Error('Simulated capability journal read failure.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  api.addConversationMessage = async () => {
+    throw new Error('Simulated post-turn setup failure.');
+  };
+  const result = await api.runAgencyCycle('resident-journal-unreadable', { timeout: 60000 }, {
+    idempotency_key: 'journal-unreadable-attempt',
+    source: 'autonomy',
+    work_item: { id: 'journal-unreadable-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
+  assert.match(result.data.recovery_inspection_error, /capability journal read failure/);
+});
+
+test('runAgencyCycle keeps an exception outcome uncertain when the catch-path exact lookup fails', async () => {
+  let lookups = 0;
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    getResidentAutonomySettings: () => ({}),
+    getConversationTurnByIdempotencyKey() {
+      lookups += 1;
+      if (lookups === 1) return null;
+      throw new Error('Exact attempt lookup failed while reconciling the setup exception.');
+    },
+    createConversation() {
+      throw new Error('Simulated conversation setup failure.');
+    },
+    addAgencyActivity: activity => activity,
+  };
+  const api = new HouseAPI(storage, { runtime: { isInitialized: true } });
+  const result = await api.runAgencyCycle('resident-unknown-catch-failure', { timeout: 60000 }, {
+    idempotency_key: 'unknown-catch-failure-attempt',
+    source: 'autonomy',
+    work_item: { id: 'unknown-catch-failure-work', type: 'continuation', payload: {} },
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'AGENCY_CYCLE_OUTCOME_UNKNOWN');
+  assert.equal(result.data.outcome_uncertain, true);
+  assert.equal(result.data.dispatch_state, 'uncertain');
+});
+
 test('owner pause prevents scheduler admission and preserves queued work until resume', async () => {
   const clock = fakeClock('2026-12-11T20:00:00.000Z');
   let settings = {
@@ -2094,6 +2285,141 @@ test('owner pause prevents scheduler admission and preserves queued work until r
   await scheduler.stop();
   assert.equal(calls, 1);
   assert.equal(stack.list('resident-paused').items.find(item => item.id === 'paused-work').status, 'completed');
+});
+
+
+test('owner pause racing with autonomy dispatch preserves the claimed work for resume', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-11T19:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-pause-race', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-pause-race', {
+    id: 'pause-race-work',
+    type: 'continuation',
+    source_id: 'event:pause-race',
+    payload: { reason: 'preserve this task through an owner pause' },
+  });
+
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        if (calls === 1) {
+          // Simulate the owner pausing after the scheduler's final pre-dispatch
+          // check but before the API admits the cycle.
+          await stack.setOwnerPaused(
+            'resident-pause-race', true, 'owner pause raced with dispatch',
+          );
+          return {
+            success: false,
+            code: 'RESIDENT_PAUSED',
+            error: 'Resident autonomy is paused by the owner.',
+          };
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let lifecycle = stack.list('resident-pause-race');
+  assert.equal(calls, 1);
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(
+    lifecycle.items.find(item => item.id === 'pause-race-work').status,
+    'pending',
+    'a cycle refused by the pause gate never started and must not create an interrupted checkpoint',
+  );
+  assert.equal(settings.last_status, 'owner_paused');
+
+  await stack.setOwnerPaused('resident-pause-race', false);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  lifecycle = stack.list('resident-pause-race');
+  assert.equal(calls, 2, 'the original task should resume after the owner clears the pause');
+  assert.equal(
+    lifecycle.items.find(item => item.id === 'pause-race-work').status,
+    'completed',
+  );
+});
+
+
+test('autonomy defers a cycle already in progress without failing the work item', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-11T19:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-cycle-busy', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-cycle-busy', {
+    id: 'cycle-busy-work',
+    type: 'continuation',
+    source_id: 'event:cycle-busy',
+    payload: { reason: 'preserve work while another cycle owns admission' },
+  });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            success: false,
+            code: 'AGENCY_CYCLE_IN_PROGRESS',
+            error: 'A planning cycle is already running for this resident.',
+          };
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let item = stack.list('resident-cycle-busy').items.find(entry => entry.id === 'cycle-busy-work');
+  assert.equal(calls, 1);
+  assert.equal(item.status, 'pending');
+  assert.equal(settings.last_status, 'retry_scheduled');
+  assert.equal(settings.last_error, null);
+  assert.equal(Date.parse(item.available_at), Date.parse('2026-12-11T20:00:05.000Z'));
+
+  clock.advance(5000);
+  await scheduler.tick();
+  await scheduler.stop();
+  item = stack.list('resident-cycle-busy').items.find(entry => entry.id === 'cycle-busy-work');
+  assert.equal(calls, 2);
+  assert.equal(item.status, 'completed');
 });
 
 test('owner lifecycle pause and resume are durable and do not override resident rest', async t => {

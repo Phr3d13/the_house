@@ -992,6 +992,9 @@ export class HouseTextResidentRuntime {
     const sensoryEvidence = [];
     let pendingResidentVisionEvidence = [];
     const executedCapabilities = [];
+    // Only completed non-read-only capability calls can make a fresh work-item
+    // attempt unsafe. Successful reads are durable evidence, not side effects.
+    let completedMutatingCapability = false;
     const availableCapabilities = Array.isArray(request.available_capabilities)
       ? request.available_capabilities : [];
     const catalogMode = typeof request.capability_catalog === 'function' &&
@@ -1384,7 +1387,7 @@ export class HouseTextResidentRuntime {
         tool_call_count: toolCalls.length,
         inference_invocations: inferenceInvocations,
       });
-      error.houseRuntimeSideEffects = executedCapabilities.length > 0;
+      error.houseRuntimeSideEffects = completedMutatingCapability;
       return error;
     };
     const seenCallIds = new Set();
@@ -1730,6 +1733,7 @@ export class HouseTextResidentRuntime {
       }
       if (durableCapabilityResult?.success === true) {
         executedCapabilities.push(Object.freeze({ name: call.name, call_id: call.id, status: 'succeeded' }));
+        if (capabilityMayHaveChangedHouse) completedMutatingCapability = true;
       }
       toolCalls.push(call.name);
       return capabilityResult;
@@ -2836,7 +2840,7 @@ export class HouseTextResidentRuntime {
       // A failed inference after a successful capability may have followed an
       // externally visible side effect. Autonomy recovery must not replay that
       // work item automatically without an explicit reconciliation step.
-      error.houseRuntimeSideEffects = executedCapabilities.length > 0;
+      error.houseRuntimeSideEffects = completedMutatingCapability;
       if (error?.code === 'inference_cancellation_unconfirmed' ||
           error?.cancellationConfirmed === false) {
         error.houseRuntimeOutcomeUncertain = true;

@@ -571,6 +571,121 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.deepEqual(second, { status: 'skipped', reason: 'minimum_interval_not_elapsed', experience_count: 0 });
 });
 
+
+
+test('Dreaming classifies the provider-attempt running-turn guard as a parent lifecycle failure', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: 'provider-turn-guard-' + index,
+    content: 'Recorded experience ' + index,
+    occurred_at: '2026-12-10T0' + index + ':00:00.000Z',
+  }));
+  const storage = makeStorage({ events });
+  const broker = responseBroker({
+    onExecute(request) {
+      const payload = JSON.parse(request.messages[1].content);
+      if (payload.purpose === 'reflect_batch') {
+        storage.turns.get(request.turn_id).status = 'completed';
+        throw new Error("Provider attempt must belong to the resident's running House turn");
+      }
+    },
+  });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:45:00.000Z'),
+    minIntervalMs: 24 * 60 * 60 * 1000,
+    minExperiences: 5,
+  });
+
+  await assert.rejects(
+    coordinator.runManual('resident-a', {
+      conversation_id: 'conversation-manual',
+      turn_id: 'turn-manual',
+      source_message_id: 'message-manual',
+    }),
+    error => {
+      assert.equal(error.code, 'dreaming_parent_turn_not_running');
+      assert.equal(error.houseTurnNotRunning, true);
+      assert.equal(error.houseTurnState.observed_status, 'completed');
+      assert.match(error.cause?.message || '', /Provider attempt must belong/);
+      return true;
+    },
+  );
+  assert.equal(broker.requests.length, 1);
+  assert.equal(
+    storage.db.prepare('SELECT status FROM memory_dreaming_runs').get().status,
+    'failed',
+  );
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'failed');
+});
+
+test('Dreaming stops when its parent House turn becomes terminal between stages', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: 'turn-ended-during-dream-' + index,
+    content: 'Recorded experience ' + index,
+    occurred_at: '2026-12-10T0' + index + ':00:00.000Z',
+  }));
+  const storage = makeStorage({ events });
+  let parentTurnEnded = false;
+  const broker = responseBroker({
+    onExecute(request) {
+      const payload = JSON.parse(request.messages[1].content);
+      if (payload.purpose === 'reflect_batch' && !parentTurnEnded) {
+        parentTurnEnded = true;
+        storage.turns.get(request.turn_id).status = 'completed';
+      }
+    },
+  });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:45:00.000Z'),
+    minIntervalMs: 24 * 60 * 60 * 1000,
+    minExperiences: 5,
+  });
+
+  await assert.rejects(
+    coordinator.runManual('resident-a', {
+      conversation_id: 'conversation-manual',
+      turn_id: 'turn-manual',
+      source_message_id: 'message-manual',
+    }),
+    error => {
+      assert.equal(error.code, 'dreaming_parent_turn_not_running');
+      assert.equal(error.houseTurnNotRunning, true);
+      assert.deepEqual(error.houseTurnState, {
+        turn_id: 'turn-manual',
+        resident_id: 'resident-a',
+        observed_resident_id: 'resident-a',
+        observed_status: 'completed',
+      });
+      return true;
+    },
+  );
+
+  assert.equal(broker.requests.length, 1,
+    'no later reflection or desire stage may dispatch against a terminal parent turn');
+  assert.equal(broker.requests[0].turn_id, 'turn-manual');
+  assert.equal(
+    storage.db.prepare('SELECT status FROM memory_dreaming_runs').get().status,
+    'failed',
+    'the Dreaming run is recorded as failed rather than a misleading partial completion',
+  );
+  assert.equal(
+    storage.getResidentAutonomySettings('resident-a').last_dream_status,
+    'failed',
+  );
+  assert.equal(
+    storage.db.prepare('SELECT COUNT(*) AS count FROM memory_dreaming_cursors').get().count,
+    0,
+    'an invalidated parent turn must not advance the Dreaming experience cursor',
+  );
+});
+
 test('resident-initiated dreaming bypasses scheduled autonomy, interval, and experience thresholds', async () => {
   const storage = makeStorage({
     events: [{

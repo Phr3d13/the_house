@@ -232,24 +232,9 @@ export class AutonomyScheduler {
         lifecycle = this.workStack.list(residentId);
       };
 
-      // The total run deadline is authoritative even when its lifecycle item
-      // is still pending or holds an unexpired lease. Check it before deciding
-      // that outstanding work should keep the run queued.
-      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
-        for (const item of this.workStack.list(residentId).items.filter(entry =>
-          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
-          await this.workStack.settlePending(residentId, item.id, 'failed', {
-            reason: 'work_run_deadline_expired', work_run_id: run.id,
-          });
-        }
-        this.storage.updateWorkRun(run.id, {
-          status: 'expired',
-          error: 'The approved work run reached its total time budget.',
-        });
-        lifecycle = this.workStack.list(residentId);
-        continue;
-      }
-
+      // A deadline stops admission of new slices, but it must not bypass
+      // reconciliation of the preceding slice's exact provider/tool outcome.
+      // Keep this decision below the shared uncertainty checks.
       // A live claim still belongs to an active worker. Expired claims,
       // however, must be reconciled even when another slice is already pending;
       // otherwise pending work can hide an ambiguous lease and run beside it.
@@ -389,6 +374,21 @@ export class AutonomyScheduler {
         continue;
       }
 
+      if (Number.isFinite(deadlineMs) && deadlineMs <= now.getTime()) {
+        for (const item of this.workStack.list(residentId).items.filter(entry =>
+          workRunIdFor(entry) === run.id && ['pending', 'claimed'].includes(entry.status))) {
+          await this.workStack.settlePending(residentId, item.id, 'failed', {
+            reason: 'work_run_deadline_expired', work_run_id: run.id,
+          });
+        }
+        this.storage.updateWorkRun(run.id, {
+          status: 'expired',
+          error: 'The approved work run reached its total time budget.',
+        });
+        lifecycle = this.workStack.list(residentId);
+        continue;
+      }
+
       // A newly claimed slice may have crashed before creating its own turn.
       // Still inspect the run's previous turn before returning that item to the
       // scheduler; it may carry an unresolved outcome from an earlier slice.
@@ -523,6 +523,45 @@ export class AutonomyScheduler {
     this.dreamingCoordinator = coordinator;
   }
 
+  #isRecoverableWorkItem(item, nowMs = this.now().getTime()) {
+    if (item?.status === 'claimed') {
+      const expiresAt = Date.parse(item.lease_expires_at || '');
+      // Missing or malformed expiry data cannot prove that a worker still
+      // owns the lease. Recover it rather than strand the item forever.
+      return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
+    }
+    if (item?.status !== 'pending') return false;
+    if (!item.available_at) return true;
+    const availableAt = Date.parse(item.available_at);
+    return !Number.isFinite(availableAt) || availableAt <= nowMs;
+  }
+
+  #isRunnableWorkItem(residentId, item, {
+    autonomyEnabled,
+    ownerApprovedRecoveryId = null,
+  } = {}) {
+    if (ownerApprovedRecoveryId && item?.id === ownerApprovedRecoveryId) {
+      return item.type === 'continuation' &&
+        typeof item.payload?.recovery_checkpoint_id === 'string';
+    }
+    if (item?.type === 'social_request') {
+      const socialRequest = this.#inspectSocialRequestWorkItem(residentId, item);
+      if (!autonomyEnabled || !socialRequest ||
+          this.storage.isResidentCapabilityEnabled?.(residentId, socialRequest.capability) !== true) return false;
+      return socialRequest.requestKind !== 'message' ||
+        this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
+    }
+    if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
+      // Doctor work is sensitive operational authority. Re-check the explicit
+      // grant at dispatch time so revocation leaves pages pending.
+      return autonomyEnabled &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_doctor') === true;
+    }
+    if (!isWorkRunWorkItem(item)) return autonomyEnabled;
+    const run = this.storage.getWorkRun?.(workRunIdFor(item));
+    return Boolean(run && ['queued', 'running'].includes(run.status));
+  }
+
   #startScheduledDreaming(residentId) {
     if (this.dreamingRuns.has(residentId) || !this.isRunning || this.isStopping) return false;
     let shouldWakeAfterDream = false;
@@ -545,9 +584,19 @@ export class AutonomyScheduler {
       if (this.isRunning && !this.isStopping) {
         try {
           const lifecycle = this.workStack.list(residentId);
+          const settings = this.storage.getResidentAutonomySettings(residentId) || {};
+          const autonomyEnabled = settings.enabled === true;
+          const ownerApprovedRecoveryId = lifecycle.owner_paused === true &&
+            lifecycle.system_paused !== true &&
+            typeof lifecycle.owner_approved_work_item_id === 'string'
+            ? lifecycle.owner_approved_work_item_id : null;
+          const nowMs = this.now().getTime();
           const pendingWork = lifecycle.items
-            .filter(isRecoverable)
-            .filter(isRunnableWorkItem);
+            .filter(item => this.#isRecoverableWorkItem(item, nowMs))
+            .filter(item => this.#isRunnableWorkItem(residentId, item, {
+              autonomyEnabled, ownerApprovedRecoveryId,
+            }))
+            .filter(item => !ownerApprovedRecoveryId || item.id === ownerApprovedRecoveryId);
           if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
             const phaseReason = result?.yielded
               ? 'dreaming_yielded_for_human_interaction'
@@ -1287,40 +1336,10 @@ export class AutonomyScheduler {
       // A still-live lease belongs to the previous bounded worker. Wait for
       // expiry before recovering it; never start a second slice alongside it.
       if (hasUnexpiredClaim) continue;
-      const isRecoverable = item => {
-        if (item.status === 'claimed') {
-          const expiresAt = Date.parse(item.lease_expires_at || '');
-          // Missing or malformed expiry data cannot prove that a worker still
-          // owns the lease. Recover it rather than strand the item forever.
-          return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
-        }
-        if (item.status !== 'pending') return false;
-        if (!item.available_at) return true;
-        const availableAt = Date.parse(item.available_at);
-        return !Number.isFinite(availableAt) || availableAt <= nowMs;
-      };
-      const isRunnableWorkItem = item => {
-        if (ownerApprovedRecoveryId && item.id === ownerApprovedRecoveryId) {
-          return item.type === 'continuation' &&
-            typeof item.payload?.recovery_checkpoint_id === 'string';
-        }
-        if (item.type === 'social_request') {
-          const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, item);
-          if (!autonomyEnabled || !socialRequest ||
-              this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
-          return socialRequest.requestKind !== 'message' ||
-            this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
-        }
-        if (item.type === 'doctor_page' || item.type === 'doctor_action') {
-          // Doctor work is sensitive operational authority. Re-check the
-          // explicit grant at dispatch time so revocation leaves pages pending.
-          return autonomyEnabled &&
-            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') === true;
-        }
-        if (!isWorkRunWorkItem(item)) return autonomyEnabled;
-        const run = this.storage.getWorkRun?.(workRunIdFor(item));
-        return run && ['queued', 'running'].includes(run.status);
-      };
+      const isRecoverable = item => this.#isRecoverableWorkItem(item, nowMs);
+      const isRunnableWorkItem = item => this.#isRunnableWorkItem(resident.id, item, {
+        autonomyEnabled, ownerApprovedRecoveryId,
+      });
       let pendingWork = lifecycle.items
         .filter(isRecoverable)
         .filter(isRunnableWorkItem)
@@ -1800,10 +1819,26 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
+        // These API responses mean this slice was refused before it could
+        // start. Preserve the claimed work for the owner/system to resume; do
+        // not turn a pause race or newly-created safety hold into failed work.
+        const admissionPaused = [
+          'RESIDENT_OWNER_PAUSED',
+          'RESIDENT_PAUSED',
+          'SYSTEM_PAUSED',
+          'PROVIDER_OUTCOME_UNCERTAIN',
+          'CAPABILITY_OUTCOME_UNCERTAIN',
+        ].includes(result?.code);
+        const admissionDeferred = [
+          'AGENCY_CYCLE_IN_PROGRESS',
+          'RESIDENT_RUNTIME_NOT_READY',
+          'RESIDENT_NOT_ACTIVE',
+        ].includes(result?.code);
         let cycleStatus = yieldedForHuman ? 'yielded' :
-          result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
-            outcomeUncertain ? 'failed' :
-              result?.success ? (result.data?.status || 'completed') : 'failed';
+          admissionPaused ? 'paused' :
+            admissionDeferred ? 'deferred_busy' :
+              outcomeUncertain ? 'failed' :
+                result?.success ? (result.data?.status || 'completed') : 'failed';
         const doctorPageReportVerified = workItem.type === 'doctor_page' &&
           hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
         const doctorPageNeedsReview = workItem.type === 'doctor_page' && !doctorPageReportVerified;
@@ -1816,29 +1851,32 @@ export class AutonomyScheduler {
           // Durable, provenance-checked House records are the completion proof
           // even if the conversational turn was interrupted after the commit.
           cycleStatus = 'completed';
-        } else if (doctorWorkItemNeedsReview && !['yielded', 'paused'].includes(cycleStatus)) {
+        } else if (doctorWorkItemNeedsReview &&
+                   !['yielded', 'paused', 'deferred_busy'].includes(cycleStatus)) {
           // Narrative-only, cancelled, or failed turns must not consume a
           // mandatory review or an owner-authorized follow-up page.
           cycleStatus = 'failed';
         }
-        const cycleError = doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
-          ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
-          : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
-            ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
-            : result?.data?.error || result?.error ||
-              (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+        const cycleError = cycleStatus === 'deferred_busy' ? null
+          : doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+            ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
+            : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+              ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
+              : result?.data?.error || result?.error ||
+                (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         // Doctor pages stay pending until a matching House receipt exists.
         // Follow-up pages stay pending until an exact action result or an
         // explicit owner denial/approval expiry is durably recorded.
         // Unknown provider outcomes never receive an automatic retry deadline.
         const retryScheduled = doctorWorkItemNeedsReview
           ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
-          : cycleStatus === 'failed' &&
-            result?.data?.safe_to_retry === true &&
-            workItem.attempts < 3;
+          : cycleStatus === 'deferred_busy' ||
+            (cycleStatus === 'failed' &&
+              result?.data?.safe_to_retry === true &&
+              workItem.attempts < 3);
         const retryDelayMs = doctorWorkItemNeedsReview
           ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
-          : Math.min(60_000, 5_000 * (2 ** Math.max(0, workItem.attempts - 1)));
+          : Math.min(60_000, 5_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 4)));
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;

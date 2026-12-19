@@ -82,11 +82,32 @@ function isProviderOutcomeUncertain(error) {
     error?.code === 'provider_outcome_uncertain';
 }
 
+function createParentTurnNotRunningError(
+  residentId, turnId, purpose, { turn = null, lookupError = null, cause = null } = {},
+) {
+  const observedStatus = lookupError ? 'unavailable' : turn?.status || 'missing';
+  const observedResident = turn?.resident_id || null;
+  const error = new Error(
+    `Dreaming ${purpose} stopped because parent House turn ${turnId} is not verifiably running (observed status: ${observedStatus}).`,
+    cause ? { cause } : undefined,
+  );
+  error.code = 'dreaming_parent_turn_not_running';
+  error.houseTurnNotRunning = true;
+  error.houseTurnState = {
+    turn_id: turnId,
+    resident_id: residentId,
+    observed_resident_id: observedResident,
+    observed_status: observedStatus,
+    ...(lookupError ? { lookup_error: lookupError.message } : {}),
+  };
+  return error;
+}
+
 function rethrowStageControlError(error, { signal, houseTurn } = {}) {
   // Preserve provider uncertainty before considering a human-requested yield.
   // A requested yield is successful only after the broker has confirmed the
   // provider outcome; the broker marks an unconfirmed cancellation explicitly.
-  if (isProviderOutcomeUncertain(error)) throw error;
+  if (isProviderOutcomeUncertain(error) || error?.houseTurnNotRunning === true) throw error;
   if (isDreamingYieldRequested(houseTurn) ||
       signal?.reason?.houseCooperativeYield === true) {
     throw createDreamingYieldError(houseTurn);
@@ -391,6 +412,19 @@ export class DreamingCoordinator {
       : signal;
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
+      let parentTurn = null;
+      let parentTurnLookupError = null;
+      try {
+        parentTurn = this.storage.getConversationTurn?.(turnId) || null;
+      } catch (error) {
+        parentTurnLookupError = error;
+      }
+      if (parentTurnLookupError || !parentTurn ||
+          parentTurn.resident_id !== residentId || parentTurn.status !== 'running') {
+        throw createParentTurnNotRunningError(residentId, turnId, purpose, {
+          turn: parentTurn, lookupError: parentTurnLookupError,
+        });
+      }
       await this.broker.execute({
       request_id: requestId,
       turn_id: turnId,
@@ -434,9 +468,24 @@ export class DreamingCoordinator {
       houseDebug.log('dreaming', 'stage_completed', { session_id: sessionId, resident_id: residentId, ...stage });
       return items;
     } catch (cause) {
-      const normalizedError = cause instanceof SyntaxError
-        ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
-        : cause;
+      const isParentTurnGuardFailure =
+        cause?.message === "Provider attempt must belong to the resident's running House turn";
+      let parentTurn = null;
+      let parentTurnLookupError = null;
+      if (isParentTurnGuardFailure) {
+        try {
+          parentTurn = this.storage.getConversationTurn?.(turnId) || null;
+        } catch (error) {
+          parentTurnLookupError = error;
+        }
+      }
+      const normalizedError = isParentTurnGuardFailure
+        ? createParentTurnNotRunningError(residentId, turnId, purpose, {
+            turn: parentTurn, lookupError: parentTurnLookupError, cause,
+          })
+        : cause instanceof SyntaxError
+          ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
+          : cause;
       // A human interaction may safely abort an in-flight Dreaming request,
       // but only a broker-confirmed backend idle result becomes a yield. An
       // unconfirmed cancellation remains uncertain and must not be hidden.

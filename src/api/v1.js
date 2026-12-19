@@ -3543,10 +3543,22 @@ export class HouseAPI {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (resident.status && resident.status !== 'active') {
-      return { success: false, error: 'Resident is not active', timestamp: new Date().toISOString() };
+      return {
+        success: false,
+        code: 'RESIDENT_NOT_ACTIVE',
+        error: 'Resident is not active',
+        data: { dispatch_state: 'not_dispatched' },
+        timestamp: new Date().toISOString(),
+      };
     }
     if (!this.runtime?.isInitialized) {
-      return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+      return {
+        success: false,
+        code: 'RESIDENT_RUNTIME_NOT_READY',
+        error: 'Resident runtime is not initialized',
+        data: { dispatch_state: 'not_dispatched' },
+        timestamp: new Date().toISOString(),
+      };
     }
 
     const workItem = options.work_item && typeof options.work_item === 'object'
@@ -3707,9 +3719,22 @@ export class HouseAPI {
     // Lightweight storage adapters used by validation/isolated tests may
     // not implement durable idempotency lookup. In that case, continue with
     // the normal single-cycle guard rather than failing before input validation.
-    const existingTurn = typeof this.storage.getConversationTurnByIdempotencyKey === 'function'
-      ? this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey)
-      : null;
+    let existingTurn = null;
+    if (typeof this.storage.getConversationTurnByIdempotencyKey === 'function') {
+      try {
+        existingTurn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey) || null;
+      } catch (error) {
+        // If exact idempotency evidence is unavailable, never start a new turn
+        // that could duplicate an earlier attempt we cannot see.
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: error?.message || 'The exact agency-cycle attempt lookup failed.',
+          data: { status: 'failed', outcome_uncertain: true, dispatch_state: 'uncertain' },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
     if (existingTurn) {
       // A retry with the same key returns the durable attempt as-is. Do not
       // regenerate the work prompt or pass it through message creation: after
@@ -3927,20 +3952,125 @@ export class HouseAPI {
         } : result.data,
       };
     } catch (error) {
-      this.storage.addAgencyActivity({
-        resident_id: residentId,
-        activity_type: 'decision',
-        status: 'failed',
-        summary: ownerTriggered
-          ? 'Owner-triggered agency planning cycle failed'
-          : 'Resident autonomy cycle failed',
-        details: {
-          error: error.message,
-          source: metadata.source,
-          wake_reason: metadata.wake_reason,
+      // A setup/dispatch exception is not automatically a failed work attempt.
+      // House may have persisted the exact turn before a later bookkeeping step
+      // threw. Consult its idempotency record before telling autonomy what happened.
+      try {
+        this.storage.addAgencyActivity({
+          resident_id: residentId,
+          activity_type: 'decision',
+          status: 'failed',
+          summary: ownerTriggered
+            ? 'Owner-triggered agency planning cycle failed'
+            : 'Resident autonomy cycle failed',
+          details: {
+            error: error.message,
+            source: metadata.source,
+            wake_reason: metadata.wake_reason,
+          },
+        });
+      } catch (activityError) {
+        houseDebug.log('api', 'agency_cycle_failure_activity_write_failed', {
+          resident_id: residentId,
+          error: activityError?.message || String(activityError),
+        });
+      }
+
+      let turn = null;
+      let exactLookupFailed = typeof this.storage.getConversationTurnByIdempotencyKey !== 'function';
+      if (!exactLookupFailed) {
+        try {
+          turn = this.storage.getConversationTurnByIdempotencyKey(residentId, idempotencyKey) || null;
+        } catch {
+          exactLookupFailed = true;
+        }
+      }
+      const errorMessage = error?.message || 'Resident autonomy cycle failed';
+      if (exactLookupFailed || (turn && (
+          turn.resident_id !== residentId || turn.idempotency_key !== idempotencyKey))) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: errorMessage,
+          data: { status: 'failed', outcome_uncertain: true, dispatch_state: 'uncertain' },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      if (!turn) {
+        // Exact idempotency lookup succeeded and proves no House turn exists.
+        // This is safe to retry as a new bounded attempt; it is not interrupted
+        // work and must not be presented as an owner recovery checkpoint.
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_NOT_DISPATCHED',
+          error: errorMessage,
+          data: { status: 'failed', safe_to_retry: true, dispatch_state: 'not_dispatched' },
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      if (['queued', 'running'].includes(turn.status) ||
+          !['completed', 'failed', 'cancelled', 'interrupted'].includes(turn.status)) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: errorMessage,
+          data: {
+            turn,
+            status: turn.status || 'unknown',
+            outcome_uncertain: true,
+            dispatch_state: 'uncertain',
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      let recovery;
+      try {
+        recovery = inspectTurnRecoveryAttempts(this.storage, turn);
+      } catch (inspectionError) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: errorMessage,
+          data: {
+            turn,
+            status: turn.status,
+            outcome_uncertain: true,
+            dispatch_state: 'uncertain',
+            recovery_inspection_error: inspectionError?.message || String(inspectionError),
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      if (recovery.providerUncertain || recovery.unresolvedToolCalls.length > 0) {
+        return {
+          success: false,
+          code: 'AGENCY_CYCLE_OUTCOME_UNKNOWN',
+          error: errorMessage,
+          data: {
+            turn,
+            status: turn.status,
+            outcome_uncertain: true,
+            dispatch_state: 'settled',
+            provider_outcomes: recovery.unresolvedProviderAttempts.length,
+            capability_outcomes: recovery.unresolvedToolCalls.length,
+          },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      // The exact House turn reached a terminal state with no unresolved
+      // provider or capability outcome. Return that durable state rather than
+      // turning a bookkeeping exception into a new failed-work checkpoint.
+      return {
+        success: true,
+        data: {
+          turn,
+          status: turn.status,
+          error: turn.error || null,
+          dispatch_state: 'settled',
         },
-      });
-      return { success: false, error: error.message, timestamp: new Date().toISOString() };
+        timestamp: new Date().toISOString(),
+      };
     } finally {
       this.agencyCyclesInFlight.delete(residentId);
       if (this.activeAgencyCycleKeys.get(residentId) === idempotencyKey) {
