@@ -10,6 +10,22 @@ import { HouseInferenceAdmissionLease } from '../inference/admission-lease.js';
 import { normalizeInferenceLane } from '../inference/inference-scheduler.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 
+function createCooperativeYieldError(reason) {
+  const error = new Error('House safely yielded queued inference for ' + reason);
+  error.code = 'house_cooperative_yield';
+  error.houseCooperativeYield = true;
+  error.houseCooperativeYieldReason = reason;
+  return error;
+}
+
+function markCooperativeYield(request, reason) {
+  request.cooperativeYieldRequested = true;
+  request.cooperativeYieldReason = reason;
+  if (!request.cooperativeYieldController.signal.aborted) {
+    request.cooperativeYieldController.abort(createCooperativeYieldError(reason));
+  }
+}
+
 export class HouseTurnCoordinator {
   constructor({ inferenceScheduler } = {}) {
     if (!inferenceScheduler || typeof inferenceScheduler.acquire !== 'function') {
@@ -71,6 +87,7 @@ export class HouseTurnCoordinator {
     if (pendingYield) this.pendingCooperativeYields.delete(turnId);
     const pendingYieldMatches = pendingYield?.residentId === residentId &&
       pendingYield.expiresAt > Date.now() && cooperativeYieldable === true;
+    const cooperativeYieldController = new AbortController();
     const request = {
       turnId,
       residentId,
@@ -81,9 +98,13 @@ export class HouseTurnCoordinator {
       inferenceLane: lane,
       cooperativeYieldable: cooperativeYieldable === true,
       cooperativeYieldOnHumanInteraction: cooperativeYieldOnHumanInteraction === true,
+      cooperativeYieldController,
       cooperativeYieldRequested: Boolean(pendingYieldMatches),
       cooperativeYieldReason: pendingYieldMatches ? pendingYield.reason : null,
     };
+    if (pendingYieldMatches) {
+      cooperativeYieldController.abort(createCooperativeYieldError(pendingYield.reason));
+    }
     this.requests.set(turnId, request);
 
     const previous = this.residentTails.get(residentId) || Promise.resolve();
@@ -113,6 +134,9 @@ export class HouseTurnCoordinator {
       const executionContext = Object.freeze({
         ...lease.context,
         inferenceAdmission,
+        // This signal is admission-only: broker callers may use it to withdraw
+        // a queued request, but they must not wire it to an active provider.
+        cooperativeYieldSignal: cooperativeYieldController.signal,
         shouldYield: () => request.cooperativeYieldRequested === true,
         getYieldRequest: () => request.cooperativeYieldRequested
           ? Object.freeze({ reason: request.cooperativeYieldReason || 'human_interaction' })
@@ -192,10 +216,7 @@ export class HouseTurnCoordinator {
     );
     if (!targets.length) return false;
     const normalizedReason = String(reason || 'human_interaction').slice(0, 120);
-    for (const request of targets) {
-      request.cooperativeYieldRequested = true;
-      request.cooperativeYieldReason = normalizedReason;
-    }
+    for (const request of targets) markCooperativeYield(request, normalizedReason);
     return true;
   }
 
@@ -206,8 +227,7 @@ export class HouseTurnCoordinator {
     const request = this.requests.get(turnId);
     if (request) {
       if (request.residentId !== residentId || request.cooperativeYieldable !== true) return false;
-      request.cooperativeYieldRequested = true;
-      request.cooperativeYieldReason = normalizedReason;
+      markCooperativeYield(request, normalizedReason);
       return true;
     }
     // A turn.started event can reach the UI just before the API registers its
