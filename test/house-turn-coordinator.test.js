@@ -337,6 +337,9 @@ test('cooperative yield only targets active autonomy/background turns and never 
   assert.equal(coordinator.isCooperativeYieldRequested('autonomy-yield'), true);
   assert.deepEqual(context.getYieldRequest(), { reason: 'owner_message' });
   assert.equal(context.shouldYield(), true);
+  assert.equal(context.cooperativeYieldSignal.aborted, true,
+    'cooperative yield must withdraw queued provider work');
+  assert.equal(context.cooperativeYieldSignal.reason.houseCooperativeYield, true);
   assert.equal(context.signal.aborted, false, 'cooperative yield must not abort an in-flight provider request');
 
   gate.resolve();
