@@ -1849,7 +1849,8 @@ export class HouseAPI {
           running: stats.running,
           tick_active: stats.tick_active,
           active: stats.active_residents.includes(residentId),
-          deferred_busy: stats.deferred_busy_residents.includes(residentId),
+          deferred_busy: stats.deferred_busy_residents.includes(residentId) &&
+            ((turnStats?.active || 0) > 0 || (turnStats?.queued || 0) > 0),
           pending_wake: stats.pending_wake_residents.includes(residentId),
           inference_active: turnStats?.active || 0,
           inference_queued: turnStats?.queued || 0,
