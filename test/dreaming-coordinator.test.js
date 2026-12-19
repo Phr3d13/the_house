@@ -438,6 +438,63 @@ test('scheduled Dreaming safely cancels an active provider request for human int
     'a cooperative yield is not a provider failure');
 });
 
+test('scheduled Dreaming preserves provider uncertainty when a human yield cannot confirm backend idle', async t => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `uncertain-yield-experience-${index}`,
+    content: `Experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  storage.turnCoordinator = turnCoordinator;
+  let cancelCalls = 0;
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(request) {
+      assert.equal(
+        turnCoordinator.requestCooperativeYield('resident-a', 'owner_message'),
+        true,
+      );
+      assert.equal(request.signal.aborted, true);
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { cancelCalls += 1; return false; },
+        async close() { return true; },
+      };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter] });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator,
+    broker,
+    model: { provider_id: 'fake', model_id: 'fake-model' },
+    minIntervalMs: 0,
+    minExperiences: 1,
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+  });
+  t.after(() => {
+    turnCoordinator.close(new Error('Unconfirmed Dreaming yield test cleanup'));
+    scheduler.close(new Error('Unconfirmed Dreaming yield test cleanup'));
+    storage.db.close();
+  });
+
+  await assert.rejects(
+    coordinator.runIfDue('resident-a'),
+    error => error.code === 'inference_cancellation_unconfirmed' &&
+      error.cancellationConfirmed === false,
+  );
+  assert.equal(cancelCalls, 1, 'the broker attempted cancellation exactly once');
+  const scheduledTurn = [...storage.turns.values()].find(turn =>
+    turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial'
+  );
+  assert.equal(scheduledTurn?.status, 'interrupted',
+    'an unconfirmed provider outcome must remain an interrupted House turn');
+  assert.match(scheduledTurn?.error || '', /could not be confirmed/i);
+});
+
 test('scheduled dreaming reflects accumulated resident experiences and records its durable outcome', async () => {
   const events = Array.from({ length: 6 }, (_, index) => ({
     id: `message-${index}`,
