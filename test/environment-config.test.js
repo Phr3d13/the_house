@@ -67,10 +67,12 @@ test('creates separate private server and settings files once and preserves them
   const first = loadHouseConfiguration({ env: firstEnv, configPath });
   assert.equal(firstEnv.HOUSE_OWNER_API_KEY.length > 30, true);
   assert.equal(first.settings.conversation_turn_timeout_ms, 0);
+  assert.equal(first.settings.dreaming_stage_timeout_ms, 600000);
   const key = firstEnv.HOUSE_OWNER_API_KEY;
   const settingsBefore = await (await import('node:fs/promises')).readFile(first.settingsPath, 'utf8');
   assert.match(settingsBefore, /HOUSE_CONVERSATION_TURN_TIMEOUT_MS=0/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_IDLE_TIMEOUT_MS=1800000/);
+  assert.match(settingsBefore, /HOUSE_DREAMING_STAGE_TIMEOUT_MS=600000/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_CONTEXT_LENGTH=65536/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_FLASH_ATTENTION=true/);
   assert.match(settingsBefore, /HOUSE_INFERENCE_KV_CACHE_TYPE=q8_0/);
@@ -103,6 +105,7 @@ test('persists allowlisted operational settings without touching the owner key',
   const updated = configuration.settingsStore.update({
     conversation_turn_timeout_ms: 7200000,
     inference_idle_timeout_ms: 3600000,
+    dreaming_stage_timeout_ms: 900000,
     max_concurrent_inference: 2,
     inference_context_length: 65536,
     inference_flash_attention: true,
@@ -112,6 +115,7 @@ test('persists allowlisted operational settings without touching the owner key',
   });
   assert.equal(updated.conversation_turn_timeout_ms, 7200000);
   assert.equal(updated.inference_idle_timeout_ms, 3600000);
+  assert.equal(updated.dreaming_stage_timeout_ms, 900000);
   assert.equal(updated.max_concurrent_inference, 2);
   assert.equal(updated.inference_context_length, 65536);
   assert.equal(updated.inference_flash_attention, true);
@@ -123,9 +127,11 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.equal(env.HOUSE_INFERENCE_FLASH_ATTENTION, 'true');
   assert.equal(env.HOUSE_INFERENCE_KV_CACHE_TYPE, 'q8_0');
   assert.equal(env.HOUSE_INFERENCE_NUM_PARALLEL, '4');
+  assert.equal(env.HOUSE_DREAMING_STAGE_TIMEOUT_MS, '900000');
   assert.equal(env.HOUSE_OWNER_API_KEY, key);
   const reloaded = loadHouseConfiguration({ env: {}, configPath }).settings;
   assert.equal(reloaded.conversation_turn_timeout_ms, 7200000);
+  assert.equal(reloaded.dreaming_stage_timeout_ms, 900000);
   assert.equal(reloaded.inference_context_length, 65536);
   assert.equal(reloaded.inference_flash_attention, true);
   assert.equal(reloaded.inference_kv_cache_type, 'q8_0');
@@ -136,6 +142,7 @@ test('persists allowlisted operational settings without touching the owner key',
   assert.throws(() => configuration.settingsStore.update({ inference_model_store_directory: '/models' + String.fromCharCode(0) + 'bad' }), /HOUSE_INFERENCE_MODELS/);
   configuration.settingsStore.update({ inference_model_store_directory: '/mnt/My Models/#archive' });
   assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.inference_model_store_directory, '/mnt/My Models/#archive');
+  assert.throws(() => configuration.settingsStore.update({ dreaming_stage_timeout_ms: 1800001 }), /HOUSE_DREAMING_STAGE_TIMEOUT_MS/);
   assert.throws(() => configuration.settingsStore.update({ inference_context_length: 1024 }), /HOUSE_INFERENCE_CONTEXT_LENGTH/);
   assert.throws(() => configuration.settingsStore.update({ inference_kv_cache_type: 'q2_k' }), /HOUSE_INFERENCE_KV_CACHE_TYPE/);
   const unlimited = configuration.settingsStore.update({ conversation_turn_timeout_ms: 0 });
