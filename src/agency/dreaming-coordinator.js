@@ -629,6 +629,10 @@ export class DreamingCoordinator {
         },
         now: () => this.now().toISOString(),
       });
+      // A stage callback can finish at the same moment a human interaction
+      // requests a yield. Re-check at the pipeline boundary so reflection
+      // cannot be downgraded to a partial run or proceed into desire formation.
+      if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
       // Dreams may surface a small number of grounded, actionable desires.
       // A desire is not a task assigned by House: it is a resident-owned reason
       // to wake and choose what to pursue next. Empty output is a valid result.
