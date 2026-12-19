@@ -2443,8 +2443,8 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <button class="btn btn-primary" id="directoryAccessCreateBtn" type="submit">Add shared directory</button>
             </form>
             <p class="resident-editor-section-description">
-                Paths are resolved by the House server, not the browser. Hidden/private House data, credentials, model stores,
-                dependencies, generated files, and symlinks are excluded or rejected. Active directory roots may not overlap:
+                Paths are resolved by the House server, not the browser. Directory grants are additive to each resident's existing House workspace capability grants; they do not enable capabilities themselves.
+                Hidden/private House data, credentials, model stores, dependencies, generated files, and symlinks are excluded or rejected. Active directory roots may not overlap:
                 disable an existing broader share before adding a nested one. Removing a share never deletes files.
                 Read/write permission still requires one-use owner approval for every file change.
             </p>
