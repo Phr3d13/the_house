@@ -3543,10 +3543,22 @@ export class HouseAPI {
     const resident = this.storage.getResident(residentId);
     if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     if (resident.status && resident.status !== 'active') {
-      return { success: false, error: 'Resident is not active', timestamp: new Date().toISOString() };
+      return {
+        success: false,
+        code: 'RESIDENT_NOT_ACTIVE',
+        error: 'Resident is not active',
+        data: { dispatch_state: 'not_dispatched' },
+        timestamp: new Date().toISOString(),
+      };
     }
     if (!this.runtime?.isInitialized) {
-      return { success: false, error: 'Resident runtime is not initialized', timestamp: new Date().toISOString() };
+      return {
+        success: false,
+        code: 'RESIDENT_RUNTIME_NOT_READY',
+        error: 'Resident runtime is not initialized',
+        data: { dispatch_state: 'not_dispatched' },
+        timestamp: new Date().toISOString(),
+      };
     }
 
     const workItem = options.work_item && typeof options.work_item === 'object'
