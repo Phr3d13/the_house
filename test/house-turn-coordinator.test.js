@@ -377,6 +377,30 @@ test('cooperative yield withdraws a Dreaming turn waiting for a global inference
   scheduler.close();
 });
 
+test('cooperative yield does not mask uncertain cancellation from an active operation', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const uncertain = new Error('backend cancellation could not be confirmed');
+  uncertain.code = 'inference_cancellation_unconfirmed';
+  uncertain.cancellationConfirmed = false;
+
+  const active = coordinator.runTurn({
+    turnId: 'dreaming-active-uncertain',
+    residentId: 'resident-active-uncertain',
+    inferenceLane: 'dreaming',
+    cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
+  }, async () => {
+    assert.equal(coordinator.requestCooperativeYield('resident-active-uncertain', 'owner_message'), true);
+    throw uncertain;
+  });
+
+  await assert.rejects(active, error => error === uncertain,
+    'an active provider uncertainty must not be rewritten as a successful cooperative yield');
+  assert.equal(coordinator.getStats().active, 0);
+  scheduler.close();
+});
+
 test('cooperative yield does not interrupt interactive turns', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
