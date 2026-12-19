@@ -366,7 +366,9 @@ export class DreamingCoordinator {
       response_format: DREAMING_RESPONSE_SCHEMA,
       tools: [],
       deadline_at: new Date(this.now().getTime() + this.stageTimeoutMs).toISOString(),
-      signal,
+      signal: houseTurn?.cooperativeYieldSignal
+        ? AbortSignal.any([signal, houseTurn.cooperativeYieldSignal])
+        : signal,
       }, {
         lane,
         ...(admissionLease ? { admissionLease } : {}),
@@ -384,9 +386,16 @@ export class DreamingCoordinator {
       houseDebug.log('dreaming', 'stage_completed', { session_id: sessionId, resident_id: residentId, ...stage });
       return items;
     } catch (cause) {
-      const error = cause instanceof SyntaxError
+      const normalizedError = cause instanceof SyntaxError
         ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
         : cause;
+      // A human interaction may safely abort an in-flight Dreaming request,
+      // but only a broker-confirmed backend idle result becomes a yield. An
+      // unconfirmed cancellation remains uncertain and must not be hidden.
+      const error = houseTurn?.shouldYield?.() && !isProviderOutcomeUncertain(normalizedError)
+        ? createDreamingYieldError(houseTurn)
+        : normalizedError;
+      if (error !== normalizedError) error.cause = normalizedError;
       const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
       if (error?.houseCooperativeYield === true) {
