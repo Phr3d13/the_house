@@ -377,6 +377,34 @@ test('cooperative yield withdraws a Dreaming turn waiting for a global inference
   scheduler.close();
 });
 
+test('cooperative yield withdraws a Dreaming turn waiting for a global inference permit', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const blocker = await scheduler.acquire({ lane: 'interactive' });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  let operationStarted = false;
+  const queued = coordinator.runTurn({
+    turnId: 'dreaming-global-queue',
+    residentId: 'resident-global-queue',
+    inferenceLane: 'dreaming',
+    cooperativeYieldable: true,
+    cooperativeYieldOnHumanInteraction: true,
+  }, async () => {
+    operationStarted = true;
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(scheduler.getStats().queued, 1);
+  assert.equal(coordinator.requestCooperativeYield('resident-global-queue', 'owner_message'), true);
+  await assert.rejects(queued, error => error.houseCooperativeYield === true);
+  assert.equal(operationStarted, false,
+    'a Dreaming turn that has not acquired its House admission permit must not start');
+  blocker();
+  assert.deepEqual(scheduler.getStats(), {
+    maxConcurrent: 1, active: 0, queued: 0, closed: false,
+  });
+  scheduler.close();
+});
+
 test('cooperative yield does not interrupt interactive turns', async () => {
   const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
