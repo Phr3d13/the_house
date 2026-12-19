@@ -2096,6 +2096,80 @@ test('owner pause prevents scheduler admission and preserves queued work until r
   assert.equal(stack.list('resident-paused').items.find(item => item.id === 'paused-work').status, 'completed');
 });
 
+
+test('owner pause racing with autonomy dispatch preserves the claimed work for resume', async () => {
+  const clock = fakeClock('2026-12-11T20:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-11T19:59:00.000Z',
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-pause-race', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return settings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue('resident-pause-race', {
+    id: 'pause-race-work',
+    type: 'continuation',
+    source_id: 'event:pause-race',
+    payload: { reason: 'preserve this task through an owner pause' },
+  });
+
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        if (calls === 1) {
+          // Simulate the owner pausing after the scheduler's final pre-dispatch
+          // check but before the API admits the cycle.
+          await stack.setOwnerPaused(
+            'resident-pause-race', true, 'owner pause raced with dispatch',
+          );
+          return {
+            success: false,
+            code: 'RESIDENT_PAUSED',
+            error: 'Resident autonomy is paused by the owner.',
+          };
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let lifecycle = stack.list('resident-pause-race');
+  assert.equal(calls, 1);
+  assert.equal(lifecycle.owner_paused, true);
+  assert.equal(
+    lifecycle.items.find(item => item.id === 'pause-race-work').status,
+    'pending',
+    'a cycle refused by the pause gate never started and must not create an interrupted checkpoint',
+  );
+  assert.equal(settings.last_status, 'owner_paused');
+
+  await stack.setOwnerPaused('resident-pause-race', false);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  lifecycle = stack.list('resident-pause-race');
+  assert.equal(calls, 2, 'the original task should resume after the owner clears the pause');
+  assert.equal(
+    lifecycle.items.find(item => item.id === 'pause-race-work').status,
+    'completed',
+  );
+});
+
 test('owner lifecycle pause and resume are durable and do not override resident rest', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-owner-lifecycle-control-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
