@@ -549,7 +549,13 @@ export class AutonomyScheduler {
             .filter(isRecoverable)
             .filter(isRunnableWorkItem);
           if (lifecycle.mode === 'asleep' && pendingWork.length === 0) {
-            await this.workStack.setPhase(residentId, 'asleep', { reason: 'dreaming_complete_no_desire' });
+            const phaseReason = result?.yielded
+              ? 'dreaming_yielded_for_human_interaction'
+              : result?.status === 'failed' ? 'dreaming_failed'
+                : result?.status === 'partial' ? 'dreaming_partial'
+                  : result?.status === 'cancelled' ? 'dreaming_cancelled'
+                    : 'dreaming_complete_no_desire';
+            await this.workStack.setPhase(residentId, 'asleep', { reason: phaseReason });
           }
         } catch (error) {
           console.error(`[Autonomy scheduler] Could not settle post-Dreaming lifecycle for ${residentId}: ${error.message}`);
