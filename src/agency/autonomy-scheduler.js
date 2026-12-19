@@ -1305,7 +1305,9 @@ export class AutonomyScheduler {
           lifecycle = this.workStack.list(resident.id);
         }
       }
-      if (dreamingDeferredByGovernor) this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
+      if (dreamingDeferredByGovernor && !dreamingDeferredByHuman && !dreamingDeferredByTurn) {
+        this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
+      }
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
       const pendingOwner = pendingWork.find(item => item.type === 'owner_message');
