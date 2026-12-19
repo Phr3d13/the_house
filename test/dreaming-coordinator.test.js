@@ -417,7 +417,16 @@ test('scheduled Dreaming safely cancels an active provider request for human int
 
   const result = await coordinator.runIfDue('resident-a');
 
-  assert.equal(result.status, 'cancelled');
+  assert.equal(result.status, 'cancelled',
+    `expected a safe Dreaming yield; received ${JSON.stringify({
+      result,
+      startCalls,
+      cancelCalls,
+      closeCalls,
+      yieldRequested: startedRequest
+        ? turnCoordinator.isCooperativeYieldRequested(startedRequest.turn_id)
+        : null,
+    })}`);
   assert.equal(result.yielded, true);
   assert.ok(startedRequest, 'the active provider request was actually started');
   assert.equal(startCalls, 1, 'yielding reflection must not start a later inference stage');
@@ -481,11 +490,17 @@ test('scheduled Dreaming preserves provider uncertainty when a human yield canno
     storage.db.close();
   });
 
-  await assert.rejects(
-    coordinator.runIfDue('resident-a'),
-    error => error.code === 'inference_cancellation_unconfirmed' &&
-      error.cancellationConfirmed === false,
-  );
+  let runError = null;
+  let runResult = null;
+  try {
+    runResult = await coordinator.runIfDue('resident-a');
+  } catch (error) {
+    runError = error;
+  }
+  assert.ok(runError,
+    `expected uncertain provider cancellation to reject; returned ${JSON.stringify(runResult)}`);
+  assert.equal(runError.code, 'inference_cancellation_unconfirmed');
+  assert.equal(runError.cancellationConfirmed, false);
   assert.equal(cancelCalls, 1, 'the broker attempted cancellation exactly once');
   const scheduledTurn = [...storage.turns.values()].find(turn =>
     turn.id !== 'turn-manual' && turn.id !== 'turn-manual-partial'
