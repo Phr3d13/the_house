@@ -29,42 +29,149 @@ function makeStorage({ events, settings = { enabled: true } }) {
   `);
   const memories = [];
   const activities = [];
+  const turns = new Map();
+  const conversations = new Map();
+  const autonomyMessages = [];
+  const turnAdmissions = [];
   let currentSettings = { ...settings };
-  return {
+  for (const id of ['turn-manual', 'turn-manual-partial']) {
+    turns.set(id, {
+      id, resident_id: 'resident-a', conversation_id: 'conversation-manual',
+      status: 'running',
+    });
+  }
+  const storage = {
     db,
     memories,
     activities,
+    turns,
+    turnAdmissions,
     addAgencyActivity(activity) { activities.push(activity); return activity; },
     getResident: id => ({ id, name: 'Test Resident' }),
     getResidentAutonomySettings: () => ({ ...currentSettings }),
     updateResidentAutonomySettings: (_id, value) => { currentSettings = { ...value }; },
-    listConversations: () => [{
-      id: 'conversation-1',
-      created_at: '2026-12-10T00:00:00.000Z',
-      summary: 'Test conversation',
-      kind: 'chat',
-    }],
-    countConversationMessages: () => events.length,
-    listConversationMessages: () => events.map((event, index) => ({
-      id: event.id,
-      role: index % 2 === 0 ? 'user' : 'assistant',
-      content: event.content,
-      created_at: event.occurred_at,
-      metadata: {},
-    })),
+    getConversation: id => conversations.get(id) || null,
+    createConversation: input => {
+      const conversation = { id: `autonomy-${input.resident_id}`, ...input };
+      conversations.set(conversation.id, conversation);
+      return conversation;
+    },
+    createConversationTurn: input => {
+      const turn = {
+        id: input.user_message.id,
+        resident_id: input.resident_id,
+        conversation_id: input.conversation_id,
+        status: 'pending',
+        idempotency_key: input.idempotency_key,
+      };
+      turns.set(turn.id, turn);
+      autonomyMessages.push({
+        id: input.user_message.id, role: 'user', content: input.user_message.content,
+        created_at: '2026-12-11T00:00:01.000Z', metadata: input.user_message.metadata,
+      });
+      return { created: true, turn };
+    },
+    startConversationTurn: id => {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'pending') return { started: false, turn };
+      turn.status = 'running';
+      return { started: true, turn };
+    },
+    getConversationTurn: id => turns.get(id) || null,
+    completeConversationTurn: (id, assistantMessage) => {
+      const turn = turns.get(id);
+      if (!turn || turn.status !== 'running') throw new Error('Only a running turn can be completed');
+      turn.status = 'completed';
+      turn.assistant_message_id = assistantMessage.id;
+      autonomyMessages.push({
+        id: assistantMessage.id, role: 'assistant', content: assistantMessage.content,
+        created_at: '2026-12-11T00:00:02.000Z', metadata: assistantMessage.metadata,
+      });
+      return { turn, assistant_message: assistantMessage };
+    },
+    failConversationTurn: (id, error) => {
+      const turn = turns.get(id);
+      if (turn && ['pending', 'running'].includes(turn.status)) {
+        turn.status = 'failed';
+        turn.error = String(error);
+      }
+      return turn;
+    },
+    cancelConversationTurn: (id, error) => {
+      const turn = turns.get(id);
+      if (turn && ['pending', 'running'].includes(turn.status)) {
+        turn.status = 'cancelled';
+        turn.error = String(error);
+      }
+      return turn;
+    },
+    markConversationTurnUncertain: (id, error) => {
+      const turn = turns.get(id);
+      if (turn) turn.error = String(error);
+      return turn;
+    },
+    interruptConversationTurnForRecovery: id => {
+      const turn = turns.get(id);
+      if (turn) turn.status = 'interrupted';
+      return turn;
+    },
+    isConversationParticipant: () => true,
+    listConversations: (_residentId, options = {}) => {
+      const chat = {
+        id: 'conversation-1',
+        created_at: '2026-12-10T00:00:00.000Z',
+        summary: 'Test conversation',
+        kind: 'chat',
+      };
+      const autonomy = [...conversations.values()].filter(item => item.resident_id === _residentId);
+      return options.includeAutonomy ? [chat, ...autonomy] : [chat];
+    },
+    countConversationMessages: id => id === 'conversation-1' ? events.length : autonomyMessages.length,
+    listConversationMessages: id => id === 'conversation-1'
+      ? events.map((event, index) => ({
+          id: event.id, role: index % 2 === 0 ? 'user' : 'assistant',
+          content: event.content, created_at: event.occurred_at, metadata: {},
+        }))
+      : autonomyMessages,
     listAgencyActivity: () => [],
     listWorkCheckpoints: () => [],
     createMemory: memory => { memories.push(memory); return memory; },
   };
+  storage.turnCoordinator = {
+    async runTurn(options, operation) {
+      turnAdmissions.push(options);
+      const turn = turns.get(options.turnId);
+      if (!turn || turn.resident_id !== options.residentId || turn.status !== 'running') {
+        throw new Error('Test turn coordinator received a non-running House turn');
+      }
+      return operation({
+        signal: new AbortController().signal,
+        inferenceAdmission: {
+          claimed: false,
+          claim() { this.claimed = true; return () => {}; },
+          release() {},
+        },
+      });
+    },
+  };
+  return storage;
 }
 
-function responseBroker({ desires = [] } = {}) {
+function responseBroker({ desires = [], failDesires = false, onExecute = null } = {}) {
   const requests = [];
+  const admissionLeases = [];
   return {
     requests,
-    async execute(request, { onEvent }) {
+    admissionLeases,
+    async execute(request, options = {}) {
       requests.push(request);
+      admissionLeases.push(options.admissionLease || null);
+      onExecute?.(request, options);
       const payload = JSON.parse(request.messages[1].content);
+      if (failDesires && payload.purpose === 'identify_desires') {
+        throw new Error('Test desire formation failure');
+      }
+      const { onEvent } = options;
       let result;
       if (payload.purpose === 'identify_desires') {
         result = desires.map(desire => ({ ...desire, source_ids: desire.source_ids || [payload.experiences[0]?.id].filter(Boolean) }));
@@ -93,9 +200,16 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
     occurred_at: `2026-12-10T0${index}:00:00.000Z`,
   }));
   const storage = makeStorage({ events });
-  const broker = responseBroker();
+  const broker = responseBroker({
+    onExecute(request, options) {
+      assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
+      assert.notEqual(request.request_id, request.turn_id);
+      assert.equal(options.lane, 'dreaming');
+    },
+  });
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'),
@@ -122,6 +236,13 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.activities[0].details.source, 'house-dreaming');
   assert.ok(result.session_id);
   assert.ok(broker.requests.every(request => request.request_id.startsWith(`dreaming:resident-a:${result.session_id}:`)), 'each inference request is correlated to its dreaming session');
+  const houseTurnIds = new Set(broker.requests.map(request => request.turn_id));
+  assert.equal(houseTurnIds.size, 1, 'all stages share one durable House turn');
+  assert.equal(storage.turnAdmissions.length, 1);
+  assert.equal(storage.turnAdmissions[0].inferenceLane, 'dreaming');
+  const houseTurnId = [...houseTurnIds][0];
+  assert.equal(storage.getConversationTurn(houseTurnId).status, 'completed');
+  assert.ok(broker.admissionLeases[0], 'the first provider request consumes the coordinator admission lease');
   assert.equal(storage.activities[0].details.run_id, result.session_id);
   assert.equal(storage.activities.at(-1).details.run_id, result.session_id);
 
@@ -145,6 +266,7 @@ test('resident-initiated dreaming bypasses scheduled autonomy, interval, and exp
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:45:00.000Z'),
@@ -190,6 +312,7 @@ test('scheduled dreaming skips when there is not enough new experience', async (
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     minExperiences: 5,
@@ -210,6 +333,7 @@ test('scheduled dreaming does not run for residents who have autonomy disabled',
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
   });
@@ -234,6 +358,7 @@ test('dreaming uses the resident configured model rather than the server fallbac
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'),
@@ -263,6 +388,7 @@ test('dreaming uses the canonical legacy model assignment when primary config is
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'),
@@ -296,7 +422,7 @@ test('failed scheduled dreaming backs off briefly and retries instead of waiting
     },
   };
   const coordinator = new DreamingCoordinator({
-    storage, broker,
+    storage, turnCoordinator: storage.turnCoordinator, broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date(now),
     minExperiences: 5,
@@ -337,6 +463,7 @@ test('incremental dreaming treats SQLite timestamps as UTC and only reflects new
   const broker = responseBroker();
   const coordinator = new DreamingCoordinator({
     storage,
+    turnCoordinator: storage.turnCoordinator,
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     // More than 24 hours after the previous successful dream, while the
@@ -373,15 +500,48 @@ test('dreaming preserves valid reflection batches when another batch is malforme
     return { status: 'completed' };
   }};
   const coordinator = new DreamingCoordinator({
-    storage, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    storage, turnCoordinator: storage.turnCoordinator, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'), batchSize: 3,
   });
-  const result = await coordinator.runManual('resident-a');
+  const result = await coordinator.runManual('resident-a', { turn_id: 'turn-manual-partial' });
   assert.equal(result.status, 'partial');
   assert.equal(result.memory_count, 1);
   assert.equal(result.reflection_errors.length, 2, 'the summary plus six messages span three batches');
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dreamed_at, undefined);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
+});
+
+
+test('a desire-stage failure leaves scheduled dreaming partial and does not consume its experience cursor', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `desire-retry-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const broker = responseBroker({ failDesires: true });
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'partial');
+  assert.match(result.desire_error, /Test desire formation failure/);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dreamed_at, undefined);
+  assert.equal(
+    storage.db.prepare('SELECT resident_id FROM memory_dreaming_cursors WHERE resident_id = ?').get('resident-a'),
+    undefined,
+    'incomplete Dreaming must not advance the durable experience cursor',
+  );
+  assert.equal(storage.turns.get(broker.requests[0].turn_id).status, 'completed',
+    'the House execution turn is terminal even though the Dreaming session is partial');
 });
 
 test('dreaming can create grounded desires that wake a sleeping resident', async () => {
@@ -398,7 +558,7 @@ test('dreaming can create grounded desires that wake a sleeping resident', async
     }],
   });
   const coordinator = new DreamingCoordinator({
-    storage, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
+    storage, turnCoordinator: storage.turnCoordinator, broker, model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'), minExperiences: 5,
   });
 
