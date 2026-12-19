@@ -1800,8 +1800,18 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
+        // These API responses mean this slice was refused before it could
+        // start. Preserve the claimed work for the owner/system to resume; do
+        // not turn a pause race or newly-created safety hold into failed work.
+        const admissionPaused = [
+          'RESIDENT_OWNER_PAUSED',
+          'RESIDENT_PAUSED',
+          'SYSTEM_PAUSED',
+          'PROVIDER_OUTCOME_UNCERTAIN',
+          'CAPABILITY_OUTCOME_UNCERTAIN',
+        ].includes(result?.code);
         let cycleStatus = yieldedForHuman ? 'yielded' :
-          result?.code === 'RESIDENT_OWNER_PAUSED' ? 'paused' :
+          admissionPaused ? 'paused' :
             outcomeUncertain ? 'failed' :
               result?.success ? (result.data?.status || 'completed') : 'failed';
         const doctorPageReportVerified = workItem.type === 'doctor_page' &&
