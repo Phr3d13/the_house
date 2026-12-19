@@ -182,8 +182,8 @@ export function mountDirectoryAccessManager({
       await load();
       if (successMessage) setStatus(successMessage);
     } catch (error) {
-      setStatus('Change failed: ' + error.message);
       await load();
+      setStatus('Change failed: ' + error.message);
     } finally {
       busy = false;
       render();
