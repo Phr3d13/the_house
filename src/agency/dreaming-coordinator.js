@@ -17,6 +17,7 @@ import { getMemoryDreamingCursor, startMemoryDreamingRun, finishMemoryDreamingRu
 const DEFAULT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_EXPERIENCES = 5;
 const DEFAULT_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
+export const DEFAULT_DREAMING_STAGE_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const MAX_EXPERIENCES = 60;
 const MAX_EVENT_CHARS = 2500;
@@ -52,6 +53,15 @@ function residentModel(resident, fallback) {
     provider_id: selected.slice(0, separator),
     model_id: selected.slice(separator + 1),
   };
+}
+
+function createDreamingYieldError(houseTurn) {
+  const reason = houseTurn?.getYieldRequest?.()?.reason || 'human_interaction';
+  const error = new Error(`Dreaming yielded safely between inference stages for ${reason}`);
+  error.code = 'house_cooperative_yield';
+  error.houseCooperativeYield = true;
+  error.houseCooperativeYieldReason = reason;
+  return error;
 }
 
 function isProviderOutcomeUncertain(error) {
@@ -105,6 +115,7 @@ export class DreamingCoordinator {
     batchSize = 20,
     concurrency = 1,
     failureBackoffMs = DEFAULT_FAILURE_BACKOFF_MS,
+    stageTimeoutMs = DEFAULT_DREAMING_STAGE_TIMEOUT_MS,
     turnCoordinator = null,
   } = {}) {
     if (!storage || typeof storage.getResidentAutonomySettings !== 'function' ||
@@ -127,6 +138,9 @@ export class DreamingCoordinator {
         failureBackoffMs > MAX_FAILURE_BACKOFF_MS) {
       throw new TypeError(`failureBackoffMs must be between 1000 and ${MAX_FAILURE_BACKOFF_MS}`);
     }
+    if (!Number.isSafeInteger(stageTimeoutMs) || stageTimeoutMs < 30_000 || stageTimeoutMs > 30 * 60 * 1000) {
+      throw new TypeError('stageTimeoutMs must be between 30000ms and 1800000ms');
+    }
     this.storage = storage;
     this.workStack = workStack || new ResidentWorkStack({ storage, now });
     this.broker = broker;
@@ -138,6 +152,7 @@ export class DreamingCoordinator {
     this.batchSize = batchSize;
     this.concurrency = concurrency;
     this.failureBackoffMs = failureBackoffMs;
+    this.stageTimeoutMs = stageTimeoutMs;
     this.turnCoordinator = turnCoordinator;
     this.active = new Map();
   }
@@ -250,6 +265,8 @@ export class DreamingCoordinator {
         turnId,
         residentId,
         inferenceLane: 'dreaming',
+        cooperativeYieldable: true,
+        cooperativeYieldOnHumanInteraction: true,
       }, async executionContext => {
         const abortFromTurn = () => controller.abort(
           executionContext.signal.reason instanceof Error
@@ -262,6 +279,9 @@ export class DreamingCoordinator {
         const houseTurn = {
           id: turnId,
           sessionId,
+          shouldYield: executionContext.shouldYield,
+          getYieldRequest: executionContext.getYieldRequest,
+          cooperativeYieldSignal: executionContext.cooperativeYieldSignal,
           getAdmissionLease() {
             const state = admissionLease?.getSnapshot?.();
             if (!admissionLease || state?.claimed || state?.released) {
@@ -302,13 +322,14 @@ export class DreamingCoordinator {
     }
   }
 
-  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null) {
+  async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null, houseTurn = null) {
     const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
     if (typeof turnId !== 'string' || !turnId.trim()) {
       throw new Error('Dreaming inference requires a running House turn ID');
     }
     const startedAt = Date.now();
     let content = '';
+    if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
     houseDebug.log('dreaming', 'stage_started', { session_id: sessionId, resident_id: residentId, stage: purpose, request_id: requestId, model: `${model.provider_id}/${model.model_id}` });
     try {
       await this.broker.execute({
@@ -333,15 +354,19 @@ export class DreamingCoordinator {
       options: { temperature: 0.2, max_output_tokens: 1800 },
       response_format: DREAMING_RESPONSE_SCHEMA,
       tools: [],
-      deadline_at: new Date(this.now().getTime() + 120_000).toISOString(),
+      deadline_at: new Date(this.now().getTime() + this.stageTimeoutMs).toISOString(),
       signal,
       }, {
         lane,
         ...(admissionLease ? { admissionLease } : {}),
+        ...(houseTurn?.cooperativeYieldSignal ? { queueSignal: houseTurn.cooperativeYieldSignal } : {}),
         onEvent: event => {
           if (event.type === 'content.delta') content += event.data.text;
         },
       });
+      // The current provider request was allowed to finish. Discard this
+      // stage's uncommitted result and yield before starting another request.
+      if (houseTurn?.shouldYield?.()) throw createDreamingYieldError(houseTurn);
       const items = extractJsonArray(content);
       const stage = { stage: purpose, request_id: requestId, status: 'completed', elapsed_ms: Date.now() - startedAt, item_count: items.length };
       stageResults.push(stage);
@@ -351,7 +376,7 @@ export class DreamingCoordinator {
       const error = cause instanceof SyntaxError
         ? new Error(`Dreaming ${purpose} returned invalid structured JSON: ${cause.message}`, { cause })
         : cause;
-      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
+      const stage = { stage: purpose, request_id: requestId, status: signal?.aborted || error?.houseCooperativeYield === true ? 'cancelled' : 'failed', elapsed_ms: Date.now() - startedAt, error_code: error?.code || null, error_name: error?.name || 'Error', cancellation_confirmed: error?.cancellationConfirmed ?? null };
       stageResults.push(stage);
       houseDebug.error('dreaming', 'stage_failed', error, { session_id: sessionId, resident_id: residentId, ...stage });
       throw error;
@@ -544,7 +569,7 @@ export class DreamingCoordinator {
               batch_index: batchIndex, experiences: batch,
               instruction: 'Identify only durable, useful lessons or patterns supported by these experiences. Return {items:[{type, content, source_ids}]}. Use exact supplied event IDs. Return {items:[]} when nothing merits retention. Do not create a memory for every event.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, getAdmissionLease());
+            houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
             if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'reflect_batch', batch_index: batchIndex, error: error.message });
@@ -558,7 +583,7 @@ export class DreamingCoordinator {
               proposals: proposals.slice(0, MAX_EXPERIENCES),
               instruction: 'Merge duplicates and discard weak, transient, speculative, sensitive, or unsupported proposals. Return {items:[{type, content, source_ids}]}; preserve only source IDs actually present in proposals. Return {items:[]} if nothing merits durable memory.',
             }, controller.signal, model, sessionId, stageResults, inferenceLane,
-            houseTurnId, getAdmissionLease());
+            houseTurnId, getAdmissionLease(), houseTurn);
           } catch (error) {
             if (controller.signal.aborted || isProviderOutcomeUncertain(error)) throw error;
             reflectionErrors.push({ stage: 'consolidate_reflections', error: error.message });
@@ -582,7 +607,7 @@ export class DreamingCoordinator {
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
         }, controller.signal, model, sessionId, stageResults, inferenceLane,
-        houseTurnId, getAdmissionLease());
+        houseTurnId, getAdmissionLease(), houseTurn);
         const allowedSources = new Set(experiences.map(event => event.id));
         for (const proposal of proposals.slice(0, 3)) {
           if (!proposal || typeof proposal.content !== 'string' || !proposal.content.trim()) continue;
@@ -662,7 +687,8 @@ export class DreamingCoordinator {
         timeline_truncated: timeline.truncated_sources,
       };
     } catch (error) {
-      const failureStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+      const cooperativeYield = error?.houseCooperativeYield === true;
+      const failureStatus = controller.signal.aborted || cooperativeYield ? 'cancelled' : 'failed';
       if (dreamRunStarted) {
         try {
           finishMemoryDreamingRun(this.storage, {
@@ -679,12 +705,25 @@ export class DreamingCoordinator {
           console.error('[House dreaming] Could not persist failed run outcome:', runRecordError.message);
         }
       }
-      houseDebug.error('dreaming', 'run_failed', error, { session_id: sessionId, resident_id: residentId, trigger, elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults });
+      if (cooperativeYield) {
+        houseDebug.log('dreaming', 'run_yielded', {
+          session_id: sessionId, resident_id: residentId, trigger,
+          elapsed_ms: Date.now() - debugDreamStartedAt,
+          reason: error.houseCooperativeYieldReason || 'human_interaction',
+          stages: stageResults,
+        });
+      } else {
+        houseDebug.error('dreaming', 'run_failed', error, {
+          session_id: sessionId, resident_id: residentId, trigger,
+          elapsed_ms: Date.now() - debugDreamStartedAt, stages: stageResults,
+        });
+      }
       const latest = this.storage.getResidentAutonomySettings(residentId) || {};
       const failedAt = this.now();
-      const failureCount = Math.min(30,
-        (Number.isSafeInteger(latest.last_dream_failure_count) ? latest.last_dream_failure_count : 0) + 1);
-      const retryDelay = Math.min(
+      const previousFailureCount = Number.isSafeInteger(latest.last_dream_failure_count)
+        ? latest.last_dream_failure_count : 0;
+      const failureCount = cooperativeYield ? previousFailureCount : Math.min(30, previousFailureCount + 1);
+      const retryDelay = cooperativeYield ? null : Math.min(
         MAX_FAILURE_BACKOFF_MS,
         this.failureBackoffMs * (2 ** Math.min(20, failureCount - 1)),
       );
@@ -693,19 +732,29 @@ export class DreamingCoordinator {
         last_dream_attempted_at: failedAt.toISOString(),
         last_dream_status: failureStatus,
         last_dream_trigger: trigger,
-        last_dream_error: error.message,
+        last_dream_error: cooperativeYield ? null : error.message,
         last_dream_failure_count: failureCount,
-        last_dream_next_retry_at: new Date(failedAt.getTime() + retryDelay).toISOString(),
+        last_dream_next_retry_at: retryDelay
+          ? new Date(failedAt.getTime() + retryDelay).toISOString()
+          : null,
       });
       recordActivity(
         failureStatus,
-        controller.signal.aborted
-          ? `Resident ${trigger} dreaming reflection was cancelled`
-          : `Resident ${trigger} dreaming reflection failed`,
-        { error: error.message },
+        cooperativeYield
+          ? `Resident ${trigger} dreaming yielded for human interaction at a safe stage boundary`
+          : controller.signal.aborted
+            ? `Resident ${trigger} dreaming reflection was cancelled`
+            : `Resident ${trigger} dreaming reflection failed`,
+        { ...(cooperativeYield ? { yielded: true, reason: error.houseCooperativeYieldReason || 'human_interaction' } : {}), error: error.message },
       );
-      if (controller.signal.aborted) {
-        return { status: 'cancelled', trigger, session_id: sessionId, error: error.message };
+      if (controller.signal.aborted || cooperativeYield) {
+        return {
+          status: 'cancelled',
+          trigger,
+          session_id: sessionId,
+          ...(cooperativeYield ? { yielded: true } : {}),
+          error: error.message,
+        };
       }
       throw error;
     } finally {
