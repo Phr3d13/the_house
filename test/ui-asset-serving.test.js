@@ -129,6 +129,10 @@ test('server serves and fingerprints every imported browser helper module', () =
   assert.match(serverSource, /model-catalog-search\.js\?v=/);
   assert.match(clientSource, /from "\.\.\/model-catalog-search\.js"/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/host-resource-status\.js'\)/);
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/directory-access-manager\.js'\)/);
+  assert.match(serverSource, /pathname === '\/src\/ui\/directory-access-manager\.js'/);
+  assert.match(serverSource, /directory-access-manager\.js\?v=/);
+  assert.match(clientSource, /from "\.\/directory-access-manager\.js"/);
   assert.match(serverSource, /pathname === '\/src\/ui\/host-resource-status\.js'/);
   assert.match(serverSource, /work-recovery-counts\.js\?v=/);
   assert.match(serverSource, /host-resource-status\.js\?v=/);

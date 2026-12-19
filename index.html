@@ -1091,6 +1091,19 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+        .directory-access-grant-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+            gap: 12px;
+            align-items: center;
+            margin-top: 8px;
+        }
+        @media (max-width: 640px) {
+            .directory-access-grant-row {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 6px;
+            }
+        }
         .resident-manager-actions {
             display: flex;
             align-items: center;
@@ -1974,6 +1987,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                             <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
                             <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
                             <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
+                            <button class="btn btn-secondary" id="directoryAccessManagerBtn">Directory Access Manager</button>
                         </div>
                     </section>
                     <section class="sidebar-menu-section" id="houseOperationsMenuSection" aria-label="Operations" hidden>
@@ -2416,6 +2430,40 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 <button class="btn btn-secondary" id="resetTerminalHudBtn" type="button">Restore defaults</button>
                 <button class="btn btn-secondary" id="cancelTerminalHudBtn" type="button">Close</button>
                 <button class="btn btn-primary" id="saveTerminalHudBtn" type="button">Save configuration</button>
+            </div>
+        </div>
+    </div>
+    <div class="modal hidden" id="directoryAccessManagerModal" role="dialog" aria-modal="true" aria-labelledby="directoryAccessManagerTitle">
+        <div class="modal-content resident-manager-content">
+            <div class="modal-header resident-manager-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="directoryAccessManagerTitle">Directory Access Manager</h2>
+                    <p class="resident-editor-subtitle">Register folders on the House host and grant each resident read or read/write access independently.</p>
+                </div>
+                <button class="close-btn" id="closeDirectoryAccessManagerBtn" type="button" aria-label="Close Directory Access Manager">&times;</button>
+            </div>
+            <form class="resident-manager-toolbar" id="directoryAccessCreateForm">
+                <label class="form-group">
+                    <span class="form-label">Share name</span>
+                    <input class="form-input" id="directoryAccessName" type="text" maxlength="80"
+                        autocomplete="off" placeholder="Project workspace" required>
+                </label>
+                <label class="form-group">
+                    <span class="form-label">Absolute path on the House host</span>
+                    <input class="form-input" id="directoryAccessPath" type="text" maxlength="4096"
+                        autocomplete="off" placeholder="/home/you/Projects/example" required>
+                </label>
+                <button class="btn btn-primary" id="directoryAccessCreateBtn" type="submit">Add shared directory</button>
+            </form>
+            <p class="resident-editor-section-description">
+                Paths are resolved by the House server, not the browser. Directory grants are additive to each resident's existing House workspace capability grants; they do not enable capabilities themselves.
+                Hidden/private House data, credentials, model stores, dependencies, generated files, and symlinks are excluded or rejected. Active directory roots may not overlap:
+                disable an existing broader share before adding a nested one. Removing a share never deletes files.
+                Read/write permission still requires one-use owner approval for every file change.
+            </p>
+            <div class="resident-manager-status" id="directoryAccessManagerStatus" role="status" aria-live="polite"></div>
+            <div class="resident-manager-list" id="directoryAccessManagerList" aria-live="polite">
+                <p class="resident-editor-section-description">Loading registered directories…</p>
             </div>
         </div>
     </div>

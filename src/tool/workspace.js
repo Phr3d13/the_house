@@ -149,13 +149,41 @@ function decodeTextChunk(buffer) {
   };
 }
 
-export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
+export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = [], expectedRoot = null } = {}) {
   let rootPromise = null;
+  const normalizedExcludedPaths = (Array.isArray(excludedPaths) ? excludedPaths : [])
+    .filter(value => typeof value === 'string' && value.trim())
+    .map(value => path.resolve(value));
+  function isExcludedAbsolutePath(candidate) {
+    const resolved = path.resolve(candidate);
+    const comparableCandidate = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    return normalizedExcludedPaths.some(excluded => {
+      const comparableExcluded = process.platform === 'win32' ? excluded.toLowerCase() : excluded;
+      return isWithinRoot(comparableExcluded, comparableCandidate);
+    });
+  }
 
   async function getRoot() {
     if (!rootDir) throw new Error('No workspace root is configured');
     if (!rootPromise) {
-      rootPromise = fs.realpath(path.resolve(rootDir)).catch(error => {
+      rootPromise = (async () => {
+        const candidate = path.resolve(rootDir);
+        if (expectedRoot) {
+          const rootStat = await fs.lstat(candidate);
+          if (rootStat.isSymbolicLink()) throw new Error('A registered workspace root cannot be a symbolic link');
+          if (!rootStat.isDirectory()) throw new Error('A registered workspace root is not a directory');
+        }
+        const canonical = await fs.realpath(candidate);
+        if (expectedRoot) {
+          const expected = path.resolve(expectedRoot);
+          const actualComparable = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+          const expectedComparable = process.platform === 'win32' ? expected.toLowerCase() : expected;
+          if (actualComparable !== expectedComparable) {
+            throw new Error('Registered workspace root no longer resolves to its owner-approved path');
+          }
+        }
+        return canonical;
+      })().catch(error => {
         rootPromise = null;
         throw new Error('Workspace root is unavailable: ' + error.message);
       });
@@ -175,6 +203,9 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     if (!isWithinRoot(root, candidate)) throw new Error('Workspace path escapes the configured root');
     const actual = await fs.realpath(candidate);
     if (!isWithinRoot(root, actual)) throw new Error('Workspace path resolves outside the configured root');
+    if (isExcludedAbsolutePath(actual)) {
+      throw new Error('This workspace path is inside a House-private directory excluded from resident access');
+    }
     const stat = await fs.stat(actual);
     if (expectedType === 'file' && !stat.isFile()) throw new Error('Workspace path is not a regular file');
     if (expectedType === 'directory' && !stat.isDirectory()) throw new Error('Workspace path is not a directory');
@@ -203,7 +234,17 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
       if (item.isFile() && isIgnoredFile(item.name)) continue;
       if (!item.isDirectory() && !item.isFile()) continue;
       const itemPath = path.join(entry.absolutePath, item.name);
-      const stat = await fs.stat(itemPath);
+      if (isExcludedAbsolutePath(itemPath)) continue;
+      let actualPath;
+      let stat;
+      try {
+        actualPath = await fs.realpath(itemPath);
+        if (!isWithinRoot(entry.root, actualPath) || isExcludedAbsolutePath(actualPath)) continue;
+        stat = await fs.stat(actualPath);
+      } catch {
+        continue;
+      }
+      if (item.isDirectory() ? !stat.isDirectory() : !stat.isFile()) continue;
       visible.push({
         name: item.name,
         path: entry.relativePath === '.' ? item.name : entry.relativePath + '/' + item.name,
@@ -348,16 +389,18 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         }
         if (item.isSymbolicLink()) continue;
         if (item.isDirectory()) {
-          if (!isIgnoredDirectory(item.name)) pending.push(path.join(directoryPath, item.name));
+          const candidateDirectory = path.join(directoryPath, item.name);
+          if (!isIgnoredDirectory(item.name) && !isExcludedAbsolutePath(candidateDirectory)) pending.push(candidateDirectory);
           continue;
         }
         if (!item.isFile() || isIgnoredFile(item.name)) continue;
         const absolutePath = path.join(directoryPath, item.name);
+        if (isExcludedAbsolutePath(absolutePath)) continue;
         let real;
         let stat;
         try {
           real = await fs.realpath(absolutePath);
-          if (!isWithinRoot(start.root, real)) continue;
+          if (!isWithinRoot(start.root, real) || isExcludedAbsolutePath(real)) continue;
           stat = await fs.stat(real);
         } catch { continue; }
         if (!stat.isFile()) continue;
@@ -476,18 +519,20 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
         entriesScanned += 1;
         if (item.isSymbolicLink()) continue;
         if (item.isDirectory()) {
-          if (!isIgnoredDirectory(item.name)) pending.push(path.join(directoryPath, item.name));
+          const candidateDirectory = path.join(directoryPath, item.name);
+          if (!isIgnoredDirectory(item.name) && !isExcludedAbsolutePath(candidateDirectory)) pending.push(candidateDirectory);
           continue;
         }
         if (!item.isFile() || isIgnoredFile(item.name)) continue;
         const absolutePath = path.join(directoryPath, item.name);
+        if (isExcludedAbsolutePath(absolutePath)) continue;
         let realPath;
         let stat;
         try {
           const candidateStat = await fs.lstat(absolutePath);
           if (candidateStat.isSymbolicLink() || !candidateStat.isFile()) continue;
           realPath = await fs.realpath(absolutePath);
-          if (!isWithinRoot(start.root, realPath)) continue;
+          if (!isWithinRoot(start.root, realPath) || isExcludedAbsolutePath(realPath)) continue;
           stat = await fs.stat(realPath);
         } catch { continue; }
         if (!stat.isFile() || stat.mtimeMs < cutoff) continue;
@@ -529,6 +574,9 @@ export function createWorkspaceTools({ rootDir = process.cwd() } = {}) {
     const parentPath = parts.slice(0, -1).join('/') || '.';
     const parent = await resolveEntry(parentPath, { expectedType: 'directory' });
     const target = path.join(parent.absolutePath, fileName);
+    if (isExcludedAbsolutePath(target)) {
+      throw new Error('This workspace path is inside a House-private directory excluded from resident access');
+    }
     let existing = null;
     try {
       existing = await fs.lstat(target);

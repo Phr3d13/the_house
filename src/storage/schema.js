@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.42.0';
+export const SCHEMA_VERSION = '1.43.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1736,6 +1736,42 @@ export const DATABASE_MIGRATIONS = [
       -- Archive metadata is retained because SQLite column removal is not
       -- supported consistently across House's supported build targets.
     `,
+  },
+  {
+    version: '1.43.0',
+    transactional: true,
+    up: `
+      CREATE TABLE house_shared_directories (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        canonical_path TEXT NOT NULL UNIQUE,
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        source TEXT NOT NULL DEFAULT 'owner'
+          CHECK(source IN ('owner','legacy_workspace')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE house_directory_resident_grants (
+        directory_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        permission TEXT NOT NULL CHECK(permission IN ('read','read_write')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(directory_id,resident_id),
+        FOREIGN KEY(directory_id) REFERENCES house_shared_directories(id) ON DELETE CASCADE,
+        FOREIGN KEY(resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_directory_grants_resident
+        ON house_directory_resident_grants(resident_id,directory_id);
+      CREATE INDEX idx_house_directory_grants_directory
+        ON house_directory_resident_grants(directory_id,resident_id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_directory_grants_directory;
+      DROP INDEX IF EXISTS idx_house_directory_grants_resident;
+      DROP TABLE IF EXISTS house_directory_resident_grants;
+      DROP TABLE IF EXISTS house_shared_directories;
+    `,
   }
 ];
 
@@ -1743,7 +1779,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.42.0',
+      version: '1.43.0',
     },
   },
 ];

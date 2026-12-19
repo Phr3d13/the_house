@@ -33,6 +33,7 @@ import { HouseIssueManager } from './health/issue-manager.js';
 import { ResourceGovernor } from './health/resource-governor.js';
 import { MaintenanceRunbooks } from './maintenance/runbooks.js';
 import { createWorkspaceTools } from './tool/workspace.js';
+import { DirectoryAccessManager } from './tool/directory-access.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
@@ -84,6 +85,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -279,6 +281,21 @@ export class HouseServer {
     this.modelSpaceRuntimeRoot = options.modelSpaceRuntimeRoot ||
       process.env.HOUSE_MODEL_SPACE_RUNTIME_ROOT ||
       resolve(this.dataDir, 'model-space', 'runtimes');
+    this.workspaceRoot = resolve(
+      options.workspaceRoot ||
+      process.env.HOUSE_WORKSPACE_ROOT ||
+      resolve(SERVER_SOURCE_DIR, '..'),
+    );
+    this.directoryAccessManager = new DirectoryAccessManager({
+      storage: this.storage,
+      protectedPaths: [
+        resolve(this.dataDir),
+        houseConfiguration.directoryPath,
+        this.modelSpaceRuntimeRoot,
+        process.env.OLLAMA_MODELS,
+        process.env.HOUSE_MODEL_STORE_TRIAGE_DIRECTORY,
+      ].filter(value => typeof value === 'string' && value.trim()),
+    });
     this.humanInteractionRegistry = new HumanInteractionRegistry();
     this.api = new HouseAPI(this.storage, {
       runtime: null,
@@ -403,14 +420,14 @@ export class HouseServer {
     });
     this.toolExecutor = new ToolExecutor({
       api: this.api,
+      storage: this.storage,
+      directoryAccessManager: this.directoryAccessManager,
       eventBus: this.eventBus,
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
       diagnostics: this.diagnostics,
-      workspace: createWorkspaceTools({
-        rootDir: options.workspaceRoot || process.env.HOUSE_WORKSPACE_ROOT || resolve(SERVER_SOURCE_DIR, '..'),
-      }),
+      workspace: createWorkspaceTools({ rootDir: this.workspaceRoot }),
       providerRecoveryInspector: (residentId, sourceTurnId) => this.api.getResidentRuntimeRecovery(
         residentId, { source_turn_id: sourceTurnId },
       ),
@@ -583,6 +600,10 @@ export class HouseServer {
     }
     
     await this.storage.initialize();
+    const legacyWorkspace = await this.directoryAccessManager.initializeLegacyWorkspace(this.workspaceRoot);
+    if (legacyWorkspace.error) {
+      console.warn('[House directory access] Existing workspace was not registered:', legacyWorkspace.error);
+    }
     // Load the persistent catalog cache synchronously, but let any upstream
     // refresh continue in the background. A catalog outage never blocks House.
     if (this.ollamaDbCatalogAutoRefresh) {
@@ -2908,6 +2929,20 @@ export class HouseServer {
     // Serve the browser client module. Without this route the HTML loads,
     // but its module request receives a JSON 404, so none of the UI controls
     // are initialized and the resident list is never fetched.
+    if (method === 'GET' && pathname === '/src/ui/directory-access-manager.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript,
+        };
+      } catch (error) {
+        console.error('Failed to serve Directory Access Manager module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load Directory Access Manager module' } };
+      }
+    }
+
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
@@ -2917,7 +2952,8 @@ export class HouseServer {
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
-          .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"');
+          .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -2932,6 +2968,63 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
+
+      if (path === 'directory-access' || path.startsWith('directory-access/')) {
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        }
+        try {
+          if (path === 'directory-access' && method === 'GET') {
+            return { statusCode: 200, body: { success: true, data: this.directoryAccessManager.listOwnerView() } };
+          }
+          if (path === 'directory-access/directories' && method === 'POST') {
+            const directory = await this.directoryAccessManager.createDirectory(body || {});
+            return { statusCode: 201, body: { success: true, data: directory } };
+          }
+
+          const grantMatch = path.match(/^directory-access\/directories\/([^/]+)\/grants\/([^/]+)$/);
+          if (grantMatch && method === 'PUT') {
+            let directoryId, residentId;
+            try {
+              directoryId = decodeURIComponent(grantMatch[1]);
+              residentId = decodeURIComponent(grantMatch[2]);
+            } catch {
+              return { statusCode: 400, body: { success: false, error: 'Invalid directory or resident ID' } };
+            }
+            const permission = body?.permission;
+            this.directoryAccessManager.setResidentGrant(directoryId, residentId, permission);
+            return {
+              statusCode: 200,
+              body: { success: true, data: { directory_id: directoryId, resident_id: residentId, permission } },
+            };
+          }
+
+          const directoryMatch = path.match(/^directory-access\/directories\/([^/]+)$/);
+          if (directoryMatch) {
+            let directoryId;
+            try { directoryId = decodeURIComponent(directoryMatch[1]); } catch {
+              return { statusCode: 400, body: { success: false, error: 'Invalid directory ID' } };
+            }
+            if (method === 'PATCH') {
+              const directory = this.directoryAccessManager.updateDirectory(directoryId, body || {});
+              return directory
+                ? { statusCode: 200, body: { success: true, data: directory } }
+                : { statusCode: 404, body: { success: false, error: 'Shared directory not found' } };
+            }
+            if (method === 'DELETE') {
+              const deleted = this.directoryAccessManager.deleteDirectory(directoryId);
+              return deleted
+                ? { statusCode: 200, body: { success: true, data: { deleted: true } } }
+                : { statusCode: 404, body: { success: false, error: 'Shared directory not found' } };
+            }
+          }
+          return { statusCode: 405, headers: { Allow: 'GET, POST, PATCH, PUT, DELETE' }, body: { success: false, error: 'Unsupported Directory Access operation' } };
+        } catch (error) {
+          const message = error?.message || 'Directory Access operation failed';
+          const statusCode = /not found/i.test(message) ? 404 : /overlap|already exists/i.test(message) ? 409 : 400;
+          return { statusCode, body: { success: false, error: message } };
+        }
+      }
 
       // Confidential Doctor reports are visible only to the House owner.
       if (path === 'doctor-reports' && method === 'GET') {

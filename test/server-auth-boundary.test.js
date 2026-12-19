@@ -1926,3 +1926,61 @@ test('Doctor report inbox and acknowledgement are owner-only', async t => {
   const empty = await (await fetch(`${baseUrl}/api/v1/doctor-reports`, { headers: ownerHeaders })).json();
   assert.equal(empty.data.reports.length, 0);
 });
+
+
+test('Directory Access management API is owner-only and persists per-resident folder grants', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const unauthenticated = await fetch(`${baseUrl}/api/v1/directory-access`);
+  assert.equal(unauthenticated.status, 401);
+
+  const user = server.storage.createHouseUser({
+    login_name: 'directory-access-api-user',
+    display_name: 'Directory Access API User',
+  });
+  const userCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: userCredential.key_hash,
+    key_prefix: userCredential.key_prefix,
+  });
+  const userResponse = await fetch(`${baseUrl}/api/v1/directory-access`, {
+    headers: { 'X-API-Key': userCredential.key },
+  });
+  assert.equal(userResponse.status, 403);
+
+  const resident = server.storage.createResident({
+    id: 'directory-access-api-resident',
+    name: 'Directory Access API Resident',
+    system_prompt: 'test resident',
+    state: {},
+  });
+  const sharedPath = await mkdtemp(join(tmpdir(), 'house-directory-api-share-'));
+  t.after(() => rm(sharedPath, { recursive: true, force: true }));
+
+  const createdResponse = await fetch(`${baseUrl}/api/v1/directory-access/directories`, {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'API Test Share', path: sharedPath }),
+  });
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json();
+  assert.equal(created.success, true);
+  assert.equal(created.data.name, 'API Test Share');
+
+  const grantResponse = await fetch(
+    `${baseUrl}/api/v1/directory-access/directories/${encodeURIComponent(created.data.id)}/grants/${encodeURIComponent(resident.id)}`,
+    {
+      method: 'PUT',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission: 'read_write' }),
+    },
+  );
+  assert.equal(grantResponse.status, 200);
+
+  const ownerListResponse = await fetch(`${baseUrl}/api/v1/directory-access`, { headers: ownerHeaders });
+  assert.equal(ownerListResponse.status, 200);
+  const ownerList = await ownerListResponse.json();
+  const directory = ownerList.data.directories.find(item => item.id === created.data.id);
+  assert.equal(directory.grants.find(item => item.resident_id === resident.id).permission, 'read_write');
+});
