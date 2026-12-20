@@ -965,3 +965,20 @@ test('verified Doctor participants are visibly identified without exposing their
   assert.equal(JSON.stringify(context).includes('Private prompt for Dr Example'), false);
 });
 
+
+test('resident context keeps the human speaker clock separate from the authoritative House clock', () => {
+  const houseClock = { timestamp_utc: '2026-12-20T21:00:00.000Z', time_zone: 'America/New_York', local_date: '2026-12-20', local_time: '16:00:00' };
+  const humanClock = { timestamp_utc: '2026-12-20T21:00:00.000Z', time_zone: 'Europe/London', local_date: '2026-12-20', local_time: '21:00:00' };
+  const context = buildHouseResidentContext({
+    storage: makeStorage(),
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    temporalContext: houseClock,
+    humanTemporalContext: humanClock,
+  });
+  assert.equal(context.temporal_context.time_zone, 'America/New_York');
+  assert.equal(context.human_temporal_context.time_zone, 'Europe/London');
+  assert.equal(context.human_temporal_context.timestamp_utc, context.temporal_context.timestamp_utc);
+  assert.equal(context.measurement.components.human_temporal_context > 0, true);
+});
