@@ -311,3 +311,37 @@ An older or newer schema is still discoverable; it is not silently declared impo
 ### Phase 2 boundary
 
 Phase 2 supplies the read-only scanner and automated tests for current, older, newer, unversioned, invalid, bounded, unchanged-source, and WAL-backed source files. It does not include a multipart upload endpoint, admin UI, selected-resident mapping, import receipts, data writes, or any database migration.
+
+
+## 10. Phase 3: owner-side import preview
+
+Resident Manager now exposes **Import from database file**. The browser uploads the chosen SQLite file as a raw `application/octet-stream` request to the owner-only `POST /api/v1/resident-import/scan` endpoint. It is streamed to a private server temporary directory, with a configurable 2 GiB default cap (maximum configurable cap: 8 GiB) and a 30-minute default upload timeout. The existing JSON request parser and its 1 MiB default limit are not used for this route.
+
+The server removes the uploaded temporary directory after scanning, including error paths. The scanner itself then makes its own isolated read-only staging copy. No client-supplied path is accepted, and the original browser filename is treated only as a display label. Uploads require an owner principal; human user sessions are not allowed to access the endpoint.
+
+### Preview output
+
+The destination-aware preview adds:
+
+- Exact destination resident-ID matches, treated as identity conflicts rather than safe duplicates.
+- Case-insensitive display-name matches with different IDs, treated as separate residents.
+- Suggested duplicate handling: skip on exact ID collision; import alongside with a suggested `(Imported)` name for same-name/different-ID collisions; ordinary import when no collision is found.
+- A source-side relationship graph preview for direct resident relationships, co-membership in projects, and shared resident conversations.
+- Destination candidates for related source residents based on exact ID and same-name matches.
+- A per-reference mapping choice: import the other source resident in the same batch, map the reference to an existing destination resident, or leave it unresolved for owner review.
+
+The preview's relationship mapping choices refer to resident identities, not permissions or social consent. A transcript/member relationship preview never grants a destination user access and never creates destination social contact state.
+
+Resident checkboxes start unselected. The owner can select all or none, change per-resident duplicate handling, rename a resident to be imported alongside an existing same-name resident, and choose how related residents should be resolved. The import action is intentionally disabled in Phase 3. Closing or clearing the preview discards these browser-side choices; no selection is persisted.
+
+The endpoint returns only preview-safe source resident fields (ID, name, optional lifecycle status and timestamps), conflicts, and relationship references. It does not return the source system prompt, resident JSON state, credentials, runtime associations, or permission grants.
+
+### Upload and preview error behavior
+
+The raw upload endpoint validates the content type, enforces the size cap while streaming, handles request aborts/timeouts, and writes to a mode-restricted temporary file. It returns a typed error response for invalid uploads; the scanner's existing errors distinguish non-SQLite files, unsupported resident schemas, schema compatibility warnings, and integrity problems.
+
+The preview remains read-only with respect to both databases. Integration tests assert that destination residents and their prompts are unchanged after a successful scan, and that invalid files do not create residents.
+
+### Phase 3 boundary
+
+Phase 3 implements database file selection, streaming upload, scan invocation, destination conflict detection, checkbox selection, duplicate action/name choices, and resident-reference mapping preview. It does not yet write resident records, memories, conversations, relationships, attachments, work items, or import receipts. The next phase implements the dependency-aware, transactional importer and consumes the preview selections/mappings.
