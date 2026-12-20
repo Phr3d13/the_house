@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, open } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, open, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import os from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -29,7 +29,6 @@ async function ensureLogFile() {
 
 async function readOptional(path) {
   try {
-    const { readFile } = await import('node:fs/promises');
     return await readFile(path, 'utf8');
   } catch {
     return null;
