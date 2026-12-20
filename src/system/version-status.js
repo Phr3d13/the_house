@@ -146,7 +146,7 @@ export class HouseVersionStatus {
     const checkedAt = new Date(this.now()).toISOString();
     let installed;
     try {
-      installed = await this.readInstalledBuild();
+      installed = await this.installedBuildPromise;
     } catch {
       installed = { commit: null, branch: null, dirty: null, source: 'unavailable' };
     }
@@ -191,20 +191,27 @@ export class HouseVersionStatus {
         : Promise.resolve(null);
       const [latestResult, compareResult] = await Promise.allSettled([latestPromise, comparePromise]);
 
-      if (latestResult.status === 'fulfilled') {
-        const latest = commitSummary(latestResult.value);
-        if (latest) status.upstream = {
+      const comparison = compareResult.status === 'fulfilled' ? compareResult.value : null;
+      const comparisonCommits = Array.isArray(comparison?.commits) ? comparison.commits : [];
+      const upstreamCommit = (latestResult.status === 'fulfilled' ? commitSummary(latestResult.value) : null) ||
+        commitSummary(comparison?.head_commit) ||
+        commitSummary(comparisonCommits.at(-1));
+      if (upstreamCommit) {
+        status.upstream = {
           ...status.upstream,
-          ...latest,
+          ...upstreamCommit,
           repository: this.repository,
           branch: this.branch,
         };
-      } else {
+      } else if (latestResult.status === 'rejected') {
         throw latestResult.reason;
+      } else {
+        throw new Error('The upstream repository did not return a usable commit identity');
       }
 
-      if (compareResult.status === 'fulfilled' && compareResult.value) {
-        const comparison = compareResult.value;
+      if (compareResult.status === 'rejected') throw compareResult.reason;
+
+      if (comparison) {
         const compareStatus = comparison?.status;
         const aheadBy = Number.isSafeInteger(comparison?.ahead_by) ? comparison.ahead_by : 0;
         const behindBy = Number.isSafeInteger(comparison?.behind_by) ? comparison.behind_by : 0;

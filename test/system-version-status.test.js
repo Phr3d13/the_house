@@ -86,6 +86,25 @@ test('reports newer upstream commits and a small recent-commit list', async () =
   assert.match(result.comparison.compare_url, /compare\/11111111.*\.\.\.main$/);
 });
 
+test('falls back to the newest comparison commit when the upstream tip lookup is unusable', async () => {
+  const { status } = createStatus({
+    latest: {},
+    compare: {
+      status: 'ahead',
+      ahead_by: 1,
+      behind_by: 0,
+      commits: [makeCommit(latestCommit, 'Comparison tip')],
+      head_commit: makeCommit(latestCommit, 'Comparison tip'),
+    },
+  });
+
+  const result = await status.getStatus();
+
+  assert.equal(result.upstream.short_commit, '22222222');
+  assert.equal(result.upstream.message, 'Comparison tip');
+  assert.equal(result.comparison.recent_commits[0].short_sha, '22222222');
+});
+
 test('distinguishes a local checkout that is ahead or has diverged from upstream', async () => {
   const localAhead = createStatus({
     compare: { status: 'behind', ahead_by: 0, behind_by: 2, commits: [] },
