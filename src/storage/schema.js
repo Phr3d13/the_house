@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.45.0';
+export const SCHEMA_VERSION = '1.46.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1557,7 +1557,7 @@ export const DATABASE_MIGRATIONS = [
       -- Retain domain events; narrowing this journal would discard durable
       -- Social notifications and break replay cursor continuity.
     `,
-  },,
+  },
   {
     version: '1.39.0',
     requiresForeignKeysOff: true,
@@ -1835,14 +1835,55 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_resident_import_receipts_source_identity;
       DROP TABLE IF EXISTS house_resident_import_receipts;
     `,
-  }
+  },
+  {
+    version: '1.46.0',
+    transactional: true,
+    up: `
+      -- Semantic continuity snapshots reference canonical House records; they
+      -- do not replace memories, conversations, work checkpoints, or the event journal.
+      CREATE TABLE house_resident_snapshots (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        snapshot_version INTEGER NOT NULL CHECK(snapshot_version >= 1),
+        trigger_type TEXT NOT NULL CHECK(trigger_type IN (
+          'decision','discovery','phase_complete','objective_change','blocker',
+          'work_slice_complete','interruption','yield','manual','recovery'
+        )),
+        trigger_event_id TEXT,
+        source_event_cursor INTEGER NOT NULL DEFAULT 0 CHECK(source_event_cursor >= 0),
+        source_event_ids TEXT NOT NULL DEFAULT '[]'
+          CHECK(json_valid(source_event_ids) AND json_type(source_event_ids) = 'array'),
+        source_refs TEXT NOT NULL DEFAULT '{}'
+          CHECK(json_valid(source_refs) AND json_type(source_refs) = 'object'),
+        snapshot_payload TEXT NOT NULL
+          CHECK(json_valid(snapshot_payload) AND json_type(snapshot_payload) = 'object'),
+        content_hash TEXT NOT NULL CHECK(length(content_hash) = 64),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX idx_house_resident_snapshots_content
+        ON house_resident_snapshots(resident_id, content_hash);
+      CREATE UNIQUE INDEX idx_house_resident_snapshots_trigger_event
+        ON house_resident_snapshots(resident_id, trigger_event_id)
+        WHERE trigger_event_id IS NOT NULL;
+      CREATE INDEX idx_house_resident_snapshots_latest
+        ON house_resident_snapshots(resident_id, source_event_cursor DESC, created_at DESC, id DESC);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_latest;
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_trigger_event;
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_content;
+      DROP TABLE IF EXISTS house_resident_snapshots;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.45.0',
+      version: '1.46.0',
     },
   },
 ];

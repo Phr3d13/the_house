@@ -163,11 +163,21 @@ async function createSourceHouse(t, {
 
   await storage.close();
 
-  // Build from the complete House schema, then mark the source as 1.44.0 to
-  // exercise the explicit source adapter while keeping all v1.44 tables.
+  // Build from the complete schema, then remove later-version metadata and
+  // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
   if (schemaVersion === '1.44.0') {
-    versionDb.prepare("DELETE FROM schema_version WHERE version = '1.45.0'").run();
+    versionDb.exec(`
+      DROP TABLE IF EXISTS house_resident_snapshots;
+      DROP TABLE IF EXISTS house_resident_import_id_mappings;
+      DROP TABLE IF EXISTS house_resident_import_receipts;
+      DELETE FROM schema_version WHERE version IN ('1.45.0', '1.46.0');
+    `);
+  } else if (schemaVersion === '1.45.0') {
+    versionDb.exec(`
+      DROP TABLE IF EXISTS house_resident_snapshots;
+      DELETE FROM schema_version WHERE version = '1.46.0';
+    `);
   }
   versionDb.close();
 
@@ -353,6 +363,65 @@ test('transactional import preserves selected resident history, remaps collision
   ).get().total), 2);
   assert.deepEqual(await readFile(source.databasePath), sourceBytes, 'source database must remain byte-for-byte unchanged');
   assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 3);
+});
+
+test('schema 1.46 sources remain import-compatible without transferring snapshot storage', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const source = await createSourceHouse(t, {
+    residents: [{
+      id: 'source-schema-146',
+      name: 'Schema 1.46 Resident',
+      status: 'active',
+      state: { personality: 'curious' },
+    }],
+    withMemory: false,
+    withConversation: false,
+    schemaVersion: '1.46.0',
+  });
+  const sourceDb = new sqlite.Database(source.databasePath);
+  sourceDb.prepare(
+    'INSERT INTO house_resident_snapshots ' +
+    '(id, resident_id, snapshot_version, trigger_type, source_event_cursor, source_event_ids, ' +
+    'source_refs, snapshot_payload, content_hash, created_at) ' +
+    'VALUES (?, ?, 1, ?, 0, ?, ?, ?, ?, ?)',
+  ).run(
+    'source-snapshot-record',
+    'source-schema-146',
+    'manual',
+    '[]',
+    '{}',
+    JSON.stringify({ objective: 'This snapshot remains source-local.' }),
+    'a'.repeat(64),
+    '2026-12-20T00:00:00.000Z',
+  );
+  sourceDb.close();
+  const scanResponse = await fetch(baseUrl + '/api/v1/resident-import/scan', {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/octet-stream',
+      'X-House-Upload-Name': 'source-house-146.db',
+    },
+    body: await readFile(source.databasePath),
+  });
+  assert.equal(scanResponse.status, 200);
+  const scanResult = await scanResponse.json();
+  assert.equal(scanResult.data.import_compatibility.supported, true);
+  assert.equal(scanResult.data.import_compatibility.source_schema_version, '1.46.0');
+
+  const response = await importFile(baseUrl, source, {
+    selected_residents: [
+      { source_resident_id: 'source-schema-146', action: 'import', name: 'Schema 1.46 Resident' },
+    ],
+  });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const result = await response.json();
+  assert.equal(result.data.source_schema_version, '1.46.0');
+  const importedId = result.data.identity_map['source-schema-146'];
+  assert.equal(server.storage.getResident(importedId).status, 'deactivated');
+  assert.equal(Number(server.storage.getDatabase().prepare(
+    'SELECT COUNT(*) AS total FROM house_resident_snapshots',
+  ).get().total), 0);
 });
 
 test('repeat import is idempotent and reports existing imported identities', async t => {

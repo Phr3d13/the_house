@@ -7,6 +7,18 @@ test("House schema version tracks the final migration and initial fallback marke
   assert.equal(INITIAL_DATA.find(item => item.table === "schema_version")?.data?.version, SCHEMA_VERSION);
 });
 
+test("migration registry contains no sparse entries", () => {
+  assert.equal(
+    Object.keys(DATABASE_MIGRATIONS).length,
+    DATABASE_MIGRATIONS.length,
+    "migration registry must not contain missing array indices",
+  );
+  assert.ok(
+    Array.from(DATABASE_MIGRATIONS).every(migration => migration && typeof migration.version === "string"),
+    "every migration entry must be a versioned migration object",
+  );
+});
+
 test("human account timezone fields are additive and default to device-following mode", () => {
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.44.0");
   assert.ok(migration, "timezone preference migration exists");

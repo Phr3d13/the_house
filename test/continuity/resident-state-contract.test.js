@@ -12,6 +12,7 @@ import {
   RESIDENT_STATE_OPERATIONAL_TABLES,
   RESIDENT_STATE_REFERENCE_POLICIES,
   RESIDENT_STATE_SNAPSHOT_SOURCE_TABLES,
+  RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES,
   listResidentStateExportTables,
   listResidentStateSnapshotSourceTables,
 } from '../../src/continuity/resident-state-contract.js';
@@ -55,6 +56,14 @@ test('snapshot source inventory is unique and present in the current schema', ()
 
   for (const table of RESIDENT_STATE_SNAPSHOT_SOURCE_TABLES) {
     assert.ok(declaredTables.has(table), `Snapshot source table ${table} is not declared by schema migrations`);
+  }
+});
+
+test('resident snapshot storage is a separate artifact and never enters the export allowlist', () => {
+  assert.deepEqual(RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES, ['house_resident_snapshots']);
+  for (const table of RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES) {
+    assert.ok(declaredTables.has(table), `Snapshot storage table ${table} is not declared by schema migrations`);
+    assert.ok(!RESIDENT_STATE_EXPORT_TABLES.includes(table), 'Snapshot storage is not silently folded into resident exports');
   }
 });
 

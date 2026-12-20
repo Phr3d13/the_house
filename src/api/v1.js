@@ -35,7 +35,7 @@ import { buildHouseResidentContext } from '../context/resident-context.js';
 import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
-import { importResidentsFromHouseDatabaseFile } from '../continuity/resident-database-importer.js';
+import { importResidentsFromHouseDatabaseFile, SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS } from '../continuity/resident-database-importer.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -1440,13 +1440,13 @@ export class HouseAPI {
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
       const sourceSchemaVersion = scanned.schema?.source_version || null;
-      const schemaAdapterSupported = ['1.44.0', '1.45.0'].includes(sourceSchemaVersion);
+      const schemaAdapterSupported = SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.includes(sourceSchemaVersion);
       const collectionsComplete = Object.values(scanned.collections || {})
         .every(collection => collection?.complete === true);
       const integrityOkay = scanned.schema?.integrity?.ok === true;
       const importSupported = schemaAdapterSupported && collectionsComplete && integrityOkay;
       const importReason = !schemaAdapterSupported
-        ? 'Only House schema 1.44.0 and 1.45.0 have explicit import adapters.'
+        ? 'No explicit resident import adapter exists for this source schema version.'
         : !integrityOkay
           ? 'SQLite integrity checks must pass before import.'
           : !collectionsComplete
@@ -1475,7 +1475,7 @@ export class HouseAPI {
           relationship_preview: relationshipPreview,
           import_compatibility: {
             supported: importSupported,
-            adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-1.45' : null,
+            adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-' + (scanned.schema?.current_version || 'current') : null,
             source_schema_version: sourceSchemaVersion,
             destination_schema_version: scanned.schema?.current_version || null,
             reason: importReason,
