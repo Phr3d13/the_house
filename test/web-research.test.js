@@ -677,6 +677,7 @@ test('house_knowyourmeme uses KYM native result order for chat and autonomy look
   assert.equal(result.data.lookup.search_url, result.data.search_url);
   assert.equal(nativeSearchRequests.length, 1);
   assert.equal(nativeSearchRequests[0].pathname, '/search');
+  assert.equal(nativeSearchRequests[0].search, '?context=&sort=&q=Test+Meme');
   assert.equal(nativeSearchRequests[0].searchParams.get('context'), '');
   assert.equal(nativeSearchRequests[0].searchParams.get('sort'), '');
   assert.equal(nativeSearchRequests[0].searchParams.get('q'), 'Test Meme');
