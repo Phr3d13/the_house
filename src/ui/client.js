@@ -75,6 +75,9 @@ document.addEventListener("keydown", event => {
 });
 
 
+const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
+const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
+
 const sidebarMenuDestinationConfig = Object.freeze([
     { buttonId: "houseSettingsBtn", category: "house", modalId: "houseSettingsModal" },
     { buttonId: "modelManagerBtn", category: "house", modalId: "managedModelManagerModal" },
