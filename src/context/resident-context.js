@@ -90,6 +90,7 @@ export function buildHouseResidentContext({
   turnId = null,
   lifecycleWorkItem = null,
   temporalContext = null,
+  humanTemporalContext = null,
   limits = {},
 } = {}) {
   const assemblyStartedAt = performance.now();
@@ -469,6 +470,7 @@ export function buildHouseResidentContext({
     resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
     conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
     temporal_context: JSON.stringify(temporalContext).length,
+    human_temporal_context: JSON.stringify(humanTemporalContext).length,
     conversation_history: JSON.stringify(history).length,
     experience_handoff: JSON.stringify(experienceHandoff).length,
     current_speaker: JSON.stringify(currentSender).length,
@@ -505,6 +507,7 @@ export function buildHouseResidentContext({
       started_at: normalizeHouseTimestamp(conversation.created_at || null),
     }),
     temporal_context: temporalContext ? Object.freeze({ ...temporalContext }) : null,
+    human_temporal_context: humanTemporalContext ? Object.freeze({ ...humanTemporalContext }) : null,
     conversation_history: freezeRows(history),
     experience_handoff: experienceHandoff,
     current_speaker: currentSender ? Object.freeze(currentSender) : null,
