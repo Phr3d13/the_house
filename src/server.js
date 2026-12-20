@@ -4,15 +4,16 @@
  */
 
 import { createServer } from 'http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
-import { lstat, readFile, readdir, realpath } from 'fs/promises';
+import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm } from 'fs/promises';
 import { Readable } from 'node:stream';
+import { tmpdir } from 'node:os';
 import { loadHouseConfiguration } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { ManagedModelPullManager } from './inference/managed-model-pull-manager.js';
@@ -335,6 +336,18 @@ export class HouseServer {
     // Keep ordinary uploads bounded in readRequestBody() rather than applying
     // Node's whole-request timeout to every connection.
     this.requestBodyTimeoutMs = options.requestBodyTimeoutMs ?? 120_000;
+    this.residentImportMaxUploadBytes = options.residentImportMaxUploadBytes ?? 2 * 1024 * 1024 * 1024;
+    if (!Number.isSafeInteger(this.residentImportMaxUploadBytes) ||
+        this.residentImportMaxUploadBytes < 1024 * 1024 ||
+        this.residentImportMaxUploadBytes > 8 * 1024 * 1024 * 1024) {
+      throw new TypeError('residentImportMaxUploadBytes must be an integer between 1 MiB and 8 GiB');
+    }
+    this.residentImportUploadTimeoutMs = options.residentImportUploadTimeoutMs ?? 30 * 60 * 1000;
+    if (!Number.isSafeInteger(this.residentImportUploadTimeoutMs) ||
+        this.residentImportUploadTimeoutMs < 1000 ||
+        this.residentImportUploadTimeoutMs > 24 * 60 * 60 * 1000) {
+      throw new TypeError('residentImportUploadTimeoutMs must be an integer between 1000 and 86400000');
+    }
     if (!Number.isSafeInteger(this.requestBodyTimeoutMs) ||
         this.requestBodyTimeoutMs < 1 || this.requestBodyTimeoutMs > 24 * 60 * 60 * 1000) {
       throw new TypeError('requestBodyTimeoutMs must be an integer between 1 and 86400000');
@@ -1409,6 +1422,51 @@ export class HouseServer {
           return;
         }
 
+        // Owner-only raw SQLite upload. Keep this separate from JSON body
+        // parsing so large source databases are streamed to a private temp file.
+        if (pathname === '/api/v1/resident-import/scan' && method === 'POST') {
+          if (req.housePrincipal?.kind !== 'owner') {
+            res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'House owner access is required' }));
+            return;
+          }
+          const contentType = String(req.headers['content-type'] || '').toLowerCase();
+          if (!contentType.startsWith('application/octet-stream')) {
+            res.writeHead(415, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'Upload the SQLite database as application/octet-stream' }));
+            return;
+          }
+
+          let upload = null;
+          try {
+            upload = await this.receiveResidentDatabaseUpload(req);
+            const result = await this.api.scanResidentDatabaseFile(upload.filePath, {
+              sourceFileName: req.headers['x-house-upload-name'] || null,
+            });
+            res.writeHead(result.success ? 200 : 422, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify(result));
+          } catch (error) {
+            const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 400;
+            res.writeHead(statusCode, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({
+              success: false,
+              error: error?.publicMessage || error?.message || 'Resident database upload failed',
+              code: error?.code || null,
+            }));
+          } finally {
+            if (upload?.directory) {
+              try { await rm(upload.directory, { recursive: true, force: true }); } catch {}
+            }
+          }
+          return;
+        }
+
         // Read each request stream at most once.
         if (!bodyRead && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
           body = await this.readRequestBody(req);
@@ -2436,6 +2494,124 @@ export class HouseServer {
     const cookieHeader = req.headers.cookie || '';
     const match = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('house_user_session='));
     return match ? match.slice('house_user_session='.length) : null;
+  }
+
+  /**
+   * Stream an owner-selected SQLite file into a private, short-lived upload
+   * directory without buffering the database in memory.
+   */
+  async receiveResidentDatabaseUpload(req) {
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > this.residentImportMaxUploadBytes) {
+      req.resume();
+      const error = new Error('Resident database upload exceeds the configured size limit');
+      error.statusCode = 413;
+      error.publicMessage = error.message;
+      error.code = 'resident_database_upload_too_large';
+      throw error;
+    }
+
+    const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-upload-'));
+    if (process.platform !== 'win32') await chmod(directory, 0o700);
+    const filePath = join(directory, 'source.sqlite');
+    const output = createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+
+    return new Promise((resolve, reject) => {
+      let receivedBytes = 0;
+      let failure = null;
+      let settled = false;
+      const clearTimer = () => clearTimeout(timeout);
+      const cleanup = async error => {
+        if (settled) return;
+        settled = true;
+        clearTimer();
+        req.off('data', onData);
+        req.off('end', onEnd);
+        req.off('aborted', onAborted);
+        req.off('error', onRequestError);
+        output.off('error', onOutputError);
+        try { output.destroy(); } catch {}
+        try { await rm(directory, { recursive: true, force: true }); } catch {}
+        reject(error);
+      };
+      const complete = async () => {
+        if (settled) return;
+        settled = true;
+        clearTimer();
+        req.off('data', onData);
+        req.off('end', onEnd);
+        req.off('aborted', onAborted);
+        req.off('error', onRequestError);
+        output.off('error', onOutputError);
+        if (failure) {
+          try { output.destroy(); } catch {}
+          try { await rm(directory, { recursive: true, force: true }); } catch {}
+          reject(failure);
+          return;
+        }
+        if (receivedBytes === 0) {
+          try { output.destroy(); } catch {}
+          try { await rm(directory, { recursive: true, force: true }); } catch {}
+          const error = new Error('The selected database file is empty');
+          error.statusCode = 400;
+          error.publicMessage = error.message;
+          error.code = 'resident_database_upload_empty';
+          reject(error);
+          return;
+        }
+        output.end(() => resolve({ directory, filePath, sizeBytes: receivedBytes }));
+      };
+      const onData = chunk => {
+        if (settled) return;
+        receivedBytes += chunk.length;
+        if (receivedBytes > this.residentImportMaxUploadBytes) {
+          failure = new Error('Resident database upload exceeds the configured size limit');
+          failure.statusCode = 413;
+          failure.publicMessage = failure.message;
+          failure.code = 'resident_database_upload_too_large';
+          output.end();
+          req.resume();
+          return;
+        }
+        if (failure) return;
+        if (!output.write(chunk)) {
+          req.pause();
+          output.once('drain', () => {
+            if (!settled && !failure) req.resume();
+          });
+        }
+      };
+      const onEnd = () => { void complete(); };
+      const onAborted = () => {
+        const error = new Error('Resident database upload was aborted by the client');
+        error.statusCode = 400;
+        error.publicMessage = error.message;
+        error.code = 'resident_database_upload_aborted';
+        void cleanup(error);
+      };
+      const onRequestError = error => { void cleanup(error); };
+      const onOutputError = error => {
+        const wrapped = new Error('House could not write the temporary resident database upload');
+        wrapped.statusCode = 500;
+        wrapped.publicMessage = wrapped.message;
+        wrapped.code = 'resident_database_upload_write_failed';
+        wrapped.cause = error;
+        req.resume();
+        void cleanup(wrapped);
+      };
+      const timeout = setTimeout(() => {
+        const error = new Error('Resident database upload timed out');
+        error.statusCode = 408;
+        error.publicMessage = error.message;
+        error.code = 'resident_database_upload_timeout';
+        req.destroy(error);
+      }, this.residentImportUploadTimeoutMs);
+      output.once('error', onOutputError);
+      req.on('data', onData);
+      req.once('end', onEnd);
+      req.once('aborted', onAborted);
+      req.once('error', onRequestError);
+    });
   }
 
   /**
