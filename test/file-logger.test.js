@@ -101,6 +101,7 @@ test('House file logger exposes recent sanitized log history for the HUD', async
   logger.write('server', 'startup server message');
   logger.write('inference', 'model downloading', 'warn');
   logger.write('server', 'api_key="secret-value"');
+  await logger.flush();
 
   const recent = logger.getRecentLogs({ limit: 10 });
   assert.equal(recent.length, 3);
