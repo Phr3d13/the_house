@@ -86,6 +86,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
   ];
   const hash = createHash('sha256');
@@ -2922,7 +2923,8 @@ export class HouseServer {
     // Serve the authenticated Social workspace module as a first-party browser asset.
     if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
       try {
-        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8');
+        const module = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8'))
+          .replace('from "./date-time.js"', `from "./date-time.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -2961,6 +2963,7 @@ export class HouseServer {
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
