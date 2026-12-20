@@ -1440,7 +1440,7 @@ export class HouseAPI {
       }));
 
       const safeFileName = typeof sourceFileName === 'string'
-        ? sourceFileName.split(/[\\/]/).filter(Boolean).at(-1)?.replace(/[\\r\\n\\0]/g, '').slice(0, 180) || null
+        ? sourceFileName.split(/[\\/]/).filter(Boolean).at(-1)?.replace(/[\r\n\0]/g, '').slice(0, 180) || null
         : null;
       return {
         success: true,
