@@ -214,10 +214,10 @@ test('workspace capabilities are resident-bound and separate read-only inspectio
     const markdownWriter = tools.find(tool => tool.name === 'house_workspace_write_markdown');
     assert.ok(markdownWriter);
     const markdownPayload = JSON.parse((await markdownWriter.execute('write-markdown', {
-      operation: 'create', path: 'jarvis-notes.md', content: '# Jarvis notes\\n',
+      operation: 'create', path: 'jarvis-notes.md', content: '# Jarvis notes\n',
     })).content[0].text);
     assert.equal(markdownPayload.success, true);
-    assert.equal(await readFile(path.join(root, 'jarvis-notes.md'), 'utf8'), '# Jarvis notes\\n');
+    assert.equal(await readFile(path.join(root, 'jarvis-notes.md'), 'utf8'), '# Jarvis notes\n');
     const rejectedMarkdownPayload = JSON.parse((await markdownWriter.execute('reject-code-file', {
       operation: 'create', path: 'accidental.js', content: 'not markdown',
     })).content[0].text);
@@ -266,12 +266,12 @@ test('recent workspace changes are bounded, read-only, path-scoped, and extensio
 test('Markdown workspace writer is limited to creating and updating .md files', async () => {
   await withWorkspace(async ({ root, tools }) => {
     await mkdir(path.join(root, 'notes'));
-    const created = await tools.writeMarkdown({ operation: 'create', path: 'notes/first.md', content: '# First note\\n' });
+    const created = await tools.writeMarkdown({ operation: 'create', path: 'notes/first.md', content: '# First note\n' });
     assert.equal(created.operation, 'create');
-    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# First note\\n');
-    const updated = await tools.writeMarkdown({ operation: 'update', path: 'notes/first.md', content: '# Updated note\\n' });
+    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# First note\n');
+    const updated = await tools.writeMarkdown({ operation: 'update', path: 'notes/first.md', content: '# Updated note\n' });
     assert.equal(updated.operation, 'update');
-    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# Updated note\\n');
+    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# Updated note\n');
     await assert.rejects(tools.writeMarkdown({ operation: 'create', path: 'notes/code.js', content: 'x' }), /limited to \.md files/);
     await assert.rejects(tools.writeMarkdown({ operation: 'create', path: 'notes/other.mdx', content: 'x' }), /limited to \.md files/);
     await assert.rejects(tools.writeMarkdown({ operation: 'delete', path: 'notes/first.md' }), /operation must be create or update/);
