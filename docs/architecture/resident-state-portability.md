@@ -175,7 +175,7 @@ Some relationships are encoded in JSON rather than foreign keys: `house_work_che
 
 ## 4. Conditional references and destination-only state
 
-The following are inspected for preview/mapping but are not blindly copied:
+The following are inspected for preview/mapping but are not blindly copied. `house_social_instance.instance_uuid` is read as source-House provenance; the instance row itself is never copied:
 
 | Source | Why conditional | Import rule |
 |---|---|---|
@@ -193,7 +193,7 @@ The following must never be transferred as resident state:
 - House instance leases, server/shutdown state, schema bookkeeping, model-space nodes, and enrollment keys.
 - Inference invocation telemetry, provider attempts/recovery reviews, capability-effect receipts, tool-call execution journals/reviews, and memory-dreaming cursors/runs. These are operational records, not portable experience.
 
-The same policy is represented in `RESIDENT_STATE_DESTINATION_ONLY_TABLES` and `RESIDENT_STATE_OPERATIONAL_TABLES`. The House settings keyspace `resident_autonomy:<id>` is also excluded even though it is not a resident-owned relational table.
+The same policy is represented in `RESIDENT_STATE_DESTINATION_ONLY_TABLES` and `RESIDENT_STATE_OPERATIONAL_TABLES`. The `schema_version` and server/instance rows are source metadata only. The House settings keyspace `resident_autonomy:<id>` is also excluded even though it is not a resident-owned relational table.
 
 ## 5. Identity mapping and duplicate policy
 
