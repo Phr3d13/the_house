@@ -327,13 +327,15 @@ test('transactional import preserves selected resident history, remaps collision
     ['assistant', 'We learned to preserve the important details.'],
   ]);
   const importedTurn = destinationDb.prepare(
-    'SELECT idempotency_key, status, assistant_message_id FROM conversation_turns WHERE resident_id = ?',
+    'SELECT idempotency_key, status, assistant_message_id, stream_content, stream_sequence FROM conversation_turns WHERE resident_id = ?',
   ).get(destinationJarvisId);
   assert.ok(importedTurn);
   assert.equal(importedTurn.status, 'completed');
   assert.notEqual(importedTurn.idempotency_key, 'source-request-idempotency-key');
   assert.match(importedTurn.idempotency_key, /^import:/);
   assert.ok(importedTurn.assistant_message_id);
+  assert.equal(importedTurn.stream_content, '');
+  assert.equal(importedTurn.stream_sequence, 0);
 
   for (const table of [
     'resident_capability_controls',
