@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
-import { normalizeResidentSnapshotPayload, RESIDENT_SNAPSHOT_TRIGGER_TYPES } from './resident-snapshot-contract.js';
+import { normalizeResidentSnapshotPayload } from './resident-snapshot-contract.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import { buildHouseTemporalGuidance } from '../context/temporal-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
@@ -23,7 +23,6 @@ const RESPONSE_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
     should_snapshot: { type: 'boolean' },
-    trigger_type: { type: 'string', enum: RESIDENT_SNAPSHOT_TRIGGER_TYPES },
     evidence_ids: { type: 'array', items: { type: 'string' }, maxItems: MAX_EVIDENCE_EVENTS },
     payload: {
       type: 'object',
@@ -45,7 +44,7 @@ const RESPONSE_SCHEMA = Object.freeze({
       additionalProperties: false,
     },
   },
-  required: ['should_snapshot', 'trigger_type', 'evidence_ids', 'payload'],
+  required: ['should_snapshot', 'evidence_ids', 'payload'],
   additionalProperties: false,
 });
 
@@ -739,7 +738,6 @@ export class ResidentSnapshotCoordinator {
         }
         const parsed = parseStructuredResponse(output);
         if (typeof parsed.should_snapshot !== 'boolean' ||
-            !RESIDENT_SNAPSHOT_TRIGGER_TYPES.includes(parsed.trigger_type) ||
             !Array.isArray(parsed.evidence_ids)) {
           throw new TypeError('Snapshot generator returned an invalid structured result');
         }
@@ -774,8 +772,9 @@ export class ResidentSnapshotCoordinator {
         const sourceRefs = normalizeSourceRefs(this.storage, residentId, refs);
         const write = this.storage.createResidentSnapshot({
           resident_id: residentId,
-          trigger_type: RESIDENT_SNAPSHOT_TRIGGER_TYPES.includes(parsed.trigger_type)
-            ? parsed.trigger_type : request.trigger_type,
+          // Trigger provenance is a House-owned classification. Model output
+          // cannot mark an automatic snapshot as manual/pinned or recovery.
+          trigger_type: request.trigger_type,
           trigger_event_id: triggerEventId,
           source_event_cursor: request.source_event_cursor,
           source_event_ids: eventIds,

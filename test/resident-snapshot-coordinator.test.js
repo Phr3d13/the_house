@@ -26,6 +26,14 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
     resident_id: residentId,
     summary: 'A private owner conversation.',
   });
+  storage.addAgencyActivity({
+    id: 'snapshot-safe-activity',
+    resident_id: residentId,
+    activity_type: 'work_update',
+    status: 'recorded',
+    summary: 'Verified a useful project result.',
+    details: { raw_tool_output: 'SNAPSHOT_PRIVATE_RAW_DETAIL_SENTINEL' },
+  });
   const turnId = 'snapshot-owner-message';
   const userMessageId = turnId;
   const assistantMessageId = 'snapshot-assistant-message';
@@ -60,6 +68,11 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
       brokerCalls += 1;
       assert.equal(request.tools.length, 0, 'snapshot inference must not receive tools');
       assert.equal(options.lane, 'dreaming', 'snapshot inference must use the background lane');
+      assert.equal(
+        request.messages[1].content.includes('SNAPSHOT_PRIVATE_RAW_DETAIL_SENTINEL'),
+        false,
+        'arbitrary activity details must not enter the snapshot prompt',
+      );
       assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
       if (brokerMode === 'yield') {
         assert.equal(turnCoordinator.requestCooperativeYield(residentId, 'human_interaction'), true);
@@ -70,7 +83,6 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
         data: {
           text: JSON.stringify({
             should_snapshot: true,
-            trigger_type: 'discovery',
             evidence_ids: ['message:' + assistantMessageId],
             payload: {
               objective: 'Preserve the verified project result.',
@@ -113,11 +125,11 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
   };
 }
 
-async function publishTerminal(fixture) {
+async function publishTerminal(fixture, type = 'turn.completed', eventId = 'snapshot-terminal-event') {
   return fixture.eventBus.publish({
     schema_version: 1,
-    event_id: 'snapshot-terminal-event',
-    type: 'turn.completed',
+    event_id: eventId,
+    type,
     turn_id: fixture.turnId,
     resident_id: fixture.residentId,
     conversation_id: fixture.conversation.id,
@@ -154,6 +166,8 @@ test('a meaningful completed turn generates a private, scoped snapshot without a
   const snapshot = fixture.storage.getLatestResidentSnapshot(fixture.residentId);
   assert.equal(turn.status, 'completed');
   assert.equal(snapshot.payload.objective, 'Preserve the verified project result.');
+  assert.equal(snapshot.trigger_type, 'discovery', 'House owns the trigger classification');
+  assert.equal(snapshot.pinned, false, 'automatic model output cannot create pinned manual snapshots');
   assert.deepEqual(snapshot.source_refs.conversation_ids, [fixture.conversation.id]);
   assert.deepEqual(snapshot.source_refs.message_ids, [fixture.assistantMessageId]);
   assert.equal(snapshot.source_event_ids.length, 1);
@@ -203,4 +217,26 @@ test('routine short conversation endings do not invoke background inference', as
   assert.equal(fixture.brokerCalls(), 0);
   assert.equal(fixture.storage.listResidentSnapshotRequests({ status: 'pending' }).length, 0);
   assert.equal(fixture.coordinator.getStats().snapshots_created, 0);
+});
+
+test('uncertain turns defer snapshots until provider/capability recovery is reconciled', async t => {
+  const fixture = await createFixture(t);
+  await publishTerminal(fixture, 'turn.uncertain', 'snapshot-uncertain-event');
+  await waitFor(
+    () => fixture.storage.listResidentSnapshotRequests({ status: 'pending' })
+      .some(request => request.trigger_type === 'recovery' &&
+        String(request.last_error || '').includes('reconciliation')),
+    () => 'uncertain snapshot request was not held for reconciliation: ' +
+      JSON.stringify({
+        stats: fixture.coordinator.getStats(),
+        pending: fixture.storage.listResidentSnapshotRequests({ status: 'pending' }),
+        failed: fixture.storage.listResidentSnapshotRequests({ status: 'failed' }),
+      }),
+  );
+  await fixture.coordinator.waitForIdle();
+  assert.equal(fixture.brokerCalls(), 0, 'uncertain outcomes must not be summarized as settled work');
+  assert.equal(fixture.storage.getLatestResidentSnapshot(fixture.residentId), null);
+  const [request] = fixture.storage.listResidentSnapshotRequests({ status: 'pending' });
+  assert.equal(request.trigger_type, 'recovery');
+  assert.equal(request.attempt_count, 0, 'a recovery hold does not consume a generation retry');
 });
