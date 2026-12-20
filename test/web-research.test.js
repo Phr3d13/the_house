@@ -661,7 +661,7 @@ test('house_knowyourmeme uses KYM native result order for chat and autonomy look
   assert.match(native[0].function.description, /native search/);
   assert.match(native[0].function.description, /ordinary conversations and autonomy/);
   assert.doesNotMatch(native[0].function.description, /owner handoff|human browser/i);
-  assert.doesNotMatch(native[0].function.description, /robots\\.txt disallows/);
+  assert.doesNotMatch(native[0].function.description, /robots\.txt disallows/);
   assert.match(native[0].function.description, /returns the first complete entry/);
 
   const result = JSON.parse((await tool.execute('kym-lookup', { meme: 'Test Meme' })).content[0].text);
@@ -839,6 +839,6 @@ test('dedicated Know Your Meme lookup rejects an unrelated meme entry instead of
   assert.equal(nativeSearchUrl.origin, 'https://knowyourmeme.com');
   assert.equal(nativeSearchUrl.pathname, '/search');
   assert.equal(nativeSearchUrl.searchParams.get('context'), '');
-  assert.equal(manualSearch.searchParams.get('sort'), '');
-  assert.equal(manualSearch.searchParams.get('q'), 'I Understood That Reference');
+  assert.equal(nativeSearchUrl.searchParams.get('sort'), '');
+  assert.equal(nativeSearchUrl.searchParams.get('q'), 'I Understood That Reference');
 });
