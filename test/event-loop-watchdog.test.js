@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Atomics, SharedArrayBuffer, Int32Array } from 'node:worker_threads';
 import { EventLoopWatchdog } from '../src/diagnostics/event-loop-watchdog.js';
 
 test('event-loop watchdog records a main-thread stall from its independent worker', async t => {
