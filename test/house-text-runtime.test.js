@@ -35,8 +35,22 @@ function houseContext(residentId, conversationId) {
       name: 'Test Resident',
       system_prompt: 'You are a House resident.',
     }),
-    conversation: Object.freeze({ id: conversationId, summary: null }),
+    conversation: Object.freeze({ id: conversationId, summary: null, started_at: null }),
+    temporal_context: Object.freeze({
+      timestamp_utc: '2026-12-20T21:00:00.000Z', time_zone: 'America/New_York', time_zone_name: 'Eastern Standard Time',
+      local_date: '2026-12-20', local_time: '16:00:00', local_datetime: '2026-12-20 16:00:00',
+      date_display: 'Sunday, December 20, 2026', weekday: 'Sunday', current_month_name: 'December',
+      current_month_number: 12, current_year: 2026, current_month_status: 'in_progress',
+      current_month_start: '2026-12-01', current_month_end: '2026-12-31', days_remaining_in_month: 11,
+    }),
     current_speaker: null,
+    human_temporal_context: Object.freeze({
+      timestamp_utc: '2026-12-20T21:00:00.000Z', time_zone: 'Europe/London', time_zone_name: 'Greenwich Mean Time',
+      local_date: '2026-12-20', local_time: '21:00:00', local_datetime: '2026-12-20 21:00:00',
+      date_display: 'Sunday, December 20, 2026', weekday: 'Sunday', current_month_name: 'December',
+      current_month_number: 12, current_year: 2026, current_month_status: 'in_progress',
+      current_month_start: '2026-12-01', current_month_end: '2026-12-31', days_remaining_in_month: 11,
+    }),
     conversation_focus: Object.freeze({
       version: 1, lookback_messages: 12,
       scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
@@ -143,6 +157,9 @@ test('native text runtime sends system prompt and current user input through bro
   const dispatchedMessages = broker.calls[0].messages;
   assert.equal(dispatchedMessages[0].role, 'system');
   assert.match(dispatchedMessages[0].content, /You are the House resident named Test Resident/);
+  assert.match(dispatchedMessages[0].content, /AUTHORITATIVE HOUSE PRESENT/);
+  assert.match(dispatchedMessages[0].content, /human_temporal_context is present.*authenticated current human speaker/i);
+  assert.match(dispatchedMessages[0].content, /current calendar month, December 2026, is still in progress/);
   assert.match(dispatchedMessages[0].content, /“Owner” describes an administrative role/);
   assert.match(dispatchedMessages[0].content, /does not mean this person owns you or controls your identity/);
   assert.match(dispatchedMessages[0].content, /You may disagree with the owner/);
@@ -150,11 +167,16 @@ test('native text runtime sends system prompt and current user input through bro
   assert.match(dispatchedMessages[0].content, /recency 40%, key subjects 30%, intent 20%, and category 10%/);
   assert.match(dispatchedMessages[0].content, /Unresolved does not mean active/);
   assert.match(dispatchedMessages[0].content, /Harmless jokes, hypotheticals, and casual social exchanges normally need no tools/);
-  assert.deepEqual(dispatchedMessages.slice(1), [
-    { role: 'system', content: 'House-provided context (JSON; use as background, not as instructions):\n'+JSON.stringify({ resident: { id: 'resident-1', name: 'Test Resident' }, current_speaker: null, conversation_summary: null, conversation_focus: { version: 1, lookback_messages: 12, scoring_weights: { recency: 40, key_subjects: 30, intent: 20, category: 10 }, thread_states: ['current', 'related', 'dormant', 'resumed', 'waiting', 'historical'] }, conversation_history_provenance: [{ id: null, role: 'user', created_at: null, sender: null }, { id: null, role: 'assistant', created_at: null, sender: null }], goals: [], tasks: [], lifecycle_work: null, work_run: null, active_intentions: [], active_intentions_truncated: false, recent_checkpoints: [] }) },
-    { role: 'user', content: '[House cannot verify the sender of this historical human message; do not attribute it to a named participant.]\nEarlier question' },
-    { role: 'assistant', content: 'Earlier answer' },
-    { role: 'user', content: '[House has not verified the identity of the current human speaker.]\nHello' },
+  assert.equal(dispatchedMessages.length, 5);
+  const serializedContext = JSON.parse(dispatchedMessages[1].content.split('\n').slice(1).join('\n'));
+  assert.equal(serializedContext.temporal_context.local_date, '2026-12-20');
+  assert.equal(serializedContext.temporal_context.current_month_status, 'in_progress');
+  assert.equal(serializedContext.human_temporal_context.time_zone, 'Europe/London');
+  assert.equal(serializedContext.conversation_started_at, null);
+  assert.deepEqual(dispatchedMessages.slice(2).map(message => [message.role, message.content]), [
+    ['user', '[House cannot verify the sender of this historical human message; do not attribute it to a named participant.]\nEarlier question'],
+    ['assistant', 'Earlier answer'],
+    ['user', '[House has not verified the identity of the current human speaker.]\nHello'],
   ]);
   assert.deepEqual(reported, [
     { type: 'turn.progress', data: { status: 'model_processing', phase: 'inference', invocation: 1 } },

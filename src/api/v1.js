@@ -32,6 +32,7 @@ import { createRuntimeEventEmitter } from '../runtime/events.js';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
 import { getDoctorPrivateActivityType, isDoctorPrivateActivity } from '../security/doctor-confidentiality.js';
 import { buildHouseResidentContext } from '../context/resident-context.js';
+import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
@@ -1029,6 +1030,11 @@ export class HouseAPI {
     }
   }
 
+  getHouseTemporalContext(now = new Date()) {
+    const configuredTimeZone = this.operationalSettings?.get?.().time_zone || process.env.HOUSE_TIME_ZONE;
+    return createHouseTemporalContext({ now, timeZone: configuredTimeZone });
+  }
+
   getHouseSettings() {
     const data = this.storage.getHouseSettings();
     const operational = this.operationalSettings?.get?.() || {
@@ -1046,7 +1052,7 @@ export class HouseAPI {
     const allowed = [
       'default_model', 'owner_display_name',
       'server_bind_address', 'server_port', 'server_https_enabled', 'server_secure_cookies', 'server_tls_key_file', 'server_tls_cert_file',
-      'conversation_turn_timeout_ms', 'inference_idle_timeout_ms', 'max_concurrent_inference',
+      'conversation_turn_timeout_ms', 'time_zone', 'inference_idle_timeout_ms', 'max_concurrent_inference',
       'inference_context_length', 'inference_flash_attention', 'inference_kv_cache_type',
       'inference_num_parallel_requests', 'inference_model_store_directory',
       'ollamadb_api_key',
@@ -1113,6 +1119,13 @@ export class HouseAPI {
       if (body[key] !== undefined && (typeof body[key] !== 'string' || body[key].length > 4096 || /[\0\r\n]/.test(body[key]))) {
         return { success: false, error: key + ' must be a file path no longer than 4096 characters', timestamp: new Date().toISOString() };
       }
+    }
+    if (body.time_zone !== undefined) {
+      if (typeof body.time_zone !== 'string' || !body.time_zone.trim() || body.time_zone.length > 100 || /[\0\r\n]/.test(body.time_zone)) {
+        return { success: false, error: 'time_zone must be a valid IANA time-zone identifier', timestamp: new Date().toISOString() };
+      }
+      try { new Intl.DateTimeFormat('en-US', { timeZone: body.time_zone.trim() }).format(new Date()); }
+      catch { return { success: false, error: 'time_zone must be a valid IANA time-zone identifier', timestamp: new Date().toISOString() }; }
     }
     if (body.conversation_turn_timeout_ms !== undefined &&
         body.conversation_turn_timeout_ms !== 0 && body.conversation_turn_timeout_ms < 1000) {
@@ -5299,7 +5312,7 @@ export class HouseAPI {
           const messages = this.storage.listConversationMessages(conversation_id, { limit: 100, offset });
           const latestUser = [...(messages || [])].reverse().find(item => item?.role === 'user');
           if (!latestUser) return response({ assistant_message: debugMessage('No user message is available yet. Send a message first, then request /debug context.'), debug_command: 'context' });
-          const context = buildHouseResidentContext({ storage: this.storage, residentId: conversation.resident_id, conversationId: conversation_id, currentMessageId: latestUser.id });
+          const context = buildHouseResidentContext({ storage: this.storage, residentId: conversation.resident_id, conversationId: conversation_id, currentMessageId: latestUser.id, temporalContext: this.getHouseTemporalContext() });
           const included = context.included || {};
           const historyCharacters = context.conversation_history.reduce((sum, item) => sum + item.content.length, 0);
           const report = ['House context assembly',
@@ -5766,6 +5779,12 @@ export class HouseAPI {
         // Build the prompt snapshot only after this turn owns the resident FIFO
         // slot. Earlier turns have now settled; later queued messages are
         // excluded by the exact current-message boundary in House context.
+        const temporalContext = this.getHouseTemporalContext();
+        const currentHumanUser = actor?.kind === 'user'
+          ? this.storage.getHouseUser(actor.subjectId) : null;
+        const humanTemporalContext = currentHumanUser?.time_zone
+          ? createHouseTemporalContext({ now: temporalContext.timestamp_utc, timeZone: currentHumanUser.time_zone })
+          : null;
         const houseContext = this.runtime?.requiresHouseContext === true
           ? buildHouseResidentContext({
               storage: this.storage,
@@ -5774,6 +5793,8 @@ export class HouseAPI {
               currentMessageId: userMessage.id,
               turnId: turn.id,
               lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
+              temporalContext,
+              humanTemporalContext,
             })
           : null;
         // House admission has completed and the adapter is about to receive

@@ -86,6 +86,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/host-resource-status.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
   ];
   const hash = createHash('sha256');
@@ -430,6 +431,7 @@ export class HouseServer {
       spaces: this.residentSpaces,
       toolRegistry: this.toolRegistry,
       approvalManager: this.toolApprovalManager,
+      getTemporalContext: () => this.api.getHouseTemporalContext(),
       diagnostics: this.diagnostics,
       workspace: createWorkspaceTools({ rootDir: this.workspaceRoot }),
       providerRecoveryInspector: (residentId, sourceTurnId) => this.api.getResidentRuntimeRecovery(
@@ -709,6 +711,7 @@ export class HouseServer {
             workStack: this.autonomyScheduler.workStack,
             stageTimeoutMs: houseConfiguration.settings.dreaming_stage_timeout_ms,
             turnCoordinator: this.turnCoordinator,
+            getTemporalContext: () => this.api.getHouseTemporalContext(),
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
@@ -1255,7 +1258,7 @@ export class HouseServer {
             const allowed =
               (path === 'residents' && req.method === 'GET') ||
               (path === 'conversations' && req.method === 'POST') ||
-              (path === 'users/me' && req.method === 'GET') ||
+              (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
               (path === 'events' && req.method === 'GET') ||
@@ -2917,10 +2920,25 @@ export class HouseServer {
       }
     }
 
+    if (method === 'GET' && pathname === '/src/ui/date-time.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript,
+        };
+      } catch (error) {
+        console.error('Failed to serve date-time helper module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load date-time helper module' } };
+      }
+    }
+
     // Serve the authenticated Social workspace module as a first-party browser asset.
     if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
       try {
-        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8');
+        const module = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8'))
+          .replace('from "./date-time.js"', `from "./date-time.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -2959,6 +2977,7 @@ export class HouseServer {
           .replace('from "./host-resource-status.js"', `from "./host-resource-status.js?v=${await getUiClientVersion()}"`)
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
@@ -3392,7 +3411,7 @@ export class HouseServer {
         }
       }
       {
-        let match = path.match(/^users\/([^/]+)$/);
+        let match = path.match(/^users\/(?!me$)([^/]+)$/);
         if (match && method === 'PATCH') {
           const user = this.storage.setHouseUserStatus(match[1], body?.status);
           if (body?.status === 'disabled') this.userSessions.revokeUser(match[1]);
@@ -3455,21 +3474,36 @@ export class HouseServer {
         };
       }
 
-      if (path === 'users/me' && method === 'GET' && principal?.kind === 'user') {
+      if (path === 'users/me' && principal?.kind === 'user') {
         const user = this.storage.getHouseUser(principal.subjectId);
         if (!user || user.status !== 'active') return { statusCode: 401, body: { success: false, error: 'User account is no longer active' } };
-        return {
-          statusCode: 200,
-          body: {
-            success: true,
-            data: {
-              user,
-              residents: this.storage.listHouseUserResidentAccess(user.id),
-              pending_invitations: this.storage.listPendingConversationInvitations(user.id),
+        if (method === 'GET') {
+          return {
+            statusCode: 200,
+            body: {
+              success: true,
+              data: {
+                user,
+                residents: this.storage.listHouseUserResidentAccess(user.id),
+                pending_invitations: this.storage.listPendingConversationInvitations(user.id),
+              },
+              timestamp: new Date().toISOString(),
             },
-            timestamp: new Date().toISOString(),
-          },
-        };
+          };
+        }
+        if (method === 'PATCH') {
+          try {
+            const updated = this.storage.setHouseUserTimeZone(
+              user.id, body?.time_zone, body?.time_zone_mode,
+            );
+            return {
+              statusCode: updated ? 200 : 404,
+              body: { success: Boolean(updated), data: { user: updated }, timestamp: new Date().toISOString() },
+            };
+          } catch (error) {
+            return { statusCode: 400, body: { success: false, error: error.message || 'Invalid time-zone preference', timestamp: new Date().toISOString() } };
+          }
+        }
       }
       if (path === 'conversations/invitations' && method === 'GET' && principal?.kind === 'user') {
         return { statusCode: 200, body: this.api.listUserConversationInvitations(principal.subjectId) };

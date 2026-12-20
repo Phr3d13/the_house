@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.43.0';
+export const SCHEMA_VERSION = '1.44.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1772,6 +1772,20 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_directory_resident_grants;
       DROP TABLE IF EXISTS house_shared_directories;
     `,
+  },
+  {
+    version: '1.44.0',
+    transactional: true,
+    up: `
+      -- Human display time is an account preference, independent of the
+      -- authoritative House clock used by residents, autonomy, and Dreaming.
+      ALTER TABLE house_users ADD COLUMN time_zone TEXT;
+      ALTER TABLE house_users ADD COLUMN time_zone_mode TEXT NOT NULL DEFAULT 'auto'
+        CHECK(time_zone_mode IN ('auto','manual'));
+    `,
+    down: `
+      -- SQLite column rollback is intentionally not attempted on deployed databases.
+    `,
   }
 ];
 
@@ -1779,7 +1793,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.43.0',
+      version: '1.44.0',
     },
   },
 ];

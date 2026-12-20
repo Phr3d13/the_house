@@ -1,4 +1,5 @@
 import { hasDoctorConfidentiality, isDoctorPrivateActivity } from '../security/doctor-confidentiality.js';
+import { normalizeHouseTimestamp } from '../context/temporal-context.js';
 
 /**
  * Build a bounded, resident-scoped episodic timeline from canonical House records.
@@ -18,11 +19,7 @@ function timestampMs(value) {
   // SQLite CURRENT_TIMESTAMP values have no timezone suffix but are UTC.
   // Date.parse() treats these as local time, which shifts cursor boundaries
   // on machines outside UTC and can replay already-reflected experiences.
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
-    ? trimmed.replace(' ', 'T') + 'Z'
-    : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
-      ? trimmed + 'Z' : trimmed;
-  return Date.parse(normalized);
+  return Date.parse(normalizeHouseTimestamp(trimmed));
 }
 
 function isDreamingLifecycleMessage(message) {
@@ -41,7 +38,7 @@ function event({ id, resident_id, kind, source, source_id, occurred_at, content,
     source,
     source_id,
     conversation_id,
-    occurred_at: occurred_at || null,
+    occurred_at: normalizeHouseTimestamp(occurred_at || null),
     content: typeof content === 'string' ? content : JSON.stringify(content ?? {}),
     metadata,
   };

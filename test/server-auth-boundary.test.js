@@ -1984,3 +1984,55 @@ test('Directory Access management API is owner-only and persists per-resident fo
   const directory = ownerList.data.directories.find(item => item.id === created.data.id);
   assert.equal(directory.grants.find(item => item.resident_id === resident.id).permission, 'read_write');
 });
+
+test('human users can update only their own time-zone preference through users/me', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const user = server.storage.createHouseUser({ login_name: 'timezone-user', display_name: 'Time Zone User' });
+  const other = server.storage.createHouseUser({ login_name: 'timezone-other', display_name: 'Other User' });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Test key',
+  });
+  const headers = { 'X-API-Key': credential.key, 'Content-Type': 'application/json' };
+  const houseClockBefore = server.api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z'));
+
+  const initial = await fetch(`${baseUrl}/api/v1/users/me`, { headers });
+  assert.equal(initial.status, 200);
+  assert.equal((await initial.json()).data.user.time_zone_mode, 'auto');
+
+  const saved = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ time_zone: 'Europe/London', time_zone_mode: 'manual', user_id: other.id }),
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).data.user.time_zone, 'Europe/London');
+
+  const invalid = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ time_zone: 'Not/A_Real_Zone', time_zone_mode: 'manual' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const missingZone = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ time_zone_mode: 'manual' }),
+  });
+  assert.equal(missingZone.status, 400);
+
+  const verified = await fetch(`${baseUrl}/api/v1/users/me`, { headers });
+  const profile = (await verified.json()).data.user;
+  assert.equal(profile.time_zone, 'Europe/London');
+  assert.equal(profile.time_zone_mode, 'manual');
+  assert.equal(server.api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z')).time_zone,
+    houseClockBefore.time_zone, 'a human profile update must not change the House-wide calendar clock');
+  assert.equal(server.storage.getHouseUser(other.id).time_zone, null,
+    'a caller-supplied user ID must never redirect the update to another account');
+
+  const ownerCannotReadUserProfile = await fetch(`${baseUrl}/api/v1/users/me`, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.notEqual(ownerCannotReadUserProfile.status, 200);
+});

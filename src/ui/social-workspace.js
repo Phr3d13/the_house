@@ -29,10 +29,9 @@ const button = (text, action, kind = "secondary") => {
   });
   return node;
 };
-const dateText = value => {
-  const time = Date.parse(value || "");
-  return Number.isFinite(time) ? new Date(time).toLocaleString() : "Date unavailable";
-};
+import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime } from "./date-time.js";
+
+const dateText = value => formatHouseUiDateTime(value);
 const SOCIAL_DELIVERY_LABELS = Object.freeze({
   queued: "Queued",
   starting: "Starting",
@@ -640,8 +639,9 @@ export class HouseSocialWorkspace {
 
   async profile() {
     const generation = this.viewGeneration;
-    const [profile, contact, message] = await Promise.all([
+    const [profile, contact, message, account] = await Promise.all([
       this.api("social/profile"), this.api("social/preferences"), this.api("social/message-preferences"),
+      this.role === "user" ? this.api("users/me") : Promise.resolve(null),
     ]);
     if (!this.isCurrentView(generation)) return;
     const form = el("form", "", "house-social-profile-form");
@@ -653,6 +653,22 @@ export class HouseSocialWorkspace {
     const discoverable = el("input"); discoverable.type = "checkbox"; discoverable.checked = profile.discoverable === true;
     const contactPolicy = el("select");
     const messagePolicy = el("select");
+    const timeZoneInput = el("input");
+    timeZoneInput.type = "text"; timeZoneInput.maxLength = 100; timeZoneInput.autocomplete = "off";
+    timeZoneInput.spellcheck = false; timeZoneInput.placeholder = "Europe/London";
+    let timeZoneMode = account?.user?.time_zone_mode === "manual" ? "manual" : "auto";
+    const initialTimeZone = timeZoneMode === "manual" ? account?.user?.time_zone : getBrowserTimeZone();
+    timeZoneInput.value = initialTimeZone || getBrowserTimeZone();
+    timeZoneInput.addEventListener("input", () => { timeZoneMode = "manual"; });
+    const useDeviceTimeZone = button("Use this device's time zone", async () => {
+      timeZoneInput.value = getBrowserTimeZone();
+      timeZoneMode = "auto";
+      const note = this.content.querySelector(".house-social-time-zone-note");
+      if (note) note.textContent = "Following this device's detected time zone.";
+    });
+    const timeZoneNote = el("p", timeZoneMode === "manual"
+      ? "Using your saved time-zone preference."
+      : "Following this device's detected time zone.", "house-social-note house-social-time-zone-note");
     for (const select of [contactPolicy, messagePolicy]) {
       for (const value of ["closed", "contacts_only", "open"]) select.add(new Option(value.replace("_", " "), value));
     }
@@ -668,7 +684,9 @@ export class HouseSocialWorkspace {
       field("Allow local discovery", discoverable),
       field("Contact request policy", contactPolicy),
       field("Message request policy", messagePolicy),
+      ...(account ? [field("Time zone (IANA identifier)", timeZoneInput), useDeviceTimeZone] : []),
     );
+    if (account) form.append(timeZoneNote);
     form.append(el("p", "Profiles are private and undiscoverable by default. Discovery, contact requests, and message requests are separate choices.", "house-social-note"));
     const save = el("button", "Save profile and preferences", "house-social-button house-social-button-primary");
     save.type = "submit"; form.append(save);
@@ -681,6 +699,17 @@ export class HouseSocialWorkspace {
         });
         await this.patch("social/preferences", { request_policy: contactPolicy.value });
         await this.patch("social/message-preferences", { message_request_policy: messagePolicy.value });
+        if (account) {
+          const savedAccount = await this.patch("users/me", {
+            time_zone: timeZoneInput.value.trim(),
+            time_zone_mode: timeZoneMode,
+          });
+          setHouseUiTimeZone(savedAccount.user?.time_zone || timeZoneInput.value.trim());
+          timeZoneMode = savedAccount.user?.time_zone_mode || timeZoneMode;
+          if (timeZoneNote) timeZoneNote.textContent = timeZoneMode === "manual"
+            ? "Using your saved time-zone preference."
+            : "Following this device's detected time zone.";
+        }
         if (!this.isCurrentView(generation)) return;
         this.statusText("Profile and preferences saved.");
       } catch (error) {

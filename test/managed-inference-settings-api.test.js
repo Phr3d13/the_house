@@ -2,6 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HouseAPI } from '../src/api/v1.js';
 
+test('House Settings saves the resident calendar time zone used by the House clock', () => {
+  const values = { time_zone: 'UTC' };
+  const operationalSettings = {
+    get: () => ({ ...values }),
+    update: updates => Object.assign(values, updates),
+  };
+  const storage = {
+    getHouseSettings: () => ({ default_model: 'ollama/qwen3:0.6b', owner_display_name: 'Owner' }),
+    updateHouseSettings: updates => updates,
+  };
+  const api = new HouseAPI(storage, { operationalSettings });
+
+  const updated = api.updateHouseSettings({ time_zone: 'America/New_York' });
+  assert.equal(updated.success, true);
+  assert.equal(updated.restart_required, false);
+  assert.equal(updated.data.time_zone, 'America/New_York');
+  assert.equal(api.getHouseSettings().data.time_zone, 'America/New_York');
+  assert.equal(api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z')).local_date, '2026-12-20');
+  assert.equal(api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z')).time_zone, 'America/New_York');
+
+  assert.equal(api.updateHouseSettings({ time_zone: 'Not/A_Real_Zone' }).success, false);
+  assert.equal(api.updateHouseSettings({ time_zone: '' }).success, false);
+});
+
 test('House Settings exposes and persists managed inference tuning with restart-only semantics', () => {
   const values = {
     conversation_turn_timeout_ms: 0,

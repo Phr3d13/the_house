@@ -1,4 +1,5 @@
 import { getDoctorPrivateActivityType, hasDoctorConfidentiality } from '../security/doctor-confidentiality.js';
+import { createHouseTemporalContext } from '../context/temporal-context.js';
 /**
  * Tool Executor - Executes registered tools
  * Handles the runtime execution of tool calls from residents
@@ -217,13 +218,14 @@ export const builtinTools = {
    */
   datetime: {
     name: 'builtin-datetime',
-    description: 'Returns the current date and time in ISO format',
+    description: 'Returns House’s authoritative current UTC instant and local calendar date/time, including the configured time zone and current-month status.',
     parameters: { type: 'object', properties: {} },
     execute: async () => {
+      const now = new Date();
       return {
         success: true,
-        data: new Date().toISOString(),
-        executedAt: new Date().toISOString()
+        data: createHouseTemporalContext({ now, timeZone: process.env.HOUSE_TIME_ZONE }),
+        executedAt: now.toISOString(),
       };
     }
   },
@@ -294,6 +296,7 @@ export class ToolExecutor {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
     this.api = options.api || null;
+    this.getTemporalContext = options.getTemporalContext || (() => createHouseTemporalContext());
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
       this.api?.socialService?.storage === this.storage
@@ -943,7 +946,7 @@ export class ToolExecutor {
         if (!existing || !['document', 'scratch'].includes(existing.kind)) throw new Error('Only a Personal Space document or scratch note can be published');
         data = await this.spaces.publish({ residentId, item_id: args.item_id });
       } else if (capability === 'house_datetime') {
-        data = new Date().toISOString();
+        data = this.getTemporalContext();
       } else if (capability === 'house_system_info') {
         data = (await builtinTools.systemInfo.execute()).data;
       } else if (capability === 'house_web_search') {

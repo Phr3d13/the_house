@@ -184,3 +184,25 @@ test('user principals cannot administer House resources', () => {
   assert.equal(authorize(user, 'house:admin').allowed, false);
   assert.equal(authorize(user, 'resident:write', { hasResidentGrant: true }).allowed, false);
 });
+
+test('human timezone preference persists per account and is returned by authentication', async t => {
+  const storage = await createStorage(t);
+  const { user, credential } = createUser(storage, 'time-user', 'Time User');
+  assert.equal(user.time_zone, null);
+  assert.equal(user.time_zone_mode, 'auto');
+
+  const automatic = storage.setHouseUserTimeZone(user.id, 'Europe/London', 'auto');
+  assert.equal(automatic.time_zone, 'Europe/London');
+  assert.equal(automatic.time_zone_mode, 'auto');
+
+  const manual = storage.setHouseUserTimeZone(user.id, 'America/Los_Angeles', 'manual');
+  assert.equal(manual.time_zone, 'America/Los_Angeles');
+  assert.equal(manual.time_zone_mode, 'manual');
+  assert.equal(storage.authenticateHouseUserApiKey(credential.key).time_zone, 'America/Los_Angeles');
+
+  assert.throws(() => storage.setHouseUserTimeZone(user.id, 'Not/A_Real_Zone', 'manual'), /valid IANA/);
+  assert.throws(() => storage.setHouseUserTimeZone(user.id, '', 'manual'), /valid IANA/);
+  assert.throws(() => storage.setHouseUserTimeZone(user.id, 'UTC', 'server'), /mode must be auto or manual/);
+  assert.equal(storage.getHouseUser(user.id).time_zone, 'America/Los_Angeles',
+    'invalid updates must not disturb the saved preference');
+});

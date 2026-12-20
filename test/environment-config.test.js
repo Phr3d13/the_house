@@ -67,6 +67,7 @@ test('creates separate private server and settings files once and preserves them
   const first = loadHouseConfiguration({ env: firstEnv, configPath });
   assert.equal(firstEnv.HOUSE_OWNER_API_KEY.length > 30, true);
   assert.equal(first.settings.conversation_turn_timeout_ms, 0);
+  assert.equal(first.settings.time_zone, firstEnv.HOUSE_TIME_ZONE);
   assert.equal(first.settings.dreaming_stage_timeout_ms, 600000);
   const key = firstEnv.HOUSE_OWNER_API_KEY;
   const settingsBefore = await (await import('node:fs/promises')).readFile(first.settingsPath, 'utf8');
@@ -93,6 +94,18 @@ test('creates separate private server and settings files once and preserves them
     assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
     assert.equal((await fs.stat(second.settingsPath)).mode & 0o777, 0o600);
   }
+});
+
+test('persists and validates the resident calendar time zone', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-time-zone-settings-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const configPath = join(directory, 'server.env');
+  const configuration = loadHouseConfiguration({ env: {}, configPath });
+  const updated = configuration.settingsStore.update({ time_zone: 'America/New_York' });
+  assert.equal(updated.time_zone, 'America/New_York');
+  assert.equal(loadHouseConfiguration({ env: {}, configPath }).settings.time_zone, 'America/New_York');
+  assert.throws(() => configuration.settingsStore.update({ time_zone: 'Not/A_Real_Zone' }), /HOUSE_TIME_ZONE/);
+  assert.throws(() => configuration.settingsStore.update({ time_zone: 'x'.repeat(101) }), /HOUSE_TIME_ZONE/);
 });
 
 test('persists allowlisted operational settings without touching the owner key', async t => {

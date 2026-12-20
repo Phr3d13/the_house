@@ -12,6 +12,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
+import { resolveHouseTimeZone } from '../context/temporal-context.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -1054,7 +1055,7 @@ export class DatabaseStorage {
 
   getHouseUser(id) {
     return this.db.prepare(`
-      SELECT id, login_name, display_name, status,
+      SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users WHERE id = :id
     `).get({ ':id': id }) || null;
@@ -1062,7 +1063,7 @@ export class DatabaseStorage {
 
   listHouseUsers() {
     return this.db.prepare(`
-      SELECT id, login_name, display_name, status,
+      SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users ORDER BY login_name COLLATE NOCASE
     `).all();
@@ -1075,6 +1076,22 @@ export class DatabaseStorage {
       .filter(user => user.status === 'active' && user.id !== excludeUserId &&
         ids.every(residentId => this.isHouseUserGrantedResident(user.id, residentId)))
       .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
+  }
+
+  setHouseUserTimeZone(userId, timeZone, mode = 'manual') {
+    if (!['auto', 'manual'].includes(mode)) {
+      throw new TypeError('Time-zone mode must be auto or manual');
+    }
+    if (typeof timeZone !== 'string' || !timeZone.trim()) {
+      throw new TypeError('A valid IANA time-zone identifier is required');
+    }
+    const resolvedTimeZone = resolveHouseTimeZone(timeZone);
+    const result = this.db.prepare(`
+      UPDATE house_users
+      SET time_zone = :time_zone, time_zone_mode = :time_zone_mode, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :id
+    `).run({ ':id': userId, ':time_zone': resolvedTimeZone, ':time_zone_mode': mode });
+    return Number(result.changes) === 1 ? this.getHouseUser(userId) : null;
   }
 
   setHouseUserStatus(userId, status) {
@@ -1105,7 +1122,7 @@ export class DatabaseStorage {
     if (typeof key !== 'string' || !key.startsWith('house_user_')) return null;
     const keyHash = createHash('sha256').update(key, 'utf8').digest('hex');
     const row = this.db.prepare(`
-      SELECT u.id, u.login_name, u.display_name, u.status, k.id AS key_id
+      SELECT u.id, u.login_name, u.display_name, u.status, u.time_zone, u.time_zone_mode, k.id AS key_id
       FROM house_user_api_keys k
       JOIN house_users u ON u.id = k.user_id
       WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL AND u.status = 'active'
