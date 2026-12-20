@@ -22,8 +22,11 @@ export function normalizeHouseTimestamp(value) {
   if (typeof value !== 'string') return value ?? null;
   // SQLite CURRENT_TIMESTAMP values are UTC but have neither a T separator nor
   // an offset. Make that convention explicit only at the model-facing boundary.
-  const sqliteUtc = value.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/);
+  const trimmed = value.trim();
+  const sqliteUtc = trimmed.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/);
   if (sqliteUtc) return sqliteUtc[1] + 'T' + sqliteUtc[2] + 'Z';
+  const naiveIsoUtc = trimmed.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/);
+  if (naiveIsoUtc) return trimmed + 'Z';
   return value;
 }
 

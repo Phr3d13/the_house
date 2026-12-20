@@ -50,6 +50,8 @@ test('House clock distinguishes a new local month and leap-year month length', (
 test('model-facing SQLite timestamps are explicitly marked UTC without altering offset timestamps', () => {
   assert.equal(normalizeHouseTimestamp('2026-12-20 04:04:00'), '2026-12-20T04:04:00Z');
   assert.equal(normalizeHouseTimestamp('2026-12-20 04:04:00.123'), '2026-12-20T04:04:00.123Z');
+  assert.equal(normalizeHouseTimestamp('2026-12-20T04:04:00'), '2026-12-20T04:04:00Z');
+  assert.equal(normalizeHouseTimestamp('2026-12-20T04:04:00.123'), '2026-12-20T04:04:00.123Z');
   assert.equal(normalizeHouseTimestamp('2026-12-20T04:04:00.000Z'), '2026-12-20T04:04:00.000Z');
   assert.equal(normalizeHouseTimestamp('2026-12-20T04:04:00-05:00'), '2026-12-20T04:04:00-05:00');
 });
