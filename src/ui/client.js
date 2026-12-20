@@ -188,8 +188,19 @@ const sidebarMenu = document.getElementById("sidebarMenu");
 
 function getSidebarMenuFocusableActions() {
     if (!sidebarMenu) return [];
-    return [...sidebarMenu.querySelectorAll("button:not(:disabled)")].filter(button =>
-        !button.hidden && !button.closest("[hidden]") && button.getClientRects().length > 0
+    const selector = [
+        "button:not(:disabled)",
+        "a[href]",
+        "input:not(:disabled):not([type='hidden'])",
+        "select:not(:disabled)",
+        "textarea:not(:disabled)",
+        "[tabindex]:not([tabindex='-1'])",
+    ].join(", ");
+    return [...sidebarMenu.querySelectorAll(selector)].filter(element =>
+        !element.hidden &&
+        !element.closest("[hidden], [inert], [aria-hidden='true']") &&
+        element.tabIndex >= 0 &&
+        element.getClientRects().length > 0
     );
 }
 

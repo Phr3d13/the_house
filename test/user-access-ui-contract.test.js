@@ -102,6 +102,11 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('sidebarMenu.hidden = !expanded'));
   assert.ok(client.includes('sidebarMenu.setAttribute("aria-hidden", String(!expanded))'));
   assert.ok(client.includes('function getSidebarMenuFocusableActions()'));
+  assert.ok(client.includes('"input:not(:disabled):not([type=\'hidden\'])"'));
+  assert.ok(client.includes('"select:not(:disabled)"'));
+  assert.ok(client.includes('"textarea:not(:disabled)"'));
+  assert.ok(client.includes('"a[href]"'));
+  assert.ok(client.includes('element.closest("[hidden], [inert], [aria-hidden=\'true\']")'));
   assert.ok(client.includes('if (event.key !== "Tab") return;'));
   assert.ok(client.includes('function setSidebarMenuCategory(category)'));
   assert.ok(client.includes('function activateSidebarMenuCategory(tab)'));
