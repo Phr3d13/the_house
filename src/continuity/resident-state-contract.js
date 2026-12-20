@@ -70,6 +70,10 @@ export const RESIDENT_STATE_EXPORT_TABLES = Object.freeze(
  * Tables/records that can inform a compact continuity snapshot. A snapshot
  * stores semantic state and source references; it does not copy these tables.
  */
+export const RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES = Object.freeze([
+  'house_resident_snapshots',
+]);
+
 export const RESIDENT_STATE_SNAPSHOT_SOURCE_TABLES = Object.freeze([
   'residents',
   'memories',
