@@ -1876,6 +1876,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_resident_snapshots_content;
       DROP TABLE IF EXISTS house_resident_snapshots;
     `,
+  },
 ];
 
 export const INITIAL_DATA = [
