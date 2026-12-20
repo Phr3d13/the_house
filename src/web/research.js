@@ -1367,10 +1367,10 @@ function buildKnowYourMemeSearchUrl(query) {
 }
 
 /**
- * Purpose-built Know Your Meme lookup. A plain meme name is expanded into
- * KYM keyword search, on-domain meme-entry candidates are ranked, and the
- * strongest candidates are opened automatically. An exact KYM URL skips
- * discovery entirely.
+ * Purpose-built Know Your Meme lookup. A plain meme name is submitted to KYM's
+ * native search first, and its relevance order is preserved. Public search
+ * indexes and official feeds are only fallback discovery sources. An exact
+ * KYM meme-entry URL skips discovery entirely.
  */
 export async function lookupKnowYourMeme(memeOrUrl, {
   maxChars = MAX_PAGE_CHARS,
