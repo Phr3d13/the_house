@@ -1440,13 +1440,13 @@ export class HouseAPI {
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
       const sourceSchemaVersion = scanned.schema?.source_version || null;
-      const schemaAdapterSupported = ['1.44.0', '1.45.0'].includes(sourceSchemaVersion);
+      const schemaAdapterSupported = ['1.44.0', '1.45.0', '1.46.0'].includes(sourceSchemaVersion);
       const collectionsComplete = Object.values(scanned.collections || {})
         .every(collection => collection?.complete === true);
       const integrityOkay = scanned.schema?.integrity?.ok === true;
       const importSupported = schemaAdapterSupported && collectionsComplete && integrityOkay;
       const importReason = !schemaAdapterSupported
-        ? 'Only House schema 1.44.0 and 1.45.0 have explicit import adapters.'
+        ? 'Only House schema 1.44.0, 1.45.0, and 1.46.0 have explicit import adapters.'
         : !integrityOkay
           ? 'SQLite integrity checks must pass before import.'
           : !collectionsComplete
@@ -1475,7 +1475,7 @@ export class HouseAPI {
           relationship_preview: relationshipPreview,
           import_compatibility: {
             supported: importSupported,
-            adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-1.45' : null,
+            adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-1.46' : null,
             source_schema_version: sourceSchemaVersion,
             destination_schema_version: scanned.schema?.current_version || null,
             reason: importReason,
