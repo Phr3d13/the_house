@@ -1764,6 +1764,9 @@ export class HouseTextResidentRuntime {
       // to answer mode after a bounded segment exhausts its budget without
       // producing visible text or a House tool call.
       let continuationThinking;
+      // Keep the explicit answer-mode override alive across tool-result
+      // continuations until one retry actually completes successfully.
+      let emptyResponseRecoveryPending = false;
       let responseRecoverySourceRequestId = null;
       let responseRecoveryAttemptCount = 0;
       let pendingNarratedToolCallRecovery = null;
@@ -2104,7 +2107,9 @@ export class HouseTextResidentRuntime {
           model: effectiveModel,
           messages,
           options: { ...inferenceOptions, max_output_tokens: segmentTokenLimit },
-          ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
+          ...(emptyResponseRecoveryPending
+            ? { thinking: false }
+            : continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
           tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions(),
           deadline_at: deadlineAt,
           signal: turnSignal,
@@ -2169,6 +2174,7 @@ export class HouseTextResidentRuntime {
             }
           },
         });
+          if (result?.status === 'completed') emptyResponseRecoveryPending = false;
         } catch (error) {
           invocationError = error;
         } finally {
@@ -2229,6 +2235,7 @@ export class HouseTextResidentRuntime {
           // remain cancellation-unconfirmed until a later segment settles.
           const isCompletedEmptyResponse = invocationError.code === 'ollama_empty_response';
           active.backendCancellationConfirmed = isCompletedEmptyResponse;
+          if (isCompletedEmptyResponse) emptyResponseRecoveryPending = true;
           const emptyResponseHasNoBufferedOutput = invocationContent.length === 0 &&
             invocationCalls.length === 0;
           const mayResumeEmptyResponse = isCompletedEmptyResponse &&
