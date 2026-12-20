@@ -36,6 +36,10 @@ function quoteIdentifier(value) {
   return '"' + String(value).replaceAll('"', '""') + '"';
 }
 
+function quotePragmaArgument(value) {
+  return "'" + String(value).replaceAll("'", "''") + "'";
+}
+
 function parseVersion(value) {
   if (typeof value !== 'string' || !/^\d+\.\d+\.\d+$/.test(value)) return null;
   return value.split('.').map(part => Number(part));
@@ -160,7 +164,7 @@ async function stageConsistentCopy(sourcePath) {
     return { stagingDirectory, stagedPath, sourceBytes: before.database.sizeBytes,
       walBytes: before.wal.sizeBytes, hasWal: before.wal.exists };
   } catch (error) {
-    await rm(stagingDirectory, { recursive: true, force: true });
+    try { await rm(stagingDirectory, { recursive: true, force: true }); } catch {}
     throw error;
   }
 }
@@ -175,7 +179,7 @@ function listTables(db) {
 }
 
 function listColumns(db, tableName) {
-  return db.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`)
+  return db.prepare(`PRAGMA table_info(${quotePragmaArgument(tableName)})`)
     .all().map(row => row.name);
 }
 
