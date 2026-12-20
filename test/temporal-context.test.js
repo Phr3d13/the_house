@@ -23,6 +23,8 @@ test('House clock anchors current December independently from older thread histo
   assert.equal(context.days_remaining_in_month, 11);
   assert.match(buildHouseTemporalGuidance(context), /earlier this month/);
   assert.match(buildHouseTemporalGuidance(context), /conversation start timestamps.*not as the present/i);
+  assert.match(buildHouseTemporalGuidance(context), /human_temporal_context.*authenticated current human speaker/i);
+  assert.match(buildHouseTemporalGuidance(context), /does not replace the authoritative House clock/i);
 });
 
 test('House clock handles local dates that differ from UTC around New Year', () => {
