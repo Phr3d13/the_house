@@ -1440,14 +1440,25 @@ export class HouseAPI {
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
       const sourceSchemaVersion = scanned.schema?.source_version || null;
-      const importSupported = ['1.44.0', '1.45.0'].includes(sourceSchemaVersion);
+      const schemaAdapterSupported = ['1.44.0', '1.45.0'].includes(sourceSchemaVersion);
+      const collectionsComplete = Object.values(scanned.collections || {})
+        .every(collection => collection?.complete === true);
+      const integrityOkay = scanned.schema?.integrity?.ok === true;
+      const importSupported = schemaAdapterSupported && collectionsComplete && integrityOkay;
+      const importReason = !schemaAdapterSupported
+        ? 'Only House schema 1.44.0 and 1.45.0 have explicit import adapters.'
+        : !integrityOkay
+          ? 'SQLite integrity checks must pass before import.'
+          : !collectionsComplete
+            ? 'One or more required resident export collections are missing.'
+            : null;
       const importWarnings = (scanned.warnings || []).filter(warning =>
-        !(importSupported && String(warning).includes('explicit compatibility adapter is required')),
+        !(schemaAdapterSupported && String(warning).includes('explicit compatibility adapter is required')),
       );
       if (importSupported) {
-        importWarnings.push('This source schema is supported by the dedicated 1.44.0 import adapter.');
+        importWarnings.push('This source schema is supported by the dedicated ' + sourceSchemaVersion + ' import adapter.');
       } else {
-        importWarnings.push('Import is disabled: this build supports source schema 1.44.0 only.');
+        importWarnings.push('Import is disabled: ' + importReason);
       }
 
       const safeFileName = typeof sourceFileName === 'string'
@@ -1467,7 +1478,7 @@ export class HouseAPI {
             adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-1.45' : null,
             source_schema_version: sourceSchemaVersion,
             destination_schema_version: scanned.schema?.current_version || null,
-            reason: importSupported ? null : 'Only House schema 1.44.0 and 1.45.0 are currently supported by the transactional importer.',
+            reason: importReason,
           },
           warnings: importWarnings,
         },
