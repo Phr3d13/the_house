@@ -2560,6 +2560,111 @@ test('native runtime records rejected model handoffs as not_executed rather than
   await runtime.stop();
 });
 
+
+test('native runtime retries a completed empty response in answer mode without replaying actions', async () => {
+  const requests = [];
+  const executions = [];
+  const progress = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        const error = new Error('Ollama completed without assistant content.');
+        error.code = 'ollama_empty_response';
+        error.retryable = true;
+        error.diagnostics = {
+          done_reason: 'stop',
+          saw_thinking: false,
+          saw_content: false,
+          saw_tool_call: false,
+        };
+        throw error;
+      }
+
+      assert.equal(request.request_id, 'turn-empty-response-retry:resume:1:1');
+      assert.equal(request.thinking, false,
+        'empty-response recovery should retry in answer mode instead of repeating the same hidden generation');
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' &&
+        message.content.includes('HOUSE EMPTY-RESPONSE RECOVERY') &&
+        message.content.includes('completed, but supplied no assistant-visible text')
+      ));
+      assert.equal(request.messages.some(message =>
+        message.role === 'assistant' && message.content === ''
+      ), false);
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: 'I recovered and completed the original request.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-empty-response-retry' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-empty-response-retry',
+    resident_id: 'resident-empty-response-retry',
+    conversation_id: 'conversation-empty-response-retry',
+    house_context: houseContext('resident-empty-response-retry', 'conversation-empty-response-retry'),
+    input: { role: 'user', content: 'Complete the task and report back.' },
+    capability_executor: async (name, args) => {
+      executions.push({ name, args });
+      return { success: true, data: { completed: true } };
+    },
+    event_reporter: (type, data) => progress.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(requests.length, 2);
+  assert.deepEqual(executions, []);
+  assert.equal(result.content, 'I recovered and completed the original request.');
+  assert.ok(progress.some(item => item.data?.status === 'inference_resuming'));
+  await runtime.stop();
+});
+
+test('native runtime bounds repeated completed empty-response retries', async () => {
+  const requests = [];
+  const runtime = new HouseTextResidentRuntime({
+    broker: {
+      async execute(request, options) {
+        requests.push(structuredClone(request));
+        options.onDispatch?.();
+        const error = new Error('Ollama completed without assistant content.');
+        error.code = 'ollama_empty_response';
+        error.retryable = true;
+        throw error;
+      },
+    },
+    model: 'fake/test',
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-empty-response-loop-guard' });
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-empty-response-loop-guard',
+    resident_id: 'resident-empty-response-loop-guard',
+    conversation_id: 'conversation-empty-response-loop-guard',
+    house_context: houseContext('resident-empty-response-loop-guard', 'conversation-empty-response-loop-guard'),
+    input: { role: 'user', content: 'Complete the task and report back.' },
+    execution_context: executionContext().context,
+  }), error => {
+    assert.equal(error.code, 'ollama_empty_response');
+    assert.equal(error.retryable, true);
+    return true;
+  });
+
+  assert.equal(requests.length, 4,
+    'one initial attempt plus the three bounded empty-response recovery attempts');
+  assert.ok(requests.slice(1).every(request => request.thinking === false));
+  await runtime.stop();
+});
+
 test('native runtime returns to the assigned model when a no-tools specialist returns an empty response', async () => {
   const requests = [];
   const releasedLeases = [];
@@ -2584,7 +2689,7 @@ test('native runtime returns to the assigned model when a no-tools specialist re
       } else if (requests.length === 2) {
         const error = new Error('Ollama completed without assistant content.');
         error.code = 'ollama_empty_response';
-        error.retryable = false;
+        error.retryable = true;
         throw error;
       } else {
         await options.onEvent({
