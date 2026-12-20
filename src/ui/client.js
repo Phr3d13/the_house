@@ -7,6 +7,7 @@ import {
     resolveConversationSelection,
 } from "./active-workspace.js";
 import { mergeModelCatalogs } from "./model-catalog.js";
+import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime } from "./date-time.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
 
 /**
@@ -525,7 +526,7 @@ function renderDoctorReports() {
         const severity = document.createElement("strong");
         severity.textContent = report.severity === "emergency" ? "EMERGENCY" : "ISSUE";
         const when = document.createElement("time");
-        when.textContent = report.created_at ? new Date(report.created_at).toLocaleString() : "Recently";
+        when.textContent = report.created_at ? formatHouseUiDateTime(report.created_at) : "Recently";
         top.append(severity, when);
 
         const patient = document.createElement("h4");
@@ -738,7 +739,7 @@ function renderConversationToolbar() {
         const unread = Math.max(0, Number(conversation.unread_count) || 0);
         return {
             value: conversation.id,
-            label: (date ? title + " · " + new Date(date).toLocaleDateString() : title) +
+            label: (date ? title + " · " + formatHouseUiDate(date) : title) +
                 (unread ? " · " + unread + " unread" : ""),
         };
     });
@@ -1565,7 +1566,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
         if (upstreamElement) {
             if (upstream.commit) {
                 const date = upstream.committed_at && Number.isFinite(Date.parse(upstream.committed_at))
-                    ? ` · ${new Date(upstream.committed_at).toLocaleString()}`
+                    ? ` · ${formatHouseUiDateTime(upstream.committed_at)}`
                     : "";
                 upstreamElement.textContent = `Upstream ${upstream.branch || ""}: ${upstream.short_commit || upstream.commit.slice(0, 8)} — ${upstream.message || "Latest commit"}${date}`;
             } else {
@@ -1607,7 +1608,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
         }
         if (checkedAtElement) {
             checkedAtElement.textContent = data.checked_at && Number.isFinite(Date.parse(data.checked_at))
-                ? `Last checked: ${new Date(data.checked_at).toLocaleString()}`
+                ? `Last checked: ${formatHouseUiDateTime(data.checked_at)}`
                 : "";
         }
     } catch (error) {
@@ -1685,7 +1686,7 @@ function managedModelMetadataLine(model) {
         Number.isFinite(Number(model.pulls)) && Number(model.pulls) > 0
             ? `${Number(model.pulls).toLocaleString()} pulls` : null,
         model.last_updated && Number.isFinite(Date.parse(model.last_updated))
-            ? `updated ${new Date(model.last_updated).toLocaleDateString()}` : null,
+            ? `updated ${formatHouseUiDate(model.last_updated)}` : null,
     ].filter(Boolean);
     return parts.join(" · ") || "Model details not available";
 }
@@ -1834,8 +1835,8 @@ async function refreshManagedCatalog(force = false) {
                 `${managedCatalogModels.length} models cached`,
                 status.refreshing ? "Catalog refresh running" : null,
                 status.catalog_updated_at && Number.isFinite(Date.parse(status.catalog_updated_at))
-                    ? `OllamaDB data updated ${new Date(status.catalog_updated_at).toLocaleDateString()}` : null,
-                status.cache_updated_at ? `Cache updated ${new Date(status.cache_updated_at).toLocaleString()}` : null,
+                    ? `OllamaDB data updated ${formatHouseUiDate(status.catalog_updated_at)}` : null,
+                status.cache_updated_at ? `Cache updated ${formatHouseUiDateTime(status.cache_updated_at)}` : null,
                 status.last_error ? `Last refresh: ${status.last_error}` : null,
             ].filter(Boolean).join(" · ");
         }
@@ -1969,7 +1970,7 @@ function renderManagedModelPullHistory(jobs = managedModelPullJobs) {
         const timestamp = job.finished_at || job.updated_at || job.created_at;
         const parsedTimestamp = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
         const dateLabel = Number.isFinite(parsedTimestamp)
-            ? new Date(parsedTimestamp).toLocaleString()
+            ? formatHouseUiDateTime(parsedTimestamp)
             : "Time unavailable";
         const meta = document.createElement("div");
         meta.style.cssText = "color:var(--house-muted);font-size:.76rem;margin-top:3px";
@@ -2031,7 +2032,7 @@ function renderManagedModelPull(job) {
     if (isManagedModelPullActive(job) && job.last_progress_at) {
         const lastProgressAt = Date.parse(job.last_progress_at);
         if (Number.isFinite(lastProgressAt)) {
-            parts.push('last update ' + new Date(lastProgressAt).toLocaleTimeString());
+            parts.push('last update ' + formatHouseUiTime(lastProgressAt));
         }
     }
     const total = Number(progress.total);
@@ -2340,7 +2341,7 @@ function renderModelSpaceNodes(nodes) {
         }
         if (node.last_seen_at) {
             const lastSeen = Date.parse(node.last_seen_at);
-            appendModelSpaceLine(details, "Last heartbeat", Number.isFinite(lastSeen) ? new Date(lastSeen).toLocaleString() : String(node.last_seen_at));
+            appendModelSpaceLine(details, "Last heartbeat", Number.isFinite(lastSeen) ? formatHouseUiDateTime(lastSeen) : String(node.last_seen_at));
         } else {
             appendModelSpaceLine(details, "Last heartbeat", "Not received yet");
         }
@@ -2394,7 +2395,7 @@ function renderModelSpaceEnrollmentKeys(keys) {
         meta.style.cssText = "font-size:.78rem;color:var(--house-muted,#aaa);overflow-wrap:anywhere";
         meta.textContent = [
             "Status: " + modelSpaceText(key.status, "unknown"),
-            key.expires_at ? "Expires " + new Date(key.expires_at).toLocaleString() : null,
+            key.expires_at ? "Expires " + formatHouseUiDateTime(key.expires_at) : null,
             key.node_id ? "Node " + key.node_id : null,
         ].filter(Boolean).join(" · ");
         info.append(label, meta);
@@ -2457,7 +2458,7 @@ async function createModelSpaceEnrollmentKey(event) {
         modelSpaceEnrollmentSecretValue = typeof key.enrollment_key === "string" ? key.enrollment_key : "";
         modelSpaceEnrollmentSecret.textContent = modelSpaceEnrollmentSecretValue;
         modelSpaceEnrollmentSecretExpiry.textContent = key.expires_at
-            ? "This key expires " + new Date(key.expires_at).toLocaleString() + " and can be used once."
+            ? "This key expires " + formatHouseUiDateTime(key.expires_at) + " and can be used once."
             : "This key can be used once.";
         modelSpaceEnrollmentSecretPanel.hidden = !modelSpaceEnrollmentSecretValue;
         if (modelSpaceEnrollmentKeyLabel) modelSpaceEnrollmentKeyLabel.value = "";
@@ -2785,7 +2786,7 @@ async function loadToolProposals() {
         const metadata = document.createElement("p");
         metadata.className = "capability-description";
         const proposer = residents.find(item => item.id === proposal.proposedByResidentId)?.name || "Unknown resident";
-        metadata.textContent = `Proposed by ${proposer} · ${proposal.createdAt ? new Date(proposal.createdAt).toLocaleString() : "date unavailable"}`;
+        metadata.textContent = `Proposed by ${proposer} · ${proposal.createdAt ? formatHouseUiDateTime(proposal.createdAt) : "date unavailable"}`;
 
         const description = document.createElement("p");
         description.style.cssText = "margin-top:10px;line-height:1.45";
@@ -2810,7 +2811,7 @@ async function loadToolProposals() {
         if (proposal.reviewedAt) {
             const reviewed = document.createElement("p");
             reviewed.className = "capability-description";
-            reviewed.textContent = `Reviewed ${new Date(proposal.reviewedAt).toLocaleString()} by ${proposal.reviewedByOwnerId || "unknown owner"}`;
+            reviewed.textContent = `Reviewed ${formatHouseUiDateTime(proposal.reviewedAt)} by ${proposal.reviewedByOwnerId || "unknown owner"}`;
             card.appendChild(reviewed);
         }
 
@@ -3171,7 +3172,7 @@ async function updateResidentAutonomy() {
         editAutonomyStatus.textContent = result.data.enabled && result.data.last_status === "blocked_uncertain"
             ? "Autonomy is enabled, but a provider-outcome safety hold is blocking execution. Reconcile the interrupted turn before resuming work."
             : result.data.enabled
-                ? "Autonomy enabled. Next scheduled cycle: " + (result.data.next_wake_at ? new Date(result.data.next_wake_at).toLocaleString() : "not scheduled") + "."
+                ? "Autonomy enabled. Next scheduled cycle: " + (result.data.next_wake_at ? formatHouseUiDateTime(result.data.next_wake_at) : "not scheduled") + "."
                 : "Autonomy disabled. Future scheduled cycles are paused; existing history, memories, goals, and tasks are preserved.";
         renderResidentList();
     } catch (error) {
@@ -3395,7 +3396,7 @@ function renderResidentList() {
             ? "Active"
             : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
         const autonomyEnabled = resident.autonomy?.enabled === true;
-        const nextWake = resident.autonomy?.next_wake_at ? new Date(resident.autonomy.next_wake_at).toLocaleString() : null;
+        const nextWake = resident.autonomy?.next_wake_at ? formatHouseUiDateTime(resident.autonomy.next_wake_at) : null;
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
             <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Participation: ${escapeHtml(lifecycleLabel)}</div>
@@ -3636,7 +3637,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
         card.appendChild(status);
 
         const deadline = Number.isFinite(Date.parse(run.deadline_at))
-            ? new Date(run.deadline_at).toLocaleString() : "Unknown";
+            ? formatHouseUiDateTime(run.deadline_at) : "Unknown";
         const meta = document.createElement("div");
         meta.className = "resident-work-run-meta";
         meta.textContent = `Slices completed: ${Number(run.completed_slices) || 0} · Deadline: ${deadline}`;
@@ -4559,7 +4560,7 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
                 row.className = "inference-usage-row";
                 const left = document.createElement("span");
                 const right = document.createElement("span");
-                left.textContent = `${invocation.started_at ? new Date(invocation.started_at).toLocaleString() : "Unknown time"} · ${invocation.model_id || invocation.provider_id || "Unknown model"} · ${invocation.status}`;
+                left.textContent = `${invocation.started_at ? formatHouseUiDateTime(invocation.started_at) : "Unknown time"} · ${invocation.model_id || invocation.provider_id || "Unknown model"} · ${invocation.status}`;
                 right.textContent = `${formatUsageNumber(invocation.total_tokens)} tokens · ${formatUsageDuration(invocation.wall_duration_ms)}`;
                 row.append(left, right);
                 inferenceUsageHistory.appendChild(row);
@@ -4801,7 +4802,7 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
             : creator.kind === "user" ? "House user" : creator.kind === "owner" ? "House owner" : "Legacy palette";
         const approvedAt = entry.approved_at || entry.created_at;
         const approvedDate = approvedAt && Number.isFinite(Date.parse(approvedAt))
-            ? new Date(approvedAt).toLocaleDateString() : "approval date unavailable";
+            ? formatHouseUiDate(approvedAt) : "approval date unavailable";
         provenance.textContent = `Created by ${creatorName} · approved ${approvedDate}`;
         const swatches = document.createElement("div");
         swatches.className = "palette-review-swatches";
@@ -6753,7 +6754,7 @@ function setHouseEventStreamStatus(state, detail = "") {
         indicator.textContent = "Live updates: connecting…";
     }
     const lastEvent = houseEventLastAt
-        ? `Last event: ${houseEventLastAt.toLocaleTimeString()} (${houseEventLastType || "unknown"})`
+        ? `Last event: ${formatHouseUiTime(houseEventLastAt)} (${houseEventLastType || "unknown"})`
         : "No House events received in this browser session yet.";
     indicator.title = [detail || `Event stream ${state}.`, lastEvent].join("\n");
 }
@@ -7613,7 +7614,7 @@ async function loadHouseUserManagement() {
             for (const key of keys) {
                 const row = userManagementElement("div");
                 row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.84rem;";
-                const details = userManagementElement("span", "", key.label + " · " + key.key_prefix + "… · " + (key.revoked_at ? "Revoked" : "Active") + (key.last_used_at ? " · Last used " + new Date(key.last_used_at).toLocaleString() : ""));
+                const details = userManagementElement("span", "", key.label + " · " + key.key_prefix + "… · " + (key.revoked_at ? "Revoked" : "Active") + (key.last_used_at ? " · Last used " + formatHouseUiDateTime(key.last_used_at) : ""));
                 row.appendChild(details);
                 if (!key.revoked_at) {
                     const revoke = userManagementElement("button", "btn btn-secondary", "Revoke");
@@ -8006,7 +8007,7 @@ async function loadToolApprovals() {
             args.textContent = JSON.stringify(displayArguments(request.arguments), null, 2);
             const expiry = document.createElement("small");
             expiry.style.color = "#999";
-            expiry.textContent = `Expires ${new Date(request.expires_at).toLocaleTimeString()}`;
+            expiry.textContent = `Expires ${formatHouseUiTime(request.expires_at)}`;
             const actions = document.createElement("div");
             actions.style.cssText = "display:flex;gap:8px;margin-top:12px";
             const approve = document.createElement("button");
