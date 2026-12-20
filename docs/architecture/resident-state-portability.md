@@ -250,3 +250,64 @@ Later phases will build:
 5. Portable resident export package and attachment assets.
 
 No database migration, import UI, source database write, scheduler, or live snapshot behavior is introduced by Phase 1.
+
+
+## 9. Phase 2: read-only source database scanner
+
+The scanner is implemented in `src/continuity/resident-database-scanner.js` as `scanHouseDatabaseFile(path, options)`. It is a discovery primitive only; it is not yet exposed through an owner API or file-picker UI.
+
+### Source isolation
+
+The selected upload/staged file is never opened by SQLite directly. The scanner:
+
+1. Requires a regular filesystem file and rejects symlink/non-file inputs.
+2. Captures file identity/size/high-resolution modification metadata for the database and any `-wal`, `-shm`, or `-journal` companions.
+3. Rejects a non-empty rollback journal and asks for a clean source shutdown.
+4. Copies the main database and present WAL companion into a private temporary directory. The source `-shm` file is checked for concurrent changes but is deliberately not copied; SQLite rebuilds its transient WAL index in the private staging directory.
+5. Rechecks source metadata; if any source file appeared, disappeared, or changed during the copy, the scan fails with `SOURCE_CHANGED_DURING_SCAN`.
+6. Opens only the staged copy with `node:sqlite` `readOnly: true`, enables `query_only`, disables trusted schema, and reads inside a transaction.
+7. Removes the temporary scan directory in a `finally` path.
+
+The scanner never constructs `DatabaseStorage`. It therefore does not acquire `house_instance_lease`, execute House migrations, update heartbeat/recovery state, or provision runtime records. Read-only SQLite mode is applied to the staged copy; any transient SQLite shared-memory behavior is confined to that temporary directory. The uploaded source and its sidecars are not opened by SQLite.
+
+A WAL may contain committed transactions not yet checkpointed into the main database. When present, the scanner stages the WAL with the main database rather than discarding committed WAL content. It fingerprints the source SHM file for concurrent-change detection but does not copy it; SQLite rebuilds a fresh SHM index beside the staged copy. A cleanly shut down source is still the recommended handoff. Copying a database while its source is actively changing can never be guaranteed as a coherent backup by a plain filesystem copy; the scanner detects observable metadata changes and fails closed, but callers should request a clean source shutdown before upload. SQLite's WAL mode documentation explains why the WAL must stay with the database and the conditions for read-only WAL access: https://www.sqlite.org/wal.html.
+
+### Discovery result
+
+The result includes:
+
+- Scan ID and scan time.
+- Source filename and main-file size (not the server filesystem path).
+- Source House instance UUID when `house_social_instance.instance_uuid` exists.
+- The highest valid semantic version recorded in `schema_version`, the destination build's `SCHEMA_VERSION`, and one of `current`, `older`, `newer`, `unversioned`, or `unknown` compatibility labels.
+- SQLite version, journal mode, quick-check result, and whether/how much WAL was staged.
+- A bounded resident list containing only ID, name, optional status, and optional creation/update times. System prompts, resident JSON state, credentials, and runtime associations are not included.
+- Per-collection present/missing table lists derived from the v1 export allowlist.
+- Explicit warnings for old/new/unknown schemas, missing House identity, WAL presence, integrity concerns, and resident-list truncation.
+
+The minimum identity schema is the original House resident core: `id`, `name`, `system_prompt`, and `state`. The scanner checks that the source has these columns to avoid treating an unrelated table named `residents` as a House database, but does not return the sensitive columns in discovery output.
+
+The default resident preview limit is 1,000, configurable up to 10,000. This is a discovery safeguard, not an import limit. The importer phase will still validate every selected record and its references.
+
+### Error behavior
+
+The scanner returns typed errors with stable codes:
+
+| Code | Meaning |
+|---|---|
+| `INVALID_SOURCE_PATH` | No filesystem database path was supplied |
+| `SOURCE_FILE_NOT_FOUND` | Main database file is absent |
+| `INVALID_SOURCE_FILE` | Main file or sidecar is not a regular file |
+| `SOURCE_REQUIRES_CLEAN_SHUTDOWN` | Non-empty rollback journal is present |
+| `SOURCE_CHANGED_DURING_SCAN` | Source file set/metadata changed during staging |
+| `INVALID_SQLITE_DATABASE` | Staged file could not be opened as SQLite |
+| `NOT_A_HOUSE_DATABASE` | No House `residents` table exists |
+| `UNSUPPORTED_RESIDENT_SCHEMA` | Required resident identity columns are missing |
+| `INVALID_RESIDENT_RECORD` | A resident row has no valid ID or display name |
+| `SCAN_FAILED` | An unexpected read/inspection failure occurred |
+
+An older or newer schema is still discoverable; it is not silently declared import-compatible. This lets the later preview show residents and collection availability while requiring an explicit compatibility adapter before any import can occur.
+
+### Phase 2 boundary
+
+Phase 2 supplies the read-only scanner and automated tests for current, older, newer, unversioned, invalid, bounded, unchanged-source, and WAL-backed source files. It does not include a multipart upload endpoint, admin UI, selected-resident mapping, import receipts, data writes, or any database migration.
