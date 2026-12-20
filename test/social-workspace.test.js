@@ -125,6 +125,10 @@ test("Social browser content uses textContent and is served and fingerprinted as
     read("src/ui/social-workspace.js"),
     read("src/server.js"),
   ]);
+  assert.ok(server.includes("ui/date-time.js"), "timestamp helper is fingerprinted");
+  assert.ok(server.includes("/src/ui/date-time.js"), "timestamp helper is served");
+  assert.ok(server.includes('from "./date-time.js?v='), "Social imports the versioned timestamp helper");
+  assert.ok(source.includes('from "./date-time.js"'));
   assert.ok(source.includes("node.textContent = String(text)"));
   assert.equal(source.includes(".innerHTML"), false);
   assert.ok(server.includes("ui/social-workspace.js"));
