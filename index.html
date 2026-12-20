@@ -1127,6 +1127,58 @@
             border-bottom: 1px solid var(--house-border, #333);
         }
         .resident-manager-toolbar .form-input { min-width: 0; }
+        .resident-import-panel {
+            display: grid;
+            gap: 10px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--house-border, #333);
+            background: var(--house-panel, #202833);
+        }
+        .resident-import-panel h3 { margin: 0; color: var(--house-text, #eee); font-size: .98rem; }
+        .resident-import-panel p { margin: 0; color: var(--house-muted, #aaa); font-size: .82rem; line-height: 1.45; }
+        .resident-import-actions, .resident-import-selection-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+        .resident-import-status { min-height: 1.25em; color: var(--house-muted, #aaa); font-size: .84rem; }
+        .resident-import-preview {
+            display: grid;
+            gap: 12px;
+            padding: 12px;
+            border: 1px solid var(--house-border, #3b3b3b);
+            border-radius: 9px;
+            background: var(--house-surface, #1a1a1a);
+        }
+        .resident-import-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--house-muted, #aaa); font-size: .8rem; }
+        .resident-import-warning-list { margin: 0; padding-left: 20px; color: var(--house-muted, #d5c28b); font-size: .8rem; }
+        .resident-import-residents { display: grid; gap: 8px; }
+        .resident-import-resident {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            gap: 8px 10px;
+            padding: 10px;
+            border: 1px solid var(--house-border, #333);
+            border-radius: 8px;
+        }
+        .resident-import-resident > input { margin-top: 3px; accent-color: var(--house-link, #4a90d9); }
+        .resident-import-resident-main { min-width: 0; display: grid; gap: 4px; }
+        .resident-import-resident-title { color: var(--house-text, #eee); font-weight: 650; overflow-wrap: anywhere; }
+        .resident-import-resident-meta, .resident-import-conflict, .resident-import-reference {
+            color: var(--house-muted, #aaa); font-size: .78rem; overflow-wrap: anywhere;
+        }
+        .resident-import-conflict[data-kind="error"] { color: #e6a1a1; }
+        .resident-import-conflict[data-kind="warning"] { color: #d9c18b; }
+        .resident-import-related { grid-column: 2; display: grid; gap: 5px; padding-top: 5px; }
+        .resident-import-related summary { color: var(--house-muted, #c4c4c4); cursor: pointer; font-size: .78rem; }
+        .resident-import-related-list { display: grid; gap: 4px; padding-top: 5px; }
+        .resident-import-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .resident-import-future-note { color: var(--house-muted, #999); font-size: .78rem; }
+        @media (max-width: 640px) {
+            .resident-import-panel { padding: 12px 14px; }
+            .resident-import-footer { align-items: stretch; }
+        }
         .resident-manager-status {
             color: var(--house-muted, #999);
             font-size: .8rem;
@@ -2630,6 +2682,19 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     placeholder="Find a resident…" aria-label="Find a resident">
                 <div class="resident-manager-status" id="residentManagerStatus" role="status" aria-live="polite"></div>
             </div>
+            <section class="resident-import-panel" aria-labelledby="residentImportHeading">
+                <div>
+                    <h3 id="residentImportHeading">Bring residents from another House</h3>
+                    <p>Choose a House SQLite database. Shut down the source House cleanly before copying its database so the file includes all committed changes. Scanning is read-only; no residents are imported yet.</p>
+                </div>
+                <div class="resident-import-actions">
+                    <input id="residentImportFileInput" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/x-sqlite3" hidden>
+                    <button class="btn btn-secondary" id="residentImportChooseFileBtn" type="button">Import from database file</button>
+                    <button class="btn btn-secondary" id="residentImportClearBtn" type="button" hidden>Clear preview</button>
+                </div>
+                <div class="resident-import-status" id="residentImportStatus" role="status" aria-live="polite"></div>
+                <section class="resident-import-preview" id="residentImportPreview" aria-label="Resident import preview" hidden></section>
+            </section>
             <div class="resident-manager-list" id="residentManagerList" aria-live="polite">
                 <p class="resident-editor-section-description">Loading residents…</p>
             </div>
