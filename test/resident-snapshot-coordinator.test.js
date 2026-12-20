@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseEventBus } from '../src/events/house-event-bus.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
+import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import { ResidentSnapshotCoordinator } from '../src/continuity/resident-snapshot-coordinator.js';
+
+async function createFixture(t, { short = false, brokerMode = 'success' } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-snapshot-coordinator-'));
+  const databasePath = join(directory, 'house.db');
+  const storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  const residentId = 'snapshot-resident';
+  storage.createResident({
+    id: residentId,
+    name: 'Snapshot Resident',
+    system_prompt: 'You are a careful House resident.',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'snapshot-owner-conversation',
+    resident_id: residentId,
+    summary: 'A private owner conversation.',
+  });
+  const turnId = 'snapshot-owner-turn';
+  const userMessageId = 'snapshot-owner-message';
+  const assistantMessageId = 'snapshot-assistant-message';
+  const userContent = short
+    ? 'Hey there.'
+    : 'We decided to preserve the verified project result and use the same approach in the next phase.';
+  const assistantContent = short
+    ? 'Hello.'
+    : ('The implementation established a durable project boundary, preserved the current source records, and verified the expected behavior. '.repeat(9));
+  storage.createConversationTurn({
+    resident_id: residentId,
+    conversation_id: conversation.id,
+    idempotency_key: 'snapshot-owner-request',
+    user_message: {
+      id: userMessageId,
+      content: userContent,
+      metadata: { source: 'owner-chat' },
+    },
+  });
+  assert.equal(storage.startConversationTurn(turnId).started, true);
+  const completed = storage.completeConversationTurn(turnId, {
+    id: assistantMessageId,
+    content: assistantContent,
+  });
+  assert.equal(completed.turn.status, 'completed');
+
+  const inferenceScheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler });
+  let brokerCalls = 0;
+  const broker = {
+    execute: async (request, options = {}) => {
+      brokerCalls += 1;
+      assert.equal(request.tools.length, 0, 'snapshot inference must not receive tools');
+      assert.equal(options.lane, 'dreaming', 'snapshot inference must use the background lane');
+      assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
+      if (brokerMode === 'yield') {
+        assert.equal(turnCoordinator.requestCooperativeYield(residentId, 'human_interaction'), true);
+      }
+      if (brokerMode === 'fail') throw new Error('snapshot inference test failure');
+      options.onEvent?.({
+        type: 'content.delta',
+        data: {
+          text: JSON.stringify({
+            should_snapshot: true,
+            trigger_type: 'discovery',
+            evidence_ids: ['message:' + assistantMessageId],
+            payload: {
+              objective: 'Preserve the verified project result.',
+              progress: 'The first implementation phase is complete.',
+              milestones: ['The core storage path is durable.'],
+              findings: ['Snapshot generation is independent of the owner turn.'],
+              decisions: ['Continue with scoped context restoration.'],
+              approach: 'Use a bounded, event-driven background operation.',
+              unresolved_questions: ['Complete the migration and recovery tests.'],
+              blockers: [],
+              next_action: 'Finish serial CI validation.',
+            },
+          }),
+        },
+      });
+      return { status: 'completed' };
+    },
+  };
+  const eventBus = new HouseEventBus({ storage });
+  const coordinator = new ResidentSnapshotCoordinator({
+    storage,
+    eventBus,
+    broker,
+    model: 'ollama/test-model',
+    turnCoordinator,
+    debounceMs: 0,
+    retryMs: 60_000,
+    getTemporalContext: () => ({ timestamp_utc: '2026-12-20T20:00:00.000Z' }),
+  });
+  await coordinator.start();
+  t.after(async () => {
+    await coordinator.stop();
+    turnCoordinator.close();
+    if (storage.db) await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return {
+    storage, eventBus, coordinator, turnCoordinator, residentId, conversation,
+    turnId, assistantMessageId, brokerCalls: () => brokerCalls,
+  };
+}
+
+async function publishTerminal(fixture) {
+  return fixture.eventBus.publish({
+    schema_version: 1,
+    event_id: 'snapshot-terminal-event',
+    type: 'turn.completed',
+    turn_id: fixture.turnId,
+    resident_id: fixture.residentId,
+    conversation_id: fixture.conversation.id,
+    data: {},
+  });
+}
+
+async function waitFor(predicate, message) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail(message);
+}
+
+test('a meaningful completed turn generates a private, scoped snapshot without altering the owner turn', async t => {
+  const fixture = await createFixture(t);
+  await publishTerminal(fixture);
+  await waitFor(
+    () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
+    'snapshot worker did not persist the semantic snapshot',
+  );
+  await fixture.coordinator.waitForIdle();
+
+  const turn = fixture.storage.getConversationTurn(fixture.turnId);
+  const snapshot = fixture.storage.getLatestResidentSnapshot(fixture.residentId);
+  assert.equal(turn.status, 'completed');
+  assert.equal(snapshot.payload.objective, 'Preserve the verified project result.');
+  assert.deepEqual(snapshot.source_refs.conversation_ids, [fixture.conversation.id]);
+  assert.deepEqual(snapshot.source_refs.message_ids, [fixture.assistantMessageId]);
+  assert.equal(snapshot.source_event_ids.length, 1);
+  assert.equal(fixture.brokerCalls(), 1);
+
+  const settings = fixture.storage.getResidentAutonomySettings(fixture.residentId);
+  const internalConversation = fixture.storage.getConversation(settings.snapshot_conversation_id);
+  const internalMessages = fixture.storage.listConversationMessages(internalConversation.id, { limit: 10 });
+  assert.equal(internalMessages.length, 2);
+  assert.equal(internalMessages[1].content.includes('Preserve the verified project result.'), false,
+    'raw snapshot payload must not be copied into the lifecycle transcript');
+  assert.equal(internalMessages[1].metadata.snapshot_lifecycle, true);
+  assert.equal(fixture.storage.getApplicableResidentSnapshot(
+    fixture.residentId, { conversation_id: fixture.conversation.id },
+  )?.id, snapshot.id);
+});
+
+test('a human interaction safely yields background snapshot inference and leaves its request pending', async t => {
+  const fixture = await createFixture(t, { brokerMode: 'yield' });
+  await publishTerminal(fixture);
+  await waitFor(
+    () => fixture.coordinator.getStats().yielded === 1,
+    'snapshot worker did not yield to the human interaction',
+  );
+  await fixture.coordinator.waitForIdle();
+
+  assert.equal(fixture.storage.getConversationTurn(fixture.turnId).status, 'completed');
+  assert.equal(fixture.storage.getLatestResidentSnapshot(fixture.residentId), null);
+  const pending = fixture.storage.listResidentSnapshotRequests({ status: 'pending' });
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].attempt_count, 0, 'a cooperative yield does not consume a generation retry');
+  const settings = fixture.storage.getResidentAutonomySettings(fixture.residentId);
+  const internalConversation = fixture.storage.getConversation(settings.snapshot_conversation_id);
+  const internalMessages = fixture.storage.listConversationMessages(internalConversation.id, { limit: 10 });
+  assert.equal(internalMessages[1].metadata.snapshot_yielded, true);
+});
+
+test('routine short conversation endings do not invoke background inference', async t => {
+  const fixture = await createFixture(t, { short: true });
+  await publishTerminal(fixture);
+  await fixture.coordinator.waitForIdle();
+  assert.equal(fixture.brokerCalls(), 0);
+  assert.equal(fixture.storage.listResidentSnapshotRequests({ status: 'pending' }).length, 0);
+  assert.equal(fixture.coordinator.getStats().snapshots_created, 0);
+});
