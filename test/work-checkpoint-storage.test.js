@@ -1175,6 +1175,9 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
     DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
+    -- Rewind the 1.44 human account preferences along with the migration marker.
+    ALTER TABLE house_users DROP COLUMN time_zone_mode;
+    ALTER TABLE house_users DROP COLUMN time_zone;
     -- Phase 1 directory-access tables must also be removed before replaying 1.43.0.
     DROP TABLE IF EXISTS house_directory_resident_grants;
     DROP TABLE IF EXISTS house_shared_directories;
