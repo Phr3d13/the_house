@@ -1449,16 +1449,18 @@ export class HouseServer {
             });
             res.end(JSON.stringify(result));
           } catch (error) {
-            const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 400;
-            res.writeHead(statusCode, {
-              'Content-Type': 'application/json',
-              'Cache-Control': 'no-store',
-            });
-            res.end(JSON.stringify({
-              success: false,
-              error: error?.publicMessage || error?.message || 'Resident database upload failed',
-              code: error?.code || null,
-            }));
+            if (!res.destroyed && !res.headersSent) {
+              const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 400;
+              res.writeHead(statusCode, {
+                'Content-Type': 'application/json',
+                'Cache-Control': 'no-store',
+              });
+              res.end(JSON.stringify({
+                success: false,
+                error: error?.publicMessage || error?.message || 'Resident database upload failed',
+                code: error?.code || null,
+              }));
+            }
           } finally {
             if (upload?.directory) {
               try { await rm(upload.directory, { recursive: true, force: true }); } catch {}
@@ -2530,7 +2532,14 @@ export class HouseServer {
         req.off('aborted', onAborted);
         req.off('error', onRequestError);
         output.off('error', onOutputError);
-        try { output.destroy(); } catch {}
+        try {
+          if (!output.closed) {
+            await new Promise(resolveClose => {
+              output.once('close', resolveClose);
+              output.destroy();
+            });
+          }
+        } catch {}
         try { await rm(directory, { recursive: true, force: true }); } catch {}
         reject(error);
       };
@@ -2542,15 +2551,30 @@ export class HouseServer {
         req.off('end', onEnd);
         req.off('aborted', onAborted);
         req.off('error', onRequestError);
-        output.off('error', onOutputError);
         if (failure) {
-          try { output.destroy(); } catch {}
+          output.off('error', onOutputError);
+          try {
+            if (!output.closed) {
+              await new Promise(resolveClose => {
+                output.once('close', resolveClose);
+                output.destroy();
+              });
+            }
+          } catch {}
           try { await rm(directory, { recursive: true, force: true }); } catch {}
           reject(failure);
           return;
         }
         if (receivedBytes === 0) {
-          try { output.destroy(); } catch {}
+          output.off('error', onOutputError);
+          try {
+            if (!output.closed) {
+              await new Promise(resolveClose => {
+                output.once('close', resolveClose);
+                output.destroy();
+              });
+            }
+          } catch {}
           try { await rm(directory, { recursive: true, force: true }); } catch {}
           const error = new Error('The selected database file is empty');
           error.statusCode = 400;
@@ -2559,7 +2583,14 @@ export class HouseServer {
           reject(error);
           return;
         }
-        output.end(() => resolve({ directory, filePath, sizeBytes: receivedBytes }));
+        output.end(() => {
+          const resolveUpload = () => {
+            output.off('error', onOutputError);
+            resolve({ directory, filePath, sizeBytes: receivedBytes });
+          };
+          if (output.closed) resolveUpload();
+          else output.once('close', resolveUpload);
+        });
       };
       const onData = chunk => {
         if (settled) return;
