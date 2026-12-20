@@ -114,8 +114,17 @@ function fingerprintResident(row) {
   return createHash('sha256').update(material).digest('hex');
 }
 
+function tableExists(tableNames, table) {
+  const wanted = String(table).toLowerCase();
+  if (tableNames instanceof Set) return tableNames.has(wanted);
+  if (Array.isArray(tableNames)) {
+    return tableNames.some(name => typeof name === 'string' && name.toLowerCase() === wanted);
+  }
+  return false;
+}
+
 function sourceRow(db, tableNames, table, where, values, columns = TABLE_COLUMNS[table]) {
-  if (!tableNames.has(table.toLowerCase())) return null;
+  if (!tableExists(tableNames, table)) return null;
   const actualColumns = listColumns(db, table);
   if (!actualColumns.has('id')) return null;
   const selected = columns.filter(column => actualColumns.has(column));
@@ -127,7 +136,7 @@ function sourceRow(db, tableNames, table, where, values, columns = TABLE_COLUMNS
 }
 
 function *sourceRows(db, tableNames, table, where, values, columns = TABLE_COLUMNS[table]) {
-  if (!tableNames.has(table.toLowerCase())) return;
+  if (!tableExists(tableNames, table)) return;
   const actualColumns = listColumns(db, table);
   const selected = columns.filter(column => actualColumns.has(column));
   if (!selected.length) return;
@@ -217,7 +226,7 @@ function assertForeignKeyClean(db) {
 }
 
 function hasTable(tables, table) {
-  return tables.has(table.toLowerCase());
+  return tableExists(tables, table);
 }
 
 /**
