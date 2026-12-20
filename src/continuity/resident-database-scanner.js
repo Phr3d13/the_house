@@ -125,10 +125,17 @@ async function stageConsistentCopy(sourcePath) {
 
   try {
     if (process.platform !== 'win32') await chmod(stagingDirectory, 0o700);
-    await copyFile(sourcePath, stagedPath);
-    for (const suffix of ['-wal', '-shm']) {
-      const key = suffix === '-wal' ? 'wal' : 'shm';
-      if (before[key].exists) await copyFile(sourcePath + suffix, stagedPath + suffix);
+    try {
+      await copyFile(sourcePath, stagedPath);
+      if (before.wal.exists) await copyFile(sourcePath + '-wal', stagedPath + '-wal');
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        throw scanError('SOURCE_CHANGED_DURING_SCAN', 'A source database file disappeared while it was being copied. Shut down the source House and try again.');
+      }
+      if (error.code === 'EACCES' || error.code === 'EPERM') {
+        throw scanError('SOURCE_FILE_UNREADABLE', 'The source database or WAL sidecar could not be read.');
+      }
+      throw error;
     }
 
     const after = await captureSourceFiles(sourcePath);
@@ -141,7 +148,7 @@ async function stageConsistentCopy(sourcePath) {
 
     if (process.platform !== 'win32') {
       await chmod(stagedPath, 0o600);
-      for (const suffix of ['-wal', '-shm']) {
+      for (const suffix of ['-wal']) {
         try {
           await chmod(stagedPath + suffix, 0o600);
         } catch (error) {
@@ -269,8 +276,9 @@ function readIntegrity(db) {
 /**
  * Inspect a staged House SQLite database without initializing House storage.
  *
- * The supplied file is never opened by SQLite. Its main file and WAL/SHM
- * companions are copied into a private temporary directory; the staged copy
+ * The supplied file is never opened by SQLite. Its main file and WAL
+ * companion are copied into a private temporary directory; SQLite rebuilds
+ * the transient SHM index in that directory. The staged copy
  * is opened read-only and removed after inspection. A non-empty rollback
  * journal or changing source files fail closed.
  *
