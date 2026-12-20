@@ -1440,7 +1440,7 @@ export class HouseAPI {
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
       const sourceSchemaVersion = scanned.schema?.source_version || null;
-      const importSupported = sourceSchemaVersion === '1.44.0';
+      const importSupported = ['1.44.0', '1.45.0'].includes(sourceSchemaVersion);
       const importWarnings = (scanned.warnings || []).filter(warning =>
         !(importSupported && String(warning).includes('explicit compatibility adapter is required')),
       );
@@ -1464,10 +1464,10 @@ export class HouseAPI {
           relationship_preview: relationshipPreview,
           import_compatibility: {
             supported: importSupported,
-            adapter: importSupported ? 'house-schema-1.44-to-1.45' : null,
+            adapter: importSupported ? 'house-schema-' + sourceSchemaVersion + '-to-1.45' : null,
             source_schema_version: sourceSchemaVersion,
             destination_schema_version: scanned.schema?.current_version || null,
-            reason: importSupported ? null : 'Only House schema 1.44.0 is currently supported by the transactional importer.',
+            reason: importSupported ? null : 'Only House schema 1.44.0 and 1.45.0 are currently supported by the transactional importer.',
           },
           warnings: importWarnings,
         },
