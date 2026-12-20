@@ -1353,7 +1353,7 @@ async function searchKnowYourMemeEntries(query, options = {}) {
   };
 }
 
-/** Build the public KYM search URL for a human to open in their browser. */
+/** Build the canonical URL used for one on-demand KYM native search. */
 function buildKnowYourMemeSearchUrl(query) {
   const url = new URL('https://knowyourmeme.com/search');
   url.searchParams.set('context', '');
@@ -1466,6 +1466,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
           exact_url: false,
           search_provider: search.provider,
           search_strategy: search.search_strategy || null,
+          search_url: search.search_url || buildKnowYourMemeSearchUrl(input),
           candidates_found: candidates.length,
           candidates_checked: candidatesChecked,
           complete_page: true,
@@ -1492,6 +1493,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
         exact_url: false,
         search_provider: search.provider,
         search_strategy: search.search_strategy || null,
+        search_url: search.search_url || buildKnowYourMemeSearchUrl(input),
         candidates_found: candidates.length,
         candidates_checked: candidatesChecked,
         complete_page: false,
@@ -1513,7 +1515,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
     read_failures: attempted,
     search_url: search.search_url || buildKnowYourMemeSearchUrl(input),
     retrieved_at: new Date().toISOString(),
-    note: 'Know Your Meme entry candidates were found, but none of the attempted pages could be read. Access denials are not bypassed; open search_url in a human browser to review the site's results, then provide a canonical meme-entry URL for another read.',
+    note: 'Know Your Meme entry candidates were found, but none of the attempted pages could be read. Access denials and persistent retrieval failures are not bypassed. Review read_failures and retry later or provide an exact canonical meme-entry URL for a direct read.',
   };
 }
 
