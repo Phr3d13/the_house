@@ -268,13 +268,13 @@ test('transactional import preserves selected resident history, remaps collision
   assert.equal(jarvis.name, 'Jarvis');
   assert.equal(jarvis.status, 'deactivated');
   assert.match(jarvis.status_reason, /owner review/i);
-  assert.equal(jarvis.runtime_info, null);
+  assert.equal(destinationDb.prepare('SELECT runtime_info FROM residents WHERE id = ?').get(destinationJarvisId).runtime_info, null);
   assert.deepEqual(jarvis.state, {
     personality: 'curious and careful',
     background: 'A resident with a long history.',
   });
   assert.equal(dume.status, 'deactivated');
-  assert.equal(dume.runtime_info, null);
+  assert.equal(destinationDb.prepare('SELECT runtime_info FROM residents WHERE id = ?').get(destinationDumeId).runtime_info, null);
 
   const importedMemory = destinationDb.prepare(
     'SELECT id, resident_id, content, revision FROM memories WHERE resident_id = ?',
