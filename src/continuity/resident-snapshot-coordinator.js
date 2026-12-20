@@ -216,26 +216,75 @@ function buildTurnReferences(storage, turn) {
 }
 
 function collectEvidenceReferences(events, baseRefs) {
-  const refs = Object.fromEntries(Object.entries(baseRefs).map(([key, ids]) => [key, [...ids]]));
+  // Keep exact canonical work scope links from the triggering turn, but only
+  // retain transcript/memory references the generator actually cited.
+  const refs = {
+    memory_ids: [],
+    conversation_ids: [],
+    message_ids: [],
+    turn_ids: [],
+    work_run_ids: [...(baseRefs?.work_run_ids || [])],
+    checkpoint_ids: [...(baseRefs?.checkpoint_ids || [])],
+    goal_ids: [...(baseRefs?.goal_ids || [])],
+    task_ids: [...(baseRefs?.task_ids || [])],
+    project_ids: [...(baseRefs?.project_ids || [])],
+  };
   for (const event of events) {
     const sourceId = typeof event?.source_id === 'string' ? event.source_id : null;
-    if (!sourceId) continue;
-    const source = event.source || '';
-    const mapping = [
-      ['house.memories', 'memory_ids'],
-      ['house.conversations', 'conversation_ids'],
-      ['house.conversation_messages', 'message_ids'],
-      ['house.conversation_turns', 'turn_ids'],
-      ['house.work_runs', 'work_run_ids'],
-      ['house.work_checkpoints', 'checkpoint_ids'],
-      ['house.goals', 'goal_ids'],
-      ['house.tasks', 'task_ids'],
-    ].find(([name]) => source === name);
-    if (mapping) refs[mapping[1]].push(sourceId);
+    if (sourceId) {
+      const source = event.source || '';
+      const mapping = [
+        ['house.memories', 'memory_ids'],
+        ['house.conversations', 'conversation_ids'],
+        ['house.conversation_messages', 'message_ids'],
+        ['house.conversation_turns', 'turn_ids'],
+        ['house.work_runs', 'work_run_ids'],
+        ['house.work_checkpoints', 'checkpoint_ids'],
+        ['house.goals', 'goal_ids'],
+        ['house.tasks', 'task_ids'],
+      ].find(([name]) => source === name);
+      if (mapping) refs[mapping[1]].push(sourceId);
+    }
     if (typeof event.conversation_id === 'string') refs.conversation_ids.push(event.conversation_id);
   }
   for (const field of Object.keys(refs)) refs[field] = [...new Set(refs[field])].slice(-256);
   return refs;
+}
+
+function projectEvidenceMetadata(item) {
+  const metadata = item?.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+  if (item.kind === 'conversation_message') {
+    return { role: metadata.role === 'user' || metadata.role === 'assistant' ? metadata.role : null };
+  }
+  if (item.kind === 'conversation') {
+    return { conversation_kind: metadata.conversation_kind === 'autonomy' ? 'autonomy' : 'chat' };
+  }
+  if (item.kind === 'agency_activity') {
+    return {
+      activity_type: safeText(metadata.activity_type, 100),
+      status: safeText(metadata.status, 40),
+      goal_id: safeText(metadata.goal_id, 200) || null,
+      task_id: safeText(metadata.task_id, 200) || null,
+    };
+  }
+  if (item.kind === 'work_checkpoint') {
+    const list = value => Array.isArray(value)
+      ? value.slice(-4).map(entry => safeText(
+          typeof entry === 'string' ? entry : entry?.description || entry?.content || entry?.question,
+          400,
+        )).filter(Boolean)
+      : [];
+    return {
+      status: safeText(metadata.status, 40),
+      goal_id: safeText(metadata.goal_id, 200) || null,
+      task_id: safeText(metadata.task_id, 200) || null,
+      completed_steps: list(metadata.completed_steps),
+      findings: list(metadata.findings),
+      unresolved_questions: list(metadata.unresolved_questions),
+      next_action: safeText(metadata.next_action, 600),
+    };
+  }
+  return {};
 }
 
 function normalizeSourceRefs(storage, residentId, refs) {
@@ -354,7 +403,14 @@ export class ResidentSnapshotCoordinator {
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const operation of this.active.values()) {
-      if (!operation.controller.signal.aborted) operation.controller.abort(new Error('House snapshot coordinator is stopping'));
+      const cancelledBeforeDispatch = operation.turn_id
+        ? this.turnCoordinator.cancelBeforeDispatch?.(
+            operation.turn_id, 'House snapshot coordinator is stopping',
+          ) === true
+        : false;
+      if (!cancelledBeforeDispatch && !operation.controller.signal.aborted) {
+        operation.controller.abort(new Error('House snapshot coordinator is stopping'));
+      }
     }
     await this.pumpPromise?.catch(() => {});
     await Promise.allSettled([...this.active.values()].map(item => item.promise));
@@ -490,7 +546,8 @@ export class ResidentSnapshotCoordinator {
     }
     const autonomy = this.storage.getResidentAutonomySettings?.(request.resident_id) || {};
     const lifecycle = autonomy.lifecycle || {};
-    if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
+    if (request.trigger_type === 'recovery' ||
+        ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       this.storage.settleResidentSnapshotRequest({
         request_id: request.id, lease_token: request.lease_token, generation: request.generation,
         outcome: 'uncertain', retry_at: new Date(this.now().getTime() + UNCERTAIN_RETRY_MS).toISOString(),
@@ -518,7 +575,7 @@ export class ResidentSnapshotCoordinator {
     const controller = new AbortController();
     const operation = { controller, promise: null };
     this.active.set(request.resident_id, operation);
-    operation.promise = this.#generate(request, resident, controller)
+    operation.promise = this.#generate(request, resident, controller, operation)
       .catch(error => {
         this.lastError = error.message;
         this.stats.failures += 1;
@@ -532,7 +589,7 @@ export class ResidentSnapshotCoordinator {
     await operation.promise;
   }
 
-  async #generate(request, resident, controller) {
+  async #generate(request, resident, controller, operation) {
     const residentId = request.resident_id;
     let turnId = null;
     let executionContext = null;
@@ -562,6 +619,7 @@ export class ResidentSnapshotCoordinator {
         },
       });
       turnId = created.turn.id;
+      operation.turn_id = turnId;
       const started = this.storage.startConversationTurn(turnId);
       if (!started?.started) throw new Error('House could not start the internal snapshot generation turn');
 
@@ -614,7 +672,7 @@ export class ResidentSnapshotCoordinator {
             source_id: item.source_id,
             conversation_id: item.conversation_id || null,
             occurred_at: item.occurred_at || null,
-            metadata: item.metadata || {},
+            metadata: projectEvidenceMetadata(item),
             content,
           });
         }
@@ -744,7 +802,6 @@ export class ResidentSnapshotCoordinator {
           id: randomUUID(), content: 'House deferred a superseded snapshot request.',
           metadata: { source: 'house-snapshot', snapshot_lifecycle: true, snapshot_skipped: true },
         });
-        turnCompleted = true;
         this.storage.settleResidentSnapshotRequest({
           request_id: request.id, lease_token: request.lease_token,
           generation: request.generation, outcome: 'completed',
@@ -758,7 +815,6 @@ export class ResidentSnapshotCoordinator {
             snapshot_id: run?.snapshot_id || null,
           },
         });
-        turnCompleted = true;
         this.storage.settleResidentSnapshotRequest({
           request_id: request.id, lease_token: request.lease_token,
           generation: request.generation, outcome: 'completed',
