@@ -198,6 +198,15 @@ test('human user API surface excludes resident administration and House settings
   assert.match(server, /principal\?\.kind === 'user'\)[\s\S]{0,180}listResidentsForHouseUser/);
 });
 
+test('human account timezone remains separate from House settings and uses the authenticated profile', () => {
+  assert.match(client, /async function loadUserTimeZone\(\)/);
+  assert.match(client, /apiFetch\(\`\$\{API_BASE_URL\}\/users\/me/);
+  assert.match(client, /time_zone_mode: "auto"/);
+  assert.match(client, /setHouseUiTimeZone\(currentAccessRole === "user" \? getBrowserTimeZone\(\) : null\)/);
+  assert.match(client, /formatHouseUiDateTime\(/);
+  assert.match(server, /if \(path === 'users\/me' && principal\?\.kind === 'user'\)/);
+});
+
 test('group conversation storage persists accepted resident members and pending human invitees', () => {
   assert.match(storage, /':status': userId === created_by_user_id \? 'accepted' : 'pending'/);
   assert.match(storage, /':status': 'accepted', ':invited_by': created_by_user_id/);
