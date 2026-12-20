@@ -1,0 +1,252 @@
+# Resident-state snapshots and portability
+
+**Status:** Phase 1 contract and inventory  
+**Contract:** `the-house/resident-state`, format version `1`  
+**Schema baseline:** House `1.44.0`, repository commit `21645e8fed57a0980fa55ab4f8d60953fb608686736cd139597751fede4bb5e8`
+
+This document and `src/continuity/resident-state-contract.js` define the first shared contract for intelligent resident snapshots and resident import/export. They are an inventory and allowlist, not an importer, exporter, snapshot scheduler, or database migration.
+
+## 1. Two artifacts, one identity model
+
+Snapshots and exports share the envelope format and source-identity rules, but have different purposes and payload sizes.
+
+| Artifact | Purpose | Payload |
+|---|---|---|
+| `resident_snapshot` | Resume meaningful work after interruption, rest, or restart | Compact semantic continuity state plus references to canonical House records |
+| `resident_export` | Transfer a resident between House databases | Full portable resident identity, memories, history, work state, and eligible relationships |
+
+A snapshot is not a database backup. An export is not a House backup. Neither artifact transfers destination authority.
+
+### Envelope shape
+
+The v1 envelope has the following conceptual structure:
+
+```json
+{
+  "format": "the-house/resident-state",
+  "format_version": 1,
+  "artifact_kind": "resident_snapshot",
+  "artifact_id": "stable-artifact-id",
+  "created_at": "ISO-8601 timestamp",
+  "source": {
+    "house_instance_id": "source House UUID or null",
+    "schema_version": "source schema version or null",
+    "resident_id": "source resident ID"
+  },
+  "resident": {
+    "source_id": "source resident ID",
+    "display_name": "resident display name"
+  },
+  "continuity": {},
+  "collections": {},
+  "references": [],
+  "assets": [],
+  "provenance": {}
+}
+```
+
+The fields are a contract shape, not a finalized JSON Schema. In v1:
+
+- `format`, `format_version`, `artifact_kind`, `artifact_id`, `created_at`, `source`, and `resident` are required.
+- Snapshots populate `continuity` and may include an empty `collections` object. They do not copy complete canonical histories.
+- Exports populate typed collection sections. Each section is an array of records projected from the allowlisted source tables.
+- `references` records typed source identities that need mapping; it must not silently turn source IDs into destination authorization.
+- `assets` contains content-addressed binary attachment descriptors. Large binary content may be stored alongside the JSON manifest in a package.
+- `provenance` records source House/schema identity, import/export lineage, and source references. It must not contain secrets or credentials.
+
+The serialized representation is JSON-safe. It must not contain functions, runtime objects, open handles, provider sessions, or private model reasoning traces.
+
+## 2. Snapshot contract
+
+A snapshot is a compact statement of the resident's explicit work state, not a transcript dump and not a model's hidden reasoning.
+
+The `continuity` section should contain:
+
+- Current objective(s) and their owning goal/task/work-run references.
+- Current phase and concise progress summary.
+- Completed milestones and significant findings.
+- Decisions and their recorded rationale.
+- Current plan or approach.
+- Unresolved questions and blockers.
+- Next concrete action.
+- Relevant canonical memory, conversation, turn, work-run, and work-checkpoint IDs.
+- The snapshot trigger/reason and the source-event high-water mark it covers.
+
+Only explicit conclusions, findings, decisions, and task state may be recorded. Do not capture hidden chain-of-thought or private scratch reasoning.
+
+### Snapshot source inventory
+
+The snapshot service reads canonical state from:
+
+- `residents` (identity projection only).
+- `memories` (relevant memory references and current facts).
+- `house_goals`, `house_tasks`, and `house_projects`.
+- `house_agency_activity`.
+- `house_work_checkpoints` and `house_work_runs`.
+- `conversations`, `conversation_messages`, and `conversation_turns` when relevant to the active objective.
+- `house_runtime_events` for provenance and a source high-water mark only.
+
+The snapshot does not copy these tables. Canonical rows remain authoritative. If a snapshot disagrees with the referenced records, House must reconcile from canonical records rather than trusting the snapshot blindly.
+
+### Activity policy
+
+Snapshot generation is event-driven and coalesced:
+
+1. A meaningful event marks the resident's continuity state dirty.
+2. Repeated events for that resident are coalesced.
+3. A low-priority snapshot job runs at a safe boundary.
+4. The result records the source event boundary it covers.
+5. Newer events leave the resident dirty for a later checkpoint.
+
+Meaningful triggers include a significant decision or discovery, objective/approach change, completed work phase, completed work-run slice, newly identified blocker, and interruption/yield with unsaved progress. Ordinary conversation turns and ordinary tool calls are not triggers by themselves.
+
+Eligibility is activity-based, not resident-count-based. Actively working residents are eligible; recently used idle residents are snapshotted only when meaningful state is dirty; dormant residents are not polled or routinely snapshotted. Sidebar `Visible` is a hint only. Hidden residents with active work or pending recovery remain eligible.
+
+## 3. Export collection inventory
+
+The executable allowlist is `RESIDENT_STATE_EXPORT_COLLECTIONS` in `src/continuity/resident-state-contract.js`. It is intentionally divided by domain.
+
+| Collection | Tables | Export policy |
+|---|---|---|
+| Identity | `residents` | Export an explicit identity projection; never copy the whole row or raw `state` / `runtime_info` blindly |
+| Memories | `memories`, `memory_revisions`, `memory_tags`, `memory_tag_assignments`, `memory_links` | Preserve current memory state, revision history, tags, and typed links |
+| Conversations | `conversations`, `conversation_messages`, `conversation_turns`, `conversation_message_attachments`, `house_conversation_participants` | Preserve eligible transcripts, turn metadata, attachments, and typed participant references; external participants require mapping |
+| Planning | `house_goals`, `house_tasks`, `house_projects`, `house_project_members`, `house_agency_activity` | Preserve goals/tasks/projects and resident activity; project owner/member references must map |
+| Work | `house_work_checkpoints`, `house_work_runs`, `house_work_run_interjections` | Preserve continuity and work history, but never resume work automatically |
+| Relationships | `house_relationships`, `house_shared_conversations`, `house_shared_conversation_members`, `house_shared_messages` | Preserve resident-to-resident relationships and shared resident conversation history when participant mapping is complete |
+
+`RESIDENT_STATE_EXPORT_TABLES` is the flattened, unique export allowlist. The contract test verifies that every listed table exists in the baseline schema migrations and that excluded/conditional tables do not leak into the allowlist.
+
+### Identity projection
+
+The current `residents` row contains identity fields alongside operational state:
+
+- `id`, `name`, and `system_prompt` are source identity inputs.
+- `state` is a mixed JSON field and must be projected through a reviewed allowlist. Do not serialize it wholesale.
+- `status`, `status_reason`, `status_updated_at`, shutdown/heartbeat/crash fields, and `runtime_info` are destination/runtime lifecycle state, not portable identity.
+- The resident's autonomy settings live separately under the `resident_autonomy:<resident-id>` House settings key. They are destination-owned and are not exported.
+
+A preferred model may be retained as a non-binding preference only after it is extracted from a safe, provider-neutral field. The destination must validate model availability and must not import endpoints, credentials, provider sessions, or runtime associations.
+
+### Memory dependency graph
+
+| Table | Direct references |
+|---|---|
+| `memories` | `resident_id → residents.id` |
+| `memory_revisions` | `memory_id → memories.id`; `resident_id → residents.id` |
+| `memory_tags` | `resident_id → residents.id` |
+| `memory_tag_assignments` | `resident_id → residents.id`; `memory_id → memories.id`; `tag_id → memory_tags.id` |
+| `memory_links` | `resident_id → residents.id`; `source_memory_id/target_memory_id → memories.id` |
+
+Memory IDs, revision order, tag assignments, and links must remain internally consistent after any ID remapping.
+
+### Conversation dependency graph
+
+| Table | Direct references |
+|---|---|
+| `conversations` | `resident_id → residents.id` (nullable for social-direct threads); `room_id → rooms.id` |
+| `conversation_messages` | `conversation_id → conversations.id` |
+| `conversation_turns` | `resident_id → residents.id`; `conversation_id → conversations.id`; user/assistant message IDs → `conversation_messages.id` |
+| `conversation_message_attachments` | `message_id → conversation_messages.id` |
+| `house_conversation_participants` | `conversation_id → conversations.id`; participant identity is polymorphic (`user` or `resident`) and has no actor FK |
+
+A transcript can be retained as private resident history without recreating a source human account or granting that person access in the destination. Import previews must show unmapped participants. Only an explicit mapping to an existing destination user may recreate a human participant membership. It never creates an account or resident access grant.
+
+For social-direct conversations, `house_social_direct_pairs` is inspected to identify the resident participant. The transcript may be represented as a private imported archive, but the importer must not recreate a live contact relationship, contact request, or social consent state.
+
+### Planning, work, and relationship dependency graph
+
+| Table | Direct references |
+|---|---|
+| `house_goals` | `resident_id → residents.id` |
+| `house_tasks` | `resident_id → residents.id`; `goal_id → house_goals.id` |
+| `house_projects` | `owner_resident_id → residents.id` |
+| `house_project_members` | `project_id → house_projects.id`; `resident_id → residents.id` |
+| `house_agency_activity` | `resident_id → residents.id`; optional `goal_id` and `task_id` |
+| `house_work_runs` | `resident_id → residents.id`; optional conversation/checkpoint references |
+| `house_work_checkpoints` | `resident_id → residents.id`; optional goals, tasks, conversations, and work runs |
+| `house_work_run_interjections` | `run_id → house_work_runs.id`; `resident_id → residents.id` |
+| `house_relationships` | `resident_a_id/resident_b_id → residents.id` |
+| `house_shared_conversations` | `created_by_resident_id → residents.id` |
+| `house_shared_conversation_members` | `conversation_id → house_shared_conversations.id`; `resident_id → residents.id` |
+| `house_shared_messages` | `conversation_id → house_shared_conversations.id`; `sender_resident_id → residents.id` |
+
+Some relationships are encoded in JSON rather than foreign keys: `house_work_checkpoints.source_event_ids`, run/turn identifiers on work records, activity `details`, and participant actor IDs. Those are source references, not permission to replay an event or capability.
+
+## 4. Conditional references and destination-only state
+
+The following are inspected for preview/mapping but are not blindly copied:
+
+| Source | Why conditional | Import rule |
+|---|---|---|
+| `rooms`, `room_members` | Rooms are destination House spaces | Map an existing destination room only after owner selection; otherwise retain source provenance and omit membership |
+| `house_social_direct_pairs` | Typed user/resident pair identifies social-direct transcript participants | Use only to identify relevant history; do not recreate social links or consent |
+| User participants in `house_conversation_participants` | User IDs are local to the source House | Map to an existing destination user explicitly or retain as an external participant reference |
+| Other residents referenced by projects, shared conversations, or relationships | A single-resident import may not include the full group | Import the edge only if the counterpart is selected or explicitly mapped |
+
+The following must never be transferred as resident state:
+
+- House user accounts, API-key hashes, sessions, invitations, and user-to-resident access grants.
+- Resident capability controls, directory registrations, per-resident directory grants, owner approvals, and tool authorization.
+- Autonomy enablement/pause state, work scheduling, runtime associations, provider sessions, worker credentials, API keys, or host-specific configuration.
+- Social profiles/handles, contact preferences, contact requests, accepted social relationships, blocks, mutes, social notifications, owner-inspection records, and social audit state. These are destination-local identity/consent state; the owner can configure them after import.
+- House instance leases, server/shutdown state, schema bookkeeping, model-space nodes, and enrollment keys.
+- Inference invocation telemetry, provider attempts/recovery reviews, capability-effect receipts, tool-call execution journals/reviews, and memory-dreaming cursors/runs. These are operational records, not portable experience.
+
+The same policy is represented in `RESIDENT_STATE_DESTINATION_ONLY_TABLES` and `RESIDENT_STATE_OPERATIONAL_TABLES`. The House settings keyspace `resident_autonomy:<id>` is also excluded even though it is not a resident-owned relational table.
+
+## 5. Identity mapping and duplicate policy
+
+Every source entity has a typed source identity: `(source_house_instance_id, source_id)`. IDs are not globally meaningful across House databases.
+
+- Preserve a source primary key when it is available and unclaimed in the destination.
+- If an imported record's ID collides with an unrelated destination record, allocate a new destination ID and record the source-to-destination mapping; rewrite every internal reference through that map.
+- Same display name with different source IDs means two distinct residents. Offer import alongside (suggest a unique editable name such as `Jarvis (Imported)`) or skip.
+- A resident already imported from the same source House and source resident ID is an idempotent repeat; offer skip/review rather than duplicate creation.
+- Same resident ID without matching provenance is an identity conflict, not proof of sameness. Do not overwrite, merge, or silently adopt it.
+- Merging is explicitly out of scope for v1.
+
+A durable import receipt should record source House identity, source schema version, source resident ID, destination resident ID, import format version, import time, and any remapped identifiers. Older databases without a stable House instance UUID must be labeled as having unknown source identity; do not invent one from the filesystem path.
+
+## 6. Import safety and transaction model
+
+The first import path is **Import from database file**:
+
+1. The owner selects a House SQLite database file.
+2. A dedicated scanner opens a consistent source view read-only and detects schema/version/tables/columns/residents.
+3. The preview reports recoverable collections, missing/unsupported fields, identity conflicts, and unmapped references.
+4. The owner selects one or more residents.
+5. Import runs with dependency-aware ID mapping and per-resident atomicity.
+6. House reports imported, skipped, and failed residents individually.
+
+The scanner must not construct normal `DatabaseStorage` for the source. That constructor/initializer owns leases and migrations; opening a source for preview must never migrate, create tables, acquire an instance lease, or otherwise modify it. Read-only scanning must use schema/table/column introspection and explicit compatibility adapters.
+
+SQLite consistency is a hard requirement. A live WAL-mode database may have committed transactions in its companion WAL file. The picker/upload path must either obtain a consistent SQLite snapshot including the required sidecar state or require a clean source shutdown/checkpoint before the single-file upload. It must never silently import a stale/incomplete main database file. Validate integrity and foreign-key consistency on the source view before preview.
+
+Import one resident atomically; a failed resident import rolls back without leaving a half-created resident. A multi-resident selection must use one shared identity map so relationships between selected residents survive. The import must never execute pending work while writing records.
+
+Imported work runs and autonomy arrive stopped/paused. They require explicit destination-side owner activation/review before resumption. A source `running` turn or work run is history, not a live execution to replay. Expired deadlines must be reconciled rather than blindly carried forward.
+
+## 7. Compatibility, integrity, and evolution
+
+- The envelope version is independent of the House database schema version.
+- Source scanning records both versions and selects a compatibility adapter based on the discovered schema.
+- Never run House migrations against the source database during scan/import.
+- Unknown source columns may be ignored only when they are outside the allowlisted projection; missing required fields make the affected collection/resident unavailable with an explicit diagnostic.
+- Keep each collection separately typed; do not place the entire resident in one opaque JSON blob.
+- Export packages should use a manifest plus content-addressed binary assets for attachments. The database reader normalizes old schemas into the same envelope.
+- The format should support forward-compatible optional sections; an unsupported required section must fail preview rather than be silently discarded.
+
+## 8. Phase boundaries
+
+Phase 1 delivers this inventory, versioned contract identifier, executable table allowlist, and schema-drift tests.
+
+Later phases will build:
+
+1. Read-only legacy database scanner and resident discovery.
+2. Preview, selection, relationship/participant mapping, duplicate detection.
+3. Transactional importer and import receipts.
+4. Continuity snapshot store, event-driven coalescing, and recovery integration.
+5. Portable resident export package and attachment assets.
+
+No database migration, import UI, source database write, scheduler, or live snapshot behavior is introduced by Phase 1.
