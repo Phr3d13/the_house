@@ -275,6 +275,142 @@ function isInvalidSqliteFileError(error) {
     message.includes('database disk image is malformed');
 }
 
+
+function readResidentRelationshipPreview(db, tableNames, residents, perResidentLimit = 100) {
+  const sourceNames = new Map(residents.map(resident => [resident.id, resident.name]));
+  const result = new Map(residents.map(resident => [resident.id, new Map()]));
+  const addReference = (ownerId, otherId, kind, label, recordId = null) => {
+    if (!ownerId || !otherId || ownerId === otherId || !result.has(ownerId)) return;
+    let entry = result.get(ownerId).get(otherId);
+    if (!entry) {
+      entry = { resident_id: otherId, name: sourceNames.get(otherId) || null, references: [] };
+      result.get(ownerId).set(otherId, entry);
+    }
+    if (!entry.references.some(reference => reference.kind === kind && reference.record_id === recordId)) {
+      entry.references.push({ kind, label, record_id: recordId });
+    }
+  };
+
+  const residentTable = findTable(tableNames, 'residents');
+  const residentColumns = residentTable ? listColumns(db, residentTable) : [];
+  const residentIdColumn = findColumn(residentColumns, 'id');
+  const residentNameColumn = findColumn(residentColumns, 'name');
+  const lookupResidentName = residentIdColumn && residentNameColumn
+    ? db.prepare(`SELECT ${quoteIdentifier(residentNameColumn)} AS name FROM ${quoteIdentifier(residentTable)} WHERE ${quoteIdentifier(residentIdColumn)} = ?`)
+    : null;
+
+  const addWithName = (ownerId, otherId, kind, label, recordId = null) => {
+    addReference(ownerId, otherId, kind, label, recordId);
+    const entry = result.get(ownerId)?.get(otherId);
+    if (entry && !entry.name && lookupResidentName) {
+      const row = lookupResidentName.get(otherId);
+      if (typeof row?.name === 'string') entry.name = row.name;
+    }
+  };
+
+  const relationshipTable = findTable(tableNames, 'house_relationships');
+  if (relationshipTable) {
+    const columns = listColumns(db, relationshipTable);
+    const aColumn = findColumn(columns, 'resident_a_id');
+    const bColumn = findColumn(columns, 'resident_b_id');
+    const typeColumn = findColumn(columns, 'relationship_type');
+    const statusColumn = findColumn(columns, 'status');
+    if (aColumn && bColumn) {
+      const statement = db.prepare(`
+        SELECT ${quoteIdentifier(aColumn)} AS resident_a_id,
+               ${quoteIdentifier(bColumn)} AS resident_b_id,
+               ${typeColumn ? quoteIdentifier(typeColumn) : "'relationship'"} AS relationship_type,
+               ${statusColumn ? quoteIdentifier(statusColumn) : 'NULL'} AS status
+        FROM ${quoteIdentifier(relationshipTable)}
+        WHERE ${quoteIdentifier(aColumn)} = ? OR ${quoteIdentifier(bColumn)} = ?
+        LIMIT ?
+      `);
+      for (const resident of residents) {
+        for (const row of statement.all(resident.id, resident.id, perResidentLimit + 1)) {
+          const otherId = row.resident_a_id === resident.id ? row.resident_b_id : row.resident_a_id;
+          const label = [row.relationship_type, row.status].filter(Boolean).join(' · ');
+          addWithName(resident.id, otherId, 'relationship', label || 'Resident relationship');
+        }
+      }
+    }
+  }
+
+  const projectsTable = findTable(tableNames, 'house_project_members');
+  const projectTable = findTable(tableNames, 'house_projects');
+  if (projectsTable && projectTable) {
+    const memberColumns = listColumns(db, projectsTable);
+    const projectColumns = listColumns(db, projectTable);
+    const memberProject = findColumn(memberColumns, 'project_id');
+    const memberResident = findColumn(memberColumns, 'resident_id');
+    const projectId = findColumn(projectColumns, 'id');
+    const projectTitle = findColumn(projectColumns, 'title');
+    if (memberProject && memberResident && projectId) {
+      const statement = db.prepare(`
+        SELECT other.${quoteIdentifier(memberResident)} AS other_resident_id,
+               ${projectTitle ? `project.${quoteIdentifier(projectTitle)}` : "'Shared project'"} AS project_title,
+               own.${quoteIdentifier(memberProject)} AS project_id
+        FROM ${quoteIdentifier(projectsTable)} AS own
+        JOIN ${quoteIdentifier(projectsTable)} AS other
+          ON other.${quoteIdentifier(memberProject)} = own.${quoteIdentifier(memberProject)}
+        JOIN ${quoteIdentifier(projectTable)} AS project
+          ON project.${quoteIdentifier(projectId)} = own.${quoteIdentifier(memberProject)}
+        WHERE own.${quoteIdentifier(memberResident)} = ?
+          AND other.${quoteIdentifier(memberResident)} <> ?
+        LIMIT ?
+      `);
+      for (const resident of residents) {
+        for (const row of statement.all(resident.id, resident.id, perResidentLimit + 1)) {
+          addWithName(resident.id, row.other_resident_id, 'shared_project',
+            row.project_title || 'Shared project', row.project_id || null);
+        }
+      }
+    }
+  }
+
+  const sharedMembersTable = findTable(tableNames, 'house_shared_conversation_members');
+  const sharedConversationsTable = findTable(tableNames, 'house_shared_conversations');
+  if (sharedMembersTable && sharedConversationsTable) {
+    const memberColumns = listColumns(db, sharedMembersTable);
+    const conversationColumns = listColumns(db, sharedConversationsTable);
+    const memberConversation = findColumn(memberColumns, 'conversation_id');
+    const memberResident = findColumn(memberColumns, 'resident_id');
+    const conversationId = findColumn(conversationColumns, 'id');
+    const conversationTitle = findColumn(conversationColumns, 'title');
+    if (memberConversation && memberResident && conversationId) {
+      const statement = db.prepare(`
+        SELECT other.${quoteIdentifier(memberResident)} AS other_resident_id,
+               ${conversationTitle ? `conversation.${quoteIdentifier(conversationTitle)}` : "'Shared conversation'"} AS conversation_title,
+               own.${quoteIdentifier(memberConversation)} AS conversation_id
+        FROM ${quoteIdentifier(sharedMembersTable)} AS own
+        JOIN ${quoteIdentifier(sharedMembersTable)} AS other
+          ON other.${quoteIdentifier(memberConversation)} = own.${quoteIdentifier(memberConversation)}
+        JOIN ${quoteIdentifier(sharedConversationsTable)} AS conversation
+          ON conversation.${quoteIdentifier(conversationId)} = own.${quoteIdentifier(memberConversation)}
+        WHERE own.${quoteIdentifier(memberResident)} = ?
+          AND other.${quoteIdentifier(memberResident)} <> ?
+        LIMIT ?
+      `);
+      for (const resident of residents) {
+        for (const row of statement.all(resident.id, resident.id, perResidentLimit + 1)) {
+          addWithName(resident.id, row.other_resident_id, 'shared_conversation',
+            row.conversation_title || 'Shared conversation', row.conversation_id || null);
+        }
+      }
+    }
+  }
+
+  return residents.map(resident => {
+    const references = [...(result.get(resident.id)?.values() || [])]
+      .map(entry => ({ ...entry, references: entry.references.slice(0, perResidentLimit) }))
+      .sort((left, right) => String(left.name || left.resident_id).localeCompare(String(right.name || right.resident_id)));
+    return {
+      resident_id: resident.id,
+      related_residents: references.slice(0, perResidentLimit),
+      truncated: references.length > perResidentLimit,
+    };
+  });
+}
+
 function readIntegrity(db) {
   const rows = db.prepare('PRAGMA quick_check(1)').all();
   const results = rows.map(row => String(Object.values(row)[0] ?? 'unknown'));
@@ -354,6 +490,7 @@ export async function scanHouseDatabaseFile(databasePath, {
     const journalMode = db.prepare('PRAGMA journal_mode').get()?.journal_mode || 'unknown';
     const sqliteVersion = db.prepare('SELECT sqlite_version() AS version').get()?.version || null;
     const collections = readCollectionAvailability(tableNames);
+    const relationshipPreview = readResidentRelationshipPreview(db, tableNames, residentInventory.residents);
 
     const warnings = [];
     if (version.status === 'unversioned') {
@@ -403,6 +540,7 @@ export async function scanHouseDatabaseFile(databasePath, {
       resident_count: residentInventory.count,
       residents: residentInventory.residents,
       residents_truncated: residentInventory.truncated,
+      relationship_preview: relationshipPreview,
       collections,
       warnings,
     };
