@@ -1397,6 +1397,7 @@ let residentImportSourceFile = null;
 let residentImportBusy = false;
 const residentImportSelectedIds = new Set();
 const residentImportChoices = new Map();
+const residentImportMappings = new Map();
 let residentManagerReturnPending = false;
 const toolProposalsBtn = document.getElementById("toolProposalsBtn");
 const toolProposalsModal = document.getElementById("toolProposalsModal");
@@ -3352,13 +3353,52 @@ function renderResidentImportPreview() {
                     ...(destinationMatches.same_name_matches || []),
                 ].map(match => match.name + " (" + match.id + ")");
                 const sourceState = includedInScan
-                    ? (alsoSelected ? "also selected for this batch" : "present in source file; select it to retain the relationship within this batch")
+                    ? (alsoSelected ? "also selected for this batch" : "present in source file")
                     : "not selected in this source preview";
-                item.textContent = (related.name || "Unknown source resident") + " — " + sourceState +
+                const referenceCopy = document.createElement("div");
+                referenceCopy.textContent = (related.name || "Unknown source resident") + " — " + sourceState +
                     ". " + (refs.join("; ") || "Resident reference") +
                     (candidateNames.length
                         ? " · Possible destination match: " + candidateNames.join(", ")
                         : " · No same-name destination match found");
+                item.appendChild(referenceCopy);
+
+                const mappingLabel = document.createElement("label");
+                mappingLabel.className = "resident-import-reference";
+                mappingLabel.textContent = "Relationship mapping";
+                const mappingSelect = document.createElement("select");
+                mappingSelect.className = "form-input";
+                const unresolvedOption = document.createElement("option");
+                unresolvedOption.value = "";
+                unresolvedOption.textContent = "Leave unresolved for owner review";
+                mappingSelect.appendChild(unresolvedOption);
+                if (includedInScan) {
+                    const sourceOption = document.createElement("option");
+                    sourceOption.value = "source";
+                    sourceOption.textContent = "Use source resident (include in this import batch)";
+                    mappingSelect.appendChild(sourceOption);
+                }
+                const destinationOptions = [
+                    ...(destinationMatches.exact_id_match ? [destinationMatches.exact_id_match] : []),
+                    ...(destinationMatches.same_name_matches || []),
+                ];
+                const uniqueDestinationOptions = [...new Map(destinationOptions.map(match => [match.id, match])).values()];
+                for (const match of uniqueDestinationOptions) {
+                    const option = document.createElement("option");
+                    option.value = "destination:" + match.id;
+                    option.textContent = "Map to existing " + match.name;
+                    mappingSelect.appendChild(option);
+                }
+                const mappingChoice = residentImportMappings.has(related.resident_id)
+                    ? residentImportMappings.get(related.resident_id)
+                    : (alsoSelected ? "source" : "");
+                mappingSelect.value = mappingChoice;
+                mappingSelect.addEventListener("change", () => {
+                    residentImportMappings.set(related.resident_id, mappingSelect.value);
+                    renderResidentImportPreview();
+                });
+                mappingLabel.appendChild(mappingSelect);
+                item.appendChild(mappingLabel);
                 relatedList.appendChild(item);
             }
             details.appendChild(relatedList);
@@ -3394,6 +3434,7 @@ function clearResidentImportPreview() {
     residentImportSourceFile = null;
     residentImportSelectedIds.clear();
     residentImportChoices.clear();
+    residentImportMappings.clear();
     if (residentImportFileInput) residentImportFileInput.value = "";
     if (residentImportStatus) residentImportStatus.textContent = "";
     renderResidentImportPreview();
@@ -3409,6 +3450,7 @@ async function scanResidentImportFile(file) {
     residentImportPreviewData = null;
     residentImportSelectedIds.clear();
     residentImportChoices.clear();
+    residentImportMappings.clear();
     residentImportSourceFile = file;
     renderResidentImportPreview();
     if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = true;
