@@ -128,7 +128,7 @@ test('does not repeatedly contact GitHub while cached and throttles forced refre
   assert.equal(throttled.refresh_throttled, true);
   assert.equal(requests.length, 2);
 
-  now += 31_000;
+  now += 181_000;
   await status.getStatus({ forceRefresh: true });
   assert.equal(requests.length, 4);
 });

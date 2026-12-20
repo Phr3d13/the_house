@@ -1372,6 +1372,7 @@ async function loadModels() {
 
 async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
     const installedElement = document.getElementById("houseVersionInstalled");
+    const fullCommitElement = document.getElementById("houseVersionFullCommit");
     const statusElement = document.getElementById("houseVersionUpdateStatus");
     const upstreamElement = document.getElementById("houseVersionUpstream");
     const commitList = document.getElementById("houseVersionCommitList");
@@ -1398,6 +1399,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
         const comparison = data.comparison || {};
         const upstream = data.upstream || {};
         if (installed.commit) {
+            if (fullCommitElement) fullCommitElement.textContent = installed.commit;
             const branch = installed.branch ? ` on ${installed.branch}` : "";
             const dirty = installed.dirty === true
                 ? " · working tree has local changes"
@@ -1405,6 +1407,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
             installedElement.textContent = `Running commit: ${installed.short_commit || installed.commit.slice(0, 8)}${branch}${dirty}`;
         } else {
             installedElement.textContent = "Running commit: unavailable (no embedded build commit or Git checkout was detected).";
+            if (fullCommitElement) fullCommitElement.textContent = "";
         }
 
         const statusMessages = {

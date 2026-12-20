@@ -106,7 +106,7 @@ export class HouseVersionStatus {
       }));
     this.now = options.now || Date.now;
     this.cacheTtlMs = options.cacheTtlMs ?? 10 * 60 * 1000;
-    this.refreshCooldownMs = options.refreshCooldownMs ?? 30 * 1000;
+    this.refreshCooldownMs = options.refreshCooldownMs ?? 3 * 60 * 1000;
     this.cachedStatus = null;
     this.cachedAt = 0;
     this.lastAttemptAt = 0;
