@@ -13,7 +13,7 @@ const LOG_METHOD_LEVELS = Object.freeze({
   error: 'error',
   debug: 'debug',
 });
-const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\\\|[PX^_][\s\S]*?\u001b\\\\)/g;
+const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\)|[PX^_][\s\S]*?\u001b\\)/g;
 const MAX_LOG_LINE_CHARS = 16_384;
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_ROTATED_FILES = 4;
