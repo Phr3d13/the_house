@@ -153,6 +153,7 @@ socialWorkspaceTab?.addEventListener("click", () => {
 
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
+    setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
@@ -389,6 +390,7 @@ ownerLoginForm?.addEventListener("submit", async event => {
         // The server replaces it with an HttpOnly session cookie.
         ownerApiKeyInput.value = "";
         setAccessRole(result.data?.role || "owner");
+        if (currentAccessRole === "user") await loadUserTimeZone();
         ownerLoginError.textContent = "";
         ownerLoginModal.classList.add("hidden");
         const resolve = resolveOwnerLogin;
@@ -419,6 +421,38 @@ async function apiFetch(input, init = {}) {
     // so approvals requested during the current visit are surfaced immediately.
     if (currentAccessRole === "owner") startToolApprovalWatch();
     return fetch(input, options);
+}
+
+async function loadUserTimeZone() {
+    if (currentAccessRole !== "user") return;
+    const detectedTimeZone = getBrowserTimeZone();
+    setHouseUiTimeZone(detectedTimeZone);
+    try {
+        const response = await apiFetch(`${API_BASE_URL}/users/me`, { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true || !result.data?.user) {
+            throw new Error(result.error || "Could not load user preferences");
+        }
+        const user = result.data.user;
+        const mode = user.time_zone_mode === "manual" ? "manual" : "auto";
+        let timeZone = mode === "manual" && user.time_zone ? user.time_zone : detectedTimeZone;
+        if (mode === "auto" && user.time_zone !== detectedTimeZone) {
+            const updated = await apiFetch(`${API_BASE_URL}/users/me`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ time_zone: detectedTimeZone, time_zone_mode: "auto" }),
+            });
+            const outcome = await updated.json().catch(() => ({}));
+            if (!updated.ok || outcome.success !== true) {
+                throw new Error(outcome.error || "Could not save the detected time zone");
+            }
+            timeZone = outcome.data?.user?.time_zone || detectedTimeZone;
+        }
+        setHouseUiTimeZone(timeZone);
+    } catch (error) {
+        console.debug("User time-zone preference unavailable; using this device's time zone:", error.message);
+        setHouseUiTimeZone(detectedTimeZone);
+    }
 }
 
 socialWorkspace = new HouseSocialWorkspace({
@@ -7703,7 +7737,10 @@ async function init() {
     try {
         const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
         const session = sessionResponse.ok ? await sessionResponse.json() : null;
-        if (session?.data?.authenticated) setAccessRole(session.data.role);
+        if (session?.data?.authenticated) {
+            setAccessRole(session.data.role);
+            if (currentAccessRole === "user") await loadUserTimeZone();
+        }
     } catch {}
     await fetchResidents();
     mountDirectoryAccessManager({
