@@ -40,9 +40,6 @@ function createStatus({ compare, latest = makeCommit(latestCommit), fetchError =
       requests.push(url);
       if (fetchError) throw fetchError;
       if (url.includes('/compare/')) return jsonResponse(compare);
-      if (url.includes('/branches/')) {
-        return jsonResponse({ commit: makeCommit(latestCommit, 'Branch API fallback') });
-      }
       return jsonResponse(latest);
     },
   });
@@ -110,20 +107,6 @@ test('falls back to the newest comparison commit when the upstream tip lookup is
   assert.equal(result.comparison.recent_commits[0].short_sha, '22222222');
 });
 
-test('falls back to the branch API when the commit endpoint returns no usable identity', async () => {
-  const { status, requests } = createStatus({
-    latest: {},
-    compare: { status: 'ahead', ahead_by: 1, behind_by: 0, commits: [] },
-  });
-
-  const result = await status.getStatus();
-
-  assert.equal(result.check_status, 'checked');
-  assert.equal(result.upstream.commit, latestCommit);
-  assert.equal(result.upstream.message, 'Branch API fallback');
-  assert.ok(requests.some(url => url.endsWith('/branches/main')));
-});
-
 test('distinguishes a local checkout that is ahead or has diverged from upstream', async () => {
   const localAhead = createStatus({
     compare: { status: 'behind', ahead_by: 0, behind_by: 2, commits: [] },
@@ -137,6 +120,34 @@ test('distinguishes a local checkout that is ahead or has diverged from upstream
   });
   const divergedResult = await diverged.status.getStatus();
   assert.equal(divergedResult.comparison.status, 'diverged');
+});
+
+test('accepts 64-character commit IDs for the installed checkout and GitHub upstream', async () => {
+  const installedSha = 'a'.repeat(64);
+  const upstreamSha = 'b'.repeat(64);
+  const status = new HouseVersionStatus({
+    repoRoot: '/house-checkout',
+    env: {},
+    now: () => 1_800_000_000_000,
+    runGit: async args => {
+      if (args[0] === 'rev-parse') return installedSha;
+      if (args[0] === 'branch') return 'main';
+      if (args[0] === 'status') return '';
+      throw new Error(`Unexpected Git command: ${args.join(' ')}`);
+    },
+    fetchImpl: async url => url.includes('/compare/')
+      ? jsonResponse({ status: 'ahead', ahead_by: 2, behind_by: 0, commits: [] })
+      : jsonResponse(makeCommit(upstreamSha, 'SHA-256 upstream commit')),
+  });
+
+  const result = await status.getStatus();
+
+  assert.equal(result.installed.commit, installedSha);
+  assert.equal(result.installed.short_commit, 'aaaaaaaa');
+  assert.equal(result.installed.source, 'git_checkout');
+  assert.equal(result.upstream.commit, upstreamSha);
+  assert.equal(result.upstream.short_commit, 'bbbbbbbb');
+  assert.equal(result.comparison.status, 'update_available');
 });
 
 test('keeps installed commit information when GitHub is unavailable', async () => {
