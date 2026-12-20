@@ -3085,8 +3085,8 @@ test('native runtime resumes a retryable interrupted stream from its partial tai
             arguments: { path: 'must-not-run.txt', content: 'must not run' },
           },
         });
-        const error = new Error('simulated retryable stream interruption');
-        error.code = 'ollama_transport_error';
+        const error = new Error('expected element type <function> but have <parameter>');
+        error.code = 'ollama_stream_error';
         error.retryable = true;
         throw error;
       }
