@@ -30,7 +30,14 @@ exact HTTPS KYM meme-entry URL skips discovery. Jarvis does not need to invoke
 The search is strictly constrained to Know Your Meme pages locally, so
 off-domain results from Reddit or other sites are discarded even when a search
 engine ignores the site restriction. KYM-specific search combines the public
-search-engine index with the site's own public discovery surfaces:
+search-engine index with the site's own public discovery surfaces. When
+automated discovery finds no candidate, or Jarvis needs a human to verify that
+the selected result is the right meme, the tool also returns
+`manual_search_url`: a prefilled first-party search link with the query in the
+`q` parameter. The link is for a person to open in a normal browser, not for
+House to fetch. After choosing the correct meme entry, provide its canonical
+`https://knowyourmeme.com/memes/{slug}` URL to `house_knowyourmeme` so House
+can extract the entry's text and references.
 
 - Confirmed-entry feed: `https://knowyourmeme.com/memes.rss`
 - Submission feed: `https://knowyourmeme.com/memes/submissions.rss`
@@ -42,7 +49,9 @@ that every returned URL belongs to Know Your Meme, and carries publication or
 last-modified timestamps where supplied. These are supplemental recent indexes,
 not a complete historical database; the search-engine index remains important
 for older entries. House does not crawl the very large confirmed-entry sitemap
-or use KYM's `/search` path, which the site's published robots.txt disallows.
+or fetch KYM's `/search` path, which the site's published `robots.txt`
+explicitly disallows for all user agents. House does not automate that search
+page or bypass the restriction; it only constructs a human-facing link.
 
 The page reader recognizes both ordinary and sensitive entry routes, including
 `/sensitive/memes/{slug}`. It extracts status, type, year, origin, region,
@@ -91,9 +100,11 @@ the page was complete, and alternate KYM entry URLs.
    A partial result is only an official feed summary, not the full entry
    history. If `truncated: true`, the live entry was read but the returned
    main text was clipped to its size bound; inspect the named
-   `section_content` and do not assume omitted text is absent. A
-   `found: false` result may include other KYM page types or candidates that
-   could not be read; inspect those leads rather than inventing an entry.
+   `section_content` and do not assume omitted text is absent. If automated
+   discovery fails or the best result is not the intended meme, share
+   `manual_search_url` with the owner. They can open KYM's own search page and
+   pass back the canonical entry URL; House can then perform its normal
+   text/metadata extraction without fetching the disallowed search route.
 5. Keep the canonical source URL with factual conclusions. For origin claims,
    distinguish first documented appearance from later popularization and
    corroborate important dates independently.
