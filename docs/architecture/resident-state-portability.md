@@ -216,14 +216,14 @@ The first import path is **Import from database file**:
 2. A dedicated scanner opens a consistent source view read-only and detects schema/version/tables/columns/residents.
 3. The preview reports recoverable collections, missing/unsupported fields, identity conflicts, and unmapped references.
 4. The owner selects one or more residents.
-5. Import runs with dependency-aware ID mapping and per-resident atomicity.
-6. House reports imported, skipped, and failed residents individually.
+5. Import runs with dependency-aware ID mapping in one all-or-nothing transaction for the selected batch.
+6. House reports imported, already-imported, and skipped residents. A failed batch is rolled back as a unit.
 
 The scanner must not construct normal `DatabaseStorage` for the source. That constructor/initializer owns leases and migrations; opening a source for preview must never migrate, create tables, acquire an instance lease, or otherwise modify it. Read-only scanning must use schema/table/column introspection and explicit compatibility adapters.
 
 SQLite consistency is a hard requirement. A live WAL-mode database may have committed transactions in its companion WAL file. The picker/upload path must either obtain a consistent SQLite snapshot including the required sidecar state or require a clean source shutdown/checkpoint before the single-file upload. It must never silently import a stale/incomplete main database file. Validate integrity and foreign-key consistency on the source view before preview.
 
-Import one resident atomically; a failed resident import rolls back without leaving a half-created resident. A multi-resident selection must use one shared identity map so relationships between selected residents survive. The import must never execute pending work while writing records.
+Import the selected batch atomically; any failed resident or dependent-record write rolls back the entire batch. A multi-resident selection uses one shared identity map so relationships between selected/mapped residents survive. The import must never execute pending work while writing records.
 
 Imported work runs and autonomy arrive stopped/paused. They require explicit destination-side owner activation/review before resumption. A source `running` turn or work run is history, not a live execution to replay. Expired deadlines must be reconciled rather than blindly carried forward.
 
@@ -241,15 +241,14 @@ Imported work runs and autonomy arrive stopped/paused. They require explicit des
 
 Phase 1 delivers this inventory, versioned contract identifier, executable table allowlist, and schema-drift tests.
 
-Later phases will build:
+The database-file path is delivered in four implementation phases:
 
 1. Read-only legacy database scanner and resident discovery.
-2. Preview, selection, relationship/participant mapping, duplicate detection.
-3. Transactional importer and import receipts.
-4. Continuity snapshot store, event-driven coalescing, and recovery integration.
-5. Portable resident export package and attachment assets.
+2. Owner-side upload, preview, selection, relationship mapping, and duplicate detection.
+3. Dependency-aware transactional resident importer and durable import receipts.
+4. Follow-on compatibility adapters, broader export-package support, and continuity snapshot storage.
 
-No database migration, import UI, source database write, scheduler, or live snapshot behavior is introduced by Phase 1.
+Continuity snapshot generation and standalone resident export remain separate follow-on features.
 
 
 ## 9. Phase 2: read-only source database scanner
@@ -345,3 +344,30 @@ The preview remains read-only with respect to both databases. Integration tests 
 ### Phase 3 boundary
 
 Phase 3 implements database file selection, streaming upload, scan invocation, destination conflict detection, checkbox selection, duplicate action/name choices, and resident-reference mapping preview. It does not yet write resident records, memories, conversations, relationships, attachments, work items, or import receipts. The next phase implements the dependency-aware, transactional importer and consumes the preview selections/mappings.
+
+
+## 11. Phase 4: transactional resident database import
+
+The owner-side Resident Manager preview now enables **Import selected residents** only when the source schema has a supported adapter and at least one selected resident is not marked Skip. The browser sends the original file again as a streamed application/octet-stream upload to the owner-only POST /api/v1/resident-import/import endpoint. The bounded selection/mapping plan travels in a base64url header; the server accepts no filesystem path from the browser and removes its private upload file after the request.
+
+### Supported source schemas
+
+The initial adapter accepts House schema 1.44.0 and 1.45.0. Those versions share the resident-export table layout; 1.45 adds only destination-owned import receipts, which are ignored when reading the source. Other, older, newer, unversioned, or partially missing export schemas are rejected before destination writes. The source is staged with the same read-only main-database/WAL procedure used by scanning. SQLite quick_check and foreign_key_check must both pass.
+
+### Transaction and identity handling
+
+The importer resolves every selected source resident and explicit related-resident mapping before writing dependent records. It preserves source IDs when unclaimed, allocates destination IDs for collisions in dependent records, and rewrites their references through one shared map. A source resident ID already present in the destination is rejected unless the owner explicitly chose **Import as a separate resident with a new ID**. Import receipts make repeated imports from the same House instance and resident identity idempotent. When the source House UUID is unavailable, a source identity fingerprint is used and the preview/import result retains the fact that source identity was unknown.
+
+All selected residents and included records commit in a single BEGIN IMMEDIATE transaction. Any SQL/check/foreign-key failure rolls back the entire batch; no partial residents or receipts remain. Imported records cover the allowlisted resident identity, memory/revision/tag/link, conversation/message/attachment, planning, work-history, and eligible resident-relationship collections. Source room references and human user participants are omitted rather than transferred. Resident-to-resident references are copied only when both endpoints are selected or explicitly mapped.
+
+### Destination authority and execution safety
+
+Imported residents always begin **deactivated**, with runtime associations cleared and crash-recovery/shutdown fields reset. Resident JSON state is projected through a small identity/personality allowlist; provider/model configuration and runtime or credential-shaped keys are excluded. Source social consent/profile state, user accounts/access grants, capability controls, directory grants, approvals, autonomy schedules, provider attempts, worker credentials, and host configuration are not imported.
+
+Conversation system messages are excluded. Historical turns that were pending/running at the source become interrupted records. Active work runs become cancelled historical records; active checkpoints become interrupted and execution/session/event-cursor fields are cleared. Pending interjections are not replayed. No imported work or autonomy starts as a side effect of the import.
+
+The 1.45.0 schema migration adds house_resident_import_receipts and house_resident_import_id_mappings. Receipts persist source House/schema/resident identity, fingerprint, destination resident ID, envelope version, batch ID, and import time. Remapped record IDs are stored separately under each imported resident's receipt. These are provenance records, not imported source authority.
+
+### Phase 4 validation boundary
+
+Phase 4 adds the transactional importer and enables the owner action. Integration coverage exercises owner-only access, upload-plan validation, both supported source schema versions, memory and transcript preservation, cross-resident relationship mapping, dependent-record ID collision remapping, repeat-import idempotency, exact resident-ID conflict handling, destination deactivation and authority isolation, byte-for-byte source immutability, and complete rollback after a mid-import write failure. Standalone portable export packages, legacy schema adapters beyond 1.44/1.45, continuity snapshot storage/generation, and snapshot recovery integration remain out of scope.
