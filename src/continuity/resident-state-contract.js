@@ -72,6 +72,8 @@ export const RESIDENT_STATE_EXPORT_TABLES = Object.freeze(
  */
 export const RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES = Object.freeze([
   'house_resident_snapshots',
+  'house_resident_snapshot_requests',
+  'house_resident_snapshot_state',
 ]);
 
 export const RESIDENT_STATE_SNAPSHOT_SOURCE_TABLES = Object.freeze([

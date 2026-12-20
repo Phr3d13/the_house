@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.46.0';
+export const SCHEMA_VERSION = '1.47.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1875,6 +1875,67 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_resident_snapshots_trigger_event;
       DROP INDEX IF EXISTS idx_house_resident_snapshots_content;
       DROP TABLE IF EXISTS house_resident_snapshots;
+    `,
+  },
+  {
+    version: '1.47.0',
+    transactional: true,
+    up: `
+      ALTER TABLE house_resident_snapshots ADD COLUMN pinned_at TEXT;
+
+      CREATE TABLE house_resident_snapshot_state (
+        resident_id TEXT PRIMARY KEY NOT NULL,
+        last_evaluated_event_cursor INTEGER NOT NULL DEFAULT 0
+          CHECK(last_evaluated_event_cursor >= 0),
+        last_snapshot_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (last_snapshot_id) REFERENCES house_resident_snapshots(id) ON DELETE SET NULL
+      );
+
+      -- Do not retroactively reflect old conversations on upgrade. Only
+      -- events created after this migration are eligible for automatic capture.
+      INSERT INTO house_resident_snapshot_state (resident_id, last_evaluated_event_cursor)
+      SELECT id, COALESCE((SELECT MAX(cursor) FROM house_runtime_events), 0)
+      FROM residents;
+
+      CREATE TABLE house_resident_snapshot_requests (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL UNIQUE,
+        trigger_type TEXT NOT NULL CHECK(trigger_type IN (
+          'decision','discovery','phase_complete','objective_change','blocker',
+          'work_slice_complete','interruption','yield','manual','recovery'
+        )),
+        trigger_event_id TEXT NOT NULL,
+        source_event_cursor INTEGER NOT NULL CHECK(source_event_cursor >= 0),
+        source_event_ids TEXT NOT NULL
+          CHECK(json_valid(source_event_ids) AND json_type(source_event_ids) = 'array'),
+        source_refs TEXT NOT NULL
+          CHECK(json_valid(source_refs) AND json_type(source_refs) = 'object'),
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','running','failed')),
+        generation INTEGER NOT NULL DEFAULT 1 CHECK(generation >= 1),
+        attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+        available_at TEXT NOT NULL,
+        lease_token TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_resident_snapshot_requests_due
+        ON house_resident_snapshot_requests(status, available_at, created_at);
+      CREATE INDEX idx_house_resident_snapshot_requests_resident
+        ON house_resident_snapshot_requests(resident_id, status);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_resident_snapshot_requests_resident;
+      DROP INDEX IF EXISTS idx_house_resident_snapshot_requests_due;
+      DROP TABLE IF EXISTS house_resident_snapshot_requests;
+      DROP TABLE IF EXISTS house_resident_snapshot_state;
+      -- SQLite cannot drop a column on every supported runtime. Rebuild the
+      -- snapshot table only in an explicit rollback migration if required.
     `,
   },
 ];
