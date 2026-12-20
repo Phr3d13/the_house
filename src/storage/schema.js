@@ -1557,7 +1557,7 @@ export const DATABASE_MIGRATIONS = [
       -- Retain domain events; narrowing this journal would discard durable
       -- Social notifications and break replay cursor continuity.
     `,
-  },,
+  },
   {
     version: '1.39.0',
     requiresForeignKeysOff: true,
