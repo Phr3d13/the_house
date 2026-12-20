@@ -194,7 +194,7 @@ test('schema version detection uses semantic version ordering instead of row or 
   await fixture.db.close();
   const result = await scanHouseDatabaseFile(fixture.databasePath);
   assert.equal(result.schema.source_version, '1.44.0');
-  assert.equal(result.schema.compatibility, 'current');
+  assert.equal(result.schema.compatibility, 'older');
 });
 
 test('future schema versions are discoverable but never represented as verified compatible', async t => {
