@@ -2690,6 +2690,14 @@ export class DatabaseStorage {
         return { snapshot: mapResidentSnapshot(existingContent), created: false };
       }
 
+      const latest = this.db.prepare(
+        'SELECT source_event_cursor FROM house_resident_snapshots ' +
+        'WHERE resident_id = ? ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT 1',
+      ).get(snapshot.resident_id);
+      if (latest && snapshot.source_event_cursor < Number(latest.source_event_cursor)) {
+        throw new Error('A resident continuity snapshot cannot move its source event cursor backwards');
+      }
+
       if (snapshot.trigger_event_id) {
         const priorTrigger = this.db.prepare(
           'SELECT * FROM house_resident_snapshots WHERE resident_id = ? AND trigger_event_id = ? LIMIT 1',
@@ -2697,14 +2705,6 @@ export class DatabaseStorage {
         if (priorTrigger) {
           throw new Error('This trigger event has already produced a different continuity snapshot');
         }
-      }
-
-      const latest = this.db.prepare(
-        'SELECT source_event_cursor FROM house_resident_snapshots ' +
-        'WHERE resident_id = ? ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT 1',
-      ).get(snapshot.resident_id);
-      if (latest && snapshot.source_event_cursor < Number(latest.source_event_cursor)) {
-        throw new Error('A resident continuity snapshot cannot move its source event cursor backwards');
       }
 
       const id = randomUUID();
