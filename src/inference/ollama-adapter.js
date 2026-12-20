@@ -604,12 +604,16 @@ export class OllamaInferenceAdapter {
             const endedByLength = finishReason === 'length';
             if (!sawContent && !sawToolCall && !endedByLength) {
               terminal = true;
+              // Ollama has definitively closed this generation, but supplied no
+              // assistant-visible answer or tool call. No output/action from this
+              // segment was committed, so House can safely retry it within the
+              // resident turn's existing bounded recovery policy.
               yield emit('failed', {
                 code: 'ollama_empty_response',
                 message: sawThinking
                   ? 'Ollama completed with thinking output but no assistant content.'
                   : 'Ollama completed without assistant content.',
-                retryable: false,
+                retryable: true,
                 diagnostics: {
                   model: request.model.model_id,
                   done_reason: typeof chunk.done_reason === 'string' ? chunk.done_reason : null,

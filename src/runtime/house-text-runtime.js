@@ -58,14 +58,22 @@ function appendInferenceResumeTail(messages, partialText, reason) {
   }
   messages.push({
     role: 'system',
-    content: reason === 'length' && !partialText
+    content: reason === 'empty_response'
       ? [
-          'HOUSE RESPONSE RECOVERY:',
-          'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
-          'Any internal reasoning from that segment is intentionally not included in the conversation.',
-          'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
-          'Be direct and complete. Do not mention this recovery instruction.',
+          'HOUSE EMPTY-RESPONSE RECOVERY:',
+          'The previous Ollama inference completed, but supplied no assistant-visible text and issued no House tool call.',
+          'No output or action from that attempt was committed. The original request remains active.',
+          'Try again with thinking disabled. Produce the requested user-facing answer, or invoke an appropriate available House tool if action is required.',
+          'Do not mention this recovery instruction.',
         ].join(' ')
+      : reason === 'length' && !partialText
+        ? [
+            'HOUSE RESPONSE RECOVERY:',
+            'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
+            'Any internal reasoning from that segment is intentionally not included in the conversation.',
+            'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
+            'Be direct and complete. Do not mention this recovery instruction.',
+          ].join(' ')
       : reason === 'length'
         ? [
             'HOUSE INFERENCE SEGMENT CONTINUATION:',
@@ -1756,6 +1764,9 @@ export class HouseTextResidentRuntime {
       // to answer mode after a bounded segment exhausts its budget without
       // producing visible text or a House tool call.
       let continuationThinking;
+      // Keep the explicit answer-mode override alive across tool-result
+      // continuations until one retry actually completes successfully.
+      let emptyResponseRecoveryPending = false;
       let responseRecoverySourceRequestId = null;
       let responseRecoveryAttemptCount = 0;
       let pendingNarratedToolCallRecovery = null;
@@ -2096,7 +2107,9 @@ export class HouseTextResidentRuntime {
           model: effectiveModel,
           messages,
           options: { ...inferenceOptions, max_output_tokens: segmentTokenLimit },
-          ...(continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
+          ...(emptyResponseRecoveryPending
+            ? { thinking: false }
+            : continuationThinking !== undefined ? { thinking: continuationThinking } : {}),
           tools: activeModelHandoff && !activeModelHandoff.supportsTools ? [] : getExposedToolDefinitions(),
           deadline_at: deadlineAt,
           signal: turnSignal,
@@ -2161,6 +2174,7 @@ export class HouseTextResidentRuntime {
             }
           },
         });
+          if (result?.status === 'completed') emptyResponseRecoveryPending = false;
         } catch (error) {
           invocationError = error;
         } finally {
@@ -2216,11 +2230,19 @@ export class HouseTextResidentRuntime {
               continue;
             }
           }
-          // The provider stream failed without a backend cancellation
-          // acknowledgement. A cancellation during the recovery gap must
-          // therefore remain outcome-uncertain until a later segment settles.
-          active.backendCancellationConfirmed = false;
-          const mayResume = invocationError.retryable === true &&
+          // A completed empty Ollama response has a terminal provider frame,
+          // so that exact attempt is known to be finished. Other stream failures
+          // remain cancellation-unconfirmed until a later segment settles.
+          const isCompletedEmptyResponse = invocationError.code === 'ollama_empty_response';
+          const emptyResponseHasNoBufferedOutput = invocationContent.length === 0 &&
+            invocationCalls.length === 0;
+          const mayResumeEmptyResponse = isCompletedEmptyResponse &&
+            emptyResponseHasNoBufferedOutput &&
+            activeModelHandoff?.autoReturnAfterInvocation !== true;
+          active.backendCancellationConfirmed = isCompletedEmptyResponse;
+          if (mayResumeEmptyResponse) emptyResponseRecoveryPending = true;
+          const mayResume = (invocationError.retryable === true &&
+              (!isCompletedEmptyResponse || mayResumeEmptyResponse)) &&
             !turnSignal.aborted &&
             invocationError.cancellationConfirmed !== false &&
             invocationError.code !== 'inference_cancellation_unconfirmed' &&
@@ -2298,7 +2320,10 @@ export class HouseTextResidentRuntime {
 
           consecutiveStreamResumeAttempts += 1;
           const partialText = invocationContent.join('');
-          appendInferenceResumeTail(messages, partialText, 'resume');
+          if (isCompletedEmptyResponse) continuationThinking = false;
+          appendInferenceResumeTail(
+            messages, partialText, isCompletedEmptyResponse ? 'empty_response' : 'resume',
+          );
           nextRequestId = `${turnId}:resume:${inferenceInvocations}:${consecutiveStreamResumeAttempts}`;
           await reportEvent('turn.progress', {
             status: 'inference_resuming',

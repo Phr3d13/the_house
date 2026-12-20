@@ -505,7 +505,7 @@ test('Ollama adapter preserves length-limited thinking-only output as a complete
   assert.equal(JSON.stringify(result.events).includes('Internal reasoning only.'), false);
 });
 
-test('Ollama adapter still rejects empty completions that did not stop at the output limit', async () => {
+test('Ollama adapter marks completed empty responses as retryable', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
       { message: { role: 'assistant', thinking: 'Internal reasoning only.', content: '' }, done: false },
@@ -515,8 +515,10 @@ test('Ollama adapter still rejects empty completions that did not stop at the ou
   const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
   await assert.rejects(broker.execute(request()), error =>
     error.code === 'ollama_empty_response' &&
-    error.retryable === false &&
-    error.diagnostics?.done_reason === 'stop',
+    error.retryable === true &&
+    error.diagnostics?.done_reason === 'stop' &&
+    error.diagnostics?.saw_content === false &&
+    error.diagnostics?.saw_tool_call === false,
   );
 });
 

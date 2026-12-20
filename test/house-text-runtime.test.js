@@ -2560,6 +2560,136 @@ test('native runtime records rejected model handoffs as not_executed rather than
   await runtime.stop();
 });
 
+test('native runtime retries a completed empty response in answer mode while preserving completed tool results', async () => {
+  const requests = [];
+  const executions = [];
+  const progress = [];
+  const broker = {
+    async execute(request, options) {
+      requests.push(structuredClone(request));
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: 'call-clock-before-empty-retry', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      if (requests.length === 2) {
+        const error = new Error('Ollama completed without assistant content.');
+        error.code = 'ollama_empty_response';
+        error.retryable = true;
+        error.diagnostics = {
+          done_reason: 'stop',
+          saw_thinking: false,
+          saw_content: false,
+          saw_tool_call: false,
+        };
+        throw error;
+      }
+
+      assert.equal(request.request_id, 'turn-empty-response-retry:resume:2:1');
+      assert.equal(request.thinking, false,
+        'empty-response recovery should retry in answer mode instead of repeating the same hidden generation');
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' &&
+        message.content.includes('HOUSE EMPTY-RESPONSE RECOVERY') &&
+        message.content.includes('completed, but supplied no assistant-visible text')
+      ));
+      assert.ok(request.messages.some(message =>
+        message.role === 'tool' && message.tool_call_id === 'call-clock-before-empty-retry'
+      ), 'the successful earlier tool result remains in context for the retry');
+      assert.equal(request.messages.some(message =>
+        message.role === 'assistant' &&
+        message.content === '' &&
+        !Array.isArray(message.tool_calls)
+      ), false, 'the retry must not add a blank assistant message, but prior tool-call envelopes remain valid');
+      await options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'content.delta',
+        occurred_at: new Date().toISOString(),
+        data: { text: 'I recovered and completed the original request.' },
+      });
+      return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-empty-response-retry' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-empty-response-retry',
+    resident_id: 'resident-empty-response-retry',
+    conversation_id: 'conversation-empty-response-retry',
+    house_context: houseContext('resident-empty-response-retry', 'conversation-empty-response-retry'),
+    input: { role: 'user', content: 'Check the time and report back.' },
+    available_capabilities: ['house_datetime'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_datetime',
+        description: 'Read the current date and time.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    }],
+    capability_executor: async (name, args) => {
+      executions.push({ name, args });
+      return { success: true, data: '12:00 UTC' };
+    },
+    event_reporter: (type, data) => progress.push({ type, data }),
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(requests.length, 3);
+  assert.deepEqual(executions, [{ name: 'house_datetime', args: {} }],
+    'the successful action from the previous segment must not be executed again');
+  assert.equal(result.content, 'I recovered and completed the original request.');
+  assert.ok(progress.some(item => item.data?.status === 'inference_resuming'));
+  await runtime.stop();
+});
+
+test('native runtime bounds repeated completed empty-response retries', async () => {
+  const requests = [];
+  const runtime = new HouseTextResidentRuntime({
+    broker: {
+      async execute(request, options) {
+        requests.push(structuredClone(request));
+        options.onDispatch?.();
+        const error = new Error('Ollama completed without assistant content.');
+        error.code = 'ollama_empty_response';
+        error.retryable = true;
+        throw error;
+      },
+    },
+    model: 'fake/test',
+  });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-empty-response-loop-guard' });
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-empty-response-loop-guard',
+    resident_id: 'resident-empty-response-loop-guard',
+    conversation_id: 'conversation-empty-response-loop-guard',
+    house_context: houseContext('resident-empty-response-loop-guard', 'conversation-empty-response-loop-guard'),
+    input: { role: 'user', content: 'Complete the task and report back.' },
+    execution_context: executionContext().context,
+  }), error => {
+    assert.equal(error.code, 'ollama_empty_response');
+    assert.equal(error.retryable, true);
+    return true;
+  });
+
+  assert.equal(requests.length, 4,
+    'one initial attempt plus the three bounded empty-response recovery attempts');
+  assert.ok(requests.slice(1).every(request => request.thinking === false));
+  await runtime.stop();
+});
+
 test('native runtime returns to the assigned model when a no-tools specialist returns an empty response', async () => {
   const requests = [];
   const releasedLeases = [];
@@ -2584,7 +2714,7 @@ test('native runtime returns to the assigned model when a no-tools specialist re
       } else if (requests.length === 2) {
         const error = new Error('Ollama completed without assistant content.');
         error.code = 'ollama_empty_response';
-        error.retryable = false;
+        error.retryable = true;
         throw error;
       } else {
         await options.onEvent({
@@ -2646,6 +2776,8 @@ test('native runtime returns to the assigned model when a no-tools specialist re
     'qwen3-coder-next:latest', 'gemma3:4b', 'qwen3-coder-next:latest',
   ]);
   assert.equal(requests[1].tools.length, 0, 'the non-tool specialist receives no House tools');
+  assert.equal(requests[2].thinking, undefined,
+    'returning from a failed one-shot specialist preserves the assigned model reasoning policy');
   assert.match(requests[2].messages.at(-1).content, /HOUSE MODEL HANDOFF RECOVERY/);
   assert.match(requests[2].messages.at(-1).content, /ollama_empty_response/);
   assert.deepEqual(releasedLeases, [{
