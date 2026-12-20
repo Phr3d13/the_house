@@ -4,7 +4,6 @@ import {
   copyFile,
   lstat,
   mkdtemp,
-  readFile,
   rm,
   chmod,
 } from 'node:fs/promises';
@@ -122,10 +121,10 @@ function sourceFilesUnchanged(before, after) {
 async function stageConsistentCopy(sourcePath) {
   const before = await captureSourceFiles(sourcePath);
   const stagingDirectory = await mkdtemp(path.join(tmpdir(), 'house-resident-db-scan-'));
-  if (process.platform !== 'win32') await chmod(stagingDirectory, 0o700);
   const stagedPath = path.join(stagingDirectory, 'source.sqlite');
 
   try {
+    if (process.platform !== 'win32') await chmod(stagingDirectory, 0o700);
     await copyFile(sourcePath, stagedPath);
     for (const suffix of ['-wal', '-shm']) {
       const key = suffix === '-wal' ? 'wal' : 'shm';
@@ -396,7 +395,11 @@ export async function scanHouseDatabaseFile(databasePath, {
       try { db.close(); } catch {}
     }
     if (staged?.stagingDirectory) {
-      await rm(staged.stagingDirectory, { recursive: true, force: true });
+      try {
+        await rm(staged.stagingDirectory, { recursive: true, force: true });
+      } catch {
+        // Cleanup failure must not hide the scan result or its primary error.
+      }
     }
   }
 }
