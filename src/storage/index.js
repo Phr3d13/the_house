@@ -2663,6 +2663,19 @@ export class DatabaseStorage {
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const existingContent = this.db.prepare(
+        'SELECT * FROM house_resident_snapshots WHERE resident_id = ? AND content_hash = ? LIMIT 1',
+      ).get(snapshot.resident_id, contentHash);
+      if (existingContent) {
+        this.db.exec('COMMIT');
+        return { snapshot: mapResidentSnapshot(existingContent), created: false };
+      }
+
+      const eventBounds = this.getHouseRuntimeEventBounds();
+      if (snapshot.source_event_cursor > eventBounds.latest_cursor) {
+        throw new Error('A continuity snapshot cannot claim a cursor ahead of the House event journal');
+      }
+
       if (snapshot.source_event_ids.length > 0) {
         const placeholders = snapshot.source_event_ids.map(() => '?').join(', ');
         const events = this.db.prepare(
@@ -2680,14 +2693,6 @@ export class DatabaseStorage {
             throw new Error('The continuity snapshot event cursor is behind one of its source events');
           }
         }
-      }
-
-      const existingContent = this.db.prepare(
-        'SELECT * FROM house_resident_snapshots WHERE resident_id = ? AND content_hash = ? LIMIT 1',
-      ).get(snapshot.resident_id, contentHash);
-      if (existingContent) {
-        this.db.exec('COMMIT');
-        return { snapshot: mapResidentSnapshot(existingContent), created: false };
       }
 
       const latest = this.db.prepare(
