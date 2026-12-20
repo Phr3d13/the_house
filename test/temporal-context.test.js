@@ -27,6 +27,17 @@ test('House clock anchors current December independently from older thread histo
   assert.match(buildHouseTemporalGuidance(context), /does not replace the authoritative House clock/i);
 });
 
+test('House and human clocks describe one instant in independent local time zones', () => {
+  const now = '2026-12-20T21:00:00.000Z';
+  const house = createHouseTemporalContext({ now, timeZone: 'America/New_York' });
+  const human = createHouseTemporalContext({ now: house.timestamp_utc, timeZone: 'Europe/London' });
+  assert.equal(house.timestamp_utc, human.timestamp_utc);
+  assert.equal(house.local_time, '16:00:00');
+  assert.equal(human.local_time, '21:00:00');
+  assert.equal(house.time_zone, 'America/New_York');
+  assert.equal(human.time_zone, 'Europe/London');
+});
+
 test('House clock handles local dates that differ from UTC around New Year', () => {
   const context = createHouseTemporalContext({
     now: new Date('2027-01-01T02:00:00.000Z'),
