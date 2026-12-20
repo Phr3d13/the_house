@@ -268,6 +268,13 @@ function readCollectionAvailability(tableNames) {
   }));
 }
 
+function isInvalidSqliteFileError(error) {
+  const message = String(error?.message || '').toLowerCase();
+  return ['err_sqlite_notadb', 'sqlite_notadb'].includes(String(error?.code || '').toLowerCase()) ||
+    message.includes('file is not a database') ||
+    message.includes('database disk image is malformed');
+}
+
 function readIntegrity(db) {
   const rows = db.prepare('PRAGMA quick_check(1)').all();
   const results = rows.map(row => String(Object.values(row)[0] ?? 'unknown'));
@@ -312,6 +319,9 @@ export async function scanHouseDatabaseFile(databasePath, {
       db = new sqlite.Database(staged.stagedPath, { readOnly: true, timeout: 1000 });
       db.exec('PRAGMA query_only = ON');
       db.exec('PRAGMA trusted_schema = OFF');
+      // Force SQLite to read the database header/schema here. Some invalid
+      // files otherwise fail only on the first sqlite_master query below.
+      db.prepare('PRAGMA schema_version').get();
       db.exec('BEGIN');
     } catch (error) {
       throw scanError('INVALID_SQLITE_DATABASE', 'The selected file could not be opened as a consistent SQLite database.', {
@@ -398,6 +408,9 @@ export async function scanHouseDatabaseFile(databasePath, {
     };
   } catch (error) {
     if (error instanceof ResidentDatabaseScanError || error instanceof TypeError) throw error;
+    if (isInvalidSqliteFileError(error)) {
+      throw scanError('INVALID_SQLITE_DATABASE', 'The selected file is not a readable SQLite database.');
+    }
     throw scanError('SCAN_FAILED', 'The source database could not be scanned safely.', {
       causeCode: error.code || null,
     });
