@@ -8,7 +8,7 @@ test("House schema version tracks the final migration and initial fallback marke
 });
 
 test("human account timezone fields are additive and default to device-following mode", () => {
-  const migration = DATABASE_MIGRATIONS.find(item => item.version === "1.44.0");
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.44.0");
   assert.ok(migration, "timezone preference migration exists");
   assert.equal(migration.transactional, true, "the column changes and migration version are committed atomically");
   assert.match(migration.up, /ALTER TABLE house_users ADD COLUMN time_zone TEXT/);
