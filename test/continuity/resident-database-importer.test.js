@@ -213,8 +213,8 @@ test('transactional import preserves selected resident history, remaps collision
   const destinationDumeId = result.data.identity_map['source-dume'];
   assert.ok(destinationJarvisId);
   assert.ok(destinationDumeId);
-  assert.notEqual(destinationJarvisId, 'source-jarvis');
-  assert.notEqual(destinationDumeId, 'source-dume');
+  assert.equal(destinationJarvisId, 'source-jarvis', 'non-conflicting resident identities are preserved');
+  assert.equal(destinationDumeId, 'source-dume', 'non-conflicting resident identities are preserved');
 
   const jarvis = server.storage.getResident(destinationJarvisId);
   const dume = server.storage.getResident(destinationDumeId);
