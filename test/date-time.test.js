@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   getBrowserTimeZone,
   setHouseUiTimeZone,
+  parseHouseUiTimestamp,
   formatHouseUiDateTime,
   formatHouseUiDate,
   formatHouseUiTime,
@@ -17,6 +18,9 @@ test("browser timestamp formatter interprets SQLite timestamps as UTC before app
   assert.equal(formatHouseUiDateTime("2026-12-20T21:00:00"), expected);
   assert.equal(formatHouseUiDateTime("2026-12-20T21:00:00Z"), expected);
   assert.equal(formatHouseUiDateTime("2026-12-20T16:00:00-05:00"), expected);
+  assert.equal(parseHouseUiTimestamp("2026-12-20 21:00:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
+  assert.equal(parseHouseUiTimestamp("2026-12-20T21:00:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
+  assert.equal(parseHouseUiTimestamp("2026-12-20T16:00:00-05:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
 });
 
 test("browser timestamp formatter exposes date-only and time-only variants and resets to device zone", () => {
