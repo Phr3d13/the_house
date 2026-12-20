@@ -660,7 +660,8 @@ test('house_knowyourmeme uses KYM native result order for chat and autonomy look
   assert.equal(native.length, 1);
   assert.match(native[0].function.description, /native search/);
   assert.match(native[0].function.description, /ordinary conversations and autonomy/);
-  assert.doesNotMatch(native[0].function.description, /owner handoff|human browser/i);
+  assert.match(native[0].function.description, /no owner handoff/i);
+  assert.doesNotMatch(native[0].function.description, /manual_search_url|human browser/i);
   assert.doesNotMatch(native[0].function.description, /robots\.txt disallows/);
   assert.match(native[0].function.description, /returns the first complete entry/);
 
