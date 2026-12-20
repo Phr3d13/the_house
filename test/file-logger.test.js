@@ -35,6 +35,7 @@ test('House file logger preserves console output and writes server/inference log
   target.warn('[House inference daemon] model loaded');
 
   assert.equal(calls.length, 3);
+  await logger.flush();
   const paths = logger.getPaths();
   const serverLog = await readFile(paths.server, 'utf8');
   const inferenceLog = await readFile(paths.inference, 'utf8');
@@ -49,6 +50,7 @@ test('House file logger redacts credentials and keeps logs private', async t => 
   t.after(() => rm(root, { recursive: true, force: true }));
   const logger = new HouseFileLogger({ directoryPath: root });
   assert.equal(logger.write('server', 'key=house_owner_01234567890123456789012345678901 api_key: "super-secret-value" HOUSE_OWNER_API_KEY=environment-secret house_user_session=browser-token'), true);
+  await logger.flush();
 
   const paths = logger.getPaths();
   const content = await readFile(paths.server, 'utf8');
@@ -80,6 +82,7 @@ test('House file logger rotates bounded logs and keeps recent entries', async t 
   logger.write('server', 'second line');
   logger.write('server', 'third line');
   logger.write('server', 'fourth line');
+  await logger.flush();
 
   const paths = logger.getPaths();
   const current = await readFile(paths.server, 'utf8');
@@ -98,6 +101,7 @@ test('House file logger exposes recent sanitized log history for the HUD', async
   logger.write('server', 'startup server message');
   logger.write('inference', 'model downloading', 'warn');
   logger.write('server', 'api_key="secret-value"');
+  await logger.flush();
 
   const recent = logger.getRecentLogs({ limit: 10 });
   assert.equal(recent.length, 3);
