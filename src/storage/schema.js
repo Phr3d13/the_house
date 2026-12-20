@@ -1984,7 +1984,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.46.0',
+      version: '1.47.0',
     },
   },
 ];
