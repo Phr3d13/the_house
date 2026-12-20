@@ -133,6 +133,35 @@ test('does not repeatedly contact GitHub while cached and throttles forced refre
   assert.equal(requests.length, 4);
 });
 
+
+test('keeps the startup revision stable after the source checkout moves', async () => {
+  let now = 1_800_000_000_000;
+  let reads = 0;
+  const status = new HouseVersionStatus({
+    now: () => now,
+    readInstalledBuild: async () => {
+      reads += 1;
+      return {
+        commit: reads === 1 ? installedCommit : latestCommit,
+        branch: 'main',
+        dirty: false,
+        source: 'git_checkout',
+      };
+    },
+    fetchImpl: async url => url.includes('/compare/')
+      ? jsonResponse({ status: 'identical', ahead_by: 0, behind_by: 0, commits: [] })
+      : jsonResponse(makeCommit(installedCommit, 'Startup commit')),
+  });
+
+  const first = await status.getStatus();
+  assert.equal(first.installed.commit, installedCommit);
+
+  now += 181_000;
+  const refreshed = await status.getStatus({ forceRefresh: true });
+  assert.equal(refreshed.installed.commit, installedCommit);
+  assert.equal(reads, 1);
+});
+
 test('uses explicit build commit metadata when the checkout has no Git repository', async () => {
   const requests = [];
   const status = new HouseVersionStatus({

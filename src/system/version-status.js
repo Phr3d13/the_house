@@ -104,6 +104,12 @@ export class HouseVersionStatus {
         env: this.env,
         runGit: this.runGit,
       }));
+    // Capture the loaded source revision once per server process. A later
+    // checkout or pull must not make a still-running process report code it
+    // has not loaded yet.
+    this.installedBuildPromise = Promise.resolve()
+      .then(() => this.readInstalledBuild())
+      .catch(() => ({ commit: null, branch: null, dirty: null, source: 'unavailable' }));
     this.now = options.now || Date.now;
     this.cacheTtlMs = options.cacheTtlMs ?? 10 * 60 * 1000;
     this.refreshCooldownMs = options.refreshCooldownMs ?? 3 * 60 * 1000;
