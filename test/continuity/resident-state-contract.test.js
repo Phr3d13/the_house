@@ -60,7 +60,11 @@ test('snapshot source inventory is unique and present in the current schema', ()
 });
 
 test('resident snapshot storage is a separate artifact and never enters the export allowlist', () => {
-  assert.deepEqual(RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES, ['house_resident_snapshots']);
+  assert.deepEqual(RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES, [
+    'house_resident_snapshots',
+    'house_resident_snapshot_requests',
+    'house_resident_snapshot_state',
+  ]);
   for (const table of RESIDENT_STATE_SNAPSHOT_STORAGE_TABLES) {
     assert.ok(declaredTables.has(table), `Snapshot storage table ${table} is not declared by schema migrations`);
     assert.ok(!RESIDENT_STATE_EXPORT_TABLES.includes(table), 'Snapshot storage is not silently folded into resident exports');

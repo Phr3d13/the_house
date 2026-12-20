@@ -130,7 +130,8 @@ async function waitFor(predicate, message) {
     if (predicate()) return;
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  assert.fail(message);
+  const details = typeof message === 'function' ? message() : message;
+  assert.fail(details);
 }
 
 test('a meaningful completed turn generates a private, scoped snapshot without altering the owner turn', async t => {
@@ -138,7 +139,14 @@ test('a meaningful completed turn generates a private, scoped snapshot without a
   await publishTerminal(fixture);
   await waitFor(
     () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
-    'snapshot worker did not persist the semantic snapshot',
+    () => 'snapshot worker did not persist the semantic snapshot: ' +
+      JSON.stringify({
+        stats: fixture.coordinator.getStats(),
+        requests: fixture.storage.listResidentSnapshotRequests({ status: 'pending' }),
+        failed: fixture.storage.listResidentSnapshotRequests({ status: 'failed' }),
+        turns: fixture.storage.listConversations(fixture.residentId, { includeAutonomy: true })
+          .map(item => ({ id: item.id, kind: item.kind })),
+      }),
   );
   await fixture.coordinator.waitForIdle();
 
@@ -168,7 +176,12 @@ test('a human interaction safely yields background snapshot inference and leaves
   await publishTerminal(fixture);
   await waitFor(
     () => fixture.coordinator.getStats().yielded === 1,
-    'snapshot worker did not yield to the human interaction',
+    () => 'snapshot worker did not yield to the human interaction: ' +
+      JSON.stringify({
+        stats: fixture.coordinator.getStats(),
+        requests: fixture.storage.listResidentSnapshotRequests({ status: 'pending' }),
+        failed: fixture.storage.listResidentSnapshotRequests({ status: 'failed' }),
+      }),
   );
   await fixture.coordinator.waitForIdle();
 

@@ -16,6 +16,7 @@ import { resolveHouseTimeZone } from '../context/temporal-context.js';
 import {
   canonicalResidentSnapshotJson,
   normalizeResidentSnapshotInput,
+  normalizeResidentSnapshotSourceRefs,
 } from '../continuity/resident-snapshot-contract.js';
 
 // Helper function to create UUIDs

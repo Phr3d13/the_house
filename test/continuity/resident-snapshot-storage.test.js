@@ -71,16 +71,23 @@ function snapshotInput(residentId, eventId, cursor, overrides = {}) {
   };
 }
 
-test('schema 1.46 creates the transactional resident snapshot store', () => {
+test('schema 1.47 extends the transactional resident snapshot store with durable lifecycle state', () => {
   assert.equal(SCHEMA_VERSION, '1.47.0');
-  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.46.0');
-  assert.ok(migration);
-  assert.equal(migration.transactional, true);
-  assert.match(migration.up, /CREATE TABLE house_resident_snapshots/);
-  assert.match(migration.up, /CHECK\(json_valid\(snapshot_payload\)/);
-  assert.match(migration.up, /idx_house_resident_snapshots_latest/);
-  assert.match(migration.up, /UNIQUE INDEX idx_house_resident_snapshots_trigger_event/);
-  assert.match(migration.down, /DROP TABLE IF EXISTS house_resident_snapshots/);
+  const baseMigration = DATABASE_MIGRATIONS.find(item => item.version === '1.46.0');
+  const lifecycleMigration = DATABASE_MIGRATIONS.find(item => item.version === '1.47.0');
+  assert.ok(baseMigration);
+  assert.ok(lifecycleMigration);
+  assert.equal(baseMigration.transactional, true);
+  assert.equal(lifecycleMigration.transactional, true);
+  assert.match(baseMigration.up, /CREATE TABLE house_resident_snapshots/);
+  assert.match(baseMigration.up, /CHECK\(json_valid\(snapshot_payload\)/);
+  assert.match(baseMigration.up, /idx_house_resident_snapshots_latest/);
+  assert.match(baseMigration.up, /UNIQUE INDEX idx_house_resident_snapshots_trigger_event/);
+  assert.match(lifecycleMigration.up, /ALTER TABLE house_resident_snapshots ADD COLUMN pinned_at TEXT/);
+  assert.match(lifecycleMigration.up, /CREATE TABLE house_resident_snapshot_state/);
+  assert.match(lifecycleMigration.up, /CREATE TABLE house_resident_snapshot_requests/);
+  assert.match(lifecycleMigration.down, /DROP TABLE IF EXISTS house_resident_snapshot_requests/);
+  assert.match(lifecycleMigration.down, /INSERT INTO house_resident_snapshots_rollback/);
 });
 
 test('semantic resident snapshots persist across restart and remain separate from work checkpoints', async t => {
