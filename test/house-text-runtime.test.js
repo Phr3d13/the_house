@@ -2604,8 +2604,10 @@ test('native runtime retries a completed empty response in answer mode while pre
         message.role === 'tool' && message.tool_call_id === 'call-clock-before-empty-retry'
       ), 'the successful earlier tool result remains in context for the retry');
       assert.equal(request.messages.some(message =>
-        message.role === 'assistant' && message.content === ''
-      ), false);
+        message.role === 'assistant' &&
+        message.content === '' &&
+        !Array.isArray(message.tool_calls)
+      ), false, 'the retry must not add a blank assistant message, but prior tool-call envelopes remain valid');
       await options.onEvent({
         schema_version: 1,
         request_id: request.request_id,
