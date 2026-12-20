@@ -16,6 +16,7 @@ import {
 
 async function createFixture(t, {
   schemaVersion = '1.44.0',
+  schemaVersions = null,
   includeVersionTable = true,
   residents = [
     { id: 'resident-a', name: 'Dum-E', status: 'active' },
@@ -66,10 +67,9 @@ async function createFixture(t, {
   }
 
   if (includeVersionTable) {
-    db.exec(`
-      CREATE TABLE schema_version (version TEXT PRIMARY KEY, applied_at TEXT);
-      INSERT INTO schema_version (version, applied_at) VALUES ('${schemaVersion}', '2025-01-01');
-    `);
+    db.exec('CREATE TABLE schema_version (version TEXT PRIMARY KEY, applied_at TEXT)');
+    const insertVersion = db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)');
+    for (const version of schemaVersions || [schemaVersion]) insertVersion.run(version, '2025-01-01');
   }
   db.exec(`
     CREATE TABLE house_social_instance (id TEXT PRIMARY KEY, instance_uuid TEXT NOT NULL);
@@ -176,6 +176,14 @@ test('older and unversioned House databases remain discoverable but are marked f
   assert.equal(unversionedResult.resident_count, 2);
 });
 
+test('schema version detection uses semantic version ordering instead of row or string ordering', async t => {
+  const fixture = await createFixture(t, { schemaVersions: ['1.9.0', '1.12.0', '1.44.0', '1.20.0'] });
+  await fixture.db.close();
+  const result = await scanHouseDatabaseFile(fixture.databasePath);
+  assert.equal(result.schema.source_version, '1.44.0');
+  assert.equal(result.schema.compatibility, 'current');
+});
+
 test('future schema versions are discoverable but never represented as verified compatible', async t => {
   const fixture = await createFixture(t, { schemaVersion: '9.0.0' });
   await fixture.db.close();
@@ -191,6 +199,9 @@ test('non-House SQLite databases and incomplete resident identity schemas fail c
   unrelated.exec('CREATE TABLE notes (id TEXT PRIMARY KEY, content TEXT)');
   unrelated.close();
 
+  const invalidPath = join(directory, 'not-sqlite.bin');
+  await writeFile(invalidPath, Buffer.from('not a SQLite database'));
+
   const incompletePath = join(directory, 'incomplete.sqlite');
   const incomplete = new sqlite.Database(incompletePath);
   incomplete.exec('CREATE TABLE residents (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL)');
@@ -198,6 +209,7 @@ test('non-House SQLite databases and incomplete resident identity schemas fail c
 
   t.after(() => rm(directory, { recursive: true, force: true }));
   await assertScanError(scanHouseDatabaseFile(unrelatedPath), 'NOT_A_HOUSE_DATABASE');
+  await assertScanError(scanHouseDatabaseFile(invalidPath), 'INVALID_SQLITE_DATABASE');
   await assertScanError(scanHouseDatabaseFile(incompletePath), 'UNSUPPORTED_RESIDENT_SCHEMA');
 });
 
