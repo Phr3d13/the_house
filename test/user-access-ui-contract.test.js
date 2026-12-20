@@ -120,8 +120,9 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('if (action.id === "socialWorkspaceTab" || socialWorkspaceRoot?.contains(action)) return;'));
   assert.ok(!client.includes('setWorkspaceMode('), 'Social does not replace Chat & Work');
   assert.ok(client.includes('if (action.hasAttribute("data-sidebar-menu-category")) return;'));
-  assert.ok(client.includes('if (action.dataset.sidebarMenuEntry) {'));
+  assert.ok(client.includes('button[data-sidebar-menu-entry]'));
   assert.ok(client.includes('activateSidebarMenuDestination(action.dataset.sidebarMenuEntry)'));
+  assert.ok(client.includes('action.closest(".sidebar-menu-view-host")'));
   assert.ok(client.includes('closeSidebarMenu({ restoreFocus: true })'));
 
   const ownerOnlyStart = client.indexOf('const ownerOnlyIds = [');

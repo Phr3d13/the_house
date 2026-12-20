@@ -283,6 +283,12 @@ for (const entry of sidebarMenuDestinationConfig) {
 }
 
 sidebarMenu?.addEventListener("click", event => {
+    const action = event.target.closest("button[data-sidebar-menu-entry]");
+    if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
+    activateSidebarMenuDestination(action.dataset.sidebarMenuEntry);
+}, true);
+
+sidebarMenu?.addEventListener("click", event => {
     if (event.target === sidebarMenu) {
         closeSidebarMenu({ restoreFocus: true });
         return;
@@ -295,10 +301,7 @@ sidebarMenu?.addEventListener("click", event => {
         return;
     }
     if (socialWorkspaceRoot?.contains(action)) return;
-    if (action.dataset.sidebarMenuEntry) {
-        activateSidebarMenuDestination(action.dataset.sidebarMenuEntry);
-        return;
-    }
+    if (action.dataset.sidebarMenuEntry || action.closest(".sidebar-menu-view-host")) return;
     closeSidebarMenu({ restoreFocus: true });
 });
 
@@ -8075,8 +8078,8 @@ async function pollToolApprovalQueue() {
         if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
             ? `Tool Approvals (${pending.length})` : "Tool Approvals";
         if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
-            toolApprovalsModal.classList.remove("hidden");
             activateSidebarMenuDestination("toolApprovalsBtn", { openMenu: true });
+            toolApprovalsModal.classList.remove("hidden");
         }
         if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
     } catch (error) {
