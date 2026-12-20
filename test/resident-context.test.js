@@ -812,7 +812,7 @@ test('resident context preserves verified current and historical human speaker i
   assert.deepEqual(context.conversation_history[0].sender, {
     kind: 'user', id: 'user-twinkle', display_name: 'Twinkle', verified: true,
   });
-  assert.equal(context.conversation_history[0].created_at, '2026-12-14 12:00:00');
+  assert.equal(context.conversation_history[0].created_at, '2026-12-14T12:00:00Z');
   assert.deepEqual(context.conversation_focus.scoring_weights, {
     recency: 40, key_subjects: 30, intent: 20, category: 10,
   });
