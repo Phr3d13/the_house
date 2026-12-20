@@ -3395,6 +3395,9 @@ function renderResidentImportPreview() {
                 mappingSelect.value = mappingChoice;
                 mappingSelect.addEventListener("change", () => {
                     residentImportMappings.set(related.resident_id, mappingSelect.value);
+                    if (mappingSelect.value === "source" && residentsInSource.has(related.resident_id)) {
+                        residentImportSelectedIds.add(related.resident_id);
+                    }
                     renderResidentImportPreview();
                 });
                 mappingLabel.appendChild(mappingSelect);
