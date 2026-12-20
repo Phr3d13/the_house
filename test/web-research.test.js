@@ -653,7 +653,7 @@ test('house_knowyourmeme uses KYM native result order for chat and autonomy look
   const tools = executor.getSDKTools('resident-kym');
   const tool = tools.find(candidate => candidate.name === 'house_knowyourmeme');
   assert.ok(tool);
-  assert.match(tool.description, /single read-only lookup/);
+  assert.match(tool.description, /on-demand request to KYM native search/);
   assert.equal(Object.keys(tool.parameters.properties).join(','), 'meme');
 
   const native = executor.getNativeToolDefinitions('resident-kym', ['house_knowyourmeme']);
