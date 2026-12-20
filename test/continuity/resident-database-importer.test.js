@@ -378,6 +378,23 @@ test('schema 1.46 sources remain import-compatible without transferring snapshot
     withConversation: false,
     schemaVersion: '1.46.0',
   });
+  const sourceDb = new sqlite.Database(source.databasePath);
+  sourceDb.prepare(
+    'INSERT INTO house_resident_snapshots ' +
+    '(id, resident_id, snapshot_version, trigger_type, source_event_cursor, source_event_ids, ' +
+    'source_refs, snapshot_payload, content_hash, created_at) ' +
+    'VALUES (?, ?, 1, ?, 0, ?, ?, ?, ?, ?)',
+  ).run(
+    'source-snapshot-record',
+    'source-schema-146',
+    'manual',
+    '[]',
+    '{}',
+    JSON.stringify({ objective: 'This snapshot remains source-local.' }),
+    'a'.repeat(64),
+    '2026-12-20T00:00:00.000Z',
+  );
+  sourceDb.close();
   const scanResponse = await fetch(baseUrl + '/api/v1/resident-import/scan', {
     method: 'POST',
     headers: {
