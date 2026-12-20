@@ -44,6 +44,13 @@ function houseContext(residentId, conversationId) {
       current_month_start: '2026-12-01', current_month_end: '2026-12-31', days_remaining_in_month: 11,
     }),
     current_speaker: null,
+    human_temporal_context: Object.freeze({
+      timestamp_utc: '2026-12-20T21:00:00.000Z', time_zone: 'Europe/London', time_zone_name: 'Greenwich Mean Time',
+      local_date: '2026-12-20', local_time: '21:00:00', local_datetime: '2026-12-20 21:00:00',
+      date_display: 'Sunday, December 20, 2026', weekday: 'Sunday', current_month_name: 'December',
+      current_month_number: 12, current_year: 2026, current_month_status: 'in_progress',
+      current_month_start: '2026-12-01', current_month_end: '2026-12-31', days_remaining_in_month: 11,
+    }),
     conversation_focus: Object.freeze({
       version: 1, lookback_messages: 12,
       scoring_weights: Object.freeze({ recency: 40, key_subjects: 30, intent: 20, category: 10 }),
@@ -151,6 +158,7 @@ test('native text runtime sends system prompt and current user input through bro
   assert.equal(dispatchedMessages[0].role, 'system');
   assert.match(dispatchedMessages[0].content, /You are the House resident named Test Resident/);
   assert.match(dispatchedMessages[0].content, /AUTHORITATIVE HOUSE PRESENT/);
+  assert.match(dispatchedMessages[0].content, /human_temporal_context is present.*authenticated current human speaker/i);
   assert.match(dispatchedMessages[0].content, /current calendar month, December 2026, is still in progress/);
   assert.match(dispatchedMessages[0].content, /“Owner” describes an administrative role/);
   assert.match(dispatchedMessages[0].content, /does not mean this person owns you or controls your identity/);
@@ -163,6 +171,7 @@ test('native text runtime sends system prompt and current user input through bro
   const serializedContext = JSON.parse(dispatchedMessages[1].content.split('\n').slice(1).join('\n'));
   assert.equal(serializedContext.temporal_context.local_date, '2026-12-20');
   assert.equal(serializedContext.temporal_context.current_month_status, 'in_progress');
+  assert.equal(serializedContext.human_temporal_context.time_zone, 'Europe/London');
   assert.equal(serializedContext.conversation_started_at, null);
   assert.deepEqual(dispatchedMessages.slice(2).map(message => [message.role, message.content]), [
     ['user', '[House cannot verify the sender of this historical human message; do not attribute it to a named participant.]\nEarlier question'],
