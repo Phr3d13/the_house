@@ -1775,6 +1775,7 @@ export const DATABASE_MIGRATIONS = [
   },
   {
     version: '1.44.0',
+    transactional: true,
     up: `
       -- Human display time is an account preference, independent of the
       -- authoritative House clock used by residents, autonomy, and Dreaming.
