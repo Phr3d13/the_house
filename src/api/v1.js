@@ -35,6 +35,7 @@ import { buildHouseResidentContext } from '../context/resident-context.js';
 import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
+import { importResidentsFromHouseDatabaseFile } from '../continuity/resident-database-importer.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -1438,6 +1439,16 @@ export class HouseAPI {
         ...entry,
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
+      const sourceSchemaVersion = scanned.schema?.source_version || null;
+      const importSupported = sourceSchemaVersion === '1.44.0';
+      const importWarnings = (scanned.warnings || []).filter(warning =>
+        !(importSupported && String(warning).includes('explicit compatibility adapter is required')),
+      );
+      if (importSupported) {
+        importWarnings.push('This source schema is supported by the dedicated 1.44.0 import adapter.');
+      } else {
+        importWarnings.push('Import is disabled: this build supports source schema 1.44.0 only.');
+      }
 
       const safeFileName = typeof sourceFileName === 'string'
         ? sourceFileName.split(/[\\/]/).filter(Boolean).at(-1)?.replace(/[\r\n\0]/g, '').slice(0, 180) || null
@@ -1451,6 +1462,14 @@ export class HouseAPI {
           destination_resident_count: destinationResidents.length,
           destination_residents_truncated: totalPages > 50,
           relationship_preview: relationshipPreview,
+          import_compatibility: {
+            supported: importSupported,
+            adapter: importSupported ? 'house-schema-1.44-to-1.45' : null,
+            source_schema_version: sourceSchemaVersion,
+            destination_schema_version: scanned.schema?.current_version || null,
+            reason: importSupported ? null : 'Only House schema 1.44.0 is currently supported by the transactional importer.',
+          },
+          warnings: importWarnings,
         },
         timestamp: new Date().toISOString(),
       };
@@ -1459,6 +1478,29 @@ export class HouseAPI {
         success: false,
         error: error?.message || 'Could not scan the selected House database',
         code: error?.code || 'RESIDENT_DATABASE_SCAN_FAILED',
+        details: error?.details || null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * Import selected residents from a staged House SQLite file.
+   * The importer owns one all-or-nothing destination transaction.
+   */
+  async importResidentDatabaseFile(filePath, plan = {}) {
+    try {
+      const database = this.storage?.getDatabase?.();
+      if (!database) {
+        return { success: false, error: 'Destination House database is unavailable', code: 'DESTINATION_STORAGE_UNAVAILABLE', timestamp: new Date().toISOString() };
+      }
+      const data = await importResidentsFromHouseDatabaseFile(filePath, database, plan);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'Could not import residents from the selected House database',
+        code: error?.code || 'RESIDENT_DATABASE_IMPORT_FAILED',
         details: error?.details || null,
         timestamp: new Date().toISOString(),
       };
