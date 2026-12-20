@@ -1069,6 +1069,7 @@ export class HouseTextResidentRuntime {
       conversation_summary: houseContext.conversation.summary || null,
       conversation_started_at: houseContext.conversation.started_at || null,
       temporal_context: houseContext.temporal_context || null,
+      human_temporal_context: houseContext.human_temporal_context || null,
       conversation_focus: houseContext.conversation_focus || null,
       conversation_history_provenance: houseContext.conversation_history.map(message => ({
         id: message.id || null, role: message.role, created_at: message.created_at || null,
