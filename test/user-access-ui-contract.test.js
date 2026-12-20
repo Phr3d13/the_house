@@ -41,7 +41,7 @@ test('inference metrics and Details share the conversation thread toolbar', () =
   assert.match(html, /\.house-conversation-toolbar \.inference-usage-details\s*\{[\s\S]*?padding: 8px 0 2px/);
 });
 
-test('server navigation opens as a full-window overlay with top-aligned category groups', () => {
+test('server navigation uses category tabs and a second row of destination tabs', () => {
   const sidebarStart = html.indexOf('<aside class="sidebar">');
   const sidebarEnd = html.indexOf('</aside>', sidebarStart);
   const sidebar = html.slice(sidebarStart, sidebarEnd);
@@ -57,22 +57,32 @@ test('server navigation opens as a full-window overlay with top-aligned category
     'the navigation overlay is a top-level app sibling above the main workspace');
   assert.ok(overlay.includes('role="dialog"') && overlay.includes('aria-modal="true"'));
   assert.ok(overlay.includes('class="sidebar-menu-panel"'));
-  for (const [section, entries] of [
-    ['Workspace', ['chatWorkspaceTab', 'socialWorkspaceTab']],
-    ['House', ['houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn']],
-    ['Operations', ['terminalConfiguratorBtn', 'toolProposalsBtn', 'toolApprovalsBtn']],
-    ['People &amp; Memory', ['manageUsersBtn', 'residentManagerBtn', 'memoryPalaceBtn']],
-  ]) {
-    assert.ok(overlay.includes(section), section + ' category exists');
-    for (const id of entries) assert.ok(overlay.includes('id="' + id + '"'), id + ' entry exists');
+  assert.ok(overlay.includes('role="tablist" aria-label="Navigation categories"'));
+  for (const category of ['workspace', 'house', 'operations', 'people-memory']) {
+    assert.ok(overlay.includes('data-sidebar-menu-category="' + category + '"'), category + ' category tab exists');
+    assert.ok(overlay.includes('data-sidebar-menu-panel="' + category + '"'), category + ' destination panel exists');
   }
-  assert.ok(html.includes('.sidebar-menu {\n            position: fixed;'));
-  assert.ok(html.includes('.sidebar-menu-sections {\n            display: grid;\n            grid-template-columns: repeat(4,'));
-  assert.ok(html.includes('@media (max-width: 1050px)'));
+  assert.ok(overlay.includes('Workspace') && overlay.includes('House') &&
+    overlay.includes('Operations') && overlay.includes('People &amp; Memory'));
+
+  for (const id of [
+    'socialWorkspaceTab',
+    'houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn', 'directoryAccessManagerBtn',
+    'terminalConfiguratorBtn', 'toolProposalsBtn', 'toolApprovalsBtn',
+    'manageUsersBtn', 'residentManagerBtn', 'memoryPalaceBtn',
+  ]) {
+    assert.ok(overlay.includes('id="' + id + '"'), id + ' destination exists');
+  }
+  assert.ok(!overlay.includes('id="chatWorkspaceTab"'));
+  assert.doesNotMatch(overlay, /Chat &amp; Work/,
+    'Chat & Work is the base workspace and is not repeated as a menu entry');
+  assert.ok(html.includes('.sidebar-menu-category-tabs'));
+  assert.ok(html.includes('.sidebar-menu-category-tab[aria-selected="true"]'));
+  assert.ok(html.includes('.sidebar-menu-subtabs'));
+  assert.ok(html.includes('.sidebar-menu-category-panel[hidden]'));
   assert.ok(html.includes('@media (max-width: 600px)'));
-  assert.ok(html.includes('grid-template-columns: 1fr;'));
-  assert.ok(html.includes('.sidebar-menu[hidden] {\n            display: none !important;'));
-  assert.ok(html.includes('.sidebar-menu .btn[aria-current="page"]'));
+  assert.ok(html.includes('grid-template-columns: repeat(2, minmax(0, 1fr));'));
+  assert.match(html, /\.sidebar-menu\[hidden\]\s*\{\s*display:\s*none !important;/);
 
   assert.ok(sidebar.includes('id="residentList"'),
     'the resident list stays in the sidebar underneath the overlay');
@@ -85,15 +95,21 @@ test('server navigation opens as a full-window overlay with top-aligned category
   assert.ok(client.includes('sidebarMenu.setAttribute("aria-hidden", String(!expanded))'));
   assert.ok(client.includes('function getSidebarMenuFocusableActions()'));
   assert.ok(client.includes('if (event.key !== "Tab") return;'));
+  assert.ok(client.includes('function setSidebarMenuCategory(category)'));
+  assert.ok(client.includes('function activateSidebarMenuCategory(tab)'));
+  assert.ok(client.includes('setWorkspaceMode("chat", { closeMenu: false })'));
+  assert.ok(client.includes('if (action.hasAttribute("data-sidebar-menu-category")) return;'));
   assert.ok(client.includes('closeSidebarMenu({ restoreFocus: true })'));
 
   const ownerOnlyStart = client.indexOf('const ownerOnlyIds = [');
   const ownerOnlyEnd = client.indexOf('];', ownerOnlyStart);
   const ownerOnlyIds = client.slice(ownerOnlyStart, ownerOnlyEnd);
-  assert.ok(!/sidebarMenuToggle|chatWorkspaceTab|socialWorkspaceTab/.test(ownerOnlyIds),
+  assert.ok(!/sidebarMenuToggle|socialWorkspaceTab|workspaceMenuCategoryTab/.test(ownerOnlyIds),
     'authenticated owners and human users share workspace navigation');
-  for (const id of ['houseAdminMenuSection', 'houseOperationsMenuSection', 'housePeopleMenuSection',
-    'houseAdminMenuLabel', 'houseOperationsMenuLabel', 'housePeopleMenuLabel']) {
+  for (const id of ['houseMenuCategoryTab', 'operationsMenuCategoryTab', 'peopleMemoryMenuCategoryTab',
+    'houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn', 'directoryAccessManagerBtn',
+    'terminalConfiguratorBtn', 'toolProposalsBtn', 'toolApprovalsBtn', 'manageUsersBtn',
+    'residentManagerBtn', 'memoryPalaceBtn']) {
     assert.ok(ownerOnlyIds.includes('"' + id + '"'), id + ' remains owner-only');
   }
   assert.ok(client.includes('if (sidebarMenuToggle) sidebarMenuToggle.hidden = false'));

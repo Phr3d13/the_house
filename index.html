@@ -157,56 +157,84 @@
             width: 19px;
             height: 19px;
         }
-        .sidebar-menu-sections {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            align-items: start;
-            gap: 14px;
+        .sidebar-menu-navigation {
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            min-height: 0;
         }
-        .sidebar-menu-section {
-            min-width: 0;
-            padding: 16px;
-            border: 1px solid var(--house-border, #343d49);
-            border-radius: 13px;
-            background: color-mix(in srgb, var(--house-panel, #202833) 72%, transparent);
+        .sidebar-menu-category-tabs {
+            display: flex;
+            align-items: stretch;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 0 0 10px;
+            border-bottom: 1px solid var(--house-border, #383f49);
         }
-        .sidebar-menu-section[hidden] {
+        .sidebar-menu-category-tab {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 46px;
+            padding: 10px 17px;
+            border: 1px solid transparent;
+            border-radius: 9px 9px 0 0;
+            background: transparent;
+            color: var(--house-muted, #a2aab5);
+            font: inherit;
+            font-size: .9rem;
+            font-weight: 680;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: color .15s ease, background .15s ease, border-color .15s ease;
+        }
+        .sidebar-menu-category-tab:hover {
+            color: var(--house-text, #eee);
+            background: color-mix(in srgb, var(--house-panel, #202833) 70%, transparent);
+        }
+        .sidebar-menu-category-tab[aria-selected="true"] {
+            color: var(--house-text, #eee);
+            border-color: var(--house-border, #383f49);
+            border-bottom-color: var(--house-primary, #4a90d9);
+            background: var(--house-panel, #202833);
+        }
+        .sidebar-menu-category-tab:focus-visible,
+        .sidebar-menu .btn:focus-visible {
+            outline: 2px solid var(--house-primary, #4a90d9);
+            outline-offset: 3px;
+        }
+        .sidebar-menu-category-panels {
+            min-height: 112px;
+        }
+        .sidebar-menu-category-panel[hidden] {
             display: none !important;
         }
-        .sidebar-menu-label {
-            margin: 0 0 13px;
-            padding: 0 0 10px;
-            border-bottom: 1px solid var(--house-border, #383838);
-            color: var(--house-muted, #a2aab5);
-            font-size: .7rem;
-            font-weight: 780;
-            letter-spacing: .1em;
-            text-transform: uppercase;
-        }
-        .sidebar-menu-entries {
-            display: grid;
-            gap: 8px;
-        }
-        .sidebar-menu .btn {
+        .sidebar-menu-subtabs {
             display: flex;
             align-items: center;
-            width: 100%;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 18px 2px 8px;
+        }
+        .sidebar-menu .btn.sidebar-menu-subtab {
+            display: inline-flex;
+            flex: 0 0 auto;
+            align-items: center;
+            justify-content: center;
+            width: auto;
             min-height: 43px;
             margin: 0 !important;
-            padding: 9px 12px;
+            padding: 10px 16px;
             border-radius: 9px;
-            text-align: left;
+            text-align: center;
+            white-space: nowrap;
             font-size: .86rem;
         }
-        .sidebar-menu .btn[aria-current="page"] {
+        .sidebar-menu .btn.sidebar-menu-subtab[aria-current="page"] {
             color: var(--house-text, #eee);
             border-color: var(--house-primary, #4a90d9);
             background: var(--house-assistant-message, #303944);
-        }
-        @media (max-width: 1050px) {
-            .sidebar-menu-sections {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
         }
         @media (max-width: 600px) {
             .sidebar-menu {
@@ -221,12 +249,27 @@
                 padding: 17px 14px;
                 border-radius: 13px;
             }
-            .sidebar-menu-sections {
-                grid-template-columns: 1fr;
-                gap: 10px;
+            .sidebar-menu-category-tabs {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 5px;
             }
-            .sidebar-menu-section {
-                padding: 13px;
+            .sidebar-menu-category-tab {
+                min-width: 0;
+                min-height: 42px;
+                padding: 9px 6px;
+                border-radius: 8px;
+                font-size: .8rem;
+                white-space: normal;
+            }
+            .sidebar-menu-subtabs {
+                gap: 8px;
+                padding-top: 14px;
+            }
+            .sidebar-menu .btn.sidebar-menu-subtab {
+                min-height: 42px;
+                padding: 9px 12px;
+                font-size: .8rem;
             }
             .sidebar-menu-description {
                 max-width: 32ch;
@@ -1971,42 +2014,60 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                         </svg>
                     </button>
                 </div>
-                <nav class="sidebar-menu-sections" aria-label="Navigation categories">
-                    <section class="sidebar-menu-section" aria-label="Workspace">
-                        <h3 class="sidebar-menu-label">Workspace</h3>
-                        <div class="sidebar-menu-entries">
-                            <button class="btn btn-secondary" id="chatWorkspaceTab" type="button"
-                                aria-current="page">Chat &amp; Work</button>
-                            <button class="btn btn-secondary" id="socialWorkspaceTab" type="button"
-                                aria-current="false" hidden>Social</button>
-                        </div>
-                    </section>
-                    <section class="sidebar-menu-section" id="houseAdminMenuSection" aria-label="House" hidden>
-                        <h3 class="sidebar-menu-label" id="houseAdminMenuLabel">House</h3>
-                        <div class="sidebar-menu-entries">
-                            <button class="btn btn-secondary" id="houseSettingsBtn">House Settings</button>
-                            <button class="btn btn-secondary" id="modelManagerBtn" hidden>Model Manager</button>
-                            <button class="btn btn-secondary" id="modelSpaceBtn" hidden>Model Space</button>
-                            <button class="btn btn-secondary" id="directoryAccessManagerBtn">Directory Access Manager</button>
-                        </div>
-                    </section>
-                    <section class="sidebar-menu-section" id="houseOperationsMenuSection" aria-label="Operations" hidden>
-                        <h3 class="sidebar-menu-label" id="houseOperationsMenuLabel">Operations</h3>
-                        <div class="sidebar-menu-entries">
-                            <button class="btn btn-secondary" id="terminalConfiguratorBtn">Terminal Configurator</button>
-                            <button class="btn btn-secondary" id="toolProposalsBtn">Tool Proposals</button>
-                            <button class="btn btn-secondary" id="toolApprovalsBtn">Tool Approvals</button>
-                        </div>
-                    </section>
-                    <section class="sidebar-menu-section" id="housePeopleMenuSection" aria-label="People and memory" hidden>
-                        <h3 class="sidebar-menu-label" id="housePeopleMenuLabel">People &amp; Memory</h3>
-                        <div class="sidebar-menu-entries">
-                            <button class="btn btn-secondary" id="manageUsersBtn">Manage Users</button>
-                            <button class="btn btn-secondary" id="residentManagerBtn">Resident Manager</button>
-                            <button class="btn btn-secondary" id="memoryPalaceBtn" disabled>Memory Palace</button>
-                        </div>
-                    </section>
-                </nav>
+                <nav class="sidebar-menu-navigation" aria-label="House navigation">
+                    <div class="sidebar-menu-category-tabs" role="tablist" aria-label="Navigation categories">
+                        <button class="sidebar-menu-category-tab" id="workspaceMenuCategoryTab" type="button"
+                            role="tab" data-sidebar-menu-category="workspace" aria-selected="true"
+                            aria-controls="workspaceMenuPanel" tabindex="0">Workspace</button>
+                        <button class="sidebar-menu-category-tab" id="houseMenuCategoryTab" type="button"
+                            role="tab" data-sidebar-menu-category="house" aria-selected="false"
+                            aria-controls="houseMenuPanel" tabindex="-1" hidden>House</button>
+                        <button class="sidebar-menu-category-tab" id="operationsMenuCategoryTab" type="button"
+                            role="tab" data-sidebar-menu-category="operations" aria-selected="false"
+                            aria-controls="operationsMenuPanel" tabindex="-1" hidden>Operations</button>
+                        <button class="sidebar-menu-category-tab" id="peopleMemoryMenuCategoryTab" type="button"
+                            role="tab" data-sidebar-menu-category="people-memory" aria-selected="false"
+                            aria-controls="peopleMemoryMenuPanel" tabindex="-1" hidden>People &amp; Memory</button>
+                    </div>
+                    <div class="sidebar-menu-category-panels">
+                        <section class="sidebar-menu-category-panel" id="workspaceMenuPanel"
+                            data-sidebar-menu-panel="workspace" role="tabpanel"
+                            aria-labelledby="workspaceMenuCategoryTab">
+                            <div class="sidebar-menu-subtabs" aria-label="Workspace entries">
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="socialWorkspaceTab"
+                                    type="button" aria-current="false" hidden>Social</button>
+                            </div>
+                        </section>
+                        <section class="sidebar-menu-category-panel" id="houseMenuPanel"
+                            data-sidebar-menu-panel="house" role="tabpanel"
+                            aria-labelledby="houseMenuCategoryTab" hidden>
+                            <div class="sidebar-menu-subtabs" aria-label="House entries">
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="houseSettingsBtn" type="button">House Settings</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="modelManagerBtn" type="button" hidden>Model Manager</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="modelSpaceBtn" type="button" hidden>Model Space</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="directoryAccessManagerBtn" type="button">Directory Access Manager</button>
+                            </div>
+                        </section>
+                        <section class="sidebar-menu-category-panel" id="operationsMenuPanel"
+                            data-sidebar-menu-panel="operations" role="tabpanel"
+                            aria-labelledby="operationsMenuCategoryTab" hidden>
+                            <div class="sidebar-menu-subtabs" aria-label="Operations entries">
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="terminalConfiguratorBtn" type="button">Terminal Configurator</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="toolProposalsBtn" type="button">Tool Proposals</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="toolApprovalsBtn" type="button">Tool Approvals</button>
+                            </div>
+                        </section>
+                        <section class="sidebar-menu-category-panel" id="peopleMemoryMenuPanel"
+                            data-sidebar-menu-panel="people-memory" role="tabpanel"
+                            aria-labelledby="peopleMemoryMenuCategoryTab" hidden>
+                            <div class="sidebar-menu-subtabs" aria-label="People and memory entries">
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="manageUsersBtn" type="button">Manage Users</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="residentManagerBtn" type="button">Resident Manager</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="memoryPalaceBtn" type="button" disabled>Memory Palace</button>
+                            </div>
+                        </section>
+                    </div>
+                </nav>          </nav>
             </div>
         </div>
         <main class="main">

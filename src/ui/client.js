@@ -78,19 +78,16 @@ document.addEventListener("keydown", event => {
 
 const chatWorkspacePanel = document.getElementById("chatWorkspacePanel");
 const socialWorkspacePanel = document.getElementById("socialWorkspacePanel");
-const chatWorkspaceTab = document.getElementById("chatWorkspaceTab");
 const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
 
-function setWorkspaceMode(mode) {
+function setWorkspaceMode(mode, { closeMenu = true } = {}) {
     const next = mode === "social" && currentAccessRole ? "social" : "chat";
     activeWorkspaceMode = next;
     chatWorkspacePanel.hidden = next !== "chat";
     socialWorkspacePanel.hidden = next !== "social";
-    chatWorkspaceTab.classList.toggle("is-active", next === "chat");
     socialWorkspaceTab.classList.toggle("is-active", next === "social");
-    chatWorkspaceTab.setAttribute("aria-current", next === "chat" ? "page" : "false");
     socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
-    closeSidebarMenu();
+    if (closeMenu) closeSidebarMenu();
     if (next === "social") {
         setHumanInteractionEngaged(false);
         socialWorkspace?.show();
@@ -99,7 +96,6 @@ function setWorkspaceMode(mode) {
     }
 }
 
-chatWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("chat"));
 socialWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("social"));
 
 function setAccessRole(role) {
@@ -111,11 +107,10 @@ function setAccessRole(role) {
     }
     socialWorkspace?.setRole(currentAccessRole);
     const ownerOnlyIds = [
-        "houseAdminMenuSection", "houseAdminMenuLabel",
-        "houseOperationsMenuSection", "houseOperationsMenuLabel",
-        "housePeopleMenuSection", "housePeopleMenuLabel",
-        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
-        "toolApprovalsBtn", "residentManagerBtn", "directoryAccessManagerBtn", "memoryPalaceBtn", "addResidentBtn",
+        "houseMenuCategoryTab", "operationsMenuCategoryTab", "peopleMemoryMenuCategoryTab",
+        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "directoryAccessManagerBtn",
+        "terminalConfiguratorBtn", "toolProposalsBtn", "toolApprovalsBtn",
+        "manageUsersBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus", "doctorReportNotifications"
     ];
@@ -123,6 +118,7 @@ function setAccessRole(role) {
         const element = document.getElementById(id);
         if (element) element.hidden = currentAccessRole !== "owner";
     }
+    setSidebarMenuCategory("workspace");
     if (currentAccessRole === "owner") {
         void loadDoctorReports();
     } else {
@@ -175,6 +171,50 @@ sidebarMenuToggle?.addEventListener("click", () => {
     setSidebarMenuOpen(!expanded);
 });
 
+const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-category]") || [])];
+const sidebarMenuCategoryPanels = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-panel]") || [])];
+
+function setSidebarMenuCategory(category) {
+    if (category !== "workspace" && currentAccessRole !== "owner") return false;
+    const selectedTab = sidebarMenuCategoryTabs.find(tab => tab.dataset.sidebarMenuCategory === category);
+    if (!selectedTab || selectedTab.hidden) return false;
+    for (const tab of sidebarMenuCategoryTabs) {
+        const selected = tab === selectedTab;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+    }
+    for (const panel of sidebarMenuCategoryPanels) {
+        panel.hidden = panel.dataset.sidebarMenuPanel !== category;
+    }
+    return true;
+}
+
+function activateSidebarMenuCategory(tab) {
+    const category = tab?.dataset.sidebarMenuCategory;
+    if (!setSidebarMenuCategory(category)) return;
+    // Chat & Work is the permanent base workspace, not a redundant menu item.
+    // Choosing Workspace returns to it; Social remains a secondary workspace tab.
+    if (category === "workspace") setWorkspaceMode("chat", { closeMenu: false });
+}
+
+for (const tab of sidebarMenuCategoryTabs) {
+    tab.addEventListener("click", () => activateSidebarMenuCategory(tab));
+    tab.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const visibleTabs = sidebarMenuCategoryTabs.filter(item => !item.hidden);
+        const currentIndex = visibleTabs.indexOf(tab);
+        if (currentIndex < 0) return;
+        event.preventDefault();
+        const nextIndex = event.key === "Home" ? 0
+            : event.key === "End" ? visibleTabs.length - 1
+            : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
+        const nextTab = visibleTabs[nextIndex];
+        activateSidebarMenuCategory(nextTab);
+        nextTab.focus();
+    });
+}
+setSidebarMenuCategory("workspace");
+
 sidebarMenu?.addEventListener("click", event => {
     if (event.target === sidebarMenu) {
         closeSidebarMenu({ restoreFocus: true });
@@ -182,6 +222,7 @@ sidebarMenu?.addEventListener("click", event => {
     }
     const action = event.target.closest("button");
     if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
+    if (action.hasAttribute("data-sidebar-menu-category")) return;
     closeSidebarMenu({ restoreFocus: true });
 });
 
