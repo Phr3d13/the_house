@@ -5779,6 +5779,12 @@ export class HouseAPI {
         // Build the prompt snapshot only after this turn owns the resident FIFO
         // slot. Earlier turns have now settled; later queued messages are
         // excluded by the exact current-message boundary in House context.
+        const temporalContext = this.getHouseTemporalContext();
+        const currentHumanUser = actor?.kind === 'user'
+          ? this.storage.getHouseUser(actor.subjectId) : null;
+        const humanTemporalContext = currentHumanUser?.time_zone
+          ? createHouseTemporalContext({ now: temporalContext.timestamp_utc, timeZone: currentHumanUser.time_zone })
+          : null;
         const houseContext = this.runtime?.requiresHouseContext === true
           ? buildHouseResidentContext({
               storage: this.storage,
@@ -5787,7 +5793,8 @@ export class HouseAPI {
               currentMessageId: userMessage.id,
               turnId: turn.id,
               lifecycleWorkItem: runtimeOptions.lifecycleWorkItem || null,
-              temporalContext: this.getHouseTemporalContext(),
+              temporalContext,
+              humanTemporalContext,
             })
           : null;
         // House admission has completed and the adapter is about to receive
