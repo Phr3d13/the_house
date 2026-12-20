@@ -7,6 +7,7 @@ const read = path => readFile(new URL("../" + path, import.meta.url), "utf8");
 test("built-in WebUI keeps Social Oversight inside the unified menu without replacing resident chat", async () => {
   const html = await read("index.html");
   const client = await read("src/ui/client.js");
+  const social = await read("src/ui/social-workspace.js");
   assert.match(html, /id="chatWorkspacePanel"/);
   assert.match(html, /id="socialWorkspaceRoot"/);
   assert.match(html, /id="socialWorkspaceTab"/);
@@ -15,11 +16,13 @@ test("built-in WebUI keeps Social Oversight inside the unified menu without repl
   assert.equal(html.includes('id="socialWorkspacePanel"'), false);
   assert.match(client, /new HouseSocialWorkspace/);
   assert.ok(client.includes('function setSocialMenuOpen(open)'));
-  assert.ok(client.includes('Social Oversight') || client.includes('Social Oversight'),
+  assert.ok(social.includes('this.role === "owner" ? "Social Oversight" : "Social"'),
     'owner navigation retains the dedicated Social Oversight destination');
   assert.ok(client.includes('setSocialMenuOpen(socialWorkspaceRoot?.hidden !== false)'));
   assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count remains on the Social menu entry");
-  assert.ok(client.includes('if (!expanded) setSocialMenuOpen(false)'), "closing navigation hides Social without touching Chat & Work");
+  assert.ok(client.includes('if (!expanded) {'));
+  assert.ok(client.includes('setSocialMenuOpen(false)'), "closing navigation hides Social without touching Chat & Work");
+  assert.ok(client.includes('clearSidebarMenuDestination()'), "closing navigation clears any embedded admin view");
   assert.ok(client.includes('socialWorkspaceRoot?.contains(action)'), "interacting with Social keeps the unified menu open");
   assert.equal(client.includes("setWorkspaceMode("), false, "Social never swaps out the resident chat workspace");
   assert.ok(client.includes('socialWorkspaceEventTypes'), "the existing House stream subscribes to Social events");

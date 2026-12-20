@@ -117,7 +117,8 @@ test('server navigation uses category tabs and a second row of destination tabs'
     'manageUsersModal', 'residentManagerModal', 'memoryPalaceModal']) {
     assert.ok(client.includes('modalId: "' + modalId + '"'), modalId + ' is embedded in the unified navigation');
   }
-  assert.ok(client.includes('if (action.id === "socialWorkspaceTab" || socialWorkspaceRoot?.contains(action)) return;'));
+  assert.ok(client.includes('if (action.id === "socialWorkspaceTab") {'));
+  assert.ok(client.includes('if (socialWorkspaceRoot?.contains(action)) return;'));
   assert.ok(!client.includes('setWorkspaceMode('), 'Social does not replace Chat & Work');
   assert.ok(client.includes('if (action.hasAttribute("data-sidebar-menu-category")) return;'));
   assert.ok(client.includes('button[data-sidebar-menu-entry]'));
