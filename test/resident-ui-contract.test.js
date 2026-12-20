@@ -36,6 +36,8 @@ test('Directory Access explains capability-specific write approval', () => {
   assert.match(html, /Markdown-only writer does not/i);
   assert.match(directoryUi, /general workspace writes require one-use owner approval per invocation/i);
   assert.match(directoryUi, /Markdown-only writer does not/i);
+  assert.match(directoryUi, /\['read_write', 'Read & write'\]/);
+  assert.doesNotMatch(directoryUi, /Read & write \(approval required\)/);
 });
 
 test('server UI attributes persisted and live tool notices to their originating resident', () => {
