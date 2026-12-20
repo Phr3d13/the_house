@@ -1387,6 +1387,16 @@ const residentManagerModal = document.getElementById("residentManagerModal");
 const residentManagerList = document.getElementById("residentManagerList");
 const residentManagerStatus = document.getElementById("residentManagerStatus");
 const residentManagerSearch = document.getElementById("residentManagerSearch");
+const residentImportFileInput = document.getElementById("residentImportFileInput");
+const residentImportChooseFileBtn = document.getElementById("residentImportChooseFileBtn");
+const residentImportClearBtn = document.getElementById("residentImportClearBtn");
+const residentImportStatus = document.getElementById("residentImportStatus");
+const residentImportPreview = document.getElementById("residentImportPreview");
+let residentImportPreviewData = null;
+let residentImportSourceFile = null;
+let residentImportBusy = false;
+const residentImportSelectedIds = new Set();
+const residentImportChoices = new Map();
 let residentManagerReturnPending = false;
 const toolProposalsBtn = document.getElementById("toolProposalsBtn");
 const toolProposalsModal = document.getElementById("toolProposalsModal");
@@ -3143,6 +3153,292 @@ function renderResidentManager() {
         residentManagerStatus.textContent = filtered.length === residents.length
             ? residents.length + " resident(s)"
             : filtered.length + " of " + residents.length + " resident(s)";
+    }
+}
+
+
+function residentImportChoiceFor(resident) {
+    const existing = residentImportChoices.get(resident.id);
+    if (existing) return existing;
+    const exactId = resident.conflicts?.exact_id_match;
+    const sameName = resident.conflicts?.same_name_matches || [];
+    const action = exactId ? "skip" : sameName.length ? "import_alongside" : "import";
+    const defaultName = (sameName.length || exactId)
+        ? String(resident.name || "Resident") + " (Imported)"
+        : String(resident.name || "Resident");
+    const choice = { action, name: defaultName };
+    residentImportChoices.set(resident.id, choice);
+    return choice;
+}
+
+function renderResidentImportPreview() {
+    if (!residentImportPreview) return;
+    residentImportPreview.replaceChildren();
+    residentImportPreview.hidden = !residentImportPreviewData;
+    if (!residentImportPreviewData) {
+        if (residentImportClearBtn) residentImportClearBtn.hidden = true;
+        return;
+    }
+    if (residentImportClearBtn) residentImportClearBtn.hidden = false;
+
+    const data = residentImportPreviewData;
+    const summary = document.createElement("div");
+    summary.className = "resident-import-summary";
+    const summaryItems = [
+        String(data.source_file_name || "Selected database"),
+        "House schema: " + String(data.schema?.source_version || "unknown") + " (" + String(data.schema?.compatibility || "unknown") + ")",
+        String(data.resident_count) + " resident(s) found",
+        data.schema?.integrity?.ok ? "SQLite integrity check passed" : "SQLite integrity needs review",
+    ];
+    for (const value of summaryItems) {
+        const item = document.createElement("span");
+        item.textContent = value;
+        summary.appendChild(item);
+    }
+    residentImportPreview.appendChild(summary);
+
+    if (Array.isArray(data.warnings) && data.warnings.length) {
+        const warnings = document.createElement("ul");
+        warnings.className = "resident-import-warning-list";
+        for (const warning of data.warnings) {
+            const item = document.createElement("li");
+            item.textContent = warning;
+            warnings.appendChild(item);
+        }
+        residentImportPreview.appendChild(warnings);
+    }
+
+    const selectionBar = document.createElement("div");
+    selectionBar.className = "resident-import-selection-actions";
+    const selectedCount = document.createElement("span");
+    selectedCount.className = "resident-import-resident-meta";
+    selectedCount.textContent = residentImportSelectedIds.size + " of " + data.residents.length + " resident(s) selected";
+    const selectAll = document.createElement("button");
+    selectAll.type = "button";
+    selectAll.className = "btn btn-secondary";
+    selectAll.textContent = "Select all";
+    selectAll.addEventListener("click", () => {
+        for (const resident of data.residents) residentImportSelectedIds.add(resident.id);
+        renderResidentImportPreview();
+    });
+    const selectNone = document.createElement("button");
+    selectNone.type = "button";
+    selectNone.className = "btn btn-secondary";
+    selectNone.textContent = "Select none";
+    selectNone.addEventListener("click", () => {
+        residentImportSelectedIds.clear();
+        renderResidentImportPreview();
+    });
+    selectionBar.append(selectedCount, selectAll, selectNone);
+    residentImportPreview.appendChild(selectionBar);
+
+    const relationshipByResident = new Map(
+        (data.relationship_preview || []).map(item => [item.resident_id, item]),
+    );
+    const residentsInSource = new Map(data.residents.map(resident => [resident.id, resident]));
+    const list = document.createElement("div");
+    list.className = "resident-import-residents";
+
+    for (const resident of data.residents) {
+        const card = document.createElement("div");
+        card.className = "resident-import-resident";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = residentImportSelectedIds.has(resident.id);
+        checkbox.setAttribute("aria-label", "Select " + resident.name + " for import");
+        checkbox.addEventListener("change", () => {
+            if (checkbox.checked) residentImportSelectedIds.add(resident.id);
+            else residentImportSelectedIds.delete(resident.id);
+            renderResidentImportPreview();
+        });
+
+        const main = document.createElement("div");
+        main.className = "resident-import-resident-main";
+        const title = document.createElement("div");
+        title.className = "resident-import-resident-title";
+        title.textContent = resident.name || "Unnamed resident";
+        const meta = document.createElement("div");
+        meta.className = "resident-import-resident-meta";
+        meta.textContent = resident.id + " · " + (resident.status || "status not recorded");
+        main.append(title, meta);
+
+        const exactId = resident.conflicts?.exact_id_match;
+        const sameNames = resident.conflicts?.same_name_matches || [];
+        const conflict = document.createElement("div");
+        conflict.className = "resident-import-conflict";
+        if (exactId) {
+            conflict.dataset.kind = "error";
+            conflict.textContent = "Resident ID already exists in this House as “" + exactId.name +
+                "”. Importing requires a new destination ID; it will not overwrite the existing resident.";
+        } else if (sameNames.length) {
+            conflict.dataset.kind = "warning";
+            conflict.textContent = "A resident with this name already exists: " +
+                sameNames.map(item => item.name).join(", ") +
+                ". They are separate identities; import alongside with a new display name or skip.";
+        } else {
+            conflict.textContent = "No resident ID or display-name conflict found.";
+        }
+        main.appendChild(conflict);
+
+        const choice = residentImportChoiceFor(resident);
+        const choiceLabel = document.createElement("label");
+        choiceLabel.className = "resident-import-reference";
+        choiceLabel.textContent = "Duplicate handling";
+        const choiceSelect = document.createElement("select");
+        choiceSelect.className = "form-input";
+        const options = exactId
+            ? [
+                ["skip", "Skip — ID already exists"],
+                ["import_as_new", "Import as a separate resident with a new ID"],
+            ]
+            : sameNames.length
+                ? [
+                    ["import_alongside", "Import alongside with a new name"],
+                    ["skip", "Skip this resident"],
+                ]
+                : [
+                    ["import", "Import this resident"],
+                    ["skip", "Skip this resident"],
+                ];
+        for (const optionData of options) {
+            const option = document.createElement("option");
+            option.value = optionData[0];
+            option.textContent = optionData[1];
+            choiceSelect.appendChild(option);
+        }
+        choiceSelect.value = choice.action;
+        choiceSelect.addEventListener("change", () => {
+            choice.action = choiceSelect.value;
+            renderResidentImportPreview();
+        });
+        choiceLabel.appendChild(choiceSelect);
+        main.appendChild(choiceLabel);
+
+        if (choice.action === "import_alongside" || choice.action === "import_as_new") {
+            const nameLabel = document.createElement("label");
+            nameLabel.className = "resident-import-reference";
+            nameLabel.textContent = "Destination display name";
+            const nameInput = document.createElement("input");
+            nameInput.className = "form-input";
+            nameInput.type = "text";
+            nameInput.maxLength = 100;
+            nameInput.value = choice.name;
+            nameInput.addEventListener("input", () => { choice.name = nameInput.value; });
+            nameLabel.appendChild(nameInput);
+            main.appendChild(nameLabel);
+        }
+
+        card.append(checkbox, main);
+
+        const relation = relationshipByResident.get(resident.id);
+        if (relation?.related_residents?.length) {
+            const details = document.createElement("details");
+            details.className = "resident-import-related";
+            const summaryLabel = document.createElement("summary");
+            summaryLabel.textContent = relation.related_residents.length + " related source resident(s)";
+            details.appendChild(summaryLabel);
+            const relatedList = document.createElement("div");
+            relatedList.className = "resident-import-related-list";
+            for (const related of relation.related_residents) {
+                const item = document.createElement("div");
+                item.className = "resident-import-reference";
+                const alsoSelected = residentsInSource.has(related.resident_id) &&
+                    residentImportSelectedIds.has(related.resident_id);
+                const includedInScan = residentsInSource.has(related.resident_id);
+                const refs = (related.references || []).map(ref => ref.label || ref.kind).filter(Boolean);
+                const destinationMatches = related.destination_matches || {};
+                const candidateNames = [
+                    ...(destinationMatches.exact_id_match ? [destinationMatches.exact_id_match] : []),
+                    ...(destinationMatches.same_name_matches || []),
+                ].map(match => match.name + " (" + match.id + ")");
+                const sourceState = includedInScan
+                    ? (alsoSelected ? "also selected for this batch" : "present in source file; select it to retain the relationship within this batch")
+                    : "not selected in this source preview";
+                item.textContent = (related.name || "Unknown source resident") + " — " + sourceState +
+                    ". " + (refs.join("; ") || "Resident reference") +
+                    (candidateNames.length
+                        ? " · Possible destination match: " + candidateNames.join(", ")
+                        : " · No same-name destination match found");
+                relatedList.appendChild(item);
+            }
+            details.appendChild(relatedList);
+            card.appendChild(details);
+        }
+        if (relation?.truncated) {
+            const note = document.createElement("div");
+            note.className = "resident-import-reference";
+            note.textContent = "Additional related residents were omitted from this preview.";
+            card.appendChild(note);
+        }
+        list.appendChild(card);
+    }
+    residentImportPreview.appendChild(list);
+
+    const footer = document.createElement("div");
+    footer.className = "resident-import-footer";
+    const note = document.createElement("span");
+    note.className = "resident-import-future-note";
+    note.textContent = "Preview only. No resident data, memories, relationships, or permissions have been written.";
+    const importButton = document.createElement("button");
+    importButton.type = "button";
+    importButton.className = "btn btn-primary";
+    importButton.disabled = true;
+    importButton.textContent = "Import selected residents (" + residentImportSelectedIds.size + ")";
+    importButton.title = "The transactional importer is a later phase; this preview does not write data.";
+    footer.append(note, importButton);
+    residentImportPreview.appendChild(footer);
+}
+
+function clearResidentImportPreview() {
+    residentImportPreviewData = null;
+    residentImportSourceFile = null;
+    residentImportSelectedIds.clear();
+    residentImportChoices.clear();
+    if (residentImportFileInput) residentImportFileInput.value = "";
+    if (residentImportStatus) residentImportStatus.textContent = "";
+    renderResidentImportPreview();
+}
+
+async function scanResidentImportFile(file) {
+    if (!file || residentImportBusy) return;
+    if (!/[.](db|sqlite|sqlite3)$/i.test(file.name || "")) {
+        if (residentImportStatus) residentImportStatus.textContent = "Choose a House .db, .sqlite, or .sqlite3 file.";
+        return;
+    }
+    residentImportBusy = true;
+    residentImportPreviewData = null;
+    residentImportSelectedIds.clear();
+    residentImportChoices.clear();
+    residentImportSourceFile = file;
+    renderResidentImportPreview();
+    if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = true;
+    if (residentImportStatus) residentImportStatus.textContent =
+        "Uploading " + file.name + " (" + (file.size / (1024 * 1024)).toFixed(1) + " MiB) for read-only scanning…";
+    try {
+        const response = await apiFetch(API_BASE_URL + "/resident-import/scan", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/octet-stream",
+                "X-House-Upload-Name": file.name,
+            },
+            body: file,
+        });
+        const result = await response.json();
+        if (!response.ok || result.success !== true || !result.data) {
+            throw new Error(result.error || "Database scan failed (" + response.status + ")");
+        }
+        residentImportPreviewData = result.data;
+        if (residentImportStatus) {
+            residentImportStatus.textContent = result.data.resident_count + " resident(s) discovered in " +
+                (result.data.source_file_name || file.name) + ". Select the residents to include in a future import.";
+        }
+        renderResidentImportPreview();
+    } catch (error) {
+        if (residentImportStatus) residentImportStatus.textContent = "Database scan failed: " + error.message;
+        throw error;
+    } finally {
+        residentImportBusy = false;
+        if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = false;
     }
 }
 
