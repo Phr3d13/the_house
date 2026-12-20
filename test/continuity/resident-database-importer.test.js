@@ -203,6 +203,22 @@ test('transactional import preserves selected resident history, remaps collision
     ],
   };
 
+  const sourceBytesForScan = await readFile(source.databasePath);
+  const scanResponse = await fetch(baseUrl + '/api/v1/resident-import/scan', {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/octet-stream',
+      'X-House-Upload-Name': 'source-house.db',
+    },
+    body: sourceBytesForScan,
+  });
+  assert.equal(scanResponse.status, 200);
+  const scanResult = await scanResponse.json();
+  assert.equal(scanResult.success, true);
+  assert.equal(scanResult.data.import_compatibility.supported, true);
+  assert.equal(scanResult.data.import_compatibility.source_schema_version, '1.44.0');
+
   const response = await importFile(baseUrl, source, plan);
   assert.equal(response.status, 200);
   const result = await response.json();
