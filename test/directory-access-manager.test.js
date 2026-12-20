@@ -240,6 +240,45 @@ test('Markdown workspace writer respects the directory write grant without owner
   });
 });
 
+test('Markdown writer rechecks read_write directory access at the execution boundary', async () => {
+  await withTempDirectory(async parent => {
+    const root = path.join(parent, 'share');
+    await mkdir(root);
+    let permission = 'read_write';
+    const storage = {
+      getResident: id => id === 'resident-workspace' ? { id, name: 'Jarvis', status: 'active' } : null,
+      isResidentCapabilityEnabled: (id, capability) =>
+        id === 'resident-workspace' && capability === 'house_workspace_write_markdown',
+      addAgencyActivity: () => {},
+    };
+    const directoryAccessManager = {
+      resolveResidentAccess: async (residentId, directoryId, { write = false } = {}) => {
+        assert.equal(residentId, 'resident-workspace');
+        assert.equal(directoryId, 'share-a');
+        if (write && permission !== 'read_write') throw new Error('Resident has read-only access');
+        return {
+          selectionRequired: false,
+          directory: { id: 'share-a', name: 'Shared project', permission },
+          tools: createWorkspaceTools({ rootDir: root }),
+        };
+      },
+    };
+    const executor = new ToolExecutor({ storage, directoryAccessManager });
+    const result = await executor.executeResidentCapability(
+      'resident-workspace',
+      'house_workspace_write_markdown',
+      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# should not be written\\n' },
+      createResidentPrincipal('resident-workspace'),
+      null,
+      { onExecutionStarting: async () => { permission = 'read'; } },
+    );
+
+    assert.equal(result.success, false);
+    assert.match(result.error, /read-only/);
+    await assert.rejects(readFile(path.join(root, 'notes.md')));
+  });
+});
+
 test('protected descendants remain excluded when an ancestor directory is shared', async () => {
   await withTempDirectory(async parent => {
     const root = path.join(parent, 'shared-home');

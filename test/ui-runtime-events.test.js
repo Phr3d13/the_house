@@ -122,9 +122,13 @@ test('SSE reconnect preserves the visible prefix while restoring the durable ser
   assert.match(source, /if \(eventStreamHasOpened\) \{[\s\S]*?for \(const stream of liveTurnStreams\.values\(\)\) \{[\s\S]*?stream\.statusLabel = "Restoring saved live output…";[\s\S]*?renderLiveStream\(stream\)/);
 });
 
-test('resident sidebar labels lifecycle separately from presence and runtime health', () => {
-  assert.match(source, /\? "Active"[\s\S]*?\? "Deactivated"/);
-  assert.match(source, /House participation state, not online presence, live activity, autonomy, or runtime health/);
+test('resident sidebar uses the status slot for live activity and only flags deactivation', () => {
+  assert.match(source, /const lifecycleState = residentLifecycleStates\.get\(resident\.id\) \|\| null/);
+  assert.match(source, /const currentStatus = resident\.status === "deactivated"[\s\S]*?residentLifecycleLabel\(lifecycleState\)/);
+  assert.match(source, /residentLifecycleLabel\(state\)[\s\S]*?state\.live_turn_status && liveLabels\[state\.live_turn_status\]/);
+  assert.doesNotMatch(source, /Participation: \$\{escapeHtml\(lifecycleLabel\)\}/);
+  assert.match(source, /function residentPauseLabel\(state\)/);
+  assert.match(source, /className = "resident-pause-indicator"/);
 });
 
 test('resident lifecycle labels refresh quietly without relying on activity events', () => {

@@ -1616,6 +1616,14 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
   border-color: var(--house-primary, #4a90d9);
 }
 .resident-autonomy.disabled { color: var(--house-muted, #888); background: transparent; border-color: var(--house-border, #333); }
+.resident-pause-indicator {
+  width: fit-content; margin-top: 2px; padding: 2px 7px;
+  border: 1px solid #6a542d; border-radius: 999px;
+  color: #e7c17a; background: #2b2418; font-size: .68rem; font-weight: 650;
+}
+.resident-pause-indicator[data-kind="safety"] {
+  border-color: #713d3d; color: #ffb0a8; background: #321f1f;
+}
 .add-resident-btn {
   min-height: 42px; margin: 8px 12px 13px; border: 1px dashed var(--house-border, #444);
   border-radius: var(--house-radius-sm); background: transparent; color: var(--house-text, #e0e0e0);
@@ -2600,7 +2608,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 Paths are resolved by the House server, not the browser. Directory grants are additive to each resident's existing House workspace capability grants; they do not enable capabilities themselves.
                 Hidden/private House data, credentials, model stores, dependencies, generated files, and symlinks are excluded or rejected. Active directory roots may not overlap:
                 disable an existing broader share before adding a nested one. Removing a share never deletes files.
-                Read/write permission still requires one-use owner approval for every file change.
+                Read/write grants folder access, but approval depends on the writing capability: general workspace writes require one-use owner approval per invocation; the Markdown-only writer does not.
             </p>
             <div class="resident-manager-status" id="directoryAccessManagerStatus" role="status" aria-live="polite"></div>
             <div class="resident-manager-list" id="directoryAccessManagerList" aria-live="polite">

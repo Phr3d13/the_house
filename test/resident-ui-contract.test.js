@@ -5,15 +5,39 @@ import { readFile } from 'node:fs/promises';
 const ui = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const api = await readFile(new URL('../src/api/v1.js', import.meta.url), 'utf8');
+const directoryUi = await readFile(new URL('../src/ui/directory-access-manager.js', import.meta.url), 'utf8');
 
-test('server distinguishes owner pauses from House safety holds in resident status', () => {
+test('resident cards prioritize live activity and show pause state separately', () => {
+  assert.match(ui, /function residentPauseLabel\(state\)/);
+  assert.match(ui, /resident-pause-indicator/);
   assert.match(ui, /Paused by owner/);
   assert.match(ui, /Paused by House/);
   assert.match(ui, /provider outcome needs review/);
-  assert.match(ui, /action === "resume" && activeSystemHold/);
-  assert.match(ui, /state.live_turn_status && liveLabels\[state.live_turn_status\]/);
   assert.match(ui, /capability outcome needs review/);
+  assert.match(ui, /action === "resume" && activeSystemHold/);
   assert.match(ui, /This is an owner pause and will not page the Doctor/);
+  assert.match(ui, /currentStatus = resident\.status === "deactivated"/);
+  assert.doesNotMatch(ui, /Participation: \$\{escapeHtml\(lifecycleLabel\)\}/);
+
+  const statusStart = ui.indexOf('function residentLifecycleLabel(state)');
+  const pauseStart = ui.indexOf('function residentPauseLabel(state)', statusStart);
+  const statusLogic = ui.slice(statusStart, pauseStart);
+  assert.ok(statusStart >= 0 && pauseStart > statusStart);
+  assert.match(statusLogic, /if \(state\.live_turn_status && liveLabels\[state\.live_turn_status\]\)/);
+  assert.ok(
+    statusLogic.indexOf('if (state.live_turn_status') < statusLogic.indexOf('if (state.scheduler?.inference_queued'),
+    'live turn activity must win over background lifecycle status',
+  );
+  assert.doesNotMatch(statusLogic, /Paused by owner|Paused by House/);
+});
+
+test('Directory Access explains capability-specific write approval', () => {
+  assert.match(html, /general workspace writes require one-use owner approval per invocation/i);
+  assert.match(html, /Markdown-only writer does not/i);
+  assert.match(directoryUi, /general workspace writes require one-use owner approval per invocation/i);
+  assert.match(directoryUi, /Markdown-only writer does not/i);
+  assert.match(directoryUi, /\['read_write', 'Read & write'\]/);
+  assert.doesNotMatch(directoryUi, /Read & write \(approval required\)/);
 });
 
 test('server UI attributes persisted and live tool notices to their originating resident', () => {

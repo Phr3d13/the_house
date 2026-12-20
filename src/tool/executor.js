@@ -837,7 +837,7 @@ export class ToolExecutor {
         workspaceAccess = await this.directoryAccessManager.resolveResidentAccess(
           residentId,
           args.directory_id,
-          { write: capability === 'house_workspace_write' },
+          { write: ['house_workspace_write', 'house_workspace_write_markdown'].includes(capability) },
         );
         if (workspaceAccess.selectionRequired) {
           throw markNotExecuted(new Error(workspaceAccess.message));
