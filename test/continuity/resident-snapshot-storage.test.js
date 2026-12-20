@@ -123,9 +123,11 @@ test('replaying an identical trigger is idempotent and does not add another snap
   );
 
   const first = storage.createResidentSnapshot(input);
+  storage.getDatabase().prepare('DELETE FROM house_runtime_events WHERE event_id = ?')
+    .run('snapshot-idempotent-event');
   const replay = storage.createResidentSnapshot(input);
   assert.equal(first.created, true);
-  assert.equal(replay.created, false);
+  assert.equal(replay.created, false, 'an identical retry remains idempotent after journal retention prunes its source event');
   assert.equal(replay.snapshot.id, first.snapshot.id);
   assert.equal(Number(storage.getDatabase().prepare(
     'SELECT COUNT(*) AS total FROM house_resident_snapshots WHERE resident_id = ?',
@@ -148,6 +150,9 @@ test('snapshot storage rejects foreign, missing, and future source-event referen
   assert.throws(() => storage.createResidentSnapshot(snapshotInput(
     'snapshot-owner-b', 'snapshot-owner-b-event', eventA,
   )), /behind one of its source events/);
+  assert.throws(() => storage.createResidentSnapshot(snapshotInput(
+    'snapshot-owner-b', 'snapshot-owner-b-event', eventB + 1,
+  )), /ahead of the House event journal/);
   assert.equal(Number(storage.getDatabase().prepare(
     'SELECT COUNT(*) AS total FROM house_resident_snapshots',
   ).get().total), 0);
