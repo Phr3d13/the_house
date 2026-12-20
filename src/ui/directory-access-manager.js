@@ -113,7 +113,7 @@ export function mountDirectoryAccessManager({
       const accessSection = node('div', 'resident-manager-prompt');
       const accessHeading = node('strong', '', 'Resident access');
       const accessNote = node('p', 'resident-editor-section-description',
-        'No access is granted unless a permission is selected. Read/write still requires the existing one-use owner approval for each file change.');
+        'No access is granted unless a permission is selected. Read/write grants folder access, but approval depends on the writing capability: general workspace writes require one-use owner approval per invocation; the Markdown-only writer does not.');
       accessSection.append(accessHeading, accessNote);
 
       const grants = Array.isArray(directory.grants) ? directory.grants : [];
