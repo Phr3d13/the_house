@@ -4,17 +4,22 @@ import { readFile } from "node:fs/promises";
 
 const read = path => readFile(new URL("../" + path, import.meta.url), "utf8");
 
-test("built-in WebUI exposes a separate Social workspace without mixing it into resident chat", async () => {
+test("built-in WebUI keeps Social Oversight inside the unified menu without replacing resident chat", async () => {
   const html = await read("index.html");
   const client = await read("src/ui/client.js");
   assert.match(html, /id="chatWorkspacePanel"/);
-  assert.match(html, /id="socialWorkspacePanel"/);
   assert.match(html, /id="socialWorkspaceRoot"/);
   assert.match(html, /id="socialWorkspaceTab"/);
+  assert.match(html, /id="workspaceMenuPanel"/);
+  assert.match(html, /<div class="sidebar-menu-social-root" id="socialWorkspaceRoot" hidden><\/div>/);
+  assert.equal(html.includes('id="socialWorkspacePanel"'), false);
   assert.match(client, /new HouseSocialWorkspace/);
-  assert.ok(client.includes('socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social"'));
-  assert.match(client, /setHumanInteractionEngaged\(false\)/);
-  assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count is shown on the Social top-level tab");
+  assert.ok(client.includes('function setSocialMenuOpen(open)'));
+  assert.ok(client.includes('setSocialMenuOpen(socialWorkspaceRoot?.hidden !== false)'));
+  assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count remains on the Social menu entry");
+  assert.ok(client.includes('if (!expanded) setSocialMenuOpen(false)'), "closing navigation hides Social without touching Chat & Work");
+  assert.ok(client.includes('socialWorkspaceRoot?.contains(action)'), "interacting with Social keeps the unified menu open");
+  assert.equal(client.includes("setWorkspaceMode("), false, "Social never swaps out the resident chat workspace");
   assert.ok(client.includes('socialWorkspaceEventTypes'), "the existing House stream subscribes to Social events");
   for (const eventType of [
     "social.contact_request.withdrawn", "social.contact_request.expired",

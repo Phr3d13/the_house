@@ -26,7 +26,6 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 let socialWorkspace = null;
-let activeWorkspaceMode = "chat";
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -76,19 +75,16 @@ document.addEventListener("keydown", event => {
 });
 
 
-const chatWorkspacePanel = document.getElementById("chatWorkspacePanel");
-const socialWorkspacePanel = document.getElementById("socialWorkspacePanel");
 const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
+const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
 
-function setWorkspaceMode(mode, { closeMenu = true } = {}) {
-    const next = mode === "social" && currentAccessRole ? "social" : "chat";
-    activeWorkspaceMode = next;
-    chatWorkspacePanel.hidden = next !== "chat";
-    socialWorkspacePanel.hidden = next !== "social";
-    socialWorkspaceTab.classList.toggle("is-active", next === "social");
-    socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
-    if (closeMenu) closeSidebarMenu();
-    if (next === "social") {
+function setSocialMenuOpen(open) {
+    if (!socialWorkspaceRoot || !socialWorkspaceTab) return;
+    const visible = Boolean(open) && currentAccessRole !== null && !socialWorkspaceTab.hidden;
+    socialWorkspaceRoot.hidden = !visible;
+    socialWorkspaceTab.classList.toggle("is-active", visible);
+    socialWorkspaceTab.setAttribute("aria-current", visible ? "page" : "false");
+    if (visible) {
         setHumanInteractionEngaged(false);
         socialWorkspace?.show();
     } else {
@@ -96,16 +92,16 @@ function setWorkspaceMode(mode, { closeMenu = true } = {}) {
     }
 }
 
-socialWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("social"));
+socialWorkspaceTab?.addEventListener("click", () => {
+    setSocialMenuOpen(socialWorkspaceRoot?.hidden !== false);
+});
 
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
-    if (socialWorkspaceTab) {
-        socialWorkspaceTab.hidden = false;
-        socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social";
-    }
+    if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
+    setSocialMenuOpen(false);
     const ownerOnlyIds = [
         "houseMenuCategoryTab", "operationsMenuCategoryTab", "peopleMemoryMenuCategoryTab",
         "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "directoryAccessManagerBtn",
@@ -149,6 +145,7 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     sidebarMenu.hidden = !expanded;
     sidebarMenu.setAttribute("aria-hidden", String(!expanded));
     sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
+    if (!expanded) setSocialMenuOpen(false);
     const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
@@ -192,9 +189,7 @@ function setSidebarMenuCategory(category) {
 function activateSidebarMenuCategory(tab) {
     const category = tab?.dataset.sidebarMenuCategory;
     if (!setSidebarMenuCategory(category)) return;
-    // Chat & Work is the permanent base workspace, not a redundant menu item.
-    // Choosing Workspace returns to it; Social remains a secondary workspace tab.
-    if (category === "workspace") setWorkspaceMode("chat", { closeMenu: false });
+    if (category !== "workspace") setSocialMenuOpen(false);
 }
 
 for (const tab of sidebarMenuCategoryTabs) {
@@ -222,7 +217,8 @@ sidebarMenu?.addEventListener("click", event => {
     }
     const action = event.target.closest("button");
     if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
-    if (action.hasAttribute("data-sidebar-menu-category")) return;
+    if (action.hasAttribute("data-sidebar-menu-category") ||
+        action.id === "socialWorkspaceTab" || socialWorkspaceRoot?.contains(action)) return;
     closeSidebarMenu({ restoreFocus: true });
 });
 
@@ -327,7 +323,6 @@ async function apiFetch(input, init = {}) {
     return fetch(input, options);
 }
 
-const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
 socialWorkspace = new HouseSocialWorkspace({
     root: socialWorkspaceRoot,
     apiBaseUrl: API_BASE_URL,

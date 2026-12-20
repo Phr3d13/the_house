@@ -95,9 +95,9 @@
             display: flex;
             flex-direction: column;
             gap: 22px;
-            width: min(100%, 1840px);
-            height: min(86vh, 860px);
-            min-height: min(480px, calc(100vh - 24px));
+            width: min(100%, 1920px);
+            height: min(90vh, 1000px);
+            min-height: min(560px, calc(100vh - 24px));
             padding: clamp(18px, 2.5vw, 34px);
             overflow-y: auto;
             overscroll-behavior: contain;
@@ -206,6 +206,18 @@
         }
         .sidebar-menu-category-panels {
             min-height: 112px;
+        }
+        .sidebar-menu-social-root {
+            min-width: 0;
+            margin-top: 8px;
+            padding-top: 14px;
+            border-top: 1px solid var(--house-border, #383f49);
+        }
+        .sidebar-menu-social-root[hidden] {
+            display: none !important;
+        }
+        .sidebar-menu-social-root .house-social-shell {
+            padding: 0;
         }
         .sidebar-menu-category-panel[hidden] {
             display: none !important;
@@ -2037,6 +2049,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="socialWorkspaceTab"
                                     type="button" aria-current="false" hidden>Social</button>
                             </div>
+                            <div class="sidebar-menu-social-root" id="socialWorkspaceRoot" hidden></div>
                         </section>
                         <section class="sidebar-menu-category-panel" id="houseMenuPanel"
                             data-sidebar-menu-panel="house" role="tabpanel"
@@ -2067,7 +2080,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                             </div>
                         </section>
                     </div>
-                </nav>          </nav>
+                </nav>
             </div>
         </div>
         <main class="main">
@@ -2135,9 +2148,6 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     </div>
                 </div>
             </div>
-            </section>
-            <section id="socialWorkspacePanel" class="house-workspace-panel" hidden>
-                <div id="socialWorkspaceRoot"></div>
             </section>
         </main>
     </div>
