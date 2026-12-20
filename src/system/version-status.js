@@ -199,7 +199,11 @@ export class HouseVersionStatus {
       if (upstreamCommit) {
         status.upstream = {
           ...status.upstream,
-          ...upstreamCommit,
+          commit: upstreamCommit.sha,
+          short_commit: upstreamCommit.short_sha,
+          message: upstreamCommit.message,
+          committed_at: upstreamCommit.committed_at,
+          url: upstreamCommit.url || status.upstream.url,
           repository: this.repository,
           branch: this.branch,
         };
