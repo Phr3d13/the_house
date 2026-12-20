@@ -421,6 +421,71 @@ function readIntegrity(db) {
 }
 
 /**
+ * Run a read-only operation against an isolated, consistent staged copy.
+ * The source file is never opened by SQLite and the staged copy is always
+ * removed after the callback settles.
+ */
+export async function withStagedReadOnlyHouseDatabase(databasePath, callback) {
+  if (typeof databasePath !== 'string' || !databasePath.trim() || databasePath === ':memory:') {
+    throw scanError('INVALID_SOURCE_PATH', 'A filesystem path to a House SQLite database is required.');
+  }
+  if (typeof callback !== 'function') throw new TypeError('A staged database callback is required');
+  const resolvedPath = path.resolve(databasePath);
+  const initial = await inspectRegularFile(resolvedPath, { required: true });
+  if (!initial.exists) throw scanError('SOURCE_FILE_NOT_FOUND', 'The selected database file could not be found.');
+
+  let staged;
+  let db;
+  try {
+    staged = await stageConsistentCopy(resolvedPath);
+    try {
+      db = new sqlite.Database(staged.stagedPath, { readOnly: true, timeout: 1000 });
+      db.exec('PRAGMA query_only = ON');
+      db.exec('PRAGMA trusted_schema = OFF');
+      db.prepare('PRAGMA schema_version').get();
+      db.exec('BEGIN');
+    } catch (error) {
+      throw scanError('INVALID_SQLITE_DATABASE', 'The selected file could not be opened as a consistent SQLite database.', {
+        sqliteCode: error.code || null,
+      });
+    }
+    const tableNames = listTables(db);
+    const version = readSchemaVersion(db, tableNames);
+    const sourceHouseId = readSourceHouseId(db, tableNames);
+    const integrity = readIntegrity(db);
+    return await callback({
+      db,
+      tableNames,
+      schemaVersion: version.version,
+      schemaCompatibility: version.status,
+      sourceHouseId,
+      integrity,
+      staged: {
+        hasWal: staged.hasWal,
+        sourceBytes: staged.sourceBytes,
+        walBytes: staged.walBytes,
+      },
+    });
+  } catch (error) {
+    if (error instanceof ResidentDatabaseScanError || error instanceof TypeError) throw error;
+    if (isInvalidSqliteFileError(error)) {
+      throw scanError('INVALID_SQLITE_DATABASE', 'The selected file is not a readable SQLite database.');
+    }
+    throw scanError('STAGED_DATABASE_OPERATION_FAILED', 'The source database operation could not be completed safely.', {
+      causeCode: error.code || null,
+    });
+  } finally {
+    if (db) {
+      try { db.exec('ROLLBACK'); } catch {}
+      try { db.close(); } catch {}
+    }
+    if (staged?.stagingDirectory) {
+      try { await rm(staged.stagingDirectory, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
+/**
  * Inspect a staged House SQLite database without initializing House storage.
  *
  * The supplied file is never opened by SQLite. Its main file and WAL
