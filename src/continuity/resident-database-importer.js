@@ -291,7 +291,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
     const alreadyImported = [];
     const skipped = [];
     const residentRows = new Map();
-    const identityMap = {};
+    const identityMap = Object.create(null);
     const recordCounts = {};
     const recordIdMap = new Map();
 
@@ -390,6 +390,30 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
             });
           }
           mapResident(choice.sourceId, receipt.destination_resident_id);
+          // Rehydrate every record mapping recorded by the prior receipt. This
+          // lets a later batch reuse shared projects/conversations created by
+          // an earlier partial selection from the same source House.
+          for (const mapping of destinationDb.prepare(
+            'SELECT entity_table, source_id, destination_id ' +
+            'FROM house_resident_import_id_mappings WHERE receipt_id = ?',
+          ).all(receipt.id)) {
+            const key = mapKey(mapping.entity_table, mapping.source_id);
+            const existing = recordIdMap.get(key);
+            if (existing && existing.destinationId !== mapping.destination_id) {
+              fail('IMPORT_MAPPING_CONFLICT', 'Prior import receipts contain conflicting record ID mappings.', {
+                entity_table: mapping.entity_table,
+                source_id: mapping.source_id,
+              });
+            }
+            const entry = existing || {
+              table: mapping.entity_table,
+              sourceId: mapping.source_id,
+              destinationId: mapping.destination_id,
+              owners: new Set(),
+            };
+            entry.owners.add(choice.sourceId);
+            recordIdMap.set(key, entry);
+          }
           alreadyImported.push({
             source_resident_id: choice.sourceId,
             destination_resident_id: receipt.destination_resident_id,
@@ -505,13 +529,15 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           projectSourceId,
           [project.owner_resident_id, ...mappedMemberSourceIds],
         );
-        insert('house_projects', {
-          ...project,
-          id: destinationProjectId,
-          owner_resident_id: destinationOwnerId,
-          shared_context: sanitizedJsonString(project.shared_context),
-        });
-        recordCounts.house_projects = (recordCounts.house_projects || 0) + 1;
+        if (!destinationDb.prepare('SELECT 1 AS present FROM house_projects WHERE id = ?').get(destinationProjectId)) {
+          insert('house_projects', {
+            ...project,
+            id: destinationProjectId,
+            owner_resident_id: destinationOwnerId,
+            shared_context: sanitizedJsonString(project.shared_context),
+          });
+          recordCounts.house_projects = (recordCounts.house_projects || 0) + 1;
+        }
         for (const member of members) {
           const residentId = mappedResident(member.resident_id);
           if (!residentId) continue;
@@ -841,12 +867,14 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           row.id,
           [row.created_by_resident_id, ...mappedMemberSourceIds],
         );
-        insert('house_shared_conversations', {
-          ...row,
-          id: destinationConversationId,
-          created_by_resident_id: creator,
-        });
-        recordCounts.house_shared_conversations = (recordCounts.house_shared_conversations || 0) + 1;
+        if (!destinationDb.prepare('SELECT 1 AS present FROM house_shared_conversations WHERE id = ?').get(destinationConversationId)) {
+          insert('house_shared_conversations', {
+            ...row,
+            id: destinationConversationId,
+            created_by_resident_id: creator,
+          });
+          recordCounts.house_shared_conversations = (recordCounts.house_shared_conversations || 0) + 1;
+        }
         for (const member of members) {
           const residentId = mappedResident(member.resident_id);
           if (!residentId) continue;
@@ -868,7 +896,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
             conversation_id: destinationConversationId,
             sender_resident_id: sender,
             metadata: sanitizedJsonString(message.metadata),
-          });
+          }, { ignoreConflict: true });
           recordCounts.house_shared_messages = (recordCounts.house_shared_messages || 0) + 1;
         }
       }
@@ -898,7 +926,6 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
         receiptIds.set(entry.sourceId, receiptId);
       }
       for (const entry of recordIdMap.values()) {
-        if (entry.sourceId === entry.destinationId) continue;
         for (const ownerSourceId of entry.owners) {
           const receiptId = receiptIds.get(ownerSourceId);
           if (!receiptId) continue;
