@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   RESIDENT_STATE_EXPORT_COLLECTIONS,
+  RESIDENT_STATE_EXPORT_TABLES,
   RESIDENT_STATE_FORMAT_VERSION,
 } from './resident-state-contract.js';
 import { withStagedReadOnlyHouseDatabase } from './resident-database-scanner.js';
@@ -242,6 +243,12 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
       });
     }
     if (!hasTable(source.tableNames, 'residents')) fail('NOT_A_HOUSE_DATABASE', 'The source database has no residents table.');
+    const missingExportTables = RESIDENT_STATE_EXPORT_TABLES.filter(table => !hasTable(source.tableNames, table));
+    if (missingExportTables.length) {
+      fail('SOURCE_EXPORT_COLLECTIONS_INCOMPLETE', 'The source schema is missing required resident export tables; nothing was imported.', {
+        missing_tables: missingExportTables,
+      });
+    }
     const residentColumns = listColumns(source.db, 'residents');
     for (const required of ['id', 'name', 'system_prompt', 'state']) {
       if (!residentColumns.has(required)) fail('UNSUPPORTED_RESIDENT_SCHEMA', 'The source residents table is missing required identity fields.', { missing_column: required });
