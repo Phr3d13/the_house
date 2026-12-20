@@ -263,7 +263,7 @@ The selected upload/staged file is never opened by SQLite directly. The scanner:
 1. Requires a regular filesystem file and rejects symlink/non-file inputs.
 2. Captures file identity/size/high-resolution modification metadata for the database and any `-wal`, `-shm`, or `-journal` companions.
 3. Rejects a non-empty rollback journal and asks for a clean source shutdown.
-4. Copies the main database and present WAL/SHM companions into a private temporary directory.
+4. Copies the main database and present WAL companion into a private temporary directory. The source `-shm` file is checked for concurrent changes but is deliberately not copied; SQLite rebuilds its transient WAL index in the private staging directory.
 5. Rechecks source metadata; if any source file appeared, disappeared, or changed during the copy, the scan fails with `SOURCE_CHANGED_DURING_SCAN`.
 6. Opens only the staged copy with `node:sqlite` `readOnly: true`, enables `query_only`, disables trusted schema, and reads inside a transaction.
 7. Removes the temporary scan directory in a `finally` path.
