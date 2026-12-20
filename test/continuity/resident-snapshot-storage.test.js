@@ -72,7 +72,7 @@ function snapshotInput(residentId, eventId, cursor, overrides = {}) {
 }
 
 test('schema 1.46 creates the transactional resident snapshot store', () => {
-  assert.equal(SCHEMA_VERSION, '1.46.0');
+  assert.equal(SCHEMA_VERSION, '1.47.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.46.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -311,4 +311,72 @@ test('snapshot lists are bounded and empty or unknown resident lookups are safe'
   assert.equal(storage.getLatestResidentSnapshot(''), null);
   assert.deepEqual(storage.listResidentSnapshots('missing-resident'), []);
   assert.deepEqual(storage.listResidentSnapshots('snapshot-list-resident', { limit: 0 }), []);
+});
+
+
+test('snapshot retention keeps twenty automatic snapshots and preserves manual snapshots', async t => {
+  const { storage } = await createStorage(t);
+  addResident(storage, 'retention-resident');
+  let latestCursor = 0;
+  for (let index = 0; index < 22; index += 1) {
+    const eventId = 'retention-auto-' + index;
+    latestCursor = addEvent(storage, 'retention-resident', eventId);
+    storage.createResidentSnapshot(snapshotInput(
+      'retention-resident', eventId, latestCursor,
+      { payload: { objective: 'Automatic snapshot ' + index } },
+    ));
+  }
+  const manualEventId = 'retention-manual';
+  latestCursor = addEvent(storage, 'retention-resident', manualEventId);
+  const manual = storage.createResidentSnapshot(snapshotInput(
+    'retention-resident', manualEventId, latestCursor,
+    { trigger_type: 'manual', payload: { objective: 'Pinned manual snapshot' } },
+  ));
+  assert.equal(manual.snapshot.pinned, true);
+  const retained = storage.listResidentSnapshots('retention-resident', { limit: 100 });
+  assert.equal(retained.length, 21);
+  assert.equal(retained.filter(item => item.pinned).length, 1);
+  assert.equal(retained.some(item => item.id === manual.snapshot.id), true);
+  assert.equal(retained.filter(item => !item.pinned).length, 20);
+});
+
+test('conversation-scoped snapshot reads revalidate references after source deletion', async t => {
+  const { storage } = await createStorage(t);
+  addResident(storage, 'scoped-snapshot-resident');
+  const conversation = storage.createConversation({
+    resident_id: 'scoped-snapshot-resident',
+    summary: 'A single private continuity thread.',
+  });
+  const message = storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'A verified project finding.',
+  });
+  const eventId = 'scoped-snapshot-event';
+  const cursor = addEvent(storage, 'scoped-snapshot-resident', eventId);
+  const snapshot = storage.createResidentSnapshot(snapshotInput(
+    'scoped-snapshot-resident', eventId, cursor,
+    {
+      source_refs: {
+        conversation_ids: [conversation.id],
+        message_ids: [message.id],
+      },
+      payload: { objective: 'Preserve this conversation-specific finding.' },
+    },
+  ));
+  assert.ok(storage.getApplicableResidentSnapshot(
+    'scoped-snapshot-resident', { conversation_id: conversation.id },
+  ));
+  assert.equal(storage.getApplicableResidentSnapshot(
+    'scoped-snapshot-resident', { conversation_id: 'another-conversation' },
+  ), null);
+
+  storage.deleteConversation(conversation.id);
+  assert.equal(storage.getApplicableResidentSnapshot(
+    'scoped-snapshot-resident', { conversation_id: conversation.id },
+  ), null, 'a historical pointer must not survive deletion of its source conversation');
+  assert.deepEqual(
+    storage.filterResidentSnapshotReferences('scoped-snapshot-resident', snapshot.snapshot.source_refs).conversation_ids,
+    [],
+  );
 });
