@@ -60,6 +60,7 @@ import { HouseVersionStatus } from './system/version-status.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
 import { HouseFileLogger, shouldEnableHouseFileLogging } from './diagnostics/file-logger.js';
+import { EventLoopWatchdog } from './diagnostics/event-loop-watchdog.js';
 
 function isLoopbackBindHost(host) {
   const value = typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -240,6 +241,13 @@ export class HouseServer {
     this.fileLoggingEnabled = options.fileLoggingEnabled === undefined
       ? shouldEnableHouseFileLogging()
       : options.fileLoggingEnabled === true;
+    const enableEventLoopWatchdog = options.eventLoopWatchdogEnabled ?? shouldEnableHouseFileLogging();
+    this.eventLoopWatchdog = options.eventLoopWatchdog || (enableEventLoopWatchdog
+      ? new EventLoopWatchdog({
+        logPath: resolve(this.fileLogger.directoryPath, 'event-loop-watchdog.log'),
+        onError: error => console.warn('[House watchdog] Worker failed:', error?.message || error),
+      })
+      : null);
     this.port = options.port ?? Number(process.env.HOUSE_PORT || 8000);
     this.host = options.host || process.env.HOUSE_HOST || '127.0.0.1';
     this.tlsKeyFile = options.tlsKeyFile || process.env.HOUSE_TLS_KEY_FILE || null;
@@ -900,6 +908,11 @@ export class HouseServer {
 
     this.shutdownRequested = false;
     this.startLogCaptureSince = Date.now();
+    try {
+      this.eventLoopWatchdog?.start?.();
+    } catch (error) {
+      console.warn('[House watchdog] Could not start independent event-loop monitoring:', error?.message || error);
+    }
     if (this.fileLoggingEnabled) {
       this.fileLogger?.install?.();
       const logPaths = this.fileLogger?.getPaths?.();
@@ -932,6 +945,7 @@ export class HouseServer {
         console.error('[House server] Maintenance cleanup after startup failure failed:', maintenanceError);
       }
       if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
+        try { await this.eventLoopWatchdog?.stop?.(); } catch {}
         if (this.signalHandlers) {
           process.off('SIGTERM', this.signalHandlers.SIGTERM);
           process.off('SIGINT', this.signalHandlers.SIGINT);
@@ -1984,6 +1998,12 @@ export class HouseServer {
       this.signalHandlers = null;
     }
     console.log('=== Shutdown Complete ===');
+    try {
+      await this.eventLoopWatchdog?.stop?.();
+    } catch (error) {
+      console.warn('[House watchdog] Could not stop cleanly:', error?.message || error);
+    }
+    await this.fileLogger?.flush?.({ timeoutMs: 1500 });
   }
 
   async #handleModelSpaceConnection(req, res, nodeId, bearer) {
