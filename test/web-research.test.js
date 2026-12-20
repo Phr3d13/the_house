@@ -602,33 +602,39 @@ test('dedicated Know Your Meme lookup finds and reads an entry in one call', asy
   );
 });
 
-test('house_knowyourmeme is exposed as a read-only resident capability', async () => {
+test('house_knowyourmeme uses KYM native result order for chat and autonomy lookups', async () => {
   const entryHtml = '<html><head><title>Test Meme | Know Your Meme</title></head><body><main>' +
-    '<h1>Test Meme</h1><h2>About</h2><p>A test meme entry.</p></main></body></html>';
+    '<h1>Test Meme</h1><p>Meme Status: Confirmed</p><p>Type: Image Macro</p>' +
+    '<h2>About</h2><p>A test meme entry with an origin and references.</p>' +
+    '<h2>Origin</h2><p>The example originated in 2020.</p>' +
+    '<h2>External References</h2><p><a href="https://example.org/source">Original source</a></p>' +
+    '</main></body></html>';
+  const searchHtml = '<html><body><div class="entry-grid-body">' +
+    '<a href="/news/test-meme-update">News result</a>' +
+    '<div class="photo"><a href="/memes/test-meme" title="Test Meme"><img alt="Test Meme thumbnail"></a></div>' +
+    '<div class="photo"><a href="/memes/second-match">Second Result</a></div>' +
+    '</div></body></html>';
+  const nativeSearchRequests = [];
+  let selectedPageReads = 0;
+  let secondPageReads = 0;
   const webFetchImpl = async url => {
     const requested = new URL(String(url));
-    if (requested.hostname === 'html.duckduckgo.com') {
-      return new Response(
-        '<a class="result__a" href="https://knowyourmeme.com/memes/test-meme">Test Meme</a>',
-        { status: 200, headers: { 'content-type': 'text/html' } },
-      );
-    }
-    if (requested.hostname === 'www.bing.com') {
-      return new Response('', { status: 200, headers: { 'content-type': 'text/html' } });
-    }
-    if (requested.pathname.endsWith('.rss')) {
-      return new Response('<rss><channel><title>Empty</title></channel></rss>', {
-        status: 200, headers: { 'content-type': 'application/rss+xml' },
+    if (requested.hostname === 'knowyourmeme.com' && requested.pathname === '/search') {
+      nativeSearchRequests.push(requested);
+      return new Response(searchHtml, {
+        status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
       });
     }
-    if (requested.pathname === '/sitemap.xml') {
-      return new Response('<urlset></urlset>', {
-        status: 200, headers: { 'content-type': 'application/xml' },
-      });
-    }
-    if (requested.pathname === '/memes/test-meme') {
+    if (requested.hostname === 'knowyourmeme.com' && requested.pathname === '/memes/test-meme') {
+      selectedPageReads += 1;
       return new Response(entryHtml, {
-        status: 200, headers: { 'content-type': 'text/html' },
+        status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    }
+    if (requested.hostname === 'knowyourmeme.com' && requested.pathname === '/memes/second-match') {
+      secondPageReads += 1;
+      return new Response(entryHtml, {
+        status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
       });
     }
     throw new Error('Unexpected KYM tool URL: ' + requested.href);
@@ -647,19 +653,36 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
   const tools = executor.getSDKTools('resident-kym');
   const tool = tools.find(candidate => candidate.name === 'house_knowyourmeme');
   assert.ok(tool);
-  assert.match(tool.description, /single read-only lookup/);
+  assert.match(tool.description, /on-demand request to KYM native search/);
   assert.equal(Object.keys(tool.parameters.properties).join(','), 'meme');
 
   const native = executor.getNativeToolDefinitions('resident-kym', ['house_knowyourmeme']);
   assert.equal(native.length, 1);
-  assert.match(native[0].function.description, /queries both DuckDuckGo and Bing/);
-  assert.match(native[0].function.description, /returns the first complete entry page/);
+  assert.match(native[0].function.description, /native search/);
+  assert.match(native[0].function.description, /ordinary conversations and autonomy/);
+  assert.match(native[0].function.description, /no owner handoff/i);
+  assert.doesNotMatch(native[0].function.description, /manual_search_url|human browser/i);
+  assert.doesNotMatch(native[0].function.description, /robots\.txt disallows/);
+  assert.match(native[0].function.description, /returns the first complete entry/);
 
   const result = JSON.parse((await tool.execute('kym-lookup', { meme: 'Test Meme' })).content[0].text);
   assert.equal(result.success, true);
   assert.equal(result.data.found, true);
   assert.equal(result.data.knowyourmeme.page_type, 'meme_entry');
+  assert.equal(result.data.url, 'https://knowyourmeme.com/memes/test-meme');
   assert.match(result.data.content, /A test meme entry/);
+  assert.match(result.data.content, /Original source/);
+  assert.equal(result.data.lookup.search_strategy, 'knowyourmeme_native_search');
+  assert.equal(result.data.lookup.search_provider, 'knowyourmeme');
+  assert.equal(result.data.lookup.search_url, result.data.search_url);
+  assert.equal(nativeSearchRequests.length, 1);
+  assert.equal(nativeSearchRequests[0].pathname, '/search');
+  assert.equal(nativeSearchRequests[0].search, '?context=&sort=&q=Test+Meme');
+  assert.equal(nativeSearchRequests[0].searchParams.get('context'), '');
+  assert.equal(nativeSearchRequests[0].searchParams.get('sort'), '');
+  assert.equal(nativeSearchRequests[0].searchParams.get('q'), 'Test Meme');
+  assert.equal(selectedPageReads, 1);
+  assert.equal(secondPageReads, 0);
 
   enabled = false;
   const revoked = JSON.parse((await tool.execute('kym-revoked', { meme: 'Test Meme' })).content[0].text);
@@ -814,4 +837,10 @@ test('dedicated Know Your Meme lookup rejects an unrelated meme entry instead of
   assert.equal(result.found, false);
   assert.equal(result.candidates_found, 0);
   assert.match(result.note, /No Know Your Meme meme-entry page was found/);
+  const nativeSearchUrl = new URL(result.search_url);
+  assert.equal(nativeSearchUrl.origin, 'https://knowyourmeme.com');
+  assert.equal(nativeSearchUrl.pathname, '/search');
+  assert.equal(nativeSearchUrl.searchParams.get('context'), '');
+  assert.equal(nativeSearchUrl.searchParams.get('sort'), '');
+  assert.equal(nativeSearchUrl.searchParams.get('q'), 'I Understood That Reference');
 });
