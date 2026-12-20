@@ -371,3 +371,44 @@ The 1.45.0 schema migration adds house_resident_import_receipts and house_reside
 ### Phase 4 validation boundary
 
 Phase 4 adds the transactional importer and enables the owner action. Integration coverage exercises owner-only access, upload-plan validation, both supported source schema versions, memory and transcript preservation, cross-resident relationship mapping, dependent-record ID collision remapping, repeat-import idempotency, exact resident-ID conflict handling, destination deactivation and authority isolation, byte-for-byte source immutability, and complete rollback after a mid-import write failure. Standalone portable export packages, legacy schema adapters beyond 1.44/1.45, continuity snapshot storage/generation, and snapshot recovery integration remain out of scope.
+
+
+## 12. Phase 5: resident continuity snapshot storage
+
+Phase 5 adds the durable storage layer for semantic resident snapshots. It intentionally does **not** decide when a resident should generate a snapshot, invoke a model, schedule work, or restore a snapshot into a prompt. Those integrations are follow-on work.
+
+### Snapshot content
+
+A snapshot is a compact continuity aid, not a second copy of House history and not a work checkpoint. Its version-1 payload has a strict allowlist:
+
+- Objective and current progress.
+- Milestones, findings, and explicit decisions.
+- Current approach.
+- Unresolved questions and blockers.
+- The next useful action.
+
+The schema has no field for private reasoning/chain-of-thought, credentials, provider/model configuration, runtime state, or filesystem permissions. Unrecognized fields are rejected instead of silently persisted. Payload size is capped at 64 KiB; source-reference metadata is separately bounded.
+
+### Durable record and provenance
+
+Schema 1.46.0 adds `house_resident_snapshots`. Each record stores:
+
+- Resident identity and snapshot format version.
+- A semantic trigger category and optional primary trigger event.
+- The high-water House runtime-event cursor and the coalesced source event IDs.
+- Typed references to canonical memories, conversations/messages, turns, work runs/checkpoints, goals, tasks, and projects.
+- The validated semantic payload, a stable SHA-256 content hash, and creation time.
+
+Snapshots are append-only through the storage API. Duplicate writes of the same normalized record are idempotent. A trigger event cannot produce two different snapshots for one resident, and the stored event cursor cannot move backwards. Source event references must exist in the House journal and belong to that resident. Resident deletion cascades to that resident's snapshots.
+
+The storage API supports creating a snapshot, retrieving it by ID, retrieving the latest snapshot for a resident, and listing a bounded recent history. It does not mutate memories, conversations, work records, or the runtime event journal.
+
+### Separation from resident export and execution
+
+The snapshot table has its own contract inventory. It is not silently added to the current resident database-import allowlist: import/export support for snapshot artifacts requires an explicit envelope adapter and reference-reconciliation policy. Likewise, snapshots do not replace the durable memories, transcripts, work checkpoints, or work runs they reference.
+
+This phase does not automatically generate snapshots, poll all residents, call an inference provider, or integrate snapshots into recovery prompts. The next continuity phase will identify meaningful event boundaries and request/coalesce snapshots only for residents with relevant activity or dirty continuity state. Dormant residents are not periodically scanned.
+
+### Migration and validation boundary
+
+Phase 5 advances destination schema to 1.46.0. **Back up `data/house.db` before applying the migration.** Tests cover the strict payload contract, prohibited fields, source-reference validation, event ownership/provenance, idempotency, cursor ordering, bounded listing, and persistence across a database restart.
