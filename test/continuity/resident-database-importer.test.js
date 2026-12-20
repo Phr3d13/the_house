@@ -595,7 +595,7 @@ test('later partial import reuses records and mappings committed by an earlier b
   assert.ok(importedJarvisId);
   assert.equal(secondResult.data.imported.length, 1);
   assert.equal(secondResult.data.already_imported.length, 0);
-  assert.equal(server.storage.getResident('source-dume'), null);
+  assert.equal(server.storage.getResident('source-dume').id, importedDumeId, 'the earlier imported resident remains the mapped destination identity');
   assert.equal(server.storage.getResident('destination-existing').system_prompt, 'Keep this resident intact.');
 
   const projectRows = destinationDb.prepare(
