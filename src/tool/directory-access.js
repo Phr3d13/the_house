@@ -177,7 +177,9 @@ export class DirectoryAccessManager {
           const canRead = READ_CAPABILITIES.some(capability =>
             this.storage.isResidentCapabilityEnabled(resident.id, capability),
           );
-          const canWrite = this.storage.isResidentCapabilityEnabled(resident.id, 'house_workspace_write');
+          const canWrite = ['house_workspace_write', 'house_workspace_write_markdown'].some(capability =>
+            this.storage.isResidentCapabilityEnabled(resident.id, capability),
+          );
           if (!canRead && !canWrite) continue;
           this.storage.setSharedDirectoryGrant(
             directory.id,

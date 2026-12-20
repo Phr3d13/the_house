@@ -623,5 +623,14 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
       size_bytes: stat.size, modified_at: stat.mtime.toISOString(), read_only: false };
   }
 
-  return Object.freeze({ list, read, readImage, search, listRecentChanges, write });
+  async function writeMarkdown({ operation, path: relativePath, content } = {}) {
+    if (!['create', 'update'].includes(operation)) throw new Error('operation must be create or update');
+    if (typeof relativePath !== 'string' || !relativePath || path.extname(relativePath).toLowerCase() !== '.md') {
+      throw new Error('Markdown workspace writes are limited to .md files');
+    }
+    // Reuse the existing path, symlink, sensitivity, UTF-8, and size checks.
+    return write({ operation, path: relativePath, content });
+  }
+
+  return Object.freeze({ list, read, readImage, search, listRecentChanges, write, writeMarkdown });
 }

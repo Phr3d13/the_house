@@ -187,7 +187,7 @@ test('workspace capabilities are resident-bound and separate read-only inspectio
     });
     const tools = executor.getSDKTools('resident-workspace');
     const names = tools.map(tool => tool.name);
-    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write']) {
+    for (const name of ['house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write', 'house_workspace_write_markdown']) {
       assert.ok(names.includes(name));
     }
     const recent = tools.find(tool => tool.name === 'house_list_recent_changes');
@@ -211,6 +211,19 @@ test('workspace capabilities are resident-bound and separate read-only inspectio
     assert.equal(imagePayload.success, true);
     assert.equal(imagePayload.data.vision_input, true);
     assert.equal(JSON.stringify(imagePayload).includes('ephemeral_image_data_url'), false);
+    const markdownWriter = tools.find(tool => tool.name === 'house_workspace_write_markdown');
+    assert.ok(markdownWriter);
+    const markdownPayload = JSON.parse((await markdownWriter.execute('write-markdown', {
+      operation: 'create', path: 'jarvis-notes.md', content: '# Jarvis notes\\n',
+    })).content[0].text);
+    assert.equal(markdownPayload.success, true);
+    assert.equal(await readFile(path.join(root, 'jarvis-notes.md'), 'utf8'), '# Jarvis notes\\n');
+    const rejectedMarkdownPayload = JSON.parse((await markdownWriter.execute('reject-code-file', {
+      operation: 'create', path: 'accidental.js', content: 'not markdown',
+    })).content[0].text);
+    assert.equal(rejectedMarkdownPayload.success, false);
+    assert.match(rejectedMarkdownPayload.error, /limited to \.md files/);
+
     workspaceEnabled = false;
     const revoked = JSON.parse((await read.execute('read-after-revoke', { path: 'README.md' })).content[0].text);
     assert.equal(revoked.success, false);
@@ -247,6 +260,23 @@ test('recent workspace changes are bounded, read-only, path-scoped, and extensio
     await assert.rejects(tools.listRecentChanges({ since_hours: 0 }), /since_hours/);
     await assert.rejects(tools.listRecentChanges({ path: '../outside.txt' }), /Parent traversal/);
     await assert.rejects(tools.listRecentChanges({ extensions: ['js'] }), /file extensions/);
+  });
+});
+
+test('Markdown workspace writer is limited to creating and updating .md files', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    await mkdir(path.join(root, 'notes'));
+    const created = await tools.writeMarkdown({ operation: 'create', path: 'notes/first.md', content: '# First note\\n' });
+    assert.equal(created.operation, 'create');
+    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# First note\\n');
+    const updated = await tools.writeMarkdown({ operation: 'update', path: 'notes/first.md', content: '# Updated note\\n' });
+    assert.equal(updated.operation, 'update');
+    assert.equal(await readFile(path.join(root, 'notes', 'first.md'), 'utf8'), '# Updated note\\n');
+    await assert.rejects(tools.writeMarkdown({ operation: 'create', path: 'notes/code.js', content: 'x' }), /limited to \.md files/);
+    await assert.rejects(tools.writeMarkdown({ operation: 'create', path: 'notes/other.mdx', content: 'x' }), /limited to \.md files/);
+    await assert.rejects(tools.writeMarkdown({ operation: 'delete', path: 'notes/first.md' }), /operation must be create or update/);
+    await assert.rejects(tools.writeMarkdown({ operation: 'update', path: '.hidden.md', content: 'x' }), /hidden workspace paths|excluded from resident access/);
+    await assert.rejects(tools.writeMarkdown({ operation: 'create', path: '../outside.md', content: 'x' }), /Parent traversal/);
   });
 });
 
