@@ -2774,6 +2774,8 @@ test('native runtime returns to the assigned model when a no-tools specialist re
     'qwen3-coder-next:latest', 'gemma3:4b', 'qwen3-coder-next:latest',
   ]);
   assert.equal(requests[1].tools.length, 0, 'the non-tool specialist receives no House tools');
+  assert.equal(requests[2].thinking, undefined,
+    'returning from a failed one-shot specialist preserves the assigned model reasoning policy');
   assert.match(requests[2].messages.at(-1).content, /HOUSE MODEL HANDOFF RECOVERY/);
   assert.match(requests[2].messages.at(-1).content, /ollama_empty_response/);
   assert.deepEqual(releasedLeases, [{
