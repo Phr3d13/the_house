@@ -145,6 +145,13 @@ export function normalizeResidentSnapshotSourceRefs(value = {}) {
 
 export function normalizeResidentSnapshotInput(input) {
   if (!isRecord(input)) throw new TypeError('A resident snapshot record is required');
+  const allowedFields = new Set([
+    'resident_id', 'trigger_type', 'trigger_event_id', 'source_event_cursor',
+    'source_event_ids', 'source_refs', 'payload',
+  ]);
+  for (const key of Object.keys(input)) {
+    if (!allowedFields.has(key)) throw new TypeError('Unsupported resident snapshot record field: ' + key);
+  }
   if (typeof input.resident_id !== 'string' || !input.resident_id.trim() || input.resident_id.length > 256) {
     throw new TypeError('A resident ID is required for a snapshot');
   }
@@ -162,6 +169,7 @@ export function normalizeResidentSnapshotInput(input) {
   const triggerEventId = input.trigger_event_id == null
     ? null
     : normalizeText(input.trigger_event_id, 'trigger_event_id', 256);
+  if (triggerEventId === '') throw new TypeError('Snapshot trigger_event_id cannot be blank');
   if (triggerEventId && !sourceEventIds.includes(triggerEventId)) {
     throw new TypeError('The trigger event ID must be included in source_event_ids');
   }
