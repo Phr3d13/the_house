@@ -1067,11 +1067,15 @@ let kymNativeSearchQueue = Promise.resolve();
 let lastKymNativeSearchAt = 0;
 
 function htmlAttribute(attributes, name) {
-  const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = String(attributes || '').match(
-    new RegExp('\\b' + escaped + '\\s*=\\s*(?:"([^"]*)"|\\'([^\\']*)\\'|([^\\s>]+))', 'i'),
-  );
-  return match ? decodeEntities(match[1] ?? match[2] ?? match[3] ?? '').trim() : '';
+  for (const match of String(attributes || '').matchAll(/([^\s=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g)) {
+    if (match[1].toLowerCase() !== String(name).toLowerCase()) continue;
+    const raw = match[2] || '';
+    const value = raw.length >= 2 && (raw[0] === '"' || raw[0] === "'")
+      ? raw.slice(1, -1)
+      : raw;
+    return decodeEntities(value).trim();
+  }
+  return '';
 }
 
 /**
@@ -1087,7 +1091,7 @@ function parseKnowYourMemeSearchResults(html, { limit = 10 } = {}) {
     'people', 'events', 'subcultures', 'cultures', 'sites',
   ]);
 
-  for (const match of String(html || '').matchAll(/<a\\b([^>]*)>([\\s\\S]*?)<\\/a>/gi)) {
+  for (const match of String(html || '').matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const attributes = match[1] || '';
     const body = match[2] || '';
     const rawHref = htmlAttribute(attributes, 'href');
@@ -1116,15 +1120,15 @@ function parseKnowYourMemeSearchResults(html, { limit = 10 } = {}) {
     const slug = pathParts.at(-1);
     url.search = '';
     url.hash = '';
-    const canonicalUrl = url.href.replace(/\\/$/, '');
+    const canonicalUrl = url.href.replace(/\/$/, '');
     const key = canonicalUrl.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const imageAlt = [...body.matchAll(/<img\\b([^>]*)>/gi)]
+    const imageAlt = [...body.matchAll(/<img\b([^>]*)>/gi)]
       .map(image => htmlAttribute(image[1], 'alt'))
       .find(Boolean) || '';
-    const title = stripHtml(body).replace(/\\s+/g, ' ').trim() ||
+    const title = stripHtml(body).replace(/\s+/g, ' ').trim() ||
       htmlAttribute(attributes, 'title') ||
       htmlAttribute(attributes, 'aria-label') ||
       imageAlt ||
@@ -1177,7 +1181,7 @@ async function fetchKnowYourMemeNativeSearch(query, options = {}) {
       accept: 'text/html,application/xhtml+xml,text/plain',
     });
     const contentType = response.headers.get('content-type') || '';
-    if (!/(html|text\\/plain)/i.test(contentType)) {
+    if (!/(html|text\/plain)/i.test(contentType)) {
       await response.body?.cancel().catch(() => {});
       throw new Error('Know Your Meme search returned an unexpected content type: ' + (contentType || 'unknown'));
     }
