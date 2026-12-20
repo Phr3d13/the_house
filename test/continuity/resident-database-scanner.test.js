@@ -112,8 +112,8 @@ test('read-only scan discovers residents, schema, source House identity, and ava
 
   const result = await scanHouseDatabaseFile(fixture.databasePath);
   assert.equal(result.schema.source_version, '1.44.0');
-  assert.equal(result.schema.current_version, '1.44.0');
-  assert.equal(result.schema.compatibility, 'current');
+  assert.equal(result.schema.current_version, '1.45.0');
+  assert.equal(result.schema.compatibility, 'older');
   assert.equal(result.source_house_id, 'source-house-uuid');
   assert.equal(result.resident_count, 2);
   assert.deepEqual(result.residents.map(resident => [resident.id, resident.name, resident.status]), [
