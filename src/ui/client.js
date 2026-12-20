@@ -26,7 +26,6 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 let socialWorkspace = null;
-let activeWorkspaceMode = "chat";
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -76,22 +75,68 @@ document.addEventListener("keydown", event => {
 });
 
 
-const chatWorkspacePanel = document.getElementById("chatWorkspacePanel");
-const socialWorkspacePanel = document.getElementById("socialWorkspacePanel");
-const chatWorkspaceTab = document.getElementById("chatWorkspaceTab");
 const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
+const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
 
-function setWorkspaceMode(mode) {
-    const next = mode === "social" && currentAccessRole ? "social" : "chat";
-    activeWorkspaceMode = next;
-    chatWorkspacePanel.hidden = next !== "chat";
-    socialWorkspacePanel.hidden = next !== "social";
-    chatWorkspaceTab.classList.toggle("is-active", next === "chat");
-    socialWorkspaceTab.classList.toggle("is-active", next === "social");
-    chatWorkspaceTab.setAttribute("aria-current", next === "chat" ? "page" : "false");
-    socialWorkspaceTab.setAttribute("aria-current", next === "social" ? "page" : "false");
-    closeSidebarMenu();
-    if (next === "social") {
+const sidebarMenuDestinationConfig = Object.freeze([
+    { buttonId: "houseSettingsBtn", category: "house", modalId: "houseSettingsModal" },
+    { buttonId: "modelManagerBtn", category: "house", modalId: "managedModelManagerModal" },
+    { buttonId: "modelSpaceBtn", category: "house", modalId: "modelSpaceModal" },
+    { buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal" },
+    { buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal" },
+    { buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal" },
+    { buttonId: "toolApprovalsBtn", category: "operations", modalId: "toolApprovalsModal" },
+    { buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal" },
+    { buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal" },
+    { buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal" },
+]);
+const sidebarMenuDestinationByButton = new Map(sidebarMenuDestinationConfig.map(item => [item.buttonId, item]));
+let activeSidebarMenuDestination = null;
+
+function mountSidebarMenuDestinations() {
+    for (const entry of sidebarMenuDestinationConfig) {
+        const host = sidebarMenu?.querySelector('[data-sidebar-menu-view-host="' + entry.category + '"]');
+        const modal = document.getElementById(entry.modalId);
+        if (!host || !modal) continue;
+        modal.classList.add("sidebar-menu-embedded-view");
+        modal.dataset.sidebarMenuModal = entry.buttonId;
+        modal.setAttribute("role", "region");
+        modal.removeAttribute("aria-modal");
+        host.append(modal);
+    }
+}
+
+function clearSidebarMenuDestination() {
+    activeSidebarMenuDestination = null;
+    for (const entry of sidebarMenuDestinationConfig) {
+        const button = document.getElementById(entry.buttonId);
+        const modal = document.getElementById(entry.modalId);
+        if (button) button.setAttribute("aria-current", "false");
+        if (modal) modal.classList.add("hidden");
+    }
+}
+
+function activateSidebarMenuDestination(buttonId, { openMenu = false } = {}) {
+    const entry = sidebarMenuDestinationByButton.get(buttonId);
+    if (!entry || !setSidebarMenuCategory(entry.category)) return false;
+    for (const other of sidebarMenuDestinationConfig) {
+        const button = document.getElementById(other.buttonId);
+        const modal = document.getElementById(other.modalId);
+        if (button) button.setAttribute("aria-current", other.buttonId === buttonId ? "page" : "false");
+        if (modal && other.buttonId !== buttonId) modal.classList.add("hidden");
+    }
+    activeSidebarMenuDestination = buttonId;
+    if (openMenu) setSidebarMenuOpen(true);
+    return true;
+}
+
+function setSocialMenuOpen(open) {
+    if (!socialWorkspaceRoot || !socialWorkspaceTab) return;
+    const visible = Boolean(open) && currentAccessRole !== null && !socialWorkspaceTab.hidden;
+    socialWorkspaceRoot.hidden = !visible;
+    socialWorkspaceTab.classList.toggle("is-active", visible);
+    socialWorkspaceTab.setAttribute("aria-current", visible ? "page" : "false");
+    if (visible) {
         setHumanInteractionEngaged(false);
         socialWorkspace?.show();
     } else {
@@ -99,23 +144,23 @@ function setWorkspaceMode(mode) {
     }
 }
 
-chatWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("chat"));
-socialWorkspaceTab?.addEventListener("click", () => setWorkspaceMode("social"));
+socialWorkspaceTab?.addEventListener("click", () => {
+    const open = socialWorkspaceRoot?.hidden !== false;
+    clearSidebarMenuDestination();
+    setSocialMenuOpen(open);
+});
 
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     document.body.dataset.accessRole = currentAccessRole;
-    if (socialWorkspaceTab) {
-        socialWorkspaceTab.hidden = false;
-        socialWorkspaceTab.textContent = currentAccessRole === "owner" ? "Social oversight" : "Social";
-    }
+    if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
+    setSocialMenuOpen(false);
     const ownerOnlyIds = [
-        "houseAdminMenuSection", "houseAdminMenuLabel",
-        "houseOperationsMenuSection", "houseOperationsMenuLabel",
-        "housePeopleMenuSection", "housePeopleMenuLabel",
-        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "terminalConfiguratorBtn", "toolProposalsBtn", "manageUsersBtn",
-        "toolApprovalsBtn", "residentManagerBtn", "directoryAccessManagerBtn", "memoryPalaceBtn", "addResidentBtn",
+        "houseMenuCategoryTab", "operationsMenuCategoryTab", "peopleMemoryMenuCategoryTab",
+        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "directoryAccessManagerBtn",
+        "terminalConfiguratorBtn", "toolProposalsBtn", "toolApprovalsBtn",
+        "manageUsersBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
         "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
         "houseEventStreamStatus", "doctorReportNotifications"
     ];
@@ -123,6 +168,7 @@ function setAccessRole(role) {
         const element = document.getElementById(id);
         if (element) element.hidden = currentAccessRole !== "owner";
     }
+    setSidebarMenuCategory("workspace");
     if (currentAccessRole === "owner") {
         void loadDoctorReports();
     } else {
@@ -142,8 +188,19 @@ const sidebarMenu = document.getElementById("sidebarMenu");
 
 function getSidebarMenuFocusableActions() {
     if (!sidebarMenu) return [];
-    return [...sidebarMenu.querySelectorAll("button:not(:disabled)")].filter(button =>
-        !button.hidden && !button.closest("[hidden]") && button.getClientRects().length > 0
+    const selector = [
+        "button:not(:disabled)",
+        "a[href]",
+        "input:not(:disabled):not([type='hidden'])",
+        "select:not(:disabled)",
+        "textarea:not(:disabled)",
+        "[tabindex]:not([tabindex='-1'])",
+    ].join(", ");
+    return [...sidebarMenu.querySelectorAll(selector)].filter(element =>
+        !element.hidden &&
+        !element.closest("[hidden], [inert], [aria-hidden='true']") &&
+        element.tabIndex >= 0 &&
+        element.getClientRects().length > 0
     );
 }
 
@@ -153,6 +210,10 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     sidebarMenu.hidden = !expanded;
     sidebarMenu.setAttribute("aria-hidden", String(!expanded));
     sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
+    if (!expanded) {
+        clearSidebarMenuDestination();
+        setSocialMenuOpen(false);
+    }
     const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
@@ -175,6 +236,72 @@ sidebarMenuToggle?.addEventListener("click", () => {
     setSidebarMenuOpen(!expanded);
 });
 
+const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-category]") || [])];
+const sidebarMenuCategoryPanels = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-panel]") || [])];
+
+function setSidebarMenuCategory(category) {
+    if (category !== "workspace" && currentAccessRole !== "owner") return false;
+    const selectedTab = sidebarMenuCategoryTabs.find(tab => tab.dataset.sidebarMenuCategory === category);
+    if (!selectedTab || selectedTab.hidden) return false;
+    for (const tab of sidebarMenuCategoryTabs) {
+        const selected = tab === selectedTab;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+    }
+    if (activeSidebarMenuDestination &&
+        sidebarMenuDestinationByButton.get(activeSidebarMenuDestination)?.category !== category) {
+        clearSidebarMenuDestination();
+    }
+    if (category !== "workspace") setSocialMenuOpen(false);
+    for (const panel of sidebarMenuCategoryPanels) {
+        panel.hidden = panel.dataset.sidebarMenuPanel !== category;
+    }
+    return true;
+}
+
+function activateSidebarMenuCategory(tab) {
+    const category = tab?.dataset.sidebarMenuCategory;
+    if (!setSidebarMenuCategory(category)) return;
+    if (category !== "workspace") setSocialMenuOpen(false);
+}
+
+for (const tab of sidebarMenuCategoryTabs) {
+    tab.addEventListener("click", () => activateSidebarMenuCategory(tab));
+    tab.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const visibleTabs = sidebarMenuCategoryTabs.filter(item => !item.hidden);
+        const currentIndex = visibleTabs.indexOf(tab);
+        if (currentIndex < 0) return;
+        event.preventDefault();
+        const nextIndex = event.key === "Home" ? 0
+            : event.key === "End" ? visibleTabs.length - 1
+            : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
+        const nextTab = visibleTabs[nextIndex];
+        activateSidebarMenuCategory(nextTab);
+        nextTab.focus();
+    });
+}
+setSidebarMenuCategory("workspace");
+mountSidebarMenuDestinations();
+for (const entry of sidebarMenuDestinationConfig) {
+    const modal = document.getElementById(entry.modalId);
+    if (!modal || typeof MutationObserver !== "function") continue;
+    const observer = new MutationObserver(() => {
+        if (modal.classList.contains("hidden") && activeSidebarMenuDestination === entry.buttonId) {
+            const button = document.getElementById(entry.buttonId);
+            if (button) button.setAttribute("aria-current", "false");
+            activeSidebarMenuDestination = null;
+        }
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+}
+
+sidebarMenu?.addEventListener("click", event => {
+    const action = event.target.closest("button[data-sidebar-menu-entry]");
+    if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
+    activateSidebarMenuDestination(action.dataset.sidebarMenuEntry);
+}, true);
+
 sidebarMenu?.addEventListener("click", event => {
     if (event.target === sidebarMenu) {
         closeSidebarMenu({ restoreFocus: true });
@@ -182,6 +309,13 @@ sidebarMenu?.addEventListener("click", event => {
     }
     const action = event.target.closest("button");
     if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
+    if (action.hasAttribute("data-sidebar-menu-category")) return;
+    if (action.id === "socialWorkspaceTab") {
+        clearSidebarMenuDestination();
+        return;
+    }
+    if (socialWorkspaceRoot?.contains(action)) return;
+    if (action.dataset.sidebarMenuEntry || action.closest(".sidebar-menu-view-host")) return;
     closeSidebarMenu({ restoreFocus: true });
 });
 
@@ -286,7 +420,6 @@ async function apiFetch(input, init = {}) {
     return fetch(input, options);
 }
 
-const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
 socialWorkspace = new HouseSocialWorkspace({
     root: socialWorkspaceRoot,
     apiBaseUrl: API_BASE_URL,
@@ -1370,6 +1503,121 @@ async function loadModels() {
     }
 }
 
+async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
+    const installedElement = document.getElementById("houseVersionInstalled");
+    const fullCommitElement = document.getElementById("houseVersionFullCommit");
+    const statusElement = document.getElementById("houseVersionUpdateStatus");
+    const upstreamElement = document.getElementById("houseVersionUpstream");
+    const commitList = document.getElementById("houseVersionCommitList");
+    const compareLink = document.getElementById("houseVersionCompareLink");
+    const checkedAtElement = document.getElementById("houseVersionCheckedAt");
+    const refreshButton = document.getElementById("checkHouseVersionBtn");
+    if (!installedElement || !statusElement) return;
+
+    statusElement.textContent = forceRefresh
+        ? "Checking the upstream repository…"
+        : "Loading version information…";
+    if (refreshButton) refreshButton.disabled = true;
+
+    try {
+        const suffix = forceRefresh ? "?refresh=true" : "";
+        const response = await apiFetch(`${API_BASE_URL}/system/version${suffix}`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not load House version information");
+        }
+
+        const data = result.data || {};
+        const installed = data.installed || {};
+        const comparison = data.comparison || {};
+        const upstream = data.upstream || {};
+        if (installed.commit) {
+            if (fullCommitElement) fullCommitElement.textContent = installed.commit;
+            const branch = installed.branch ? ` on ${installed.branch}` : "";
+            const dirty = installed.dirty === true
+                ? " · working tree has local changes"
+                : installed.dirty === false ? " · clean working tree" : "";
+            installedElement.textContent = `Running commit: ${installed.short_commit || installed.commit.slice(0, 8)}${branch}${dirty}`;
+        } else {
+            installedElement.textContent = "Running commit: unavailable (no embedded build commit or Git checkout was detected).";
+            if (fullCommitElement) fullCommitElement.textContent = "";
+        }
+
+        const statusMessages = {
+            up_to_date: `Up to date with ${upstream.branch || "upstream"}.`,
+            update_available: `${Number(comparison.commits_ahead) || 0} newer commit${comparison.commits_ahead === 1 ? "" : "s"} available on ${upstream.branch || "upstream"}.`,
+            local_ahead: `This checkout is ${Number(comparison.commits_behind) || 0} commit${comparison.commits_behind === 1 ? "" : "s"} ahead of ${upstream.branch || "upstream"}.`,
+            diverged: "This checkout and the upstream branch have diverged. Review the comparison before replacing local work.",
+            unknown: "House could not determine whether a newer commit is available.",
+        };
+        let statusMessage = data.check_status === "unavailable"
+            ? `Could not check GitHub: ${data.check_error || "upstream unavailable"}`
+            : data.check_status === "installed_revision_unknown"
+                ? (data.check_error || "The running commit is unknown; update availability cannot be determined reliably.")
+                : (statusMessages[comparison.status] || statusMessages.unknown);
+        if (data.refresh_throttled) statusMessage += " A check was run recently; showing the cached result.";
+        if (installed.dirty === true) {
+            statusMessage += " The comparison uses the committed revision and does not include uncommitted changes.";
+        }
+        statusElement.textContent = statusMessage;
+
+        if (upstreamElement) {
+            if (upstream.commit) {
+                const date = upstream.committed_at && Number.isFinite(Date.parse(upstream.committed_at))
+                    ? ` · ${new Date(upstream.committed_at).toLocaleString()}`
+                    : "";
+                upstreamElement.textContent = `Upstream ${upstream.branch || ""}: ${upstream.short_commit || upstream.commit.slice(0, 8)} — ${upstream.message || "Latest commit"}${date}`;
+            } else {
+                upstreamElement.textContent = data.repository
+                    ? `Upstream: ${data.repository}/${upstream.branch || "main"}`
+                    : "";
+            }
+        }
+
+        if (commitList) {
+            commitList.replaceChildren();
+            const commits = Array.isArray(comparison.recent_commits) ? comparison.recent_commits : [];
+            for (const commit of commits) {
+                const item = document.createElement("li");
+                const label = `${commit.short_sha || String(commit.sha || "").slice(0, 8)} — ${commit.message || "Commit"}`;
+                if (typeof commit.url === "string" && commit.url.startsWith("https://github.com/")) {
+                    const link = document.createElement("a");
+                    link.href = commit.url;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.textContent = label;
+                    item.appendChild(link);
+                } else {
+                    item.textContent = label;
+                }
+                commitList.appendChild(item);
+            }
+            commitList.hidden = commits.length === 0 || comparison.status !== "update_available";
+        }
+        if (compareLink) {
+            if (typeof comparison.compare_url === "string" &&
+                comparison.compare_url.startsWith("https://github.com/")) {
+                compareLink.href = comparison.compare_url;
+                compareLink.hidden = false;
+            } else {
+                compareLink.hidden = true;
+                compareLink.removeAttribute("href");
+            }
+        }
+        if (checkedAtElement) {
+            checkedAtElement.textContent = data.checked_at && Number.isFinite(Date.parse(data.checked_at))
+                ? `Last checked: ${new Date(data.checked_at).toLocaleString()}`
+                : "";
+        }
+    } catch (error) {
+        statusElement.textContent = `Version check failed: ${error.message}`;
+        if (commitList) commitList.hidden = true;
+        if (compareLink) compareLink.hidden = true;
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
+    }
+}
+
 async function openSettings() {
     await loadModels();
     const response = await apiFetch(`${API_BASE_URL}/settings`); const result = await response.json();
@@ -1404,6 +1652,7 @@ async function openSettings() {
         : "No API key configured. Model catalog suggestions will be unavailable until one is saved.";
     houseSettingsStatus.textContent = "Non-secret settings are stored in settings.env. Credentials are stored separately in the private server.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
+    void loadHouseVersionStatus();
 }
 
 
@@ -7470,6 +7719,9 @@ async function init() {
         console.debug("Owner display name unavailable; using Owner:", error.message);
     }
     houseSettingsBtn?.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    document.getElementById("checkHouseVersionBtn")?.addEventListener("click", () => {
+        void loadHouseVersionStatus({ forceRefresh: true });
+    });
     terminalConfiguratorBtn?.addEventListener("click", () => openTerminalConfigurator().catch(error => alert(error.message)));
     document.getElementById("closeTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
     document.getElementById("cancelTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
@@ -7537,6 +7789,7 @@ async function init() {
         const cleanUrl = window.location.pathname +
             (remainingQuery ? "?" + remainingQuery : "") + window.location.hash;
         window.history.replaceState(window.history.state, "", cleanUrl);
+        activateSidebarMenuDestination("modelManagerBtn", { openMenu: true });
         void openManagedModelManager().catch(error => {
             managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
         });
@@ -7839,6 +8092,7 @@ async function pollToolApprovalQueue() {
         if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
             ? `Tool Approvals (${pending.length})` : "Tool Approvals";
         if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
+            activateSidebarMenuDestination("toolApprovalsBtn", { openMenu: true });
             toolApprovalsModal.classList.remove("hidden");
         }
         if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();

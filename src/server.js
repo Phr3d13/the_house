@@ -56,6 +56,7 @@ import { getModelSpaceRuntimeBackendPreferences, selectModelSpaceRuntimeBackend 
 import { validateRuntimeCatalog } from './model-space/runtime-catalog.js';
 import { createModelTransferPlan, resolveModelTransferBlob } from './model-space/model-transfer.js';
 import { parseRequestTarget } from './http/request-url.js';
+import { HouseVersionStatus } from './system/version-status.js';
 import { houseDebug } from './diagnostics/debug-logger.js';
 import { TerminalHud } from './terminal/hud.js';
 import { HouseFileLogger, shouldEnableHouseFileLogging } from './diagnostics/file-logger.js';
@@ -271,6 +272,9 @@ export class HouseServer {
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
+    this.versionStatus = options.versionStatus || new HouseVersionStatus({
+      repoRoot: dirname(SERVER_SOURCE_DIR),
+    });
     this.modelSpaceRegistry = new ModelSpaceRegistry({ storage: this.storage });
     this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
     this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
@@ -3693,6 +3697,23 @@ export class HouseServer {
         } catch (error) {
           return { statusCode: 502, body: { success: false, error: 'Model removal failed: ' + error.message } };
         }
+      }
+
+      if (path === 'system/version') {
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        }
+        if (method !== 'GET') {
+          return { statusCode: 405, headers: { Allow: 'GET' }, body: { success: false, error: 'Method not allowed' } };
+        }
+        const data = await this.versionStatus.getStatus({
+          forceRefresh: query?.refresh === 'true' || query?.refresh === '1',
+        });
+        return {
+          statusCode: 200,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { success: true, data, timestamp: new Date().toISOString() },
+        };
       }
 
       if (path === 'settings') {

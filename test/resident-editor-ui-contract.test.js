@@ -48,7 +48,7 @@ test('resident rest remains visible when scheduled autonomy is disabled', () => 
 });
 
 test('resident manager replaces the selected-only editor action and exposes all-resident visibility controls', () => {
-  assert.match(html, /id="residentManagerBtn">Resident Manager/);
+  assert.match(html, /id="residentManagerBtn"[^>]*>Resident Manager/);
   assert.doesNotMatch(html, /id="editResidentBtn"|Edit Selected Resident/);
   assert.match(html, /id="residentManagerModal"/);
   assert.match(html, /id="residentManagerSearch"/);

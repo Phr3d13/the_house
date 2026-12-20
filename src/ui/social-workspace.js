@@ -86,7 +86,7 @@ export class HouseSocialWorkspace {
 
   updateTabLabel() {
     if (!this.tabElement) return;
-    const label = this.role === "owner" ? "Social oversight" : "Social";
+    const label = this.role === "owner" ? "Social Oversight" : "Social";
     this.tabElement.textContent = this.role === "user" && this.unreadNotificationCount > 0
       ? label + " (" + this.unreadNotificationCount + ")" : label;
   }
