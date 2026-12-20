@@ -652,7 +652,8 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
 
   const native = executor.getNativeToolDefinitions('resident-kym', ['house_knowyourmeme']);
   assert.equal(native.length, 1);
-  assert.match(native[0].function.description, /queries both DuckDuckGo and Bing/);
+  assert.match(native[0].function.description, /manual_search_url/);
+  assert.match(native[0].function.description, /robots\.txt disallows automated access/);
   assert.match(native[0].function.description, /returns the first complete entry page/);
 
   const result = JSON.parse((await tool.execute('kym-lookup', { meme: 'Test Meme' })).content[0].text);
@@ -660,6 +661,11 @@ test('house_knowyourmeme is exposed as a read-only resident capability', async (
   assert.equal(result.data.found, true);
   assert.equal(result.data.knowyourmeme.page_type, 'meme_entry');
   assert.match(result.data.content, /A test meme entry/);
+  const manualSearch = new URL(result.data.manual_search_url);
+  assert.equal(manualSearch.pathname, '/search');
+  assert.equal(manualSearch.searchParams.get('context'), '');
+  assert.equal(manualSearch.searchParams.get('sort'), '');
+  assert.equal(manualSearch.searchParams.get('q'), 'Test Meme');
 
   enabled = false;
   const revoked = JSON.parse((await tool.execute('kym-revoked', { meme: 'Test Meme' })).content[0].text);
@@ -814,4 +820,10 @@ test('dedicated Know Your Meme lookup rejects an unrelated meme entry instead of
   assert.equal(result.found, false);
   assert.equal(result.candidates_found, 0);
   assert.match(result.note, /No Know Your Meme meme-entry page was found/);
+  const manualSearch = new URL(result.manual_search_url);
+  assert.equal(manualSearch.origin, 'https://knowyourmeme.com');
+  assert.equal(manualSearch.pathname, '/search');
+  assert.equal(manualSearch.searchParams.get('context'), '');
+  assert.equal(manualSearch.searchParams.get('sort'), '');
+  assert.equal(manualSearch.searchParams.get('q'), 'I Understood That Reference');
 });
