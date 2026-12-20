@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const DEFAULT_REPOSITORY = 'Phr3d13/the_house';
 const DEFAULT_BRANCH = 'main';
-const COMMIT_PATTERN = /^[a-f0-9]{7,40}$/i;
+const COMMIT_PATTERN = /^[a-f0-9]{7,64}$/i;
 
 function normalizeCommit(value) {
   return typeof value === 'string' && COMMIT_PATTERN.test(value.trim())

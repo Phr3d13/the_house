@@ -122,6 +122,34 @@ test('distinguishes a local checkout that is ahead or has diverged from upstream
   assert.equal(divergedResult.comparison.status, 'diverged');
 });
 
+test('accepts 64-character commit IDs for the installed checkout and GitHub upstream', async () => {
+  const installedSha = 'a'.repeat(64);
+  const upstreamSha = 'b'.repeat(64);
+  const status = new HouseVersionStatus({
+    repoRoot: '/house-checkout',
+    env: {},
+    now: () => 1_800_000_000_000,
+    runGit: async args => {
+      if (args[0] === 'rev-parse') return installedSha;
+      if (args[0] === 'branch') return 'main';
+      if (args[0] === 'status') return '';
+      throw new Error(`Unexpected Git command: ${args.join(' ')}`);
+    },
+    fetchImpl: async url => url.includes('/compare/')
+      ? jsonResponse({ status: 'ahead', ahead_by: 2, behind_by: 0, commits: [] })
+      : jsonResponse(makeCommit(upstreamSha, 'SHA-256 upstream commit')),
+  });
+
+  const result = await status.getStatus();
+
+  assert.equal(result.installed.commit, installedSha);
+  assert.equal(result.installed.short_commit, 'aaaaaaaa');
+  assert.equal(result.installed.source, 'git_checkout');
+  assert.equal(result.upstream.commit, upstreamSha);
+  assert.equal(result.upstream.short_commit, 'bbbbbbbb');
+  assert.equal(result.comparison.status, 'update_available');
+});
+
 test('keeps installed commit information when GitHub is unavailable', async () => {
   const { status } = createStatus({ fetchError: new Error('network unavailable') });
 
