@@ -12,7 +12,7 @@ const SAFE_RESIDENT_STATE_KEYS = new Set([
   'personality', 'background', 'interests', 'preferences',
   'communication_style', 'values', 'identity', 'biography', 'bio', 'style',
 ]);
-const SENSITIVE_JSON_KEY = /(?:api.?key|access.?token|refresh.?token|password|secret|credential|authorization|cookie|session|runtime.?id|worker.?token|endpoint|base.?url|filesystem|directory.?path)/i;
+const SENSITIVE_JSON_KEY = /(?:__proto__|prototype|constructor|system.?prompt|api.?key|access.?token|refresh.?token|password|secret|credential|authorization|cookie|session|runtime.?id|worker.?token|endpoint|base.?url|filesystem|directory.?path)/i;
 const MAX_SELECTED_RESIDENTS = 1000;
 const MAX_IMPORT_PLAN_BYTES = 128 * 1024;
 
@@ -88,7 +88,7 @@ function sanitizeJsonValue(value, depth = 0) {
     if (typeof value === 'number' && !Number.isFinite(value)) return null;
     return value;
   }
-  const output = {};
+  const output = Object.create(null);
   for (const [key, item] of Object.entries(value)) {
     if (SENSITIVE_JSON_KEY.test(key)) continue;
     output[key] = sanitizeJsonValue(item, depth + 1);
