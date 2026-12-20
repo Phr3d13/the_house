@@ -1258,7 +1258,7 @@ export class HouseServer {
             const allowed =
               (path === 'residents' && req.method === 'GET') ||
               (path === 'conversations' && req.method === 'POST') ||
-              (path === 'users/me' && req.method === 'GET') ||
+              (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
               (path === 'events' && req.method === 'GET') ||
