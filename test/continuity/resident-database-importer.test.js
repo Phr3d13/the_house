@@ -54,6 +54,7 @@ async function createSourceHouse(t, {
   ],
   withMemory = true,
   withConversation = true,
+  schemaVersion = '1.44.0',
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-source-'));
   const databasePath = join(directory, 'source-house.db');
@@ -125,7 +126,9 @@ async function createSourceHouse(t, {
   // Build from the complete House schema, then mark the source as 1.44.0 to
   // exercise the explicit source adapter while keeping all v1.44 tables.
   const versionDb = new sqlite.Database(databasePath);
-  versionDb.prepare("DELETE FROM schema_version WHERE version = '1.45.0'").run();
+  if (schemaVersion === '1.44.0') {
+    versionDb.prepare("DELETE FROM schema_version WHERE version = '1.45.0'").run();
+  }
   versionDb.close();
 
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -288,7 +291,7 @@ test('transactional import preserves selected resident history, remaps collision
 
 test('repeat import is idempotent and reports existing imported identities', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
-  const source = await createSourceHouse(t, { withMemory: false, withConversation: false });
+  const source = await createSourceHouse(t, { withMemory: false, withConversation: false, schemaVersion: '1.45.0' });
   const plan = {
     selected_residents: [
       { source_resident_id: 'source-jarvis', action: 'import', name: 'Jarvis' },
