@@ -1,15 +1,4 @@
-import {
-  appendFileSync,
-  chmodSync,
-  closeSync,
-  existsSync,
-  fchmodSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-} from 'node:fs';
+import { appendFile, chmod, mkdir, open, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { format } from 'node:util';
 
@@ -24,11 +13,13 @@ const LOG_METHOD_LEVELS = Object.freeze({
   error: 'error',
   debug: 'debug',
 });
-const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\\\)|[PX^_][\s\S]*?\u001b\\\\)/g;
+const ANSI_PATTERN = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\\\|[PX^_][\s\S]*?\u001b\\\\)/g;
 const MAX_LOG_LINE_CHARS = 16_384;
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_ROTATED_FILES = 4;
 const MAX_RECENT_LOG_RECORDS = 2000;
+const DEFAULT_MAX_PENDING_BYTES = 1024 * 1024;
+const DEFAULT_FLUSH_DELAY_MS = 25;
 
 function sanitizeLogText(value) {
   return String(value ?? '')
@@ -53,14 +44,10 @@ function safeFormat(args) {
 
 /**
  * Private, rotating file logs stored beside server.env/settings.env.
- * Console output remains visible normally; the terminal HUD can write the
- * same records directly while it temporarily owns the console methods.
- */
-/**
- * Persistent server logs are for normal House operation, not automated test
- * output. The npm test runner sets HOUSE_TEST_RUN in its child process; direct
- * node --test runs are also detected. Set HOUSE_FILE_LOGGING=1 to deliberately
- * retain logs while debugging a test run.
+ *
+ * Runtime writes are queued and flushed asynchronously. Console capture must
+ * never synchronously wait for the log filesystem: a slow or contended disk
+ * must not freeze House's HTTP listener, terminal HUD, timers, or SIGINT path.
  */
 export function shouldEnableHouseFileLogging(environment = process.env, argv = process.argv) {
   if (environment.HOUSE_FILE_LOGGING === '1') return true;
@@ -79,33 +66,52 @@ export class HouseFileLogger {
       ? options.maxFileBytes : DEFAULT_MAX_FILE_BYTES;
     this.rotatedFiles = Number.isSafeInteger(options.rotatedFiles) && options.rotatedFiles >= 0
       ? Math.min(10, options.rotatedFiles) : DEFAULT_ROTATED_FILES;
+    this.maxPendingBytes = Number.isSafeInteger(options.maxPendingBytes) && options.maxPendingBytes > 0
+      ? options.maxPendingBytes : DEFAULT_MAX_PENDING_BYTES;
+    this.flushDelayMs = Number.isSafeInteger(options.flushDelayMs) && options.flushDelayMs >= 0
+      ? Math.min(1000, options.flushDelayMs) : DEFAULT_FLUSH_DELAY_MS;
     this.consoleTarget = options.consoleTarget || console;
     this.sizes = new Map();
     this.originals = new Map();
     this.wrappers = new Map();
     this.recentRecords = [];
+    this.pendingRecords = { server: [], inference: [] };
+    this.pendingBytes = 0;
+    this.droppedRecords = 0;
+    this.flushTimer = null;
+    this.flushPromise = null;
+    this.preparePromise = null;
     this.installed = false;
     this.failureReported = false;
     this.ready = false;
   }
 
-  #prepareDirectory() {
-    mkdirSync(this.directoryPath, { recursive: true, mode: 0o700 });
-    if (process.platform !== 'win32') chmodSync(this.directoryPath, 0o700);
+  async #prepareDirectory() {
+    await mkdir(this.directoryPath, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') await chmod(this.directoryPath, 0o700);
     for (const channel of Object.keys(LOG_CHANNELS)) {
       const filePath = join(this.directoryPath, LOG_CHANNELS[channel]);
-      let descriptor;
+      const handle = await open(filePath, 'a', 0o600);
       try {
-        descriptor = openSync(filePath, 'a', 0o600);
-        if (process.platform !== 'win32') fchmodSync(descriptor, 0o600);
+        if (process.platform !== 'win32') await handle.chmod(0o600);
       } finally {
-        if (descriptor !== undefined) closeSync(descriptor);
+        await handle.close();
       }
-      const fileStat = statSync(filePath);
+      const fileStat = await stat(filePath);
       if (!fileStat.isFile()) throw new Error('House log path is not a regular file: ' + filePath);
       this.sizes.set(channel, fileStat.size);
     }
     this.ready = true;
+  }
+
+  #ensurePrepared() {
+    if (!this.preparePromise) {
+      this.preparePromise = this.#prepareDirectory().catch(error => {
+        this.preparePromise = null;
+        throw error;
+      });
+    }
+    return this.preparePromise;
   }
 
   #reportFailure(error) {
@@ -117,22 +123,32 @@ export class HouseFileLogger {
     } catch {}
   }
 
-  #rotate(channel, incomingBytes) {
+  async #pathExists(filePath) {
+    try {
+      await stat(filePath);
+      return true;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  async #rotate(channel, incomingBytes) {
     const fileName = LOG_CHANNELS[channel];
     const filePath = join(this.directoryPath, fileName);
-    let currentSize = this.sizes.get(channel) ?? 0;
+    const currentSize = this.sizes.get(channel) ?? 0;
     if (currentSize + incomingBytes <= this.maxFileBytes) return;
     try {
       if (this.rotatedFiles === 0) {
-        unlinkSync(filePath);
+        try { await unlink(filePath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       } else {
         const oldest = filePath + '.' + this.rotatedFiles;
-        try { unlinkSync(oldest); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        try { await unlink(oldest); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         for (let index = this.rotatedFiles - 1; index >= 1; index--) {
           const source = filePath + '.' + index;
-          if (existsSync(source)) renameSync(source, filePath + '.' + (index + 1));
+          if (await this.#pathExists(source)) await rename(source, filePath + '.' + (index + 1));
         }
-        if (existsSync(filePath)) renameSync(filePath, filePath + '.1');
+        if (await this.#pathExists(filePath)) await rename(filePath, filePath + '.1');
       }
       this.sizes.set(channel, 0);
     } catch (error) {
@@ -140,36 +156,158 @@ export class HouseFileLogger {
     }
   }
 
+  async #appendRecords(channel, entries) {
+    const filePath = join(this.directoryPath, LOG_CHANNELS[channel]);
+    let currentSize = this.sizes.get(channel) ?? 0;
+    let batch = [];
+    let batchBytes = 0;
+
+    const flushBatch = async () => {
+      if (batch.length === 0) return;
+      await appendFile(filePath, batch.join(''), { encoding: 'utf8', mode: 0o600 });
+      currentSize += batchBytes;
+      this.sizes.set(channel, currentSize);
+      batch = [];
+      batchBytes = 0;
+    };
+
+    for (const entry of entries) {
+      if (currentSize + batchBytes + entry.bytes > this.maxFileBytes) {
+        await flushBatch();
+        await this.#rotate(channel, entry.bytes);
+        currentSize = this.sizes.get(channel) ?? 0;
+      }
+      batch.push(entry.text);
+      batchBytes += entry.bytes;
+    }
+    await flushBatch();
+  }
+
+  #hasPendingRecords() {
+    return this.pendingRecords.server.length > 0 || this.pendingRecords.inference.length > 0;
+  }
+
+  #scheduleFlush() {
+    if (this.flushTimer || this.flushPromise || !this.#hasPendingRecords()) return;
+    if (this.pendingBytes >= 64 * 1024 || this.flushDelayMs === 0) {
+      void this.#flushPending();
+      return;
+    }
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.#flushPending();
+    }, this.flushDelayMs);
+    this.flushTimer.unref?.();
+  }
+
+  async #flushPending() {
+    if (this.flushPromise) return this.flushPromise;
+    if (!this.#hasPendingRecords()) return true;
+
+    const operation = (async () => {
+      try {
+        await this.#ensurePrepared();
+        if (this.droppedRecords > 0) {
+          const count = this.droppedRecords;
+          const timestamp = new Date().toISOString();
+          const text = timestamp + ' [WARN] [House logging] Dropped ' + count +
+            ' log record(s) because the asynchronous disk queue reached its limit.\n';
+          const entry = { text, bytes: Buffer.byteLength(text, 'utf8') };
+          this.pendingRecords.server.unshift(entry);
+          this.pendingBytes += entry.bytes;
+          this.droppedRecords = 0;
+        }
+
+        for (const channel of Object.keys(LOG_CHANNELS)) {
+          const entries = this.pendingRecords[channel].splice(0);
+          if (entries.length === 0) continue;
+          this.pendingBytes = Math.max(0, this.pendingBytes - entries.reduce((sum, entry) => sum + entry.bytes, 0));
+          await this.#appendRecords(channel, entries);
+        }
+      } catch (error) {
+        this.#reportFailure(error);
+        this.droppedRecords += this.pendingRecords.server.length + this.pendingRecords.inference.length;
+        this.pendingRecords.server = [];
+        this.pendingRecords.inference = [];
+        this.pendingBytes = 0;
+      }
+    })();
+
+    this.flushPromise = operation;
+    try {
+      await operation;
+      return true;
+    } finally {
+      if (this.flushPromise === operation) this.flushPromise = null;
+      if (this.#hasPendingRecords()) this.#scheduleFlush();
+    }
+  }
+
+  async flush(options = {}) {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    const timeoutMs = Number.isSafeInteger(options.timeoutMs) && options.timeoutMs >= 0
+      ? options.timeoutMs : 5000;
+    const drain = (async () => {
+      while (this.flushPromise || this.#hasPendingRecords()) {
+        if (this.flushPromise) await this.flushPromise;
+        else await this.#flushPending();
+      }
+      return true;
+    })();
+    if (timeoutMs === 0) return drain;
+    let timeout;
+    try {
+      return await Promise.race([
+        drain,
+        new Promise(resolve => {
+          timeout = setTimeout(() => resolve(false), timeoutMs);
+          timeout.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
   write(channel, message, level = 'info') {
     if (!Object.hasOwn(LOG_CHANNELS, channel)) return false;
     try {
-      if (!this.ready) this.#prepareDirectory();
       const safeText = sanitizeLogText(message);
       const timestamp = new Date().toISOString();
-      const safeLevel = Object.hasOwn(LOG_METHOD_LEVELS, level) ? LOG_METHOD_LEVELS[level] : String(level || 'info').toLowerCase();
+      const safeLevel = Object.hasOwn(LOG_METHOD_LEVELS, level)
+        ? LOG_METHOD_LEVELS[level]
+        : String(level || 'info').toLowerCase();
       const lines = safeText.split('\n');
       const boundedLines = lines.map(line => line.length > MAX_LOG_LINE_CHARS
         ? line.slice(0, MAX_LOG_LINE_CHARS) + ' … [truncated]'
         : line);
-      this.recentRecords.push(...boundedLines.map(message => ({
-        channel,
-        level: safeLevel.toLowerCase(),
-        message,
-        timestamp,
-      })));
+
+      for (const line of boundedLines) {
+        this.recentRecords.push({
+          channel,
+          level: safeLevel.toLowerCase(),
+          message: line,
+          timestamp,
+        });
+      }
       if (this.recentRecords.length > MAX_RECENT_LOG_RECORDS) {
         this.recentRecords.splice(0, this.recentRecords.length - MAX_RECENT_LOG_RECORDS);
       }
+
       const records = boundedLines.map((line, index) => {
         return timestamp + ' [' + safeLevel.toUpperCase() + '] ' +
           (index === 0 ? '' : '  ') + line + '\n';
       }).join('');
-      const filePath = join(this.directoryPath, LOG_CHANNELS[channel]);
       const bytes = Buffer.byteLength(records, 'utf8');
-      this.#rotate(channel, bytes);
-      appendFileSync(filePath, records, { encoding: 'utf8', mode: 0o600 });
-      this.sizes.set(channel, (this.sizes.get(channel) ?? 0) + bytes);
-      if (process.platform !== 'win32') chmodSync(filePath, 0o600);
+      if (this.pendingBytes + bytes > this.maxPendingBytes) {
+        this.droppedRecords += boundedLines.length;
+        return false;
+      }
+
+      this.pendingRecords[channel].push({ text: records, bytes });
+      this.pendingBytes += bytes;
+      this.#scheduleFlush();
       return true;
     } catch (error) {
       this.#reportFailure(error);
