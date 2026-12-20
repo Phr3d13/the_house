@@ -536,3 +536,101 @@ test('explicitly mapped related residents retain shared projects and shared conv
     'SELECT COUNT(*) AS total FROM house_resident_import_receipts',
   ).get().total), 1);
 });
+
+
+test('later partial import reuses records and mappings committed by an earlier batch', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({
+    id: 'destination-existing',
+    name: 'Existing',
+    system_prompt: 'Keep this resident intact.',
+    state: {},
+  });
+  const destinationDb = server.storage.getDatabase();
+  destinationDb.prepare(
+    "INSERT INTO house_projects (id, owner_resident_id, title, description, status, shared_context) " +
+    "VALUES ('source-project', 'destination-existing', 'Unrelated project', '', 'active', '{}')",
+  ).run();
+  destinationDb.prepare(
+    "INSERT INTO house_shared_conversations (id, title, created_by_resident_id, status) " +
+    "VALUES ('source-shared-conversation', 'Unrelated conversation', 'destination-existing', 'active')",
+  ).run();
+
+  const source = await createSourceHouse(t, {
+    withMemory: false,
+    withConversation: false,
+    withProjectAndSharedConversation: true,
+  });
+  const first = await importFile(baseUrl, source, {
+    selected_residents: [
+      { source_resident_id: 'source-dume', action: 'import', name: 'Dum-E' },
+    ],
+  });
+  assert.equal(first.status, 200);
+  const firstResult = await first.json();
+  assert.equal(firstResult.data.imported.length, 1);
+  const importedDumeId = firstResult.data.identity_map['source-dume'];
+  const importedProject = destinationDb.prepare(
+    "SELECT id, owner_resident_id FROM house_projects WHERE owner_resident_id = ? AND title = 'Shared project'",
+  ).get(importedDumeId);
+  const importedShared = destinationDb.prepare(
+    "SELECT id, created_by_resident_id FROM house_shared_conversations WHERE created_by_resident_id = ? AND title = 'Shared discussion'",
+  ).get(importedDumeId);
+  assert.ok(importedProject);
+  assert.ok(importedShared);
+  assert.notEqual(importedProject.id, 'source-project', 'the project ID collision is remapped');
+  assert.notEqual(importedShared.id, 'source-shared-conversation', 'the shared conversation ID collision is remapped');
+
+  const second = await importFile(baseUrl, source, {
+    selected_residents: [
+      { source_resident_id: 'source-jarvis', action: 'import', name: 'Jarvis' },
+    ],
+    resident_mappings: {
+      'source-dume': importedDumeId,
+    },
+  });
+  assert.equal(second.status, 200);
+  const secondResult = await second.json();
+  const importedJarvisId = secondResult.data.identity_map['source-jarvis'];
+  assert.ok(importedJarvisId);
+  assert.equal(secondResult.data.imported.length, 1);
+  assert.equal(secondResult.data.already_imported.length, 0);
+  assert.equal(server.storage.getResident('source-dume'), null);
+  assert.equal(server.storage.getResident('destination-existing').system_prompt, 'Keep this resident intact.');
+
+  const projectRows = destinationDb.prepare(
+    "SELECT id, owner_resident_id, title FROM house_projects WHERE title IN ('Unrelated project', 'Shared project') ORDER BY title",
+  ).all();
+  assert.equal(projectRows.length, 2, 'the earlier imported project is reused, not duplicated');
+  assert.equal(projectRows.find(row => row.title === 'Shared project').id, importedProject.id);
+  assert.deepEqual(
+    destinationDb.prepare(
+      'SELECT resident_id, role FROM house_project_members WHERE project_id = ? ORDER BY resident_id',
+    ).all(importedProject.id),
+    [
+      { resident_id: importedDumeId, role: 'owner' },
+      { resident_id: importedJarvisId, role: 'member' },
+    ],
+  );
+
+  const sharedRows = destinationDb.prepare(
+    "SELECT id, created_by_resident_id, title FROM house_shared_conversations WHERE title IN ('Unrelated conversation', 'Shared discussion') ORDER BY title",
+  ).all();
+  assert.equal(sharedRows.length, 2, 'the earlier imported shared conversation is reused, not duplicated');
+  assert.equal(sharedRows.find(row => row.title === 'Shared discussion').id, importedShared.id);
+  assert.deepEqual(
+    destinationDb.prepare(
+      'SELECT resident_id, role FROM house_shared_conversation_members WHERE conversation_id = ? ORDER BY resident_id',
+    ).all(importedShared.id),
+    [
+      { resident_id: importedDumeId, role: 'owner' },
+      { resident_id: importedJarvisId, role: 'member' },
+    ],
+  );
+  assert.equal(Number(destinationDb.prepare(
+    'SELECT COUNT(*) AS total FROM house_shared_messages WHERE conversation_id = ?',
+  ).get(importedShared.id).total), 1);
+  assert.equal(Number(destinationDb.prepare(
+    'SELECT COUNT(*) AS total FROM house_resident_import_receipts',
+  ).get().total), 2);
+});
