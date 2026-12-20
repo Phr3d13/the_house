@@ -377,6 +377,8 @@ Phase 4 adds the transactional importer and enables the owner action. Integratio
 
 Phase 5 adds the durable storage layer for semantic resident snapshots. It intentionally does **not** decide when a resident should generate a snapshot, invoke a model, schedule work, or restore a snapshot into a prompt. Those integrations are follow-on work.
 
+The resident database importer now also accepts schema 1.46.0. The new `house_resident_snapshots` table is intentionally outside the import allowlist, so importing a 1.46 database preserves resident history using the existing export collections without transferring the source House's snapshot store.
+
 ### Snapshot content
 
 A snapshot is a compact continuity aid, not a second copy of House history and not a work checkpoint. Its version-1 payload has a strict allowlist:
