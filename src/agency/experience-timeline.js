@@ -22,12 +22,13 @@ function timestampMs(value) {
   return Date.parse(normalizeHouseTimestamp(trimmed));
 }
 
-function isDreamingLifecycleMessage(message) {
+function isInternalLifecycleMessage(message) {
   let metadata = message?.metadata;
   if (typeof metadata === 'string') {
     try { metadata = JSON.parse(metadata); } catch { metadata = null; }
   }
-  return metadata?.source === 'house-dreaming' && metadata?.dreaming_lifecycle === true;
+  return (metadata?.source === 'house-dreaming' && metadata?.dreaming_lifecycle === true) ||
+    (metadata?.source === 'house-snapshot' && metadata?.snapshot_lifecycle === true);
 }
 
 function event({ id, resident_id, kind, source, source_id, occurred_at, content, metadata = {}, conversation_id = null }) {
@@ -111,7 +112,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     for (const message of messages) {
       // Internal Dreaming turn prompts/results are lifecycle bookkeeping, not
       // experiences to feed back into the next reflection pass.
-      if (isDreamingLifecycleMessage(message)) continue;
+      if (isInternalLifecycleMessage(message)) continue;
       candidates.push(event({
         id: `message:${message.id}`,
         resident_id: residentId,

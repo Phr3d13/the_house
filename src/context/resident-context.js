@@ -438,6 +438,37 @@ export function buildHouseResidentContext({
           ? { updated_at: normalizeHouseTimestamp(item.updated_at || item.created_at) } : {}),
       }))
     : [];
+  const snapshotTaskId = typeof workPayload.task_id === 'string' &&
+      storage.getTask?.(workPayload.task_id)?.resident_id === residentId
+    ? workPayload.task_id : null;
+  const snapshotGoalId = typeof workPayload.goal_id === 'string' &&
+      storage.getGoal?.(workPayload.goal_id)?.resident_id === residentId
+    ? workPayload.goal_id : null;
+  const snapshotScope = workRunId
+    ? { work_run_id: workRunId }
+    : recoveryCheckpointId && storage.getWorkCheckpoint?.(recoveryCheckpointId)?.resident_id === residentId
+      ? { checkpoint_id: recoveryCheckpointId }
+      : snapshotTaskId ? { task_id: snapshotTaskId }
+        : snapshotGoalId ? { goal_id: snapshotGoalId }
+          : { conversation_id: conversation.id };
+  const storedContinuitySnapshot = typeof storage.getApplicableResidentSnapshot === 'function'
+    ? storage.getApplicableResidentSnapshot(residentId, snapshotScope)
+    : null;
+  const continuitySnapshot = storedContinuitySnapshot ? Object.freeze({
+    snapshot_id: boundedText(storedContinuitySnapshot.id, 200),
+    trigger_type: boundedText(storedContinuitySnapshot.trigger_type, 40),
+    created_at: normalizeHouseTimestamp(storedContinuitySnapshot.created_at || null),
+    scope: boundedText(storedContinuitySnapshot.matched_scope || '', 40),
+    objective: boundedText(storedContinuitySnapshot.payload?.objective, 1600),
+    progress: boundedText(storedContinuitySnapshot.payload?.progress, 2400),
+    milestones: Object.freeze((storedContinuitySnapshot.payload?.milestones || []).slice(-10).map(item => boundedText(item, 500))),
+    findings: Object.freeze((storedContinuitySnapshot.payload?.findings || []).slice(-10).map(item => boundedText(item, 500))),
+    decisions: Object.freeze((storedContinuitySnapshot.payload?.decisions || []).slice(-10).map(item => boundedText(item, 500))),
+    approach: boundedText(storedContinuitySnapshot.payload?.approach, 1600),
+    unresolved_questions: Object.freeze((storedContinuitySnapshot.payload?.unresolved_questions || []).slice(-10).map(item => boundedText(item, 500))),
+    blockers: Object.freeze((storedContinuitySnapshot.payload?.blockers || []).slice(-10).map(item => boundedText(item, 500))),
+    next_action: boundedText(storedContinuitySnapshot.payload?.next_action, 1000),
+  }) : null;
   const lifecycleWork = lifecycleWorkItem ? {
     id: boundedText(lifecycleWorkItem.id, 200),
     type: boundedText(lifecycleWorkItem.type, 80),
@@ -481,6 +512,7 @@ export function buildHouseResidentContext({
     work_run: JSON.stringify(workRunContext).length,
     active_intentions: JSON.stringify(activeIntentions).length,
     recent_checkpoints: JSON.stringify(recentCheckpoints).length,
+    continuity_snapshot: JSON.stringify(continuitySnapshot).length,
     social_confidentiality_policy: socialConfidentialityPolicy.length,
   });
   const contextMeasurement = Object.freeze({
@@ -520,7 +552,9 @@ export function buildHouseResidentContext({
     active_intentions: freezeRows(activeIntentions),
     active_intentions_truncated: activeIntentionsTruncated,
     recent_checkpoints: freezeRows(recentCheckpoints),
+    continuity_snapshot: continuitySnapshot,
     included: Object.freeze({
+      continuity_snapshot: Boolean(continuitySnapshot),
       history_messages: history.length,
       experience_handoff: Boolean(experienceHandoff),
       current_speaker_verified: Boolean(currentSender),
@@ -564,6 +598,7 @@ export function buildHouseResidentContext({
       scope: workRunId ? 'work_run' : requestedIntentionId ? 'intention' :
         selfDirectedReview ? 'self_directed_review' : 'none',
     },
+    continuity_snapshot: { included: Boolean(continuitySnapshot), scope: continuitySnapshot?.scope || null },
     checkpoints: {
       queried: shouldLoadCheckpoints,
       included: recentCheckpoints.length,

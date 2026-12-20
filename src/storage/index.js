@@ -1887,7 +1887,10 @@ export class DatabaseStorage {
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const lifecycleClause = options.excludeDreamingLifecycle === true
-      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      ? " AND NOT (CASE WHEN json_valid(metadata) THEN " +
+        "(COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) = 1 OR " +
+        "(json_extract(metadata, '$.source') = 'house-snapshot' AND " +
+        "COALESCE(json_extract(metadata, '$.snapshot_lifecycle'), 0) = 1)) ELSE 0 END)"
       : '';
     const order = orderByRowid
       ? ' ORDER BY rowid ASC'
@@ -1926,7 +1929,10 @@ export class DatabaseStorage {
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const lifecycleClause = options.excludeDreamingLifecycle === true
-      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      ? " AND NOT (CASE WHEN json_valid(metadata) THEN " +
+        "(COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) = 1 OR " +
+        "(json_extract(metadata, '$.source') = 'house-snapshot' AND " +
+        "COALESCE(json_extract(metadata, '$.snapshot_lifecycle'), 0) = 1)) ELSE 0 END)"
       : '';
     const row = this.db.prepare(
       'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause + lifecycleClause
