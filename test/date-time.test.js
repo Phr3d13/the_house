@@ -33,3 +33,18 @@ test("browser timestamp formatter exposes date-only and time-only variants and r
   assert.equal(formatHouseUiDateTime("not a timestamp"), "Date unavailable");
   assert.throws(() => setHouseUiTimeZone("Not/A_Real_Zone"), /valid IANA/);
 });
+
+test("IANA time-zone formatting follows daylight-saving transitions", () => {
+  setHouseUiTimeZone("America/New_York");
+  const before = "2026-03-08T06:30:00Z";
+  const after = "2026-03-08T07:30:00Z";
+  const expectedBefore = new Intl.DateTimeFormat(undefined, {
+    timeStyle: "short", timeZone: "America/New_York",
+  }).format(new Date(before));
+  const expectedAfter = new Intl.DateTimeFormat(undefined, {
+    timeStyle: "short", timeZone: "America/New_York",
+  }).format(new Date(after));
+  assert.equal(formatHouseUiTime(before), expectedBefore);
+  assert.equal(formatHouseUiTime(after), expectedAfter);
+  assert.notEqual(expectedBefore, expectedAfter);
+});
