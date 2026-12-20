@@ -586,7 +586,9 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           id: mapRecordId('conversations', row.id, [ownerId]),
           resident_id: mappedResident(ownerId),
           room_id: null,
-          kind: 'chat',
+          // Preserve whether this was a user-facing chat or internal autonomy
+          // history; both remain inert after the resident is deactivated.
+          kind: row.kind === 'autonomy' ? 'autonomy' : 'chat',
           created_by_user_id: null,
           updated_at: row.updated_at || row.created_at || time,
         }));
@@ -654,9 +656,12 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           });
           recordCounts.conversation_message_attachments = (recordCounts.conversation_message_attachments || 0) + 1;
         }
-        for (const row of sourceRows(source.db, source.tableNames, 'house_conversation_participants',
-          'conversation_id = ?', [conversationSourceId])) {
-          if (row.participant_kind !== 'resident') continue;
+        const sourceConversation = sourceRow(source.db, source.tableNames, 'conversations',
+          'id = ?', [conversationSourceId]);
+        if (sourceConversation?.kind !== 'autonomy') {
+          for (const row of sourceRows(source.db, source.tableNames, 'house_conversation_participants',
+            'conversation_id = ?', [conversationSourceId])) {
+            if (row.participant_kind !== 'resident') continue;
           if (row.status && row.status !== 'accepted') continue;
           const participantId = mappedResident(row.participant_id);
           if (!participantId) continue;
@@ -668,8 +673,9 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
             joined_at: row.joined_at || time,
             last_read_at: null,
             status: 'accepted',
-          }, { ignoreConflict: true });
-          recordCounts.house_conversation_participants = (recordCounts.house_conversation_participants || 0) + 1;
+            }, { ignoreConflict: true });
+            recordCounts.house_conversation_participants = (recordCounts.house_conversation_participants || 0) + 1;
+          }
         }
       }
 
