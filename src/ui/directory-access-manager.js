@@ -127,7 +127,7 @@ export function mountDirectoryAccessManager({
         for (const [value, label] of [
           ['none', 'No access'],
           ['read', 'Read'],
-          ['read_write', 'Read & write (approval required)'],
+          ['read_write', 'Read & write'],
         ]) {
           const option = node('option', '', label);
           option.value = value;
