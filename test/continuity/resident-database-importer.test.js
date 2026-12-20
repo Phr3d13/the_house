@@ -120,6 +120,18 @@ async function createSourceHouse(t, {
       "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) " +
       "VALUES (?, ?, 'assistant', ?, '{}', '2026-01-03')",
     ).run('source-assistant-message', 'source-conversation', 'We learned to preserve the important details.');
+    db.prepare(
+      "INSERT INTO conversation_turns " +
+      "(id, resident_id, conversation_id, user_message_id, idempotency_key, status, assistant_message_id, created_at, started_at, finished_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, 'completed', ?, '2026-01-03', '2026-01-03', '2026-01-03', '2026-01-03')",
+    ).run(
+      'source-turn',
+      'source-jarvis',
+      'source-conversation',
+      'source-user-message',
+      'source-request-idempotency-key',
+      'source-assistant-message',
+    );
   }
 
   if (withProjectAndSharedConversation &&
@@ -314,6 +326,14 @@ test('transactional import preserves selected resident history, remaps collision
     ['user', 'What did we learn?'],
     ['assistant', 'We learned to preserve the important details.'],
   ]);
+  const importedTurn = destinationDb.prepare(
+    'SELECT idempotency_key, status, assistant_message_id FROM conversation_turns WHERE resident_id = ?',
+  ).get(destinationJarvisId);
+  assert.ok(importedTurn);
+  assert.equal(importedTurn.status, 'completed');
+  assert.notEqual(importedTurn.idempotency_key, 'source-request-idempotency-key');
+  assert.match(importedTurn.idempotency_key, /^import:/);
+  assert.ok(importedTurn.assistant_message_id);
 
   for (const table of [
     'resident_capability_controls',
