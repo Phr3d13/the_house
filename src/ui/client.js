@@ -3429,7 +3429,9 @@ function renderResidentList() {
         const lifecycleState = residentLifecycleStates.get(resident.id) || null;
         const currentStatus = resident.status === "deactivated"
             ? "Deactivated"
-            : residentLifecycleLabel(lifecycleState);
+            : resident.status && resident.status !== "active"
+                ? String(resident.status)
+                : residentLifecycleLabel(lifecycleState);
         const autonomyEnabled = resident.autonomy?.enabled === true;
         const nextWake = resident.autonomy?.next_wake_at ? formatHouseUiDateTime(resident.autonomy.next_wake_at) : null;
         residentItem.innerHTML = `
