@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { resolve } from 'node:path';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_REPOSITORY = 'Phr3d13/the_house';
@@ -77,8 +78,16 @@ async function readBuildFromEnvironmentOrGit({ repoRoot, env, runGit }) {
 }
 
 async function defaultRunGit(args, repoRoot) {
-  const { stdout } = await execFileAsync('git', args, {
-    cwd: repoRoot,
+  const resolvedRoot = resolve(repoRoot);
+  // House may run under a service account that differs from the checkout
+  // owner. Trust this exact repository for these read-only probes instead of
+  // requiring a machine-wide safe.directory setting.
+  const safeDirectory = resolvedRoot.replaceAll('\\\\', '/');
+  const { stdout } = await execFileAsync('git', [
+    '-c', `safe.directory=${safeDirectory}`,
+    ...args,
+  ], {
+    cwd: resolvedRoot,
     timeout: 2500,
     maxBuffer: 1024 * 1024,
     windowsHide: true,
@@ -193,9 +202,20 @@ export class HouseVersionStatus {
 
       const comparison = compareResult.status === 'fulfilled' ? compareResult.value : null;
       const comparisonCommits = Array.isArray(comparison?.commits) ? comparison.commits : [];
-      const upstreamCommit = (latestResult.status === 'fulfilled' ? commitSummary(latestResult.value) : null) ||
+      let upstreamCommit = (latestResult.status === 'fulfilled' ? commitSummary(latestResult.value) : null) ||
         commitSummary(comparison?.head_commit) ||
         commitSummary(comparisonCommits.at(-1));
+      // The commits/{ref} endpoint normally returns a commit object directly.
+      // If GitHub returns a successful but unexpected payload, resolve the
+      // branch's embedded commit as a second, independent source of its SHA.
+      if (!upstreamCommit && latestResult.status === 'fulfilled') {
+        try {
+          const branchResult = await this.#githubJson(`branches/${encodeURIComponent(this.branch)}`);
+          upstreamCommit = commitSummary(branchResult?.commit);
+        } catch {
+          // Preserve the original commit-lookup diagnosis below.
+        }
+      }
       if (upstreamCommit) {
         status.upstream = {
           ...status.upstream,
