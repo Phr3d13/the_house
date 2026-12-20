@@ -40,6 +40,9 @@ function createStatus({ compare, latest = makeCommit(latestCommit), fetchError =
       requests.push(url);
       if (fetchError) throw fetchError;
       if (url.includes('/compare/')) return jsonResponse(compare);
+      if (url.includes('/branches/')) {
+        return jsonResponse({ commit: makeCommit(latestCommit, 'Branch API fallback') });
+      }
       return jsonResponse(latest);
     },
   });
@@ -105,6 +108,20 @@ test('falls back to the newest comparison commit when the upstream tip lookup is
   assert.equal(result.upstream.short_commit, '22222222');
   assert.equal(result.upstream.message, 'Comparison tip');
   assert.equal(result.comparison.recent_commits[0].short_sha, '22222222');
+});
+
+test('falls back to the branch API when the commit endpoint returns no usable identity', async () => {
+  const { status, requests } = createStatus({
+    latest: {},
+    compare: { status: 'ahead', ahead_by: 1, behind_by: 0, commits: [] },
+  });
+
+  const result = await status.getStatus();
+
+  assert.equal(result.check_status, 'checked');
+  assert.equal(result.upstream.commit, latestCommit);
+  assert.equal(result.upstream.message, 'Branch API fallback');
+  assert.ok(requests.some(url => url.endsWith('/branches/main')));
 });
 
 test('distinguishes a local checkout that is ahead or has diverged from upstream', async () => {
