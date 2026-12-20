@@ -153,7 +153,10 @@ test('resident SDK tool calls execute through the House executor', async () => {
     { agentId: 'runtime-agent-a', conversationId: 'conversation-a' },
   ));
   assert.equal(dateResult.success, true);
-  assert.match(dateResult.data, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(dateResult.data.timestamp_utc, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(dateResult.data.time_zone, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  assert.match(dateResult.data.local_date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(dateResult.data.current_month_status, 'in_progress');
 
   const infoResult = parseSDKToolResult(await infoTool.execute(
     'call-info', {}, undefined, undefined,
