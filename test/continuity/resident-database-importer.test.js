@@ -500,7 +500,7 @@ test('explicitly mapped related residents retain shared projects and shared conv
   assert.equal(project.owner_resident_id, 'destination-dume');
   const projectMembers = db.prepare(
     'SELECT resident_id, role FROM house_project_members WHERE project_id = ? ORDER BY resident_id',
-  ).all(project.id);
+  ).all(project.id).map(row => ({ ...row }));
   assert.deepEqual(projectMembers, [
     { resident_id: 'destination-dume', role: 'owner' },
     { resident_id: 'source-jarvis', role: 'member' },
@@ -513,7 +513,7 @@ test('explicitly mapped related residents retain shared projects and shared conv
   assert.equal(shared.created_by_resident_id, 'destination-dume');
   const sharedMembers = db.prepare(
     'SELECT resident_id, role FROM house_shared_conversation_members WHERE conversation_id = ? ORDER BY resident_id',
-  ).all(shared.id);
+  ).all(shared.id).map(row => ({ ...row }));
   assert.deepEqual(sharedMembers, [
     { resident_id: 'destination-dume', role: 'owner' },
     { resident_id: 'source-jarvis', role: 'member' },
@@ -521,7 +521,7 @@ test('explicitly mapped related residents retain shared projects and shared conv
   const sharedMessage = db.prepare(
     'SELECT sender_resident_id, content FROM house_shared_messages WHERE conversation_id = ?',
   ).get(shared.id);
-  assert.deepEqual(sharedMessage, {
+  assert.deepEqual(sharedMessage && { ...sharedMessage }, {
     sender_resident_id: 'source-jarvis',
     content: 'A shared finding.',
   });
@@ -606,7 +606,7 @@ test('later partial import reuses records and mappings committed by an earlier b
   assert.deepEqual(
     destinationDb.prepare(
       'SELECT resident_id, role FROM house_project_members WHERE project_id = ? ORDER BY resident_id',
-    ).all(importedProject.id),
+    ).all(importedProject.id).map(row => ({ ...row })), 
     [
       { resident_id: importedDumeId, role: 'owner' },
       { resident_id: importedJarvisId, role: 'member' },
@@ -621,7 +621,7 @@ test('later partial import reuses records and mappings committed by an earlier b
   assert.deepEqual(
     destinationDb.prepare(
       'SELECT resident_id, role FROM house_shared_conversation_members WHERE conversation_id = ? ORDER BY resident_id',
-    ).all(importedShared.id),
+    ).all(importedShared.id).map(row => ({ ...row })), 
     [
       { resident_id: importedDumeId, role: 'owner' },
       { resident_id: importedJarvisId, role: 'member' },
