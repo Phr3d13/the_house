@@ -1195,6 +1195,15 @@ async function searchKnowYourMemeEntries(query, options = {}) {
   };
 }
 
+/** Build the public KYM search URL for a human to open in their browser. */
+function buildKnowYourMemeSearchUrl(query) {
+  const url = new URL('https://knowyourmeme.com/search');
+  url.searchParams.set('context', '');
+  url.searchParams.set('sort', '');
+  url.searchParams.set('q', String(query || '').trim());
+  return url.href;
+}
+
 /**
  * Purpose-built Know Your Meme lookup. A plain meme name is expanded into
  * KYM keyword search, on-domain meme-entry candidates are ranked, and the
@@ -1264,8 +1273,9 @@ export async function lookupKnowYourMeme(memeOrUrl, {
       search_strategy: search.search_strategy || null,
       candidates_found: 0,
       other_kym_results: (search.other_kym_results || []).slice(0, 5).map(candidateSummary),
+      manual_search_url: buildKnowYourMemeSearchUrl(input),
       retrieved_at: new Date().toISOString(),
-      note: 'No Know Your Meme meme-entry page was found for this query. Other KYM page types, if listed, are not confirmed meme entries. Try the meme name alone or a distinctive alternate name.',
+      note: 'No Know Your Meme meme-entry page was found for this query. Other KYM page types, if listed, are not confirmed meme entries. Open manual_search_url in a human browser to inspect KYM results; its /search route is not fetched automatically because the site disallows crawler access. Paste the canonical meme-entry URL back into this tool for a full text extraction.',
     };
   }
 
@@ -1292,6 +1302,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
       return {
         ...page,
         found: true,
+        manual_search_url: buildKnowYourMemeSearchUrl(input),
         lookup: {
           input,
           exact_url: false,
@@ -1317,6 +1328,7 @@ export async function lookupKnowYourMeme(memeOrUrl, {
     return {
       ...partialPage,
       found: true,
+      manual_search_url: buildKnowYourMemeSearchUrl(input),
       lookup: {
         input,
         exact_url: false,
@@ -1341,8 +1353,9 @@ export async function lookupKnowYourMeme(memeOrUrl, {
     candidates_checked: Math.min(candidates.length, 3),
     candidates: candidates.slice(0, 5).map(candidateSummary),
     read_failures: attempted,
+    manual_search_url: buildKnowYourMemeSearchUrl(input),
     retrieved_at: new Date().toISOString(),
-    note: 'Know Your Meme entry candidates were found, but none of the attempted pages could be read. Access denials are not bypassed; try an exact URL or another candidate.',
+    note: 'Know Your Meme entry candidates were found, but none of the attempted pages could be read. Access denials are not bypassed; open manual_search_url in a human browser to review the site's results, then provide a canonical meme-entry URL for another read.',
   };
 }
 
