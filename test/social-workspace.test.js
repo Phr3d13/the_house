@@ -93,6 +93,19 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.ok(source.includes('this.role !== "user") return;'), "notifications UI discards results after a role change");
 });
 
+test("Social profile stores and applies the authenticated user's local time zone", async () => {
+  const source = await read("src/ui/social-workspace.js");
+  const client = await read("src/ui/client.js");
+  assert.ok(source.includes('this.api("users/me")'));
+  assert.ok(source.includes('field("Time zone (IANA identifier)", timeZoneInput)'));
+  assert.ok(source.includes('this.patch("users/me"'));
+  assert.ok(source.includes('time_zone_mode: timeZoneMode'));
+  assert.ok(source.includes('setHouseUiTimeZone(savedAccount.user?.time_zone'));
+  assert.ok(source.includes('formatHouseUiDateTime(value)'));
+  assert.ok(client.includes('async function loadUserTimeZone()'));
+  assert.ok(client.includes('setHouseUiTimeZone(timeZone)'));
+});
+
 test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
   const source = await read("src/ui/social-workspace.js");
   const start = source.indexOf("  async ownerConversations()");
