@@ -12,10 +12,14 @@ test('House Settings exposes managed daemon tuning and explains restart behavior
     'inferenceKvCacheType',
     'inferenceParallelRequests',
     'inferenceModelStoreDirectory',
+    'houseTimeZone',
   ]) assert.ok(html.includes(`id="${id}"`), `missing settings control ${id}`);
   assert.match(html, /Managed inference daemon/);
   assert.match(html, /restart House to apply them/);
   assert.match(html, /external Ollama service/);
+  assert.match(html, /Resident calendar time zone/);
+  assert.match(client, /result\.data\.time_zone/);
+  assert.match(client, /time_zone: houseTimeZoneInput\.value\.trim\(\)/);
 });
 
 test('House Settings loads, validates, and submits managed inference settings', () => {
