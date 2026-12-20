@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.44.0';
+export const SCHEMA_VERSION = '1.45.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1786,6 +1786,55 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- SQLite column rollback is intentionally not attempted on deployed databases.
     `,
+  },
+  {
+    version: '1.45.0',
+    transactional: true,
+    up: `
+      -- Import provenance is destination-owned House metadata. It makes
+      -- repeated imports idempotent and records only source-to-destination IDs.
+      CREATE TABLE house_resident_import_receipts (
+        id TEXT PRIMARY KEY NOT NULL,
+        batch_id TEXT NOT NULL,
+        source_house_instance_id TEXT,
+        source_schema_version TEXT NOT NULL,
+        source_resident_id TEXT NOT NULL,
+        source_resident_fingerprint TEXT NOT NULL,
+        destination_resident_id TEXT NOT NULL,
+        format_version INTEGER NOT NULL CHECK(format_version >= 1),
+        imported_at TEXT NOT NULL,
+        FOREIGN KEY (destination_resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX idx_resident_import_receipts_source_identity
+        ON house_resident_import_receipts(source_house_instance_id, source_resident_id)
+        WHERE source_house_instance_id IS NOT NULL;
+      CREATE UNIQUE INDEX idx_resident_import_receipts_unknown_source
+        ON house_resident_import_receipts(source_resident_id, source_resident_fingerprint)
+        WHERE source_house_instance_id IS NULL;
+      CREATE INDEX idx_resident_import_receipts_batch
+        ON house_resident_import_receipts(batch_id, imported_at);
+
+      CREATE TABLE house_resident_import_id_mappings (
+        id TEXT PRIMARY KEY NOT NULL,
+        receipt_id TEXT NOT NULL,
+        entity_table TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(receipt_id, entity_table, source_id),
+        FOREIGN KEY (receipt_id) REFERENCES house_resident_import_receipts(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_resident_import_id_mappings_receipt
+        ON house_resident_import_id_mappings(receipt_id, entity_table);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_resident_import_id_mappings_receipt;
+      DROP TABLE IF EXISTS house_resident_import_id_mappings;
+      DROP INDEX IF EXISTS idx_resident_import_receipts_batch;
+      DROP INDEX IF EXISTS idx_resident_import_receipts_unknown_source;
+      DROP INDEX IF EXISTS idx_resident_import_receipts_source_identity;
+      DROP TABLE IF EXISTS house_resident_import_receipts;
+    `,
   }
 ];
 
@@ -1793,7 +1842,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.44.0',
+      version: '1.45.0',
     },
   },
 ];
