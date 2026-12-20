@@ -4,6 +4,11 @@ import { closeSync, chmodSync, existsSync, fchmodSync, mkdirSync, openSync, read
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
+const DEFAULT_HOUSE_TIME_ZONE = (() => {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; }
+  catch { return 'UTC'; }
+})();
+
 export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   // Network listener configuration is read at startup; UI changes require restart.
   HOUSE_HOST: '127.0.0.1',
@@ -13,6 +18,8 @@ export const HOUSE_OPERATIONAL_DEFAULTS = Object.freeze({
   HOUSE_TLS_KEY_FILE: '',
   HOUSE_TLS_CERT_FILE: '',
   HOUSE_CONVERSATION_TURN_TIMEOUT_MS: 0,
+  // Resident-facing calendar defaults to the host's IANA zone and is configurable.
+  HOUSE_TIME_ZONE: DEFAULT_HOUSE_TIME_ZONE,
   HOUSE_INFERENCE_IDLE_TIMEOUT_MS: 30 * 60 * 1000,
   // Absolute timeout for each scheduled Dreaming provider stage.
   HOUSE_DREAMING_STAGE_TIMEOUT_MS: 10 * 60 * 1000,
@@ -70,6 +77,7 @@ const STRING_SETTING_KEYS = new Set([
   'HOUSE_HOST',
   'HOUSE_TLS_KEY_FILE',
   'HOUSE_TLS_CERT_FILE',
+  'HOUSE_TIME_ZONE',
   'HOUSE_INFERENCE_KV_CACHE_TYPE',
   'HOUSE_INFERENCE_MODELS',
   'HOUSE_TERMINAL_HUD_LAYOUT',
@@ -212,7 +220,7 @@ function readOperationalSettings(env, settingsPath) {
       values[key] = parseBooleanSetting(raw, key);
     } else if (STRING_SETTING_KEYS.has(key)) {
       const value = String(raw).trim();
-      values[key] = ['HOUSE_INFERENCE_MODELS', 'HOUSE_HOST', 'HOUSE_TLS_KEY_FILE', 'HOUSE_TLS_CERT_FILE'].includes(key)
+      values[key] = ['HOUSE_INFERENCE_MODELS', 'HOUSE_HOST', 'HOUSE_TLS_KEY_FILE', 'HOUSE_TLS_CERT_FILE', 'HOUSE_TIME_ZONE'].includes(key)
         ? value : value.toLowerCase();
     } else {
       const value = Number(raw);
@@ -240,6 +248,11 @@ function validateOperationalSettings(values, env = process.env) {
   const contextLength = values.HOUSE_INFERENCE_CONTEXT_LENGTH;
   const parallel = values.HOUSE_INFERENCE_NUM_PARALLEL;
   const modelsDirectory = values.HOUSE_INFERENCE_MODELS;
+  if (typeof values.HOUSE_TIME_ZONE !== 'string' || !values.HOUSE_TIME_ZONE.trim() ||
+      values.HOUSE_TIME_ZONE.length > 100 || /[\0\r\n]/.test(values.HOUSE_TIME_ZONE))
+    throw new TypeError('HOUSE_TIME_ZONE must be a valid IANA time-zone identifier');
+  try { new Intl.DateTimeFormat('en-US', { timeZone: values.HOUSE_TIME_ZONE }).format(new Date(0)); }
+  catch { throw new TypeError('HOUSE_TIME_ZONE must be a valid IANA time-zone identifier'); }
   if (typeof values.HOUSE_HOST !== 'string' || !values.HOUSE_HOST.trim() ||
       values.HOUSE_HOST.length > 255 || values.HOUSE_HOST.includes('/') || values.HOUSE_HOST.includes('\\') || /\s/.test(values.HOUSE_HOST) || /[\0\r\n]/.test(values.HOUSE_HOST))
     throw new TypeError('HOUSE_HOST must be a hostname or IP address without spaces or path separators');
@@ -433,6 +446,7 @@ export function createHouseSettingsStore(options = {}) {
       server_tls_key_file: settings.HOUSE_TLS_KEY_FILE,
       server_tls_cert_file: settings.HOUSE_TLS_CERT_FILE,
       conversation_turn_timeout_ms: settings.HOUSE_CONVERSATION_TURN_TIMEOUT_MS,
+      time_zone: settings.HOUSE_TIME_ZONE,
       inference_idle_timeout_ms: settings.HOUSE_INFERENCE_IDLE_TIMEOUT_MS,
       dreaming_stage_timeout_ms: settings.HOUSE_DREAMING_STAGE_TIMEOUT_MS,
       max_concurrent_inference: settings.HOUSE_MAX_CONCURRENT_INFERENCE,
@@ -472,6 +486,7 @@ export function createHouseSettingsStore(options = {}) {
     if (updates.server_tls_key_file !== undefined) mapped.HOUSE_TLS_KEY_FILE = String(updates.server_tls_key_file).trim();
     if (updates.server_tls_cert_file !== undefined) mapped.HOUSE_TLS_CERT_FILE = String(updates.server_tls_cert_file).trim();
     if (updates.conversation_turn_timeout_ms !== undefined) mapped.HOUSE_CONVERSATION_TURN_TIMEOUT_MS = updates.conversation_turn_timeout_ms;
+    if (updates.time_zone !== undefined) mapped.HOUSE_TIME_ZONE = String(updates.time_zone).trim();
     if (updates.inference_idle_timeout_ms !== undefined) mapped.HOUSE_INFERENCE_IDLE_TIMEOUT_MS = updates.inference_idle_timeout_ms;
     if (updates.dreaming_stage_timeout_ms !== undefined) mapped.HOUSE_DREAMING_STAGE_TIMEOUT_MS = updates.dreaming_stage_timeout_ms;
     if (updates.max_concurrent_inference !== undefined) mapped.HOUSE_MAX_CONCURRENT_INFERENCE = updates.max_concurrent_inference;
@@ -569,6 +584,7 @@ export function loadHouseConfiguration(options = {}) {
     HOUSE_TLS_KEY_FILE: settings.server_tls_key_file,
     HOUSE_TLS_CERT_FILE: settings.server_tls_cert_file,
     HOUSE_CONVERSATION_TURN_TIMEOUT_MS: settings.conversation_turn_timeout_ms,
+    HOUSE_TIME_ZONE: settings.time_zone,
     HOUSE_INFERENCE_IDLE_TIMEOUT_MS: settings.inference_idle_timeout_ms,
     HOUSE_DREAMING_STAGE_TIMEOUT_MS: settings.dreaming_stage_timeout_ms,
     HOUSE_MAX_CONCURRENT_INFERENCE: settings.max_concurrent_inference,

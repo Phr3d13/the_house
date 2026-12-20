@@ -262,8 +262,10 @@ function createDatetimeToolAdapter({ beforeToolCall = null, failContinuation = f
       if (lastToolMessage) {
         if (failContinuation) throw new Error('simulated continuation failure after capability execution');
         const outcome = JSON.parse(lastToolMessage.content);
+        const dateTimeValue = typeof outcome.data === 'string' ? outcome.data
+          : outcome.data?.timestamp_utc + ' (House local time: ' + outcome.data?.date_display + ' ' + outcome.data?.local_time + ' ' + outcome.data?.time_zone + ')';
         const responseText = outcome.success
-          ? 'The current date and time is ' + outcome.data + '.'
+          ? 'The current date and time is ' + dateTimeValue + '.'
           : "I couldn't access the House date/time capability: " + (outcome.error || 'execution was denied') + '.';
         return emitEvents(request, [{ type: 'content.delta', data: { text: responseText } }]);
       }
@@ -417,6 +419,10 @@ test('native resident tool call executes a read-only House capability through th
   assert.equal(datetimeCall.status, 'succeeded');
   assert.deepEqual(datetimeCall.arguments, {});
   assert.equal(datetimeCall.result.success, true);
+  const contextPayload = JSON.parse(adapter.requests[0].messages[1].content.split('\n').slice(1).join('\n'));
+  assert.equal(datetimeCall.result.data.time_zone, contextPayload.temporal_context.time_zone);
+  assert.equal(datetimeCall.result.data.local_date, contextPayload.temporal_context.local_date);
+  assert.equal(datetimeCall.result.data.current_month_status, 'in_progress');
 });
 
 test('native API journals and persists multiple capability calls in one turn', async t => {

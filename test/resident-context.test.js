@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHouseResidentContext } from '../src/context/resident-context.js';
+import { createHouseTemporalContext } from '../src/context/temporal-context.js';
 
 function makeStorage(overrides = {}) {
   const resident = {
@@ -98,6 +99,22 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(serialized.includes('Completed task'), false);
   assert.equal(Object.isFrozen(context), true);
   assert.equal(Object.isFrozen(context.conversation_history), true);
+});
+
+test('resident context keeps House now separate from thread start and normalizes UTC timestamps', () => {
+  const storage = makeStorage({
+    getConversation: () => ({ id: 'conversation-a', resident_id: 'resident-a', summary: 'Thread began December 8.', created_at: '2026-12-08 02:41:08' }),
+    listConversationMessages: () => [
+      { id: 'm1', conversation_id: 'conversation-a', role: 'user', content: 'Christmas is coming.', created_at: '2026-12-20 04:04:00' },
+    ],
+  });
+  const temporalContext = createHouseTemporalContext({ now: new Date('2026-12-20T21:00:00.000Z'), timeZone: 'America/New_York' });
+  const context = buildHouseResidentContext({ storage, residentId: 'resident-a', conversationId: 'conversation-a', currentMessageId: 'current', temporalContext });
+  assert.equal(context.temporal_context.local_date, '2026-12-20');
+  assert.equal(context.temporal_context.current_month_status, 'in_progress');
+  assert.equal(context.conversation.started_at, '2026-12-08T02:41:08Z');
+  assert.equal(context.conversation_history[0].created_at, '2026-12-20T04:04:00Z');
+  assert.notEqual(context.conversation.started_at, context.temporal_context.timestamp_utc);
 });
 
 test('resident context excludes messages submitted after the exact current turn', () => {

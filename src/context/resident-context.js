@@ -1,5 +1,6 @@
 import { resolveResidentModelSelectionDetails } from '../inference/resident-model-selection.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
+import { normalizeHouseTimestamp } from './temporal-context.js';
 
 /**
  * House-owned, permission-scoped context assembly for resident turns.
@@ -88,6 +89,7 @@ export function buildHouseResidentContext({
   currentMessageId,
   turnId = null,
   lifecycleWorkItem = null,
+  temporalContext = null,
   limits = {},
 } = {}) {
   const assemblyStartedAt = performance.now();
@@ -244,7 +246,7 @@ export function buildHouseResidentContext({
     newestHistory.push({
       ...(typeof message.id === 'string' ? { id: boundedText(message.id, 200) } : {}),
       role: message.role, content,
-      ...(typeof message.created_at === 'string' ? { created_at: message.created_at } : {}),
+      ...(typeof message.created_at === 'string' ? { created_at: normalizeHouseTimestamp(message.created_at) } : {}),
       ...(sender ? { sender } : {}),
       ...(excerpted ? { excerpted: true } : {}),
     });
@@ -292,7 +294,7 @@ export function buildHouseResidentContext({
   const experienceHandoff = handoffMessage ? Object.freeze({
     experience_id: 'message:' + boundedText(handoffMessage.id, 200),
     kind: 'conversation_message',
-    occurred_at: handoffMessage.created_at || null,
+    occurred_at: normalizeHouseTimestamp(handoffMessage.created_at || null),
     reason: handoffReason || 'history_window_boundary',
   }) : null;
   const conversationFocus = Object.freeze({
@@ -322,7 +324,7 @@ export function buildHouseResidentContext({
         description: boundedText(task.description, taskFieldChars),
         status: task.status,
         priority: task.priority,
-        ...(task.due_at ? { due_at: task.due_at } : {}),
+        ...(task.due_at ? { due_at: normalizeHouseTimestamp(task.due_at) } : {}),
         ...(task.next_action ? { next_action: boundedText(task.next_action, taskFieldChars) } : {}),
       }))
     : [];
@@ -393,7 +395,7 @@ export function buildHouseResidentContext({
       title: boundedText(item.title, 240),
       description: boundedText(item.description, 1000),
       next_action: boundedText(item.next_action, 300),
-      created_at: item.created_at || null,
+      created_at: normalizeHouseTimestamp(item.created_at || null),
     }));
   // Checkpoints are historical records, not ambient conversation context.
   // Include only the current validated work run, or the exact checkpoint/work
@@ -432,7 +434,7 @@ export function buildHouseResidentContext({
           .slice(-4).map(question => boundedText(typeof question === 'string' ? question : question?.question || question?.content || JSON.stringify(question), 300)),
         next_action: boundedText(item.next_action, 500),
         ...(item.updated_at || item.created_at
-          ? { updated_at: item.updated_at || item.created_at } : {}),
+          ? { updated_at: normalizeHouseTimestamp(item.updated_at || item.created_at) } : {}),
       }))
     : [];
   const lifecycleWork = lifecycleWorkItem ? {
@@ -451,7 +453,7 @@ export function buildHouseResidentContext({
     title: boundedText(workRun.title, 240),
     objective: boundedText(workRun.objective, 6000),
     status: boundedText(workRun.status, 40),
-    deadline_at: boundedText(workRun.deadline_at, 40),
+    deadline_at: normalizeHouseTimestamp(boundedText(workRun.deadline_at, 40)),
     max_duration_ms: workRun.max_duration_ms,
     slice_timeout_ms: workRun.slice_timeout_ms,
     completed_slices: Number.isSafeInteger(workRun.completed_slices) ? workRun.completed_slices : 0,
@@ -466,6 +468,7 @@ export function buildHouseResidentContext({
   const componentCharacters = Object.freeze({
     resident_system_prompt: boundedText(resident.system_prompt, 12000).length,
     conversation_summary: conversation.summary ? boundedText(conversation.summary, 4000).length : 0,
+    temporal_context: JSON.stringify(temporalContext).length,
     conversation_history: JSON.stringify(history).length,
     experience_handoff: JSON.stringify(experienceHandoff).length,
     current_speaker: JSON.stringify(currentSender).length,
@@ -499,9 +502,10 @@ export function buildHouseResidentContext({
     conversation: Object.freeze({
       id: conversation.id,
       ...(conversation.summary ? { summary: boundedText(conversation.summary, 4000) } : {}),
+      started_at: normalizeHouseTimestamp(conversation.created_at || null),
     }),
-    conversation_history: freezeRows(history),
-    experience_handoff: experienceHandoff,
+    temporal_context: temporalContext ? Object.freeze({ ...temporalContext }) : null,
+    conversation_history: freezeRows(history),    experience_handoff: experienceHandoff,
     current_speaker: currentSender ? Object.freeze(currentSender) : null,
     conversation_focus: conversationFocus,
     social_confidentiality_policy: socialConfidentialityPolicy,

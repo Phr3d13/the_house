@@ -9,6 +9,7 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import { createHouseTemporalContext } from '../src/context/temporal-context.js';
 import {
   INFERENCE_ADAPTER_CONTRACT_VERSION,
   INFERENCE_EVENT_SCHEMA_VERSION,
@@ -534,6 +535,7 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
     broker,
     model: { provider_id: 'ollama', model_id: 'qwen3:4b' },
     now: () => new Date('2026-12-11T00:00:00.000Z'),
+    getTemporalContext: () => createHouseTemporalContext({ now: new Date('2026-12-20T21:00:00.000Z'), timeZone: 'America/New_York' }),
     minExperiences: 5,
     minIntervalMs: 24 * 60 * 60 * 1000,
     batchSize: 3,
@@ -549,6 +551,10 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.ok(storage.memories[0].metadata.source_ids.length > 0);
   assert.equal(broker.requests.length, 5, 'three reflection batches, consolidation, and desire formation');
   assert.match(broker.requests[0].messages[0].content, /Test Resident, reflecting on your own experiences/);
+  assert.match(broker.requests[0].messages[0].content, /AUTHORITATIVE HOUSE PRESENT/);
+  const dreamPayload = JSON.parse(broker.requests[0].messages[1].content);
+  assert.equal(dreamPayload.temporal_context.local_date, '2026-12-20');
+  assert.equal(dreamPayload.temporal_context.current_month_status, 'in_progress');
   assert.match(broker.requests[0].messages[0].content, /Your identity, memories, interests, and desires belong to you/);
   assert.match(broker.requests[0].messages[0].content, /does not author your inner life/);
   assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'completed');

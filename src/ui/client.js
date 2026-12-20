@@ -1359,6 +1359,7 @@ const toolProposalsList = document.getElementById("toolProposalsList");
 const toolProposalsStatus = document.getElementById("toolProposalsStatus");
 const defaultModelSelect = document.getElementById("defaultModel");
 const conversationTurnTimeoutInput = document.getElementById("conversationTurnTimeoutMinutes");
+const houseTimeZoneInput = document.getElementById("houseTimeZone");
 const inferenceIdleTimeoutInput = document.getElementById("inferenceIdleTimeoutMinutes");
 const maxConcurrentInferenceInput = document.getElementById("maxConcurrentInference");
 const inferenceContextLengthInput = document.getElementById("inferenceContextLength");
@@ -1628,6 +1629,7 @@ async function openSettings() {
     if (![...defaultModelSelect.options].some(o => o.value === model)) { const o = document.createElement("option"); o.value=model; o.textContent=model; defaultModelSelect.appendChild(o); }
     defaultModelSelect.value = model;
     conversationTurnTimeoutInput.value = Math.round((result.data.conversation_turn_timeout_ms ?? 0) / 60000);
+    houseTimeZoneInput.value = result.data.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     inferenceIdleTimeoutInput.value = Math.round((result.data.inference_idle_timeout_ms || 1800000) / 60000);
     maxConcurrentInferenceInput.value = result.data.max_concurrent_inference || 1;
     inferenceContextLengthInput.value = result.data.inference_context_length ?? 65536;
@@ -2739,7 +2741,7 @@ async function updateResidentCapability(residentId, checkbox) {
             } else if (result.data?.doctor_pages_queued > 0) {
                 capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open system safety-hold incidents.`;
             } else {
-                capabilityStatus.textContent = "Doctor appointed. No open system safety-hold incidents need review."; 
+                capabilityStatus.textContent = "Doctor appointed. No open system safety-hold incidents need review.";
             }
         } else {
             capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
@@ -3224,6 +3226,8 @@ async function saveSettings() {
     const parallelRequests = Number(inferenceParallelRequestsInput.value);
     const listenerPort = Number(housePortInput.value);
     if (!Number.isInteger(turnMinutes) || turnMinutes < 0 || turnMinutes > 1440) throw new Error("Conversation turn duration must be 0 (no overall deadline) or between 1 and 1440 minutes.");
+    if (!houseTimeZoneInput.value.trim() || houseTimeZoneInput.value.trim().length > 100) throw new Error("Enter a valid IANA time-zone identifier, such as America/New_York.");
+    try { new Intl.DateTimeFormat("en-US", { timeZone: houseTimeZoneInput.value.trim() }).format(new Date()); } catch { throw new Error("Enter a valid IANA time-zone identifier, such as America/New_York."); }
     if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) throw new Error("Inference idle timeout must be between 1 and 1440 minutes.");
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Concurrent resident turns must be between 1 and 16.");
     if (!Number.isInteger(contextLength) || contextLength < 2048 || contextLength > 1048576) throw new Error("Model context length must be between 2,048 and 1,048,576 tokens.");
@@ -3234,6 +3238,7 @@ async function saveSettings() {
         default_model: defaultModelSelect.value,
         owner_display_name: ownerDisplayNameInput.value.trim(),
         conversation_turn_timeout_ms: turnMinutes * 60000,
+        time_zone: houseTimeZoneInput.value.trim(),
         inference_idle_timeout_ms: idleMinutes * 60000,
         max_concurrent_inference: concurrency,
         inference_context_length: contextLength,
