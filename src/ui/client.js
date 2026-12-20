@@ -3262,7 +3262,7 @@ async function commitResidentImport() {
     }
 
     if (failure) {
-        if (residentImportStatus) residentImportStatus.textContent = "Import failed; the selected batch was rolled back: " + failure.message;
+        if (residentImportStatus) residentImportStatus.textContent = "Import failed; no batch changes were committed: " + failure.message;
         renderResidentImportPreview();
         return;
     }
@@ -3301,6 +3301,7 @@ function renderResidentImportPreview() {
         String(data.source_file_name || "Selected database"),
         "House schema: " + String(data.schema?.source_version || "unknown") + " (" + String(data.schema?.compatibility || "unknown") + ")",
         String(data.resident_count) + " resident(s) found",
+        "Import adapter: " + (data.import_compatibility?.supported === true ? "supported" : "not supported"),
         data.schema?.integrity?.ok ? "SQLite integrity check passed" : "SQLite integrity needs review",
     ];
     for (const value of summaryItems) {
@@ -3599,7 +3600,7 @@ async function scanResidentImportFile(file) {
         residentImportPreviewData = result.data;
         if (residentImportStatus) {
             residentImportStatus.textContent = result.data.resident_count + " resident(s) discovered in " +
-                (result.data.source_file_name || file.name) + ". Select the residents to include in a future import.";
+                (result.data.source_file_name || file.name) + ". Select the residents and relationship mappings to import as one batch.";
         }
         renderResidentImportPreview();
     } catch (error) {
