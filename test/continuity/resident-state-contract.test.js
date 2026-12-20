@@ -64,12 +64,15 @@ test('destination authority and operational journals never enter the resident ex
   assertUnique(RESIDENT_STATE_CONDITIONAL_REFERENCE_TABLES, 'Conditional reference tables');
 
   const exportSet = new Set(RESIDENT_STATE_EXPORT_TABLES);
-  for (const table of [
+  const nonPortableTables = [
     ...RESIDENT_STATE_DESTINATION_ONLY_TABLES,
     ...RESIDENT_STATE_OPERATIONAL_TABLES,
     ...RESIDENT_STATE_CONDITIONAL_REFERENCE_TABLES,
-  ]) {
+  ];
+  assertUnique(nonPortableTables, 'Non-portable and conditional tables');
+  for (const table of nonPortableTables) {
     assert.ok(!exportSet.has(table), `${table} must not be copied as portable resident state`);
+    assert.ok(declaredTables.has(table), `Reviewed table ${table} is not declared by schema migrations`);
   }
 });
 
