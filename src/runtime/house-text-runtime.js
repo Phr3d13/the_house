@@ -2234,13 +2234,13 @@ export class HouseTextResidentRuntime {
           // so that exact attempt is known to be finished. Other stream failures
           // remain cancellation-unconfirmed until a later segment settles.
           const isCompletedEmptyResponse = invocationError.code === 'ollama_empty_response';
-          active.backendCancellationConfirmed = isCompletedEmptyResponse;
-          if (isCompletedEmptyResponse) emptyResponseRecoveryPending = true;
           const emptyResponseHasNoBufferedOutput = invocationContent.length === 0 &&
             invocationCalls.length === 0;
           const mayResumeEmptyResponse = isCompletedEmptyResponse &&
             emptyResponseHasNoBufferedOutput &&
             activeModelHandoff?.autoReturnAfterInvocation !== true;
+          active.backendCancellationConfirmed = isCompletedEmptyResponse;
+          if (mayResumeEmptyResponse) emptyResponseRecoveryPending = true;
           const mayResume = (invocationError.retryable === true &&
               (!isCompletedEmptyResponse || mayResumeEmptyResponse)) &&
             !turnSignal.aborted &&
