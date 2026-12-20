@@ -29,10 +29,9 @@ const button = (text, action, kind = "secondary") => {
   });
   return node;
 };
-const dateText = value => {
-  const time = Date.parse(value || "");
-  return Number.isFinite(time) ? new Date(time).toLocaleString() : "Date unavailable";
-};
+import { formatHouseUiDateTime } from "./date-time.js";
+
+const dateText = value => formatHouseUiDateTime(value);
 const SOCIAL_DELIVERY_LABELS = Object.freeze({
   queued: "Queued",
   starting: "Starting",
