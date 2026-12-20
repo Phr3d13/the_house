@@ -1422,6 +1422,69 @@ export class HouseServer {
           return;
         }
 
+        // Transactional import uses an encoded, bounded plan header so the
+        // database itself remains a streamed raw binary body.
+        if (pathname === '/api/v1/resident-import/import' && method === 'POST') {
+          if (req.housePrincipal?.kind !== 'owner') {
+            res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'House owner access is required' }));
+            return;
+          }
+          const contentType = String(req.headers['content-type'] || '').toLowerCase();
+          if (!contentType.startsWith('application/octet-stream')) {
+            res.writeHead(415, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'Upload the SQLite database as application/octet-stream' }));
+            return;
+          }
+          const encodedPlan = req.headers['x-house-import-plan'];
+          if (typeof encodedPlan !== 'string' || encodedPlan.length < 1 ||
+              encodedPlan.length > 12 * 1024 || !/^[A-Za-z0-9_-]+$/.test(encodedPlan)) {
+            res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'A valid bounded resident import plan is required' }));
+            return;
+          }
+
+          let plan;
+          try {
+            const planJson = Buffer.from(encodedPlan, 'base64url').toString('utf8');
+            if (Buffer.byteLength(planJson, 'utf8') > 8 * 1024) throw new Error('Import plan exceeds the maximum size');
+            plan = JSON.parse(planJson);
+          } catch {
+            res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'The resident import plan is invalid or too large' }));
+            return;
+          }
+
+          let upload = null;
+          try {
+            upload = await this.receiveResidentDatabaseUpload(req);
+            const result = await this.api.importResidentDatabaseFile(upload.filePath, plan);
+            res.writeHead(result.success ? 200 : 422, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify(result));
+          } catch (error) {
+            if (!res.destroyed && !res.headersSent) {
+              const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 400;
+              res.writeHead(statusCode, {
+                'Content-Type': 'application/json',
+                'Cache-Control': 'no-store',
+              });
+              res.end(JSON.stringify({
+                success: false,
+                error: error?.publicMessage || error?.message || 'Resident database import failed',
+                code: error?.code || null,
+              }));
+            }
+          } finally {
+            if (upload?.directory) {
+              try { await rm(upload.directory, { recursive: true, force: true }); } catch {}
+            }
+          }
+          return;
+        }
+
         // Owner-only raw SQLite upload. Keep this separate from JSON body
         // parsing so large source databases are streamed to a private temp file.
         if (pathname === '/api/v1/resident-import/scan' && method === 'POST') {

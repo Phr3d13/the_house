@@ -3172,6 +3172,118 @@ function residentImportChoiceFor(resident) {
     return choice;
 }
 
+function encodeResidentImportPlan(plan) {
+    const bytes = new TextEncoder().encode(JSON.stringify(plan));
+    if (bytes.byteLength > 8 * 1024) {
+        throw new Error("The selected import plan is too large. Reduce the selected residents or relationship mappings.");
+    }
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function commitResidentImport() {
+    const file = residentImportSourceFile;
+    const data = residentImportPreviewData;
+    if (!file || !data || residentImportBusy) return;
+    if (data.import_compatibility?.supported !== true) {
+        if (residentImportStatus) residentImportStatus.textContent =
+            "Import is unavailable because this source schema has no supported compatibility adapter.";
+        return;
+    }
+    const selected = [...residentImportSelectedIds];
+    const selectedResidents = selected.map(sourceId => {
+        const resident = data.residents.find(item => item.id === sourceId);
+        if (!resident) throw new Error("A selected source resident is no longer present in the preview.");
+        const choice = residentImportChoiceFor(resident);
+        return {
+            source_resident_id: sourceId,
+            action: choice.action,
+            name: choice.name,
+        };
+    });
+    if (!selectedResidents.some(item => item.action !== "skip")) {
+        if (residentImportStatus) residentImportStatus.textContent = "Choose at least one resident to import; skipped residents do not create records.";
+        return;
+    }
+    const selectedIds = new Set(selected);
+    const residentMappings = Object.fromEntries(
+        [...residentImportMappings.entries()]
+            .filter(([sourceId, value]) => !selectedIds.has(sourceId) &&
+                typeof value === "string" && value.startsWith("destination:"))
+            .map(([sourceId, value]) => [sourceId, value.slice("destination:".length)]),
+    );
+    const plan = { selected_residents: selectedResidents, resident_mappings: residentMappings };
+    let encodedPlan;
+    try {
+        encodedPlan = encodeResidentImportPlan(plan);
+    } catch (error) {
+        if (residentImportStatus) residentImportStatus.textContent = error.message;
+        return;
+    }
+    const importingNames = selectedResidents
+        .filter(item => item.action !== "skip")
+        .map(item => data.residents.find(resident => resident.id === item.source_resident_id)?.name || item.name);
+    const confirmation = [
+        "Import " + importingNames.length + " resident(s) from " + (data.source_file_name || file.name) + "?",
+        "",
+        "The selected batch is all-or-nothing. Imported residents will be deactivated and require owner review.",
+        "No House users, permissions, capability grants, autonomy, runtime associations, or social consent will transfer.",
+    ].join("\n");
+    if (!window.confirm(confirmation)) return;
+
+    residentImportBusy = true;
+    if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = true;
+    if (residentImportStatus) residentImportStatus.textContent =
+        "Importing " + importingNames.length + " resident(s). The destination transaction will commit as one batch…";
+    renderResidentImportPreview();
+    let committed = null;
+    let failure = null;
+    try {
+        const response = await apiFetch(API_BASE_URL + "/resident-import/import", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/octet-stream",
+                "X-House-Upload-Name": file.name,
+                "X-House-Import-Plan": encodedPlan,
+            },
+            body: file,
+        });
+        const result = await response.json();
+        if (!response.ok || result.success !== true || !result.data) {
+            throw new Error(result.error || "Resident import failed (" + response.status + ")");
+        }
+        committed = result.data;
+    } catch (error) {
+        failure = error;
+    } finally {
+        residentImportBusy = false;
+        if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = false;
+    }
+
+    if (failure) {
+        if (residentImportStatus) residentImportStatus.textContent = "Import failed; no batch changes were committed: " + failure.message;
+        renderResidentImportPreview();
+        return;
+    }
+
+    try {
+        await fetchResidents({ quiet: true });
+        renderResidentManager();
+    } catch (error) {
+        console.warn("Residents were imported, but the resident list could not be refreshed:", error);
+    }
+    const importedCount = committed.imported?.length || 0;
+    const repeatedCount = committed.already_imported?.length || 0;
+    const skippedCount = committed.skipped?.length || 0;
+    clearResidentImportPreview();
+    if (residentImportStatus) {
+        residentImportStatus.textContent =
+            "Import batch " + committed.batch_id + " committed: " + importedCount + " imported (deactivated), " +
+            repeatedCount + " already imported, " + skippedCount + " skipped.";
+    }
+}
+
 function renderResidentImportPreview() {
     if (!residentImportPreview) return;
     residentImportPreview.replaceChildren();
@@ -3189,6 +3301,7 @@ function renderResidentImportPreview() {
         String(data.source_file_name || "Selected database"),
         "House schema: " + String(data.schema?.source_version || "unknown") + " (" + String(data.schema?.compatibility || "unknown") + ")",
         String(data.resident_count) + " resident(s) found",
+        "Import adapter: " + (data.import_compatibility?.supported === true ? "supported" : "not supported"),
         data.schema?.integrity?.ok ? "SQLite integrity check passed" : "SQLite integrity needs review",
     ];
     for (const value of summaryItems) {
@@ -3425,9 +3538,21 @@ function renderResidentImportPreview() {
     const importButton = document.createElement("button");
     importButton.type = "button";
     importButton.className = "btn btn-primary";
-    importButton.disabled = true;
-    importButton.textContent = "Import selected residents (" + residentImportSelectedIds.size + ")";
-    importButton.title = "The transactional importer is a later phase; this preview does not write data.";
+    const compatible = data.import_compatibility?.supported === true;
+    const actionable = [...residentImportSelectedIds].some(sourceId => {
+        const resident = data.residents.find(item => item.id === sourceId);
+        return resident && residentImportChoiceFor(resident).action !== "skip";
+    });
+    importButton.disabled = residentImportBusy || !compatible || !actionable;
+    importButton.textContent = residentImportBusy
+        ? "Importing selected residents…"
+        : "Import selected residents (" + residentImportSelectedIds.size + ")";
+    importButton.title = !compatible
+        ? "This source schema is not supported by the current import adapter."
+        : !actionable
+            ? "Select at least one resident whose duplicate-handling action is not Skip."
+            : "Import this batch atomically. New residents will be deactivated and require owner review.";
+    importButton.addEventListener("click", () => void commitResidentImport());
     footer.append(note, importButton);
     residentImportPreview.appendChild(footer);
 }
@@ -3475,7 +3600,7 @@ async function scanResidentImportFile(file) {
         residentImportPreviewData = result.data;
         if (residentImportStatus) {
             residentImportStatus.textContent = result.data.resident_count + " resident(s) discovered in " +
-                (result.data.source_file_name || file.name) + ". Select the residents to include in a future import.";
+                (result.data.source_file_name || file.name) + ". Select the residents and relationship mappings to import as one batch.";
         }
         renderResidentImportPreview();
     } catch (error) {

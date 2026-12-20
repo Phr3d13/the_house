@@ -29,12 +29,18 @@ test('database preview streams the selected file and renders duplicate and relat
   assert.match(client, /Relationship mapping/);
   assert.match(client, /Use source resident \(include in this import batch\)/);
   assert.match(client, /Map to existing/);
-  const previewImportButton = client.match(/importButton\.disabled = true/);
-  assert.ok(previewImportButton, 'the importer must remain unavailable until its transactional phase exists');
+  assert.match(client, /importButton\.disabled = residentImportBusy \|\| !compatible \|\| !actionable/);
+  assert.match(client, /commitResidentImport\(\)/);
+  assert.match(client, /resident-import\/import/);
+  assert.match(client, /X-House-Import-Plan/);
+  assert.match(client, /Imported residents will be deactivated/);
 });
 
-test('raw database scan uploads bypass JSON body buffering and are owner-only', () => {
+test('raw database scan and import uploads bypass JSON body buffering and are owner-only', () => {
   assert.match(server, /pathname === '\/api\/v1\/resident-import\/scan' && method === 'POST'/);
+  assert.match(server, /pathname === '\/api\/v1\/resident-import\/import' && method === 'POST'/);
+  assert.match(server, /x-house-import-plan/);
+  assert.match(server, /base64url/);
   assert.match(server, /req\.housePrincipal\?\.kind !== 'owner'/);
   assert.match(server, /receiveResidentDatabaseUpload\(req\)/);
   assert.match(server, /createWriteStream\(filePath, \{ flags: 'wx', mode: 0o600 \}\)/);
