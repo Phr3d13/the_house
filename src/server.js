@@ -1619,6 +1619,8 @@ export class HouseServer {
     }
     if (!this.isRunning && !this.isInitialized && !this.storage.db && !this.runtime) {
       console.log('Server has no active resources to stop');
+      try { await this.eventLoopWatchdog?.stop?.(); } catch {}
+      await this.fileLogger?.flush?.({ timeoutMs: 1500 });
       return;
     }
 
@@ -1985,6 +1987,11 @@ export class HouseServer {
     this.shutdownIncomplete = false;
     houseDebug.log('shutdown', 'completed', { failures: failures.length });
     this.shutdownRequested = false;
+    try {
+      await this.eventLoopWatchdog?.stop?.();
+    } catch (error) {
+      console.warn('[House watchdog] Could not stop cleanly:', error?.message || error);
+    }
 
     if (failures.length > 0) {
       // Keep signal handling installed so another shutdown request can retry
@@ -1998,11 +2005,6 @@ export class HouseServer {
       this.signalHandlers = null;
     }
     console.log('=== Shutdown Complete ===');
-    try {
-      await this.eventLoopWatchdog?.stop?.();
-    } catch (error) {
-      console.warn('[House watchdog] Could not stop cleanly:', error?.message || error);
-    }
     await this.fileLogger?.flush?.({ timeoutMs: 1500 });
   }
 
