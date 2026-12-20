@@ -75,7 +75,17 @@ async function createFixture(t, {
     CREATE TABLE house_social_instance (id TEXT PRIMARY KEY, instance_uuid TEXT NOT NULL);
     INSERT INTO house_social_instance (id, instance_uuid) VALUES ('primary', 'source-house-uuid');
     CREATE TABLE memories (id TEXT PRIMARY KEY, resident_id TEXT NOT NULL, content TEXT);
+    CREATE TABLE house_relationships (
+      id TEXT PRIMARY KEY, resident_a_id TEXT NOT NULL, resident_b_id TEXT NOT NULL,
+      relationship_type TEXT NOT NULL, status TEXT NOT NULL
+    );
   `);
+  if (residents.length >= 2) {
+    db.prepare(`INSERT INTO house_relationships
+      (id, resident_a_id, resident_b_id, relationship_type, status)
+      VALUES ('source-relationship', ?, ?, 'friend', 'active')`)
+      .run(residents[0].id, residents[1].id);
+  }
   return { directory, databasePath, db };
 }
 
@@ -117,6 +127,9 @@ test('read-only scan discovers residents, schema, source House identity, and ava
   assert.ok(result.warnings.some(warning => warning.includes('missing')));
   assert.equal(Object.hasOwn(result.residents[0], 'system_prompt'), false);
   assert.equal(Object.hasOwn(result.residents[0], 'state'), false);
+  assert.deepEqual(result.relationship_preview[0].related_residents.map(item => [
+    item.resident_id, item.name, item.references[0].kind,
+  ]), [['resident-b', 'U', 'relationship']]);
 });
 
 test('the source database bytes and its SQLite sidecars are not modified by a scan', async t => {
