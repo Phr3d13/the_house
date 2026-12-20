@@ -9,7 +9,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { watch } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { basename, dirname, resolve, sep } from 'path';
+import { basename, dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm } from 'fs/promises';
 import { Readable } from 'node:stream';
