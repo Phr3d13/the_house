@@ -1997,6 +1997,7 @@ test('human users can update only their own time-zone preference through users/m
     label: 'Test key',
   });
   const headers = { 'X-API-Key': credential.key, 'Content-Type': 'application/json' };
+  const houseClockBefore = server.api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z'));
 
   const initial = await fetch(`${baseUrl}/api/v1/users/me`, { headers });
   assert.equal(initial.status, 200);
@@ -2019,6 +2020,8 @@ test('human users can update only their own time-zone preference through users/m
   const profile = (await verified.json()).data.user;
   assert.equal(profile.time_zone, 'Europe/London');
   assert.equal(profile.time_zone_mode, 'manual');
+  assert.equal(server.api.getHouseTemporalContext(new Date('2026-12-20T21:00:00.000Z')).time_zone,
+    houseClockBefore.time_zone, 'a human profile update must not change the House-wide calendar clock');
   assert.equal(server.storage.getHouseUser(other.id).time_zone, null,
     'a caller-supplied user ID must never redirect the update to another account');
 
