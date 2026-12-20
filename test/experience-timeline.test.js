@@ -108,7 +108,7 @@ test('resident experience timeline combines original records without crossing re
   assert.equal(total, 6);
   assert.equal(events.length, 6);
   assert.ok(events.every(item => item.resident_id === resident.id));
-  assert.ok(events.every(item => typeof item.occurred_at !== 'string' || /(?:Z|[+-]\\d{2}:\\d{2})$/.test(item.occurred_at)),
+  assert.ok(events.every(item => typeof item.occurred_at !== 'string' || /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(item.occurred_at)),
     'resident-facing experience events must carry an explicit UTC or offset marker');
   assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000051`));
   assert.ok(events.some(item => item.id === `message:00000000-0000-4000-8000-000000000052`));
