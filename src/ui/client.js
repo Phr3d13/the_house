@@ -75,8 +75,57 @@ document.addEventListener("keydown", event => {
 });
 
 
-const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
-const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
+const sidebarMenuDestinationConfig = Object.freeze([
+    { buttonId: "houseSettingsBtn", category: "house", modalId: "houseSettingsModal" },
+    { buttonId: "modelManagerBtn", category: "house", modalId: "managedModelManagerModal" },
+    { buttonId: "modelSpaceBtn", category: "house", modalId: "modelSpaceModal" },
+    { buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal" },
+    { buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal" },
+    { buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal" },
+    { buttonId: "toolApprovalsBtn", category: "operations", modalId: "toolApprovalsModal" },
+    { buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal" },
+    { buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal" },
+    { buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal" },
+]);
+const sidebarMenuDestinationByButton = new Map(sidebarMenuDestinationConfig.map(item => [item.buttonId, item]));
+let activeSidebarMenuDestination = null;
+
+function mountSidebarMenuDestinations() {
+    for (const entry of sidebarMenuDestinationConfig) {
+        const host = sidebarMenu?.querySelector('[data-sidebar-menu-view-host="' + entry.category + '"]');
+        const modal = document.getElementById(entry.modalId);
+        if (!host || !modal) continue;
+        modal.classList.add("sidebar-menu-embedded-view");
+        modal.dataset.sidebarMenuModal = entry.buttonId;
+        modal.setAttribute("role", "region");
+        modal.removeAttribute("aria-modal");
+        host.append(modal);
+    }
+}
+
+function clearSidebarMenuDestination() {
+    activeSidebarMenuDestination = null;
+    for (const entry of sidebarMenuDestinationConfig) {
+        const button = document.getElementById(entry.buttonId);
+        const modal = document.getElementById(entry.modalId);
+        if (button) button.setAttribute("aria-current", "false");
+        if (modal) modal.classList.add("hidden");
+    }
+}
+
+function activateSidebarMenuDestination(buttonId, { openMenu = false } = {}) {
+    const entry = sidebarMenuDestinationByButton.get(buttonId);
+    if (!entry || !setSidebarMenuCategory(entry.category)) return false;
+    for (const other of sidebarMenuDestinationConfig) {
+        const button = document.getElementById(other.buttonId);
+        const modal = document.getElementById(other.modalId);
+        if (button) button.setAttribute("aria-current", other.buttonId === buttonId ? "page" : "false");
+        if (modal && other.buttonId !== buttonId) modal.classList.add("hidden");
+    }
+    activeSidebarMenuDestination = buttonId;
+    if (openMenu) setSidebarMenuOpen(true);
+    return true;
+}
 
 function setSocialMenuOpen(open) {
     if (!socialWorkspaceRoot || !socialWorkspaceTab) return;
@@ -93,7 +142,9 @@ function setSocialMenuOpen(open) {
 }
 
 socialWorkspaceTab?.addEventListener("click", () => {
-    setSocialMenuOpen(socialWorkspaceRoot?.hidden !== false);
+    const open = socialWorkspaceRoot?.hidden !== false;
+    clearSidebarMenuDestination();
+    setSocialMenuOpen(open);
 });
 
 function setAccessRole(role) {
@@ -145,7 +196,10 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     sidebarMenu.hidden = !expanded;
     sidebarMenu.setAttribute("aria-hidden", String(!expanded));
     sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
-    if (!expanded) setSocialMenuOpen(false);
+    if (!expanded) {
+        clearSidebarMenuDestination();
+        setSocialMenuOpen(false);
+    }
     const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
@@ -180,6 +234,11 @@ function setSidebarMenuCategory(category) {
         tab.setAttribute("aria-selected", String(selected));
         tab.tabIndex = selected ? 0 : -1;
     }
+    if (activeSidebarMenuDestination &&
+        sidebarMenuDestinationByButton.get(activeSidebarMenuDestination)?.category !== category) {
+        clearSidebarMenuDestination();
+    }
+    if (category !== "workspace") setSocialMenuOpen(false);
     for (const panel of sidebarMenuCategoryPanels) {
         panel.hidden = panel.dataset.sidebarMenuPanel !== category;
     }
@@ -209,6 +268,19 @@ for (const tab of sidebarMenuCategoryTabs) {
     });
 }
 setSidebarMenuCategory("workspace");
+mountSidebarMenuDestinations();
+for (const entry of sidebarMenuDestinationConfig) {
+    const modal = document.getElementById(entry.modalId);
+    if (!modal || typeof MutationObserver !== "function") continue;
+    const observer = new MutationObserver(() => {
+        if (modal.classList.contains("hidden") && activeSidebarMenuDestination === entry.buttonId) {
+            const button = document.getElementById(entry.buttonId);
+            if (button) button.setAttribute("aria-current", "false");
+            activeSidebarMenuDestination = null;
+        }
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+}
 
 sidebarMenu?.addEventListener("click", event => {
     if (event.target === sidebarMenu) {
@@ -217,8 +289,16 @@ sidebarMenu?.addEventListener("click", event => {
     }
     const action = event.target.closest("button");
     if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
-    if (action.hasAttribute("data-sidebar-menu-category") ||
-        action.id === "socialWorkspaceTab" || socialWorkspaceRoot?.contains(action)) return;
+    if (action.hasAttribute("data-sidebar-menu-category")) return;
+    if (action.id === "socialWorkspaceTab") {
+        clearSidebarMenuDestination();
+        return;
+    }
+    if (socialWorkspaceRoot?.contains(action)) return;
+    if (action.dataset.sidebarMenuEntry) {
+        activateSidebarMenuDestination(action.dataset.sidebarMenuEntry);
+        return;
+    }
     closeSidebarMenu({ restoreFocus: true });
 });
 
@@ -7692,6 +7772,7 @@ async function init() {
         const cleanUrl = window.location.pathname +
             (remainingQuery ? "?" + remainingQuery : "") + window.location.hash;
         window.history.replaceState(window.history.state, "", cleanUrl);
+        activateSidebarMenuDestination("modelManagerBtn", { openMenu: true });
         void openManagedModelManager().catch(error => {
             managedModelManagerStatus.textContent = "Model manager could not open: " + error.message;
         });
@@ -7995,6 +8076,7 @@ async function pollToolApprovalQueue() {
             ? `Tool Approvals (${pending.length})` : "Tool Approvals";
         if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
             toolApprovalsModal.classList.remove("hidden");
+            activateSidebarMenuDestination("toolApprovalsBtn", { openMenu: true });
         }
         if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
     } catch (error) {

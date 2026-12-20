@@ -58,6 +58,10 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(overlay.includes('role="dialog"') && overlay.includes('aria-modal="true"'));
   assert.ok(overlay.includes('class="sidebar-menu-panel"'));
   assert.ok(overlay.includes('role="tablist" aria-label="Navigation categories"'));
+  for (const category of ['house', 'operations', 'people-memory']) {
+    assert.ok(overlay.includes('data-sidebar-menu-view-host="' + category + '"'),
+      category + ' hosts its destination view inside the unified menu');
+  }
   assert.ok(overlay.includes('<div class="sidebar-menu-social-root" id="socialWorkspaceRoot" hidden></div>'),
     'Social content is mounted inside the unified Workspace menu panel');
   assert.ok(!html.includes('id="socialWorkspacePanel"'),
@@ -102,9 +106,22 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('function setSidebarMenuCategory(category)'));
   assert.ok(client.includes('function activateSidebarMenuCategory(tab)'));
   assert.ok(client.includes('function setSocialMenuOpen(open)'));
+  assert.ok(client.includes('function mountSidebarMenuDestinations()'));
+  assert.ok(client.includes('function activateSidebarMenuDestination(buttonId, { openMenu = false } = {})'));
+  assert.ok(client.includes('modal.setAttribute("role", "region")'));
+  assert.ok(client.includes('host.append(modal)'));
+  assert.ok(client.includes('data-sidebar-menu-entry'));
+  assert.ok(html.includes('.sidebar-menu-view-host .modal .modal-content'));
+  for (const modalId of ['houseSettingsModal', 'managedModelManagerModal', 'modelSpaceModal',
+    'directoryAccessManagerModal', 'terminalHudModal', 'toolProposalsModal', 'toolApprovalsModal',
+    'manageUsersModal', 'residentManagerModal', 'memoryPalaceModal']) {
+    assert.ok(client.includes('modalId: "' + modalId + '"'), modalId + ' is embedded in the unified navigation');
+  }
   assert.ok(client.includes('if (action.id === "socialWorkspaceTab" || socialWorkspaceRoot?.contains(action)) return;'));
   assert.ok(!client.includes('setWorkspaceMode('), 'Social does not replace Chat & Work');
-  assert.ok(client.includes('if (action.hasAttribute("data-sidebar-menu-category") ||'));
+  assert.ok(client.includes('if (action.hasAttribute("data-sidebar-menu-category")) return;'));
+  assert.ok(client.includes('if (action.dataset.sidebarMenuEntry) {'));
+  assert.ok(client.includes('activateSidebarMenuDestination(action.dataset.sidebarMenuEntry)'));
   assert.ok(client.includes('closeSidebarMenu({ restoreFocus: true })'));
 
   const ownerOnlyStart = client.indexOf('const ownerOnlyIds = [');

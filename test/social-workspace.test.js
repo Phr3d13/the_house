@@ -15,6 +15,8 @@ test("built-in WebUI keeps Social Oversight inside the unified menu without repl
   assert.equal(html.includes('id="socialWorkspacePanel"'), false);
   assert.match(client, /new HouseSocialWorkspace/);
   assert.ok(client.includes('function setSocialMenuOpen(open)'));
+  assert.ok(client.includes('Social Oversight') || client.includes('Social Oversight'),
+    'owner navigation retains the dedicated Social Oversight destination');
   assert.ok(client.includes('setSocialMenuOpen(socialWorkspaceRoot?.hidden !== false)'));
   assert.ok(client.includes('tabElement: socialWorkspaceTab'), "notification count remains on the Social menu entry");
   assert.ok(client.includes('if (!expanded) setSocialMenuOpen(false)'), "closing navigation hides Social without touching Chat & Work");
