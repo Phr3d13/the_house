@@ -8102,6 +8102,17 @@ async function init() {
         if (event.target === residentManagerModal) residentManagerModal.classList.add("hidden");
     });
     residentManagerSearch?.addEventListener("input", renderResidentManager);
+    residentImportChooseFileBtn?.addEventListener("click", () => {
+        if (!residentImportBusy) residentImportFileInput?.click();
+    });
+    residentImportFileInput?.addEventListener("change", () => {
+        const file = residentImportFileInput.files?.[0] || null;
+        if (!file) return;
+        scanResidentImportFile(file).catch(error => {
+            console.warn("Resident database scan failed:", error);
+        });
+    });
+    residentImportClearBtn?.addEventListener("click", clearResidentImportPreview);
     memoryPalaceBtn.addEventListener("click", openMemoryPalace);
     closeMemoryPalaceBtn.addEventListener("click", closeMemoryPalace);
     memoryPalaceModal.addEventListener("click", event => { if (event.target === memoryPalaceModal) closeMemoryPalace(); });
