@@ -54,6 +54,7 @@ async function createSourceHouse(t, {
   ],
   withMemory = true,
   withConversation = true,
+  withProjectAndSharedConversation = false,
   schemaVersion = '1.44.0',
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-source-'));
@@ -119,6 +120,33 @@ async function createSourceHouse(t, {
       "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) " +
       "VALUES (?, ?, 'assistant', ?, '{}', '2026-01-03')",
     ).run('source-assistant-message', 'source-conversation', 'We learned to preserve the important details.');
+  }
+
+  if (withProjectAndSharedConversation &&
+      residents.some(item => item.id === 'source-jarvis') &&
+      residents.some(item => item.id === 'source-dume')) {
+    db.prepare(
+      "INSERT INTO house_projects (id, owner_resident_id, title, description, status, shared_context, created_at, updated_at) " +
+      "VALUES ('source-project', 'source-dume', 'Shared project', 'Project owned by mapped resident', 'active', '{}', '2026-01-04', '2026-01-04')",
+    ).run();
+    db.prepare(
+      "INSERT INTO house_project_members (project_id, resident_id, role, joined_at) VALUES " +
+      "('source-project', 'source-dume', 'owner', '2026-01-04'), " +
+      "('source-project', 'source-jarvis', 'member', '2026-01-04')",
+    ).run();
+    db.prepare(
+      "INSERT INTO house_shared_conversations (id, title, created_by_resident_id, status, created_at, updated_at) " +
+      "VALUES ('source-shared-conversation', 'Shared discussion', 'source-dume', 'active', '2026-01-05', '2026-01-05')",
+    ).run();
+    db.prepare(
+      "INSERT INTO house_shared_conversation_members (conversation_id, resident_id, role, joined_at) VALUES " +
+      "('source-shared-conversation', 'source-dume', 'owner', '2026-01-05'), " +
+      "('source-shared-conversation', 'source-jarvis', 'member', '2026-01-05')",
+    ).run();
+    db.prepare(
+      "INSERT INTO house_shared_messages (id, conversation_id, sender_resident_id, content, metadata, created_at) " +
+      "VALUES ('source-shared-message', 'source-shared-conversation', 'source-jarvis', 'A shared finding.', '{}', '2026-01-05')",
+    ).run();
   }
 
   await storage.close();
@@ -412,4 +440,77 @@ test('a mid-batch write failure rolls back every resident and import receipt', a
   assert.equal(Number(destinationDb.prepare(
     'SELECT COUNT(*) AS total FROM house_relationships',
   ).get().total), 0);
+});
+
+
+test('explicitly mapped related residents retain shared projects and shared conversations without importing identity', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({
+    id: 'destination-dume',
+    name: 'Dum-E',
+    system_prompt: 'Existing destination Dum-E',
+    state: { personality: 'destination' },
+  });
+  const source = await createSourceHouse(t, {
+    withMemory: false,
+    withConversation: false,
+    withProjectAndSharedConversation: true,
+  });
+  const response = await importFile(baseUrl, source, {
+    selected_residents: [
+      { source_resident_id: 'source-jarvis', action: 'import', name: 'Jarvis' },
+    ],
+    resident_mappings: {
+      'source-dume': 'destination-dume',
+    },
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.data.imported.length, 1);
+  assert.equal(result.data.identity_map['source-dume'], 'destination-dume');
+  assert.equal(server.storage.getResident('source-dume'), null);
+  assert.equal(server.storage.getResident('destination-dume').system_prompt, 'Existing destination Dum-E');
+
+  const db = server.storage.getDatabase();
+  const project = db.prepare('SELECT id, owner_resident_id, title FROM house_projects WHERE id = ?')
+    .get('source-project');
+  assert.ok(project);
+  assert.equal(project.owner_resident_id, 'destination-dume');
+  const projectMembers = db.prepare(
+    'SELECT resident_id, role FROM house_project_members WHERE project_id = ? ORDER BY resident_id',
+  ).all(project.id);
+  assert.deepEqual(projectMembers, [
+    { resident_id: 'destination-dume', role: 'owner' },
+    { resident_id: 'source-jarvis', role: 'member' },
+  ]);
+
+  const shared = db.prepare(
+    'SELECT id, created_by_resident_id, title FROM house_shared_conversations WHERE id = ?',
+  ).get('source-shared-conversation');
+  assert.ok(shared);
+  assert.equal(shared.created_by_resident_id, 'destination-dume');
+  const sharedMembers = db.prepare(
+    'SELECT resident_id, role FROM house_shared_conversation_members WHERE conversation_id = ? ORDER BY resident_id',
+  ).all(shared.id);
+  assert.deepEqual(sharedMembers, [
+    { resident_id: 'destination-dume', role: 'owner' },
+    { resident_id: 'source-jarvis', role: 'member' },
+  ]);
+  const sharedMessage = db.prepare(
+    'SELECT sender_resident_id, content FROM house_shared_messages WHERE conversation_id = ?',
+  ).get(shared.id);
+  assert.deepEqual(sharedMessage, {
+    sender_resident_id: 'source-jarvis',
+    content: 'A shared finding.',
+  });
+  const relationship = db.prepare(
+    'SELECT resident_a_id, resident_b_id FROM house_relationships',
+  ).get();
+  assert.deepEqual(
+    [relationship.resident_a_id, relationship.resident_b_id],
+    ['destination-dume', 'source-jarvis'].sort(),
+  );
+  assert.equal(Number(db.prepare(
+    'SELECT COUNT(*) AS total FROM house_resident_import_receipts',
+  ).get().total), 1);
 });
