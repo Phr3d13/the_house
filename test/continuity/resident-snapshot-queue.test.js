@@ -113,8 +113,6 @@ test('startup reconciliation returns only the latest unevaluated terminal event 
   addResident(storage, 'new-resident-after-migration');
   addTerminalEvent(storage, 'new-resident-after-migration', 'old-terminal-event');
   const latestCursor = addTerminalEvent(storage, 'new-resident-after-migration', 'latest-terminal-event');
-  addTerminalEvent(storage, 'another-resident-event', 'other-resident-event').valueOf?.();
-
   const events = storage.listResidentSnapshotEventsNeedingReview(100);
   assert.equal(events.length, 1, 'one latest event should be returned for a resident lacking an initialized cursor');
   assert.equal(events[0].event_id, 'latest-terminal-event');

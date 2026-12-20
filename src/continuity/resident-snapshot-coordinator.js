@@ -146,8 +146,7 @@ function hasMeaningfulSignal(text) {
 function classifyTerminalTurn(storage, event, turn) {
   const user = getTurnMessage(storage, turn, 'user_message_id');
   const assistant = getTurnMessage(storage, turn, 'assistant_message_id');
-  const conversation = storage.getConversation?.(turn.conversation_id);
-  if (conversation?.kind === 'social_direct') return null;
+  if (!isSafeSnapshotConversation(storage, turn.resident_id, turn.conversation_id)) return null;
   if (event.type === 'turn.uncertain') return 'recovery';
   if (event.data?.yielded === true || event.data?.yielded_for_human_interaction === true) return 'yield';
 

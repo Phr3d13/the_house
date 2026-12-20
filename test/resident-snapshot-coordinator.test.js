@@ -26,8 +26,8 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
     resident_id: residentId,
     summary: 'A private owner conversation.',
   });
-  const turnId = 'snapshot-owner-turn';
-  const userMessageId = 'snapshot-owner-message';
+  const turnId = 'snapshot-owner-message';
+  const userMessageId = turnId;
   const assistantMessageId = 'snapshot-assistant-message';
   const userContent = short
     ? 'Hey there.'
