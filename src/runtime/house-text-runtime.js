@@ -69,11 +69,11 @@ function appendInferenceResumeTail(messages, partialText, reason) {
       : reason === 'length' && !partialText
         ? [
             'HOUSE RESPONSE RECOVERY:',
-          'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
-          'Any internal reasoning from that segment is intentionally not included in the conversation.',
-          'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
-          'Be direct and complete. Do not mention this recovery instruction.',
-        ].join(' ')
+            'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
+            'Any internal reasoning from that segment is intentionally not included in the conversation.',
+            'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
+            'Be direct and complete. Do not mention this recovery instruction.',
+          ].join(' ')
       : reason === 'length'
         ? [
             'HOUSE INFERENCE SEGMENT CONTINUATION:',
