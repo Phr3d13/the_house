@@ -90,6 +90,7 @@ export const RESIDENT_STATE_SNAPSHOT_SOURCE_TABLES = Object.freeze([
  * They are not copied as active destination memberships or permissions.
  */
 export const RESIDENT_STATE_CONDITIONAL_REFERENCE_TABLES = Object.freeze([
+  'house_social_instance',
   'rooms',
   'room_members',
   'house_social_direct_pairs',
@@ -121,6 +122,7 @@ export const RESIDENT_STATE_DESTINATION_ONLY_TABLES = Object.freeze([
   'model_space_enrollment_keys',
   'house_instance_lease',
   'server_instance',
+  'schema_version',
   'shutdown_state',
 ]);
 
