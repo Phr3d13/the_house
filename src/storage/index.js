@@ -13,6 +13,10 @@ import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import { resolveHouseTimeZone } from '../context/temporal-context.js';
+import {
+  canonicalResidentSnapshotJson,
+  normalizeResidentSnapshotInput,
+} from '../continuity/resident-snapshot-contract.js';
 
 // Helper function to create UUIDs
 function createId() {
@@ -25,6 +29,18 @@ function mapWorkRun(row) {
     recovery_requires_owner_attestation: Number(row.recovery_requires_owner_attestation) === 1,
     archived: Boolean(row.archived_at),
   } : null;
+}
+
+function mapResidentSnapshot(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    snapshot_version: Number(row.snapshot_version),
+    source_event_cursor: Number(row.source_event_cursor),
+    source_event_ids: JSON.parse(row.source_event_ids),
+    source_refs: JSON.parse(row.source_refs),
+    payload: JSON.parse(row.snapshot_payload),
+  };
 }
 
 function serializeToolJournalResult(result, maxLength = 16384) {
@@ -2617,6 +2633,140 @@ export class DatabaseStorage {
     return { oldest_cursor: row.oldest_cursor === null ? null : Number(row.oldest_cursor),
       latest_cursor: row.latest_cursor === null ? 0 : Number(row.latest_cursor) };
   }
+
+  /**
+   * Persist one semantic continuity snapshot.
+   *
+   * Snapshots are append-only and reference canonical House records. They are
+   * not work checkpoints and never contain live execution/session state.
+   */
+  createResidentSnapshot(input) {
+    const snapshot = normalizeResidentSnapshotInput(input);
+    if (!this.getResident(snapshot.resident_id)) {
+      throw new Error('The resident for this continuity snapshot does not exist');
+    }
+
+    const hashMaterial = {
+      resident_id: snapshot.resident_id,
+      snapshot_version: snapshot.snapshot_version,
+      trigger_type: snapshot.trigger_type,
+      trigger_event_id: snapshot.trigger_event_id,
+      source_event_cursor: snapshot.source_event_cursor,
+      source_event_ids: snapshot.source_event_ids,
+      source_refs: snapshot.source_refs,
+      payload: snapshot.payload,
+    };
+    const contentHash = createHash('sha256')
+      .update(canonicalResidentSnapshotJson(hashMaterial))
+      .digest('hex');
+    const createdAt = new Date().toISOString();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (snapshot.source_event_ids.length > 0) {
+        const placeholders = snapshot.source_event_ids.map(() => '?').join(', ');
+        const events = this.db.prepare(
+          'SELECT event_id, resident_id, cursor FROM house_runtime_events ' +
+          'WHERE event_id IN (' + placeholders + ')',
+        ).all(...snapshot.source_event_ids);
+        if (events.length !== snapshot.source_event_ids.length) {
+          throw new Error('Every source event referenced by a continuity snapshot must exist in the House event journal');
+        }
+        for (const event of events) {
+          if (event.resident_id !== snapshot.resident_id) {
+            throw new Error('A continuity snapshot cannot reference another resident’s runtime event');
+          }
+          if (Number(event.cursor) > snapshot.source_event_cursor) {
+            throw new Error('The continuity snapshot event cursor is behind one of its source events');
+          }
+        }
+      }
+
+      const existingContent = this.db.prepare(
+        'SELECT * FROM house_resident_snapshots WHERE resident_id = ? AND content_hash = ? LIMIT 1',
+      ).get(snapshot.resident_id, contentHash);
+      if (existingContent) {
+        this.db.exec('COMMIT');
+        return { snapshot: mapResidentSnapshot(existingContent), created: false };
+      }
+
+      if (snapshot.trigger_event_id) {
+        const priorTrigger = this.db.prepare(
+          'SELECT * FROM house_resident_snapshots WHERE resident_id = ? AND trigger_event_id = ? LIMIT 1',
+        ).get(snapshot.resident_id, snapshot.trigger_event_id);
+        if (priorTrigger) {
+          throw new Error('This trigger event has already produced a different continuity snapshot');
+        }
+      }
+
+      const latest = this.db.prepare(
+        'SELECT source_event_cursor FROM house_resident_snapshots ' +
+        'WHERE resident_id = ? ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT 1',
+      ).get(snapshot.resident_id);
+      if (latest && snapshot.source_event_cursor < Number(latest.source_event_cursor)) {
+        throw new Error('A resident continuity snapshot cannot move its source event cursor backwards');
+      }
+
+      const id = randomUUID();
+      this.db.prepare(`
+        INSERT INTO house_resident_snapshots (
+          id, resident_id, snapshot_version, trigger_type, trigger_event_id,
+          source_event_cursor, source_event_ids, source_refs, snapshot_payload,
+          content_hash, created_at
+        ) VALUES (
+          :id, :resident_id, :snapshot_version, :trigger_type, :trigger_event_id,
+          :source_event_cursor, :source_event_ids, :source_refs, :snapshot_payload,
+          :content_hash, :created_at
+        )
+      `).run({
+        ':id': id,
+        ':resident_id': snapshot.resident_id,
+        ':snapshot_version': snapshot.snapshot_version,
+        ':trigger_type': snapshot.trigger_type,
+        ':trigger_event_id': snapshot.trigger_event_id,
+        ':source_event_cursor': snapshot.source_event_cursor,
+        ':source_event_ids': JSON.stringify(snapshot.source_event_ids),
+        ':source_refs': JSON.stringify(snapshot.source_refs),
+        ':snapshot_payload': JSON.stringify(snapshot.payload),
+        ':content_hash': contentHash,
+        ':created_at': createdAt,
+      });
+      const row = this.db.prepare(
+        'SELECT * FROM house_resident_snapshots WHERE id = ?',
+      ).get(id);
+      this.db.exec('COMMIT');
+      return { snapshot: mapResidentSnapshot(row), created: true };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  getResidentSnapshot(snapshotId) {
+    if (typeof snapshotId !== 'string' || !snapshotId.trim()) return null;
+    return mapResidentSnapshot(this.db.prepare(
+      'SELECT * FROM house_resident_snapshots WHERE id = ?',
+    ).get(snapshotId));
+  }
+
+  getLatestResidentSnapshot(residentId) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT * FROM house_resident_snapshots WHERE resident_id = ? ' +
+      'ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT 1',
+    ).get(residentId);
+    return mapResidentSnapshot(row);
+  }
+
+  listResidentSnapshots(residentId, { limit = 20 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return [];
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 100)) : 20;
+    return this.db.prepare(
+      'SELECT * FROM house_resident_snapshots WHERE resident_id = ? ' +
+      'ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT ?',
+    ).all(residentId, boundedLimit).map(mapResidentSnapshot);
+  }
+
 
   /**
    * Append one normalized assistant delta to the durable turn checkpoint.
