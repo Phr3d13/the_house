@@ -3457,21 +3457,36 @@ export class HouseServer {
         };
       }
 
-      if (path === 'users/me' && method === 'GET' && principal?.kind === 'user') {
+      if (path === 'users/me' && principal?.kind === 'user') {
         const user = this.storage.getHouseUser(principal.subjectId);
         if (!user || user.status !== 'active') return { statusCode: 401, body: { success: false, error: 'User account is no longer active' } };
-        return {
-          statusCode: 200,
-          body: {
-            success: true,
-            data: {
-              user,
-              residents: this.storage.listHouseUserResidentAccess(user.id),
-              pending_invitations: this.storage.listPendingConversationInvitations(user.id),
+        if (method === 'GET') {
+          return {
+            statusCode: 200,
+            body: {
+              success: true,
+              data: {
+                user,
+                residents: this.storage.listHouseUserResidentAccess(user.id),
+                pending_invitations: this.storage.listPendingConversationInvitations(user.id),
+              },
+              timestamp: new Date().toISOString(),
             },
-            timestamp: new Date().toISOString(),
-          },
-        };
+          };
+        }
+        if (method === 'PATCH') {
+          try {
+            const updated = this.storage.setHouseUserTimeZone(
+              user.id, body?.time_zone, body?.time_zone_mode,
+            );
+            return {
+              statusCode: updated ? 200 : 404,
+              body: { success: Boolean(updated), data: { user: updated }, timestamp: new Date().toISOString() },
+            };
+          } catch (error) {
+            return { statusCode: 400, body: { success: false, error: error.message || 'Invalid time-zone preference', timestamp: new Date().toISOString() } };
+          }
+        }
       }
       if (path === 'conversations/invitations' && method === 'GET' && principal?.kind === 'user') {
         return { statusCode: 200, body: this.api.listUserConversationInvitations(principal.subjectId) };
