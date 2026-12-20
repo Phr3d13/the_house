@@ -2920,6 +2920,20 @@ export class HouseServer {
       }
     }
 
+    if (method === 'GET' && pathname === '/src/ui/date-time.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript,
+        };
+      } catch (error) {
+        console.error('Failed to serve date-time helper module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load date-time helper module' } };
+      }
+    }
+
     // Serve the authenticated Social workspace module as a first-party browser asset.
     if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
       try {
