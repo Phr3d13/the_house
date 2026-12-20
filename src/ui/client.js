@@ -7,7 +7,7 @@ import {
     resolveConversationSelection,
 } from "./active-workspace.js";
 import { mergeModelCatalogs } from "./model-catalog.js";
-import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime } from "./date-time.js";
+import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime, parseHouseUiTimestamp } from "./date-time.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
 
 /**
@@ -548,7 +548,7 @@ function renderDoctorReports() {
 
     const orderedReports = [...doctorReports.values()].sort((a, b) =>
         Number(b.severity === "emergency") - Number(a.severity === "emergency") ||
-        (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0));
+        (parseHouseUiTimestamp(b.created_at)?.getTime() || 0) - (parseHouseUiTimestamp(a.created_at)?.getTime() || 0));
     for (const report of orderedReports) {
         const card = document.createElement("article");
         card.className = `doctor-report-card ${report.severity === "emergency" ? "is-emergency" : "is-issue"}`;
@@ -1599,7 +1599,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
 
         if (upstreamElement) {
             if (upstream.commit) {
-                const date = upstream.committed_at && Number.isFinite(Date.parse(upstream.committed_at))
+                const date = upstream.committed_at && parseHouseUiTimestamp(upstream.committed_at)
                     ? ` · ${formatHouseUiDateTime(upstream.committed_at)}`
                     : "";
                 upstreamElement.textContent = `Upstream ${upstream.branch || ""}: ${upstream.short_commit || upstream.commit.slice(0, 8)} — ${upstream.message || "Latest commit"}${date}`;
@@ -1641,7 +1641,7 @@ async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
             }
         }
         if (checkedAtElement) {
-            checkedAtElement.textContent = data.checked_at && Number.isFinite(Date.parse(data.checked_at))
+            checkedAtElement.textContent = data.checked_at && parseHouseUiTimestamp(data.checked_at)
                 ? `Last checked: ${formatHouseUiDateTime(data.checked_at)}`
                 : "";
         }
@@ -1719,7 +1719,7 @@ function managedModelMetadataLine(model) {
         Array.isArray(model.capability) && model.capability.length ? model.capability.join(", ") : null,
         Number.isFinite(Number(model.pulls)) && Number(model.pulls) > 0
             ? `${Number(model.pulls).toLocaleString()} pulls` : null,
-        model.last_updated && Number.isFinite(Date.parse(model.last_updated))
+        model.last_updated && parseHouseUiTimestamp(model.last_updated)
             ? `updated ${formatHouseUiDate(model.last_updated)}` : null,
     ].filter(Boolean);
     return parts.join(" · ") || "Model details not available";
@@ -1868,7 +1868,7 @@ async function refreshManagedCatalog(force = false) {
             managedModelCatalogStatus.textContent = [
                 `${managedCatalogModels.length} models cached`,
                 status.refreshing ? "Catalog refresh running" : null,
-                status.catalog_updated_at && Number.isFinite(Date.parse(status.catalog_updated_at))
+                status.catalog_updated_at && parseHouseUiTimestamp(status.catalog_updated_at)
                     ? `OllamaDB data updated ${formatHouseUiDate(status.catalog_updated_at)}` : null,
                 status.cache_updated_at ? `Cache updated ${formatHouseUiDateTime(status.cache_updated_at)}` : null,
                 status.last_error ? `Last refresh: ${status.last_error}` : null,
@@ -2002,7 +2002,7 @@ function renderManagedModelPullHistory(jobs = managedModelPullJobs) {
             ? " · " + Math.max(0, Math.min(100, completed / total * 100)).toFixed(1) + "%"
             : "";
         const timestamp = job.finished_at || job.updated_at || job.created_at;
-        const parsedTimestamp = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+        const parsedTimestamp = parseHouseUiTimestamp(timestamp)?.getTime() ?? NaN;
         const dateLabel = Number.isFinite(parsedTimestamp)
             ? formatHouseUiDateTime(parsedTimestamp)
             : "Time unavailable";
@@ -2064,7 +2064,7 @@ function renderManagedModelPull(job) {
     const parts = [job.model, progress.status || job.status];
     if (progress.digest) parts.push(String(progress.digest).slice(0, 19));
     if (isManagedModelPullActive(job) && job.last_progress_at) {
-        const lastProgressAt = Date.parse(job.last_progress_at);
+        const lastProgressAt = parseHouseUiTimestamp(job.last_progress_at)?.getTime() ?? NaN;
         if (Number.isFinite(lastProgressAt)) {
             parts.push('last update ' + formatHouseUiTime(lastProgressAt));
         }
@@ -2374,7 +2374,7 @@ function renderModelSpaceNodes(nodes) {
             }
         }
         if (node.last_seen_at) {
-            const lastSeen = Date.parse(node.last_seen_at);
+            const lastSeen = parseHouseUiTimestamp(node.last_seen_at)?.getTime() ?? NaN;
             appendModelSpaceLine(details, "Last heartbeat", Number.isFinite(lastSeen) ? formatHouseUiDateTime(lastSeen) : String(node.last_seen_at));
         } else {
             appendModelSpaceLine(details, "Last heartbeat", "Not received yet");
@@ -3670,7 +3670,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
             : run.status.replaceAll("_", " ");
         card.appendChild(status);
 
-        const deadline = Number.isFinite(Date.parse(run.deadline_at))
+        const deadline = parseHouseUiTimestamp(run.deadline_at)
             ? formatHouseUiDateTime(run.deadline_at) : "Unknown";
         const meta = document.createElement("div");
         meta.className = "resident-work-run-meta";
@@ -4835,7 +4835,7 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
             ? (residents.find(item => item.id === creator.id)?.name || "Resident")
             : creator.kind === "user" ? "House user" : creator.kind === "owner" ? "House owner" : "Legacy palette";
         const approvedAt = entry.approved_at || entry.created_at;
-        const approvedDate = approvedAt && Number.isFinite(Date.parse(approvedAt))
+        const approvedDate = approvedAt && parseHouseUiTimestamp(approvedAt)
             ? formatHouseUiDate(approvedAt) : "approval date unavailable";
         provenance.textContent = `Created by ${creatorName} · approved ${approvedDate}`;
         const swatches = document.createElement("div");
@@ -5623,8 +5623,8 @@ function describeToolUseCall(call, residentName) {
 
 function renderToolUseGroupElement(group, calls, residentName) {
     const orderedCalls = [...calls].sort((left, right) => {
-        const leftTime = Date.parse(left.created_at || "");
-        const rightTime = Date.parse(right.created_at || "");
+        const leftTime = parseHouseUiTimestamp(left.created_at)?.getTime() ?? NaN;
+        const rightTime = parseHouseUiTimestamp(right.created_at)?.getTime() ?? NaN;
         if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
             return leftTime - rightTime;
         }
