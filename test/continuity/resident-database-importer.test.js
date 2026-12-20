@@ -260,7 +260,7 @@ test('transactional import preserves selected resident history, remaps collision
   assert.equal(scanResult.data.import_compatibility.source_schema_version, '1.44.0');
 
   const response = await importFile(baseUrl, source, plan);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
   assert.equal(result.success, true);
   assert.equal(result.data.imported.length, 2);
@@ -409,7 +409,7 @@ test('exact resident ID conflicts require explicit import-as-new and never overw
   assert.equal(rejected.status, 422);
   const rejectedResult = await rejected.json();
   assert.equal(rejectedResult.success, false);
-  assert.equal(rejectedResult.code, 'RESIDENT_ID_CONFLICT');
+  assert.equal(rejectedResult.code, 'RESIDENT_ID_CONFLICT', JSON.stringify(rejectedResult));
   assert.equal(server.storage.getResident('same-resident-id').name, 'Destination Jarvis');
   assert.equal(Number(server.storage.getDatabase().prepare(
     'SELECT COUNT(*) AS total FROM house_resident_import_receipts',
