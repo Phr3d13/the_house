@@ -2560,8 +2560,7 @@ test('native runtime records rejected model handoffs as not_executed rather than
   await runtime.stop();
 });
 
-
-test('native runtime retries a completed empty response in answer mode without replaying actions', async () => {
+test('native runtime retries a completed empty response in answer mode while preserving completed tool results', async () => {
   const requests = [];
   const executions = [];
   const progress = [];
@@ -2570,6 +2569,17 @@ test('native runtime retries a completed empty response in answer mode without r
       requests.push(structuredClone(request));
       options.onDispatch?.();
       if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'tool.call',
+          occurred_at: new Date().toISOString(),
+          data: { id: 'call-clock-before-empty-retry', name: 'house_datetime', arguments: {} },
+        });
+        return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
+      }
+      if (requests.length === 2) {
         const error = new Error('Ollama completed without assistant content.');
         error.code = 'ollama_empty_response';
         error.retryable = true;
@@ -2582,7 +2592,7 @@ test('native runtime retries a completed empty response in answer mode without r
         throw error;
       }
 
-      assert.equal(request.request_id, 'turn-empty-response-retry:resume:1:1');
+      assert.equal(request.request_id, 'turn-empty-response-retry:resume:2:1');
       assert.equal(request.thinking, false,
         'empty-response recovery should retry in answer mode instead of repeating the same hidden generation');
       assert.ok(request.messages.some(message =>
@@ -2590,6 +2600,9 @@ test('native runtime retries a completed empty response in answer mode without r
         message.content.includes('HOUSE EMPTY-RESPONSE RECOVERY') &&
         message.content.includes('completed, but supplied no assistant-visible text')
       ));
+      assert.ok(request.messages.some(message =>
+        message.role === 'tool' && message.tool_call_id === 'call-clock-before-empty-retry'
+      ), 'the successful earlier tool result remains in context for the retry');
       assert.equal(request.messages.some(message =>
         message.role === 'assistant' && message.content === ''
       ), false);
@@ -2612,17 +2625,27 @@ test('native runtime retries a completed empty response in answer mode without r
     resident_id: 'resident-empty-response-retry',
     conversation_id: 'conversation-empty-response-retry',
     house_context: houseContext('resident-empty-response-retry', 'conversation-empty-response-retry'),
-    input: { role: 'user', content: 'Complete the task and report back.' },
+    input: { role: 'user', content: 'Check the time and report back.' },
+    available_capabilities: ['house_datetime'],
+    capability_tools: [{
+      type: 'function',
+      function: {
+        name: 'house_datetime',
+        description: 'Read the current date and time.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    }],
     capability_executor: async (name, args) => {
       executions.push({ name, args });
-      return { success: true, data: { completed: true } };
+      return { success: true, data: '12:00 UTC' };
     },
     event_reporter: (type, data) => progress.push({ type, data }),
     execution_context: executionContext().context,
   });
 
-  assert.equal(requests.length, 2);
-  assert.deepEqual(executions, []);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(executions, [{ name: 'house_datetime', args: {} }],
+    'the successful action from the previous segment must not be executed again');
   assert.equal(result.content, 'I recovered and completed the original request.');
   assert.ok(progress.some(item => item.data?.status === 'inference_resuming'));
   await runtime.stop();
