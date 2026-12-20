@@ -2522,6 +2522,7 @@ export class HouseServer {
       let receivedBytes = 0;
       let failure = null;
       let settled = false;
+      let completing = false;
       const clearTimer = () => clearTimeout(timeout);
       const cleanup = async error => {
         if (settled) return;
@@ -2544,14 +2545,15 @@ export class HouseServer {
         reject(error);
       };
       const complete = async () => {
-        if (settled) return;
-        settled = true;
+        if (settled || completing) return;
+        completing = true;
         clearTimer();
         req.off('data', onData);
         req.off('end', onEnd);
         req.off('aborted', onAborted);
         req.off('error', onRequestError);
         if (failure) {
+          settled = true;
           output.off('error', onOutputError);
           try {
             if (!output.closed) {
@@ -2566,6 +2568,7 @@ export class HouseServer {
           return;
         }
         if (receivedBytes === 0) {
+          settled = true;
           output.off('error', onOutputError);
           try {
             if (!output.closed) {
@@ -2585,6 +2588,8 @@ export class HouseServer {
         }
         output.end(() => {
           const resolveUpload = () => {
+            if (settled) return;
+            settled = true;
             output.off('error', onOutputError);
             resolve({ directory, filePath, sizeBytes: receivedBytes });
           };
