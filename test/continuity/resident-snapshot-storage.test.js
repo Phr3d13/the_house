@@ -55,11 +55,7 @@ function snapshotInput(residentId, eventId, cursor, overrides = {}) {
     trigger_event_id: eventId,
     source_event_cursor: cursor,
     source_event_ids: [eventId],
-    source_refs: {
-      memory_ids: ['memory-' + residentId],
-      conversation_ids: ['conversation-' + residentId],
-      checkpoint_ids: ['checkpoint-' + residentId],
-    },
+    source_refs: {},
     payload: {
       objective: 'Complete the current implementation phase.',
       progress: 'The durable snapshot store is implemented.',
@@ -90,10 +86,18 @@ test('schema 1.46 creates the transactional resident snapshot store', () => {
 test('semantic resident snapshots persist across restart and remain separate from work checkpoints', async t => {
   const { storage, reopen } = await createStorage(t);
   addResident(storage, 'snapshot-resident');
+  storage.createMemory({
+    id: 'memory-snapshot-resident',
+    resident_id: 'snapshot-resident',
+    type: 'fact',
+    content: 'Snapshot storage is separate from canonical memory.',
+    metadata: {},
+  });
   const cursor = addEvent(storage, 'snapshot-resident', 'snapshot-event-one');
 
   const created = storage.createResidentSnapshot(snapshotInput(
     'snapshot-resident', 'snapshot-event-one', cursor,
+    { source_refs: { memory_ids: ['memory-snapshot-resident'] } },
   ));
   assert.equal(created.created, true);
   assert.equal(created.snapshot.snapshot_version, 1);
@@ -221,6 +225,83 @@ test('snapshot metadata, source references, and trigger links are validated befo
   assert.equal(Number(storage.getDatabase().prepare(
     'SELECT COUNT(*) AS total FROM house_resident_snapshots',
   ).get().total), 0);
+});
+
+test('snapshot source references must resolve to records owned by the resident', async t => {
+  const { storage } = await createStorage(t);
+  addResident(storage, 'snapshot-reference-owner');
+  addResident(storage, 'snapshot-reference-other');
+
+  storage.createMemory({
+    id: 'snapshot-owner-memory',
+    resident_id: 'snapshot-reference-owner',
+    type: 'fact',
+    content: 'Owned memory',
+    metadata: {},
+  });
+  storage.createMemory({
+    id: 'snapshot-other-memory',
+    resident_id: 'snapshot-reference-other',
+    type: 'fact',
+    content: 'Foreign memory',
+    metadata: {},
+  });
+
+  const ownerConversation = storage.createConversation({
+    id: 'snapshot-owner-conversation',
+    resident_id: 'snapshot-reference-owner',
+    summary: 'Owner conversation',
+  });
+  const otherConversation = storage.createConversation({
+    id: 'snapshot-other-conversation',
+    resident_id: 'snapshot-reference-other',
+    summary: 'Other conversation',
+  });
+  storage.createConversationMessage({
+    id: 'snapshot-other-message',
+    conversation_id: otherConversation.id,
+    role: 'user',
+    content: 'Foreign transcript',
+  });
+
+  storage.getDatabase().prepare(
+    'INSERT INTO house_projects (id, owner_resident_id, title) VALUES (?, ?, ?)',
+  ).run('snapshot-shared-project', 'snapshot-reference-other', 'Shared project');
+  storage.getDatabase().prepare(
+    'INSERT INTO house_project_members (project_id, resident_id, role) VALUES (?, ?, ?)',
+  ).run('snapshot-shared-project', 'snapshot-reference-owner', 'member');
+
+  const cursor = addEvent(storage, 'snapshot-reference-owner', 'snapshot-reference-event');
+  const base = snapshotInput(
+    'snapshot-reference-owner',
+    'snapshot-reference-event',
+    cursor,
+  );
+
+  assert.throws(() => storage.createResidentSnapshot({
+    ...base,
+    source_refs: { memory_ids: ['snapshot-other-memory'] },
+  }), /memory_ids contains a missing record or a record not owned/);
+  assert.throws(() => storage.createResidentSnapshot({
+    ...base,
+    source_refs: { conversation_ids: [otherConversation.id] },
+  }), /conversation_ids contains a missing record or a record not owned/);
+  assert.throws(() => storage.createResidentSnapshot({
+    ...base,
+    source_refs: { message_ids: ['snapshot-other-message'] },
+  }), /message_ids contains a missing record or a record not owned/);
+
+  const created = storage.createResidentSnapshot({
+    ...base,
+    source_refs: {
+      memory_ids: ['snapshot-owner-memory'],
+      conversation_ids: [ownerConversation.id],
+      project_ids: ['snapshot-shared-project'],
+    },
+  });
+  assert.equal(created.created, true);
+  assert.deepEqual(created.snapshot.source_refs.memory_ids, ['snapshot-owner-memory']);
+  assert.deepEqual(created.snapshot.source_refs.project_ids, ['snapshot-shared-project']);
 });
 
 test('snapshot lists are bounded and empty or unknown resident lookups are safe', async t => {
