@@ -3217,6 +3217,13 @@ export class DatabaseStorage {
       const validRefs = filterResidentSnapshotReferenceOwnership(
         this.db, residentId, snapshot.source_refs,
       );
+      // A snapshot may contain a summary of several supporting records. If
+      // any source was deleted or no longer belongs to this resident, reject
+      // the whole snapshot rather than retaining content derived from it.
+      const allSourceRefsStillValid = Object.entries(snapshot.source_refs).every(([field, ids]) =>
+        Array.isArray(ids) && ids.length === (validRefs[field] || []).length,
+      );
+      if (!allSourceRefsStillValid) continue;
       const matchedScope = candidates.find(([scopeField, refField]) =>
         validRefs[refField]?.includes(scope[scopeField]),
       );

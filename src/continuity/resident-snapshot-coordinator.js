@@ -371,6 +371,7 @@ export class ResidentSnapshotCoordinator {
     this.maxEvidenceEvents = Math.min(Math.max(maxEvidenceEvents, 1), MAX_EVIDENCE_EVENTS);
     this.unsubscribe = null;
     this.timer = null;
+    this.timerScheduledAt = null;
     this.started = false;
     this.stopping = false;
     this.pumpPromise = null;
@@ -399,6 +400,7 @@ export class ResidentSnapshotCoordinator {
     this.stopping = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.timerScheduledAt = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const operation of this.active.values()) {
@@ -496,10 +498,21 @@ export class ResidentSnapshotCoordinator {
   }
 
   #schedulePump(delayMs = this.debounceMs) {
-    if (!this.started || this.stopping || this.timer || this.pumpPromise) return;
+    if (!this.started || this.stopping || this.pumpPromise) return;
     const delay = Math.max(0, Math.min(5 * 60_000, Number(delayMs) || 0));
+    const scheduledAt = timestamp(this.now()).getTime() + delay;
+    // A new activity or recovery-resolution event may make an existing
+    // deferred request runnable earlier. Keep the earliest timer, not the
+    // first timer that happened to be scheduled.
+    if (this.timer) {
+      if (Number.isFinite(this.timerScheduledAt) && this.timerScheduledAt <= scheduledAt) return;
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.timerScheduledAt = scheduledAt;
     this.timer = setTimeout(() => {
       this.timer = null;
+      this.timerScheduledAt = null;
       void this.#pump().catch(error => {
         this.lastError = error.message;
         houseDebug.error('snapshot', 'pump_failed', error);
@@ -513,14 +526,7 @@ export class ResidentSnapshotCoordinator {
     const operation = (async () => {
       while (this.started && !this.stopping && this.active.size === 0) {
         const request = this.storage.claimNextResidentSnapshotRequest?.(this.now().toISOString());
-        if (!request) {
-          const next = this.storage.getNextResidentSnapshotRequest?.();
-          if (next?.available_at) {
-            const delay = Math.max(1000, Date.parse(next.available_at) - this.now().getTime());
-            this.#schedulePump(delay);
-          }
-          return;
-        }
+        if (!request) return;
         await this.#processRequest(request);
       }
     })();
@@ -528,8 +534,14 @@ export class ResidentSnapshotCoordinator {
     try { await operation; }
     finally {
       if (this.pumpPromise === operation) this.pumpPromise = null;
-      if (this.started && !this.stopping && this.storage.getNextResidentSnapshotRequest?.()) {
-        this.#schedulePump(1000);
+      const next = this.started && !this.stopping
+        ? this.storage.getNextResidentSnapshotRequest?.() : null;
+      if (next?.available_at) {
+        const dueAt = Date.parse(next.available_at);
+        const delay = Number.isFinite(dueAt)
+          ? Math.max(0, dueAt - timestamp(this.now()).getTime())
+          : 1000;
+        this.#schedulePump(delay);
       }
     }
   }
@@ -545,8 +557,7 @@ export class ResidentSnapshotCoordinator {
     }
     const autonomy = this.storage.getResidentAutonomySettings?.(request.resident_id) || {};
     const lifecycle = autonomy.lifecycle || {};
-    if (request.trigger_type === 'recovery' ||
-        ['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
+    if (['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle.reason)) {
       this.storage.settleResidentSnapshotRequest({
         request_id: request.id, lease_token: request.lease_token, generation: request.generation,
         outcome: 'uncertain', retry_at: new Date(this.now().getTime() + UNCERTAIN_RETRY_MS).toISOString(),

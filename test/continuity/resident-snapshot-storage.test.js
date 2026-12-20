@@ -378,6 +378,15 @@ test('conversation-scoped snapshot reads revalidate references after source dele
     'scoped-snapshot-resident', { conversation_id: 'another-conversation' },
   ), null);
 
+  storage.db.prepare('DELETE FROM conversation_messages WHERE id = ?').run(message.id);
+  assert.equal(storage.getApplicableResidentSnapshot(
+    'scoped-snapshot-resident', { conversation_id: conversation.id },
+  ), null, 'a conversation ID alone must not preserve a snapshot whose supporting message was deleted');
+  assert.deepEqual(
+    storage.filterResidentSnapshotReferences('scoped-snapshot-resident', snapshot.snapshot.source_refs).message_ids,
+    [],
+  );
+
   storage.deleteConversation(conversation.id);
   assert.equal(storage.getApplicableResidentSnapshot(
     'scoped-snapshot-resident', { conversation_id: conversation.id },

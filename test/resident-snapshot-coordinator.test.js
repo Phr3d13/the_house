@@ -9,7 +9,11 @@ import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
 import { ResidentSnapshotCoordinator } from '../src/continuity/resident-snapshot-coordinator.js';
 
-async function createFixture(t, { short = false, brokerMode = 'success' } = {}) {
+async function createFixture(t, {
+  short = false,
+  brokerMode = 'success',
+  lifecycleReason = null,
+} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-snapshot-coordinator-'));
   const databasePath = join(directory, 'house.db');
   const storage = new DatabaseStorage(databasePath);
@@ -21,6 +25,11 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
     system_prompt: 'You are a careful House resident.',
     state: {},
   });
+  if (lifecycleReason) {
+    storage.updateResidentAutonomySettings(residentId, {
+      lifecycle: { reason: lifecycleReason },
+    });
+  }
   const conversation = storage.createConversation({
     id: 'snapshot-owner-conversation',
     resident_id: residentId,
@@ -29,7 +38,7 @@ async function createFixture(t, { short = false, brokerMode = 'success' } = {}) 
   storage.addAgencyActivity({
     id: 'snapshot-safe-activity',
     resident_id: residentId,
-    activity_type: 'work_update',
+    activity_type: 'note',
     status: 'recorded',
     summary: 'Verified a useful project result.',
     details: { raw_tool_output: 'SNAPSHOT_PRIVATE_RAW_DETAIL_SENTINEL' },
@@ -219,8 +228,8 @@ test('routine short conversation endings do not invoke background inference', as
   assert.equal(fixture.coordinator.getStats().snapshots_created, 0);
 });
 
-test('uncertain turns defer snapshots until provider/capability recovery is reconciled', async t => {
-  const fixture = await createFixture(t);
+test('uncertain snapshots resume only after reconciliation and wake their deferred timer', async t => {
+  const fixture = await createFixture(t, { lifecycleReason: 'provider_outcome_uncertain' });
   await publishTerminal(fixture, 'turn.uncertain', 'snapshot-uncertain-event');
   await waitFor(
     () => fixture.storage.listResidentSnapshotRequests({ status: 'pending' })
@@ -239,4 +248,27 @@ test('uncertain turns defer snapshots until provider/capability recovery is reco
   const [request] = fixture.storage.listResidentSnapshotRequests({ status: 'pending' });
   assert.equal(request.trigger_type, 'recovery');
   assert.equal(request.attempt_count, 0, 'a recovery hold does not consume a generation retry');
+
+  const autonomy = fixture.storage.getResidentAutonomySettings(fixture.residentId);
+  fixture.storage.updateResidentAutonomySettings(fixture.residentId, {
+    ...autonomy,
+    lifecycle: { ...autonomy.lifecycle, reason: 'provider_outcome_reconciled' },
+  });
+  await fixture.eventBus.publish({
+    schema_version: 1,
+    event_id: 'snapshot-recovery-resolved',
+    type: 'resident.lifecycle.changed',
+    turn_id: null,
+    resident_id: fixture.residentId,
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'house', adapter_id: 'test-recovery' },
+    data: { lifecycle: { mode: 'awake', phase: 'idle', reason: 'provider_outcome_reconciled' } },
+  });
+  await waitFor(
+    () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
+    'a resolved recovery hold did not wake its deferred snapshot request',
+  );
+  await fixture.coordinator.waitForIdle();
+  assert.equal(fixture.brokerCalls(), 1);
+  assert.equal(fixture.storage.getLatestResidentSnapshot(fixture.residentId).trigger_type, 'recovery');
 });
