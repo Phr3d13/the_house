@@ -8,8 +8,13 @@ test("House schema version tracks the final migration and initial fallback marke
 });
 
 test("migration registry contains no sparse entries", () => {
+  assert.equal(
+    Object.keys(DATABASE_MIGRATIONS).length,
+    DATABASE_MIGRATIONS.length,
+    "migration registry must not contain missing array indices",
+  );
   assert.ok(
-    DATABASE_MIGRATIONS.every(migration => migration && typeof migration.version === "string"),
+    Array.from(DATABASE_MIGRATIONS).every(migration => migration && typeof migration.version === "string"),
     "every migration entry must be a versioned migration object",
   );
 });
