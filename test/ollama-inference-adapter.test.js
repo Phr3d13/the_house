@@ -134,6 +134,25 @@ test('Ollama marks Qwen XML tool-call parser failures retryable for House stream
   );
 });
 
+test('Ollama marks Qwen missing-function-root parser failures retryable for House stream recovery', async () => {
+  const parserError = 'expected element type <function> but have <parameter>';
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'I started checking the result.' }, done: false },
+      { error: parserError },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'ollama_stream_error' &&
+    error.retryable === true &&
+    error.message === parserError &&
+    error.inferenceResult?.events?.some(item =>
+      item.type === 'content.delta' && item.data.text === 'I started checking the result.'
+    ),
+  );
+});
+
 test('Ollama keeps unrelated provider stream errors non-retryable', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
