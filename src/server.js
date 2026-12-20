@@ -3394,7 +3394,7 @@ export class HouseServer {
         }
       }
       {
-        let match = path.match(/^users\/([^/]+)$/);
+        let match = path.match(/^users\/(?!me$)([^/]+)$/);
         if (match && method === 'PATCH') {
           const user = this.storage.setHouseUserStatus(match[1], body?.status);
           if (body?.status === 'disabled') this.userSessions.revokeUser(match[1]);
