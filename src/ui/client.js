@@ -3426,14 +3426,15 @@ function renderResidentList() {
         if (resident.id === selectedResidentId) {
             residentItem.classList.add("active");
         }
-        const lifecycleLabel = resident.status === "active"
-            ? "Active"
-            : (resident.status === "deactivated" ? "Deactivated" : (resident.status || "Unknown"));
+        const lifecycleState = residentLifecycleStates.get(resident.id) || null;
+        const currentStatus = resident.status === "deactivated"
+            ? "Deactivated"
+            : residentLifecycleLabel(lifecycleState);
         const autonomyEnabled = resident.autonomy?.enabled === true;
         const nextWake = resident.autonomy?.next_wake_at ? formatHouseUiDateTime(resident.autonomy.next_wake_at) : null;
         residentItem.innerHTML = `
             <div class="resident-name">${escapeHtml(resident.name)}</div>
-            <div class="resident-status" title="House participation state, not online presence, live activity, autonomy, or runtime health">Participation: ${escapeHtml(lifecycleLabel)}</div>
+            ${currentStatus ? `<div class="resident-status" title="${escapeHtml(residentLifecycleTitle(lifecycleState))}">${escapeHtml(currentStatus)}</div>` : ""}
             <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
         `;
         if (currentAccessRole !== "user") {
@@ -3467,7 +3468,7 @@ function describeSystemPauseReason(reason) {
 }
 
 function residentLifecycleLabel(state) {
-    if (!state) return "Lifecycle: loading…";
+    if (!state) return "";
     const liveLabels = {
         thinking: "Thinking",
         responding: "Responding",
@@ -3478,14 +3479,6 @@ function residentLifecycleLabel(state) {
         preparing_runtime: "Preparing runtime",
         outcome_uncertain: "Turn uncertain",
     };
-    const ownerPaused = state.owner_paused === true;
-    const systemPaused = state.system_paused === true || ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
-    const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(state.reason);
-    if (ownerPaused && systemPaused) return "Paused by owner + House safety hold";
-    if (ownerPaused) return "Paused by owner";
-    if (systemPaused) return activeSystemHold
-        ? `Paused by House · ${describeSystemPauseReason(state.reason || state.system_pause_reason)}`
-        : "Paused by House · review complete; owner resume required";
     if (state.live_turn_status && liveLabels[state.live_turn_status]) return liveLabels[state.live_turn_status];
     if (state.scheduler?.inference_queued > 0) return "Queued for inference";
     if (state.scheduler?.deferred_busy) return "Waiting for active turn";
@@ -3509,6 +3502,20 @@ function residentLifecycleLabel(state) {
     if (state.mode === "awake") return "Awake";
     if (state.mode === "asleep") return "Resting";
     return state.phase || "Unknown";
+}
+
+function residentPauseLabel(state) {
+    if (!state) return "";
+    const reason = state.reason || state.system_pause_reason;
+    const activeSystemHold = ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(reason);
+    const systemPaused = state.system_paused === true || activeSystemHold;
+    const ownerPaused = state.owner_paused === true;
+    if (ownerPaused && systemPaused) return "Paused by owner + House safety hold";
+    if (ownerPaused) return "Paused by owner";
+    if (systemPaused) return activeSystemHold
+        ? `Paused by House · ${describeSystemPauseReason(reason)}`
+        : "Paused by House · review complete; owner resume required";
+    return "";
 }
 
 function describeResidentLifecycleStatus(status) {
@@ -3561,11 +3568,18 @@ async function refreshResidentLifecycles() {
 
 function appendResidentLifecycleControls(residentItem, resident) {
     const state = residentLifecycleStates.get(resident.id) || null;
-    const summary = document.createElement("div");
-    summary.className = "resident-status";
-    summary.textContent = residentLifecycleLabel(state);
-    summary.title = residentLifecycleTitle(state);
-    residentItem.appendChild(summary);
+    const pauseLabel = residentPauseLabel(state);
+    if (pauseLabel) {
+        const pauseIndicator = document.createElement("div");
+        pauseIndicator.className = "resident-pause-indicator";
+        const reason = state.reason || state.system_pause_reason;
+        pauseIndicator.dataset.kind = state.system_paused === true ||
+            ["provider_outcome_uncertain", "capability_outcome_uncertain"].includes(reason)
+            ? "safety" : "owner";
+        pauseIndicator.textContent = pauseLabel;
+        pauseIndicator.title = residentLifecycleTitle(state);
+        residentItem.appendChild(pauseIndicator);
+    }
 
     const controls = document.createElement("div");
     controls.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;margin-top:5px";
