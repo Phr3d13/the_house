@@ -43,6 +43,40 @@ function mapResidentSnapshot(row) {
   };
 }
 
+function validateResidentSnapshotReferenceOwnership(db, residentId, sourceRefs) {
+  const lookups = {
+    memory_ids: 'SELECT id FROM memories WHERE resident_id = ? AND id IN (__IDS__)',
+    conversation_ids: 'SELECT id FROM conversations WHERE resident_id = ? AND id IN (__IDS__)',
+    message_ids: `SELECT message.id FROM conversation_messages message
+      JOIN conversations conversation ON conversation.id = message.conversation_id
+      WHERE conversation.resident_id = ? AND message.id IN (__IDS__)`,
+    turn_ids: 'SELECT id FROM conversation_turns WHERE resident_id = ? AND id IN (__IDS__)',
+    work_run_ids: 'SELECT id FROM house_work_runs WHERE resident_id = ? AND id IN (__IDS__)',
+    checkpoint_ids: 'SELECT id FROM house_work_checkpoints WHERE resident_id = ? AND id IN (__IDS__)',
+    goal_ids: 'SELECT id FROM house_goals WHERE resident_id = ? AND id IN (__IDS__)',
+    task_ids: 'SELECT id FROM house_tasks WHERE resident_id = ? AND id IN (__IDS__)',
+    project_ids: `SELECT project.id FROM house_projects project
+      WHERE project.id IN (__IDS__)
+        AND (project.owner_resident_id = ? OR EXISTS (
+          SELECT 1 FROM house_project_members member
+          WHERE member.project_id = project.id AND member.resident_id = ?
+        ))`,
+  };
+
+  for (const [field, ids] of Object.entries(sourceRefs)) {
+    if (!ids.length) continue;
+    const placeholders = ids.map(() => '?').join(', ');
+    const sql = lookups[field].replace('__IDS__', placeholders);
+    const parameters = field === 'project_ids'
+      ? [...ids, residentId, residentId]
+      : [residentId, ...ids];
+    const found = db.prepare(sql).all(...parameters);
+    if (found.length !== ids.length) {
+      throw new Error('Snapshot source reference ' + field + ' contains a missing record or a record not owned by this resident');
+    }
+  }
+}
+
 function serializeToolJournalResult(result, maxLength = 16384) {
   const serialized = JSON.stringify(result);
   if (serialized.length <= maxLength) return serialized;
@@ -2675,6 +2709,8 @@ export class DatabaseStorage {
       if (snapshot.source_event_cursor > eventBounds.latest_cursor) {
         throw new Error('A continuity snapshot cannot claim a cursor ahead of the House event journal');
       }
+
+      validateResidentSnapshotReferenceOwnership(this.db, snapshot.resident_id, snapshot.source_refs);
 
       if (snapshot.source_event_ids.length > 0) {
         const placeholders = snapshot.source_event_ids.map(() => '?').join(', ');
