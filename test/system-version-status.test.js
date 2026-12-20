@@ -81,7 +81,6 @@ test('reports newer upstream commits and a small recent-commit list', async () =
   assert.equal(result.comparison.status, 'update_available');
   assert.equal(result.comparison.commits_ahead, 3);
   assert.equal(result.upstream.commit, latestCommit);
-  assert.equal(result.upstream.commit, latestCommit);
   assert.equal(result.upstream.short_commit, '22222222');
   assert.equal(result.upstream.message, 'Newest change');
   assert.equal(result.comparison.recent_commits[0].message, 'Newest change');
@@ -102,6 +101,7 @@ test('falls back to the newest comparison commit when the upstream tip lookup is
 
   const result = await status.getStatus();
 
+  assert.equal(result.upstream.commit, latestCommit);
   assert.equal(result.upstream.short_commit, '22222222');
   assert.equal(result.upstream.message, 'Comparison tip');
   assert.equal(result.comparison.recent_commits[0].short_sha, '22222222');
