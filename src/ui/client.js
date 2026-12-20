@@ -3179,7 +3179,7 @@ function encodeResidentImportPlan(plan) {
     }
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+    return btoa(binary).replace(/\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
 }
 
 async function commitResidentImport() {
@@ -3229,7 +3229,7 @@ async function commitResidentImport() {
         "",
         "The selected batch is all-or-nothing. Imported residents will be deactivated and require owner review.",
         "No House users, permissions, capability grants, autonomy, runtime associations, or social consent will transfer.",
-    ].join("\\n");
+    ].join("\n");
     if (!window.confirm(confirmation)) return;
 
     residentImportBusy = true;
