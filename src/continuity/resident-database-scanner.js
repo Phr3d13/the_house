@@ -436,6 +436,7 @@ export async function withStagedReadOnlyHouseDatabase(databasePath, callback) {
 
   let staged;
   let db;
+  let callbackStarted = false;
   try {
     staged = await stageConsistentCopy(resolvedPath);
     try {
@@ -453,6 +454,7 @@ export async function withStagedReadOnlyHouseDatabase(databasePath, callback) {
     const version = readSchemaVersion(db, tableNames);
     const sourceHouseId = readSourceHouseId(db, tableNames);
     const integrity = readIntegrity(db);
+    callbackStarted = true;
     return await callback({
       db,
       tableNames,
@@ -467,7 +469,7 @@ export async function withStagedReadOnlyHouseDatabase(databasePath, callback) {
       },
     });
   } catch (error) {
-    if (error instanceof ResidentDatabaseScanError || error instanceof TypeError) throw error;
+    if (callbackStarted || error instanceof ResidentDatabaseScanError || error instanceof TypeError) throw error;
     if (isInvalidSqliteFileError(error)) {
       throw scanError('INVALID_SQLITE_DATABASE', 'The selected file is not a readable SQLite database.');
     }
