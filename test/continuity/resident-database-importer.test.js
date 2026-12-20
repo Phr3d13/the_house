@@ -366,13 +366,13 @@ test('repeat import is idempotent and reports existing imported identities', asy
   };
 
   const first = await importFile(baseUrl, source, plan);
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(await first.clone().json()));
   const firstResult = await first.json();
   assert.equal(firstResult.data.imported.length, 2);
   const residentCount = server.storage.listResidents({ page: 1, perPage: 200 }).data.length;
 
   const second = await importFile(baseUrl, source, plan);
-  assert.equal(second.status, 200);
+  assert.equal(second.status, 200, JSON.stringify(await second.clone().json()));
   const secondResult = await second.json();
   assert.equal(secondResult.data.imported.length, 0);
   assert.equal(secondResult.data.already_imported.length, 2);
@@ -420,7 +420,7 @@ test('exact resident ID conflicts require explicit import-as-new and never overw
       { source_resident_id: 'same-resident-id', action: 'import_as_new', name: 'Source Jarvis (Imported)' },
     ],
   });
-  assert.equal(accepted.status, 200);
+  assert.equal(accepted.status, 200, JSON.stringify(await accepted.clone().json()));
   const acceptedResult = await accepted.json();
   const newId = acceptedResult.data.identity_map['same-resident-id'];
   assert.notEqual(newId, 'same-resident-id');
@@ -486,7 +486,7 @@ test('explicitly mapped related residents retain shared projects and shared conv
       'source-dume': 'destination-dume',
     },
   });
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
   assert.equal(result.data.imported.length, 1);
   assert.equal(result.data.identity_map['source-dume'], 'destination-dume');
@@ -566,7 +566,7 @@ test('later partial import reuses records and mappings committed by an earlier b
       { source_resident_id: 'source-dume', action: 'import', name: 'Dum-E' },
     ],
   });
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(await first.clone().json()));
   const firstResult = await first.json();
   assert.equal(firstResult.data.imported.length, 1);
   const importedDumeId = firstResult.data.identity_map['source-dume'];
@@ -589,7 +589,7 @@ test('later partial import reuses records and mappings committed by an earlier b
       'source-dume': importedDumeId,
     },
   });
-  assert.equal(second.status, 200);
+  assert.equal(second.status, 200, JSON.stringify(await second.clone().json()));
   const secondResult = await second.json();
   const importedJarvisId = secondResult.data.identity_map['source-jarvis'];
   assert.ok(importedJarvisId);
