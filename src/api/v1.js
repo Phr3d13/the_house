@@ -34,6 +34,7 @@ import { getDoctorPrivateActivityType, isDoctorPrivateActivity } from '../securi
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
+import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -1365,6 +1366,103 @@ export class HouseAPI {
       data,
       timestamp: new Date().toISOString(),
     });
+  }
+
+
+  /**
+   * Scan a staged House SQLite file and return a destination-aware import preview.
+   * This is read-only: no resident or relationship records are created here.
+   */
+  async scanResidentDatabaseFile(filePath, { sourceFileName = null } = {}) {
+    try {
+      const scanned = await scanHouseDatabaseFile(filePath);
+      if (typeof this.storage?.listResidents !== 'function') {
+        return { success: false, error: 'Destination resident inventory is unavailable', timestamp: new Date().toISOString() };
+      }
+
+      const destinationResidents = [];
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages && page <= 50) {
+        const result = this.storage.listResidents({ page, perPage: 200 });
+        const rows = Array.isArray(result) ? result : (Array.isArray(result?.data) ? result.data : []);
+        destinationResidents.push(...rows.map(resident => ({
+          id: resident.id,
+          name: resident.name,
+          status: resident.status || 'active',
+        })));
+        totalPages = Math.max(1, Number(result?.pagination?.total_pages) || 1);
+        if (rows.length === 0) break;
+        page += 1;
+      }
+
+      const residentsById = new Map(destinationResidents.map(resident => [resident.id, resident]));
+      const residentsByName = new Map();
+      for (const resident of destinationResidents) {
+        const key = String(resident.name || '').trim().toLocaleLowerCase();
+        if (!key) continue;
+        const matches = residentsByName.get(key) || [];
+        matches.push(resident);
+        residentsByName.set(key, matches);
+      }
+
+      const previewResidents = scanned.residents.map(resident => {
+        const exactIdMatch = residentsById.get(resident.id) || null;
+        const nameKey = String(resident.name || '').trim().toLocaleLowerCase();
+        const nameMatches = (residentsByName.get(nameKey) || [])
+          .filter(match => match.id !== resident.id)
+          .slice(0, 20);
+        return {
+          ...resident,
+          conflicts: {
+            exact_id_match: exactIdMatch,
+            same_name_matches: nameMatches,
+          },
+          suggested_action: exactIdMatch
+            ? 'identity_conflict'
+            : nameMatches.length > 0
+              ? 'import_alongside_rename'
+              : 'import',
+        };
+      });
+
+      const nameMatchFor = related => {
+        const exactIdMatch = residentsById.get(related.resident_id) || null;
+        const nameKey = String(related.name || '').trim().toLocaleLowerCase();
+        const sameNameMatches = nameKey
+          ? (residentsByName.get(nameKey) || []).filter(match => match.id !== related.resident_id).slice(0, 10)
+          : [];
+        return { ...related, destination_matches: { exact_id_match: exactIdMatch, same_name_matches: sameNameMatches } };
+      };
+      const relationshipPreview = (scanned.relationship_preview || []).map(entry => ({
+        ...entry,
+        related_residents: (entry.related_residents || []).map(nameMatchFor),
+      }));
+
+      const safeFileName = typeof sourceFileName === 'string'
+        ? sourceFileName.split(/[\\/]/).filter(Boolean).at(-1)?.replace(/[\r\n\0]/g, '').slice(0, 180) || null
+        : null;
+      return {
+        success: true,
+        data: {
+          ...scanned,
+          source_file_name: safeFileName || scanned.source_file_name,
+          residents: previewResidents,
+          destination_resident_count: destinationResidents.length,
+          destination_residents_truncated: totalPages > 50,
+          relationship_preview: relationshipPreview,
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'Could not scan the selected House database',
+        code: error?.code || 'RESIDENT_DATABASE_SCAN_FAILED',
+        details: error?.details || null,
+        timestamp: new Date().toISOString(),
+      };
+    }
   }
 
   /**
