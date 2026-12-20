@@ -15,3 +15,16 @@ test("human account timezone fields are additive and default to device-following
   assert.match(migration.up, /time_zone_mode TEXT NOT NULL DEFAULT 'auto'/);
   assert.match(migration.up, /CHECK\(time_zone_mode IN \('auto','manual'\)\)/);
 });
+
+
+test("resident import receipts are created by an atomic 1.45 migration", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.45.0");
+  assert.ok(migration, "resident import receipt migration exists");
+  assert.equal(migration.transactional, true, "receipt tables and schema version are committed atomically");
+  assert.match(migration.up, /CREATE TABLE house_resident_import_receipts/);
+  assert.match(migration.up, /CREATE TABLE house_resident_import_id_mappings/);
+  assert.match(migration.up, /UNIQUE\(receipt_id, entity_table, source_id\)/);
+  assert.match(migration.up, /FOREIGN KEY \(destination_resident_id\) REFERENCES residents\(id\) ON DELETE CASCADE/);
+  assert.match(migration.down, /DROP TABLE IF EXISTS house_resident_import_id_mappings/);
+  assert.match(migration.down, /DROP TABLE IF EXISTS house_resident_import_receipts/);
+});
