@@ -248,9 +248,18 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
         missing_tables: missingExportTables,
       });
     }
-    const residentColumns = listColumns(source.db, 'residents');
-    for (const required of ['id', 'name', 'system_prompt', 'state']) {
-      if (!residentColumns.has(required)) fail('UNSUPPORTED_RESIDENT_SCHEMA', 'The source residents table is missing required identity fields.', { missing_column: required });
+    const missingSourceColumns = [];
+    for (const [table, requiredColumns] of Object.entries(TABLE_COLUMNS)) {
+      const actualColumns = listColumns(source.db, table);
+      for (const column of requiredColumns) {
+        if (!actualColumns.has(column)) missingSourceColumns.push({ table, column });
+      }
+    }
+    if (missingSourceColumns.length) {
+      fail('SOURCE_EXPORT_COLUMNS_INCOMPLETE', 'The source export tables do not match the supported House schema; nothing was imported.', {
+        missing_columns: missingSourceColumns.slice(0, 50),
+        missing_column_count: missingSourceColumns.length,
+      });
     }
     assertForeignKeyClean(source.db);
 
