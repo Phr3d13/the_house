@@ -468,32 +468,51 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           provenance: sanitizedJsonString(row.provenance),
         }));
       }
+      const projectSourceIds = new Set();
       for (const ownerId of imported.map(item => item.sourceId)) {
-        importRowsForResident('house_projects', 'owner_resident_id', ownerId, row => ({
-          ...row,
-          id: mapRecordId('house_projects', row.id, [ownerId]),
-          owner_resident_id: mappedResident(ownerId),
-          shared_context: sanitizedJsonString(row.shared_context),
-        }));
+        for (const row of sourceRows(source.db, source.tableNames, 'house_projects',
+          'owner_resident_id = ?', [ownerId])) projectSourceIds.add(row.id);
+        // A selected resident may be a member of a project whose owner is
+        // explicitly mapped to an existing destination resident.
+        for (const member of sourceRows(source.db, source.tableNames, 'house_project_members',
+          'resident_id = ?', [ownerId])) {
+          const project = sourceRow(source.db, source.tableNames, 'house_projects',
+            'id = ?', [member.project_id]);
+          if (project && mappedResident(project.owner_resident_id)) projectSourceIds.add(project.id);
+        }
       }
-      const importedProjectIds = [...recordIdMap.entries()]
-        .filter(([key]) => key.startsWith('house_projects\u0000'))
-        .map(([, value]) => value.sourceId);
-      if (hasTable(source.tableNames, 'house_project_members')) {
-        for (const projectSourceId of importedProjectIds) {
-          const destinationProjectId = mappedRecord('house_projects', projectSourceId);
-          for (const row of sourceRows(source.db, source.tableNames, 'house_project_members',
-            'project_id = ?', [projectSourceId])) {
-            const residentId = mappedResident(row.resident_id);
-            if (!residentId) continue;
-            insert('house_project_members', {
-              project_id: destinationProjectId,
-              resident_id: residentId,
-              role: row.role,
-              joined_at: row.joined_at,
-            }, { ignoreConflict: true });
-            recordCounts.house_project_members = (recordCounts.house_project_members || 0) + 1;
-          }
+      for (const projectSourceId of projectSourceIds) {
+        const project = sourceRow(source.db, source.tableNames, 'house_projects',
+          'id = ?', [projectSourceId]);
+        const destinationOwnerId = mappedResident(project?.owner_resident_id);
+        if (!project || !destinationOwnerId) continue;
+        const members = [...sourceRows(source.db, source.tableNames, 'house_project_members',
+          'project_id = ?', [projectSourceId])];
+        const mappedMemberSourceIds = members
+          .filter(member => mappedResident(member.resident_id))
+          .map(member => member.resident_id);
+        const destinationProjectId = mapRecordId(
+          'house_projects',
+          projectSourceId,
+          [project.owner_resident_id, ...mappedMemberSourceIds],
+        );
+        insert('house_projects', {
+          ...project,
+          id: destinationProjectId,
+          owner_resident_id: destinationOwnerId,
+          shared_context: sanitizedJsonString(project.shared_context),
+        });
+        recordCounts.house_projects = (recordCounts.house_projects || 0) + 1;
+        for (const member of members) {
+          const residentId = mappedResident(member.resident_id);
+          if (!residentId) continue;
+          insert('house_project_members', {
+            project_id: destinationProjectId,
+            resident_id: residentId,
+            role: member.role,
+            joined_at: member.joined_at,
+          }, { ignoreConflict: true });
+          recordCounts.house_project_members = (recordCounts.house_project_members || 0) + 1;
         }
       }
 
@@ -785,24 +804,37 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
         for (const ownerId of imported.map(item => item.sourceId)) {
           for (const row of sourceRows(source.db, source.tableNames, 'house_shared_conversations',
             'created_by_resident_id = ?', [ownerId])) sharedSourceIds.add(row.id);
+          // Also include shared conversations with an imported member when
+          // their creator has an explicit destination identity mapping.
+          for (const member of sourceRows(source.db, source.tableNames, 'house_shared_conversation_members',
+            'resident_id = ?', [ownerId])) sharedSourceIds.add(member.conversation_id);
         }
       }
       for (const sharedSourceId of sharedSourceIds) {
         const row = sourceRow(source.db, source.tableNames, 'house_shared_conversations', 'id = ?', [sharedSourceId]);
         const creator = mappedResident(row?.created_by_resident_id);
         if (!row || !creator) continue;
+        const members = [...sourceRows(source.db, source.tableNames, 'house_shared_conversation_members',
+          'conversation_id = ?', [sharedSourceId])];
+        const mappedMemberSourceIds = members
+          .filter(member => mappedResident(member.resident_id))
+          .map(member => member.resident_id);
+        const destinationConversationId = mapRecordId(
+          'house_shared_conversations',
+          row.id,
+          [row.created_by_resident_id, ...mappedMemberSourceIds],
+        );
         insert('house_shared_conversations', {
           ...row,
-          id: mapRecordId('house_shared_conversations', row.id, [row.created_by_resident_id]),
+          id: destinationConversationId,
           created_by_resident_id: creator,
         });
         recordCounts.house_shared_conversations = (recordCounts.house_shared_conversations || 0) + 1;
-        for (const member of sourceRows(source.db, source.tableNames, 'house_shared_conversation_members',
-          'conversation_id = ?', [sharedSourceId])) {
+        for (const member of members) {
           const residentId = mappedResident(member.resident_id);
           if (!residentId) continue;
           insert('house_shared_conversation_members', {
-            conversation_id: mappedRecord('house_shared_conversations', sharedSourceId),
+            conversation_id: destinationConversationId,
             resident_id: residentId,
             role: member.role,
             joined_at: member.joined_at,
@@ -816,7 +848,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           insert('house_shared_messages', {
             ...message,
             id: mapRecordId('house_shared_messages', message.id, [message.sender_resident_id]),
-            conversation_id: mappedRecord('house_shared_conversations', sharedSourceId),
+            conversation_id: destinationConversationId,
             sender_resident_id: sender,
             metadata: sanitizedJsonString(message.metadata),
           });
