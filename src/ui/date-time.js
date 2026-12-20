@@ -25,7 +25,7 @@ export function setHouseUiTimeZone(value = null) {
   return activeTimeZone;
 }
 
-function parseHouseUiTimestamp(value) {
+export function parseHouseUiTimestamp(value) {
   if (value instanceof Date) return value;
   if (typeof value !== "string" && typeof value !== "number") return null;
   let normalized = value;
