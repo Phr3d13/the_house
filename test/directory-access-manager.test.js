@@ -203,6 +203,43 @@ test('residents see only their own directory grants and must select when multipl
   });
 });
 
+test('Markdown workspace writer respects the directory write grant without owner approval', async () => {
+  await withTempDirectory(async parent => {
+    const root = path.join(parent, 'share');
+    await mkdir(root);
+    let permission = 'read';
+    let approvalRequests = 0;
+    const storage = {
+      getResident: id => id === 'resident-workspace' ? { id, name: 'Jarvis', status: 'active' } : null,
+      isResidentCapabilityEnabled: (id, capability) => id === 'resident-workspace' && capability === 'house_workspace_write_markdown',
+      addAgencyActivity: () => {},
+    };
+    const directoryAccessManager = {
+      resolveResidentAccess: async (residentId, directoryId, { write = false } = {}) => {
+        assert.equal(residentId, 'resident-workspace');
+        assert.equal(directoryId, 'share-a');
+        if (write && permission !== 'read_write') throw new Error('Resident has read-only access');
+        return { selectionRequired: false, directory: { id: 'share-a', name: 'Shared project', permission }, tools: createWorkspaceTools({ rootDir: root }) };
+      },
+    };
+    const approvalManager = { request: async () => { approvalRequests += 1; return { approved: true }; } };
+    const executor = new ToolExecutor({ storage, directoryAccessManager, approvalManager });
+    const principal = createResidentPrincipal('resident-workspace');
+    assert.ok(executor.getSDKTools('resident-workspace').some(tool => tool.name === 'house_workspace_write_markdown'));
+    const denied = await executor.executeResidentCapability('resident-workspace', 'house_workspace_write_markdown',
+      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# blocked\n' }, principal);
+    assert.equal(denied.success, false);
+    assert.match(denied.error, /read-only/);
+    assert.equal(approvalRequests, 0);
+    permission = 'read_write';
+    const written = await executor.executeResidentCapability('resident-workspace', 'house_workspace_write_markdown',
+      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# allowed\n' }, principal);
+    assert.equal(written.success, true);
+    assert.equal(approvalRequests, 0);
+    assert.equal(await readFile(path.join(root, 'notes.md'), 'utf8'), '# allowed\n');
+  });
+});
+
 test('protected descendants remain excluded when an ancestor directory is shared', async () => {
   await withTempDirectory(async parent => {
     const root = path.join(parent, 'shared-home');
@@ -225,6 +262,18 @@ test('protected descendants remain excluded when an ancestor directory is shared
       tools.write({ operation: 'create', path: 'house-private-content/new.txt', content: 'no' }),
       /House-private/,
     );
+  });
+});
+
+test('legacy workspace import grants read_write for the Markdown-only writer capability', async () => {
+  await withTempDirectory(async parent => {
+    const storage = createFakeStorage();
+    storage.setResidentCapabilityEnabled('resident-a', 'house_workspace_write_markdown', true);
+    const manager = new DirectoryAccessManager({ storage });
+    const result = await manager.initializeLegacyWorkspace(parent);
+    assert.equal(result.created, true);
+    const grant = storage.getSharedDirectory('legacy-workspace').grants.find(item => item.resident_id === 'resident-a');
+    assert.equal(grant.permission, 'read_write');
   });
 });
 

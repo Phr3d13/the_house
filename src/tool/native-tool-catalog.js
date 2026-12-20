@@ -32,7 +32,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
     description: 'Workspace, scratch space, documents, and work artifacts.',
     tools: Object.freeze([
       'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image',
-      'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
+      'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write', 'house_workspace_write_markdown',
       'house_save_scratch', 'house_list_scratch', 'house_search_scratch',
       'house_update_scratch', 'house_delete_scratch', 'house_create_document',
       'house_list_documents', 'house_read_document', 'house_search_documents',

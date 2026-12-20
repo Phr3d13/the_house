@@ -702,6 +702,7 @@ export class ToolExecutor {
     const workspaceCapabilities = new Set([
       'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image',
       'house_workspace_search', 'house_list_recent_changes', 'house_workspace_write',
+      'house_workspace_write_markdown',
     ]);
     try {
       if (signal?.aborted) throw new Error('Tool execution cancelled');
@@ -711,7 +712,7 @@ export class ToolExecutor {
         workspaceAccess = await this.directoryAccessManager.resolveResidentAccess(
           residentId,
           args.directory_id,
-          { write: capability === 'house_workspace_write' },
+          { write: ['house_workspace_write', 'house_workspace_write_markdown'].includes(capability) },
         );
         if (workspaceAccess.selectionRequired) {
           throw markNotExecuted(new Error(workspaceAccess.message));
@@ -2602,6 +2603,9 @@ export class ToolExecutor {
       } else if (capability === 'house_workspace_write') {
         if (!workspaceTools?.write) throw new Error('Workspace write access is not configured');
         data = attachSharedDirectory(await workspaceTools.write(args));
+      } else if (capability === 'house_workspace_write_markdown') {
+        if (!workspaceTools?.writeMarkdown) throw new Error('Markdown workspace write access is not configured');
+        data = attachSharedDirectory(await workspaceTools.writeMarkdown(args));
       } else if (capability === 'house_list_capabilities') {
         // Distinguish tools the resident can invoke from services House
         // orchestrates internally. "Exposed" reflects the actual tool set
@@ -3169,6 +3173,9 @@ export class ToolExecutor {
       }],
       ['house_workspace_write', 'Create, update, or delete a regular text file inside the selected shared directory. Every invocation requires one-time owner approval before execution. The approval request shows the operation and arguments. Absolute paths, hidden paths, symlinks, sensitive files, binary content, and directories are not allowed.', {
         type: 'object', properties: { directory_id: { type: 'string', maxLength: 128, description: 'Registered shared directory ID. Omit when only one directory is granted; when multiple are available, House lists the available IDs.' }, operation: { type: 'string', enum: ['create', 'update', 'delete'] }, path: { type: 'string', minLength: 1, maxLength: 1000 }, content: { type: 'string', maxLength: 131072, description: 'UTF-8 file content, required for create and update; omit for delete.' } }, required: ['operation', 'path'],
+      }],
+      ['house_workspace_write_markdown', 'Create or update Markdown (.md) files inside a shared directory granted to you. This tool does not delete files and does not request one-time owner approval. Your shared-directory permission must still be read_write. Paths are relative to the selected share; absolute paths, hidden paths, symlinks, sensitive files, binary content, and directories are rejected. Review your edits in Git before committing them.', {
+        type: 'object', properties: { directory_id: { type: 'string', maxLength: 128, description: 'Registered shared directory ID. Omit when only one directory is granted; when multiple are available, House lists the available IDs.' }, operation: { type: 'string', enum: ['create', 'update'] }, path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Relative path ending in .md.' }, content: { type: 'string', maxLength: 131072, description: 'Complete UTF-8 Markdown file content; required for create and update.' } }, required: ['operation', 'path', 'content'],
       }],
       ['house_list_capabilities', 'Inventory House capabilities and their authorization/discovery state; this does not make the listed names callable. In catalog mode, availability=discoverable or not_exposed_to_this_turn means you must call house_tool_catalog using the exact request_via capability name (or a task description), then wait for its full function definition on the next inference step. Invoke only function definitions actually supplied to the current inference request. This reports access state, not proof that a tool has successfully run.', {
         type: 'object', properties: {},
