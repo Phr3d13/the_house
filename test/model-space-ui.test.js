@@ -6,7 +6,7 @@ const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const client = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
 
 test('owner navigation exposes the Model Space administration panel', () => {
-  assert.match(html, /id="modelSpaceBtn" hidden/);
+  assert.match(html, /id="modelSpaceBtn"[^>]*\\bhidden\\b/);
   assert.match(html, /id="modelSpaceModal"/);
   assert.match(html, /id="modelSpaceEnrollmentKeyForm"/);
   assert.match(html, /id="modelSpaceEnrollmentSecret"/);
