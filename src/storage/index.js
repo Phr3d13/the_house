@@ -2699,13 +2699,18 @@ export class DatabaseStorage {
   listResidentSnapshotEventsNeedingReview(limit = 5000) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 5000)) : 5000;
     return this.db.prepare(`
-      SELECT event.cursor, event.payload
-      FROM house_runtime_events event
-      JOIN house_resident_snapshot_state state ON state.resident_id = event.resident_id
-      WHERE event.event_scope = 'runtime'
-        AND event.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
-        AND event.cursor > state.last_evaluated_event_cursor
-      ORDER BY event.cursor ASC
+      WITH latest_terminal_events AS (
+        SELECT event.cursor, event.payload, event.resident_id,
+          ROW_NUMBER() OVER (PARTITION BY event.resident_id ORDER BY event.cursor DESC) AS resident_event_rank
+        FROM house_runtime_events event
+        LEFT JOIN house_resident_snapshot_state state ON state.resident_id = event.resident_id
+        WHERE event.event_scope = 'runtime'
+          AND event.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
+          AND event.cursor > COALESCE(state.last_evaluated_event_cursor, 0)
+      )
+      SELECT cursor, payload FROM latest_terminal_events
+      WHERE resident_event_rank = 1
+      ORDER BY cursor ASC
       LIMIT ?
     `).all(boundedLimit).map(row => ({
       ...JSON.parse(row.payload),
@@ -3188,11 +3193,18 @@ export class DatabaseStorage {
     `).run(residentId, residentId, keepAutomatic).changes;
   }
 
+  filterResidentSnapshotReferences(residentId, sourceRefs = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return {};
+    const normalized = normalizeResidentSnapshotSourceRefs(sourceRefs);
+    return filterResidentSnapshotReferenceOwnership(this.db, residentId, normalized);
+  }
+
   getApplicableResidentSnapshot(residentId, scope = {}) {
     if (typeof residentId !== 'string' || !residentId.trim() ||
         !scope || typeof scope !== 'object' || Array.isArray(scope)) return null;
     const candidates = [
       ['work_run_id', 'work_run_ids'],
+      ['conversation_id', 'conversation_ids'],
       ['checkpoint_id', 'checkpoint_ids'],
       ['task_id', 'task_ids'],
       ['goal_id', 'goal_ids'],

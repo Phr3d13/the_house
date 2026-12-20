@@ -18,7 +18,6 @@ const DEFAULT_RETRY_MS = 60_000;
 const UNCERTAIN_RETRY_MS = 5 * 60_000;
 const MAX_EVIDENCE_EVENTS = 60;
 const MAX_EVIDENCE_CHARACTERS = 48_000;
-const MAX_SNAPSHOT_ATTEMPTS = 5;
 
 const RESPONSE_SCHEMA = Object.freeze({
   type: 'object',
@@ -101,10 +100,41 @@ function getTurnMessage(storage, turn, field) {
 
 function isInternalLifecycleTurn(storage, turn) {
   const message = getTurnMessage(storage, turn, 'user_message_id');
-  const metadata = message?.metadata && typeof message.metadata === 'object'
-    ? message.metadata : {};
+  let metadata = message?.metadata;
+  if (typeof metadata === 'string') {
+    try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+  }
+  metadata = metadata && typeof metadata === 'object' ? metadata : {};
   return metadata.snapshot_lifecycle === true || metadata.dreaming_lifecycle === true ||
     metadata.source === 'house-snapshot' || metadata.source === 'house-dreaming';
+}
+
+function isSafeSnapshotConversation(storage, residentId, conversationId) {
+  if (typeof conversationId !== 'string' || !conversationId) return false;
+  const conversation = storage.getConversation?.(conversationId);
+  if (!conversation || conversation.resident_id !== residentId ||
+      conversation.kind === 'social_direct' || Boolean(conversation.room_id)) return false;
+  if (typeof storage.getConversationParticipants !== 'function') return true;
+  const participants = storage.getConversationParticipants(conversationId);
+  if (!Array.isArray(participants)) return false;
+  const acceptedResidents = participants.filter(item =>
+    item?.participant_kind === 'resident' && item.status === 'accepted',
+  );
+  const acceptedUsers = participants.filter(item =>
+    item?.participant_kind === 'user' && item.status === 'accepted',
+  );
+  return acceptedResidents.every(item => item.participant_id === residentId) &&
+    acceptedUsers.length <= 1;
+}
+
+function snapshotScopeForRequest(request) {
+  const refs = request?.source_refs || {};
+  if (refs.work_run_ids?.length) return { work_run_id: refs.work_run_ids.at(-1) };
+  if (refs.checkpoint_ids?.length) return { checkpoint_id: refs.checkpoint_ids.at(-1) };
+  if (refs.task_ids?.length) return { task_id: refs.task_ids.at(-1) };
+  if (refs.goal_ids?.length) return { goal_id: refs.goal_ids.at(-1) };
+  if (refs.conversation_ids?.length) return { conversation_id: refs.conversation_ids.at(-1) };
+  return {};
 }
 
 function hasMeaningfulSignal(text) {
@@ -254,6 +284,7 @@ export class ResidentSnapshotCoordinator {
     model,
     turnCoordinator,
     resourceGovernor = null,
+    humanInteractionRegistry = null,
     getTemporalContext = () => ({ timestamp_utc: new Date().toISOString() }),
     now = () => new Date(),
     debounceMs = DEFAULT_DEBOUNCE_MS,
@@ -285,6 +316,7 @@ export class ResidentSnapshotCoordinator {
     this.model = model;
     this.turnCoordinator = turnCoordinator;
     this.resourceGovernor = resourceGovernor;
+    this.humanInteractionRegistry = humanInteractionRegistry;
     this.getTemporalContext = getTemporalContext;
     this.now = now;
     this.debounceMs = debounceMs;
@@ -467,6 +499,15 @@ export class ResidentSnapshotCoordinator {
       });
       return;
     }
+    if (this.humanInteractionRegistry?.hasActiveForResident?.(request.resident_id) === true) {
+      this.storage.settleResidentSnapshotRequest({
+        request_id: request.id, lease_token: request.lease_token,
+        generation: request.generation, outcome: 'yielded',
+        retry_at: new Date(this.now().getTime() + this.debounceMs + this.retryMs).toISOString(),
+        error: 'Snapshot generation deferred while a human interaction lease is active.',
+      });
+      return;
+    }
     if (this.resourceGovernor?.shouldDeferDreaming?.() === true) {
       this.storage.settleResidentSnapshotRequest({
         request_id: request.id, lease_token: request.lease_token, generation: request.generation,
@@ -495,7 +536,6 @@ export class ResidentSnapshotCoordinator {
   async #generate(request, resident, controller) {
     const residentId = request.resident_id;
     let turnId = null;
-    let turnCompleted = false;
     let executionContext = null;
     try {
       const settings = this.storage.getResidentAutonomySettings?.(residentId) || {};
@@ -551,6 +591,8 @@ export class ResidentSnapshotCoordinator {
         });
         const evidence = (timeline?.events || [])
           .filter(item => item && ['conversation_message','work_checkpoint','agency_activity','conversation'].includes(item.kind))
+          .filter(item => !item.conversation_id ||
+            isSafeSnapshotConversation(this.storage, residentId, item.conversation_id))
           .filter(item => item.kind !== 'conversation_message' ||
             ['user','assistant'].includes(item.metadata?.role))
           .filter(item => item.metadata?.source !== 'house-dreaming' &&
@@ -602,12 +644,10 @@ export class ResidentSnapshotCoordinator {
               resident: { id: residentId, name: resident.name },
               trigger_type: request.trigger_type,
               request_source_event_ids: request.source_event_ids,
-              previous_snapshot: this.storage.getApplicableResidentSnapshot?.(residentId, {
-                work_run_id: request.source_refs?.work_run_ids?.at(-1),
-                checkpoint_id: request.source_refs?.checkpoint_ids?.at(-1),
-                task_id: request.source_refs?.task_ids?.at(-1),
-                goal_id: request.source_refs?.goal_ids?.at(-1),
-              })?.payload || null,
+              source_references: request.source_refs || {},
+              previous_snapshot: this.storage.getApplicableResidentSnapshot?.(
+                residentId, snapshotScopeForRequest(request),
+              )?.payload || null,
               evidence: boundedEvidence,
               instruction: 'Choose only evidence IDs that directly support the payload. Do not create a snapshot when the evidence does not materially change durable continuity.',
             }),
@@ -658,12 +698,9 @@ export class ResidentSnapshotCoordinator {
             currentRequest.lease_token !== request.lease_token) {
           return { status: 'stale', reason: 'request_generation_changed' };
         }
-        const previous = this.storage.getApplicableResidentSnapshot?.(residentId, {
-          work_run_id: request.source_refs?.work_run_ids?.at(-1),
-          checkpoint_id: request.source_refs?.checkpoint_ids?.at(-1),
-          task_id: request.source_refs?.task_ids?.at(-1),
-          goal_id: request.source_refs?.goal_ids?.at(-1),
-        });
+        const previous = this.storage.getApplicableResidentSnapshot?.(
+          residentId, snapshotScopeForRequest(request),
+        );
         if (previous && JSON.stringify(previous.payload) === JSON.stringify(payload)) {
           return { status: 'skipped', reason: 'unchanged' };
         }
@@ -698,7 +735,6 @@ export class ResidentSnapshotCoordinator {
           content: 'House evaluated semantic continuity; no new snapshot was warranted.',
           metadata: { source: 'house-snapshot', snapshot_lifecycle: true, snapshot_skipped: true },
         });
-        turnCompleted = true;
         this.stats.snapshots_skipped += 1;
         this.storage.settleResidentSnapshotRequest({
           request_id: request.id, lease_token: request.lease_token,
@@ -746,7 +782,6 @@ export class ResidentSnapshotCoordinator {
                 content: 'House deferred semantic snapshot generation for human interaction.',
                 metadata: { source: 'house-snapshot', snapshot_lifecycle: true, snapshot_yielded: true },
               });
-              turnCompleted = true;
             } else {
               this.storage.failConversationTurn(turnId, error.message);
             }

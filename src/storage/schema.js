@@ -1934,8 +1934,48 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_resident_snapshot_requests_due;
       DROP TABLE IF EXISTS house_resident_snapshot_requests;
       DROP TABLE IF EXISTS house_resident_snapshot_state;
-      -- SQLite cannot drop a column on every supported runtime. Rebuild the
-      -- snapshot table only in an explicit rollback migration if required.
+
+      -- Rebuild the Phase 5 table to remove the optional pin timestamp while
+      -- preserving every existing snapshot record and its original indexes.
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_latest;
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_trigger_event;
+      DROP INDEX IF EXISTS idx_house_resident_snapshots_content;
+      CREATE TABLE house_resident_snapshots_rollback (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        snapshot_version INTEGER NOT NULL CHECK(snapshot_version >= 1),
+        trigger_type TEXT NOT NULL CHECK(trigger_type IN (
+          'decision','discovery','phase_complete','objective_change','blocker',
+          'work_slice_complete','interruption','yield','manual','recovery'
+        )),
+        trigger_event_id TEXT,
+        source_event_cursor INTEGER NOT NULL DEFAULT 0 CHECK(source_event_cursor >= 0),
+        source_event_ids TEXT NOT NULL DEFAULT '[]'
+          CHECK(json_valid(source_event_ids) AND json_type(source_event_ids) = 'array'),
+        source_refs TEXT NOT NULL DEFAULT '{}'
+          CHECK(json_valid(source_refs) AND json_type(source_refs) = 'object'),
+        snapshot_payload TEXT NOT NULL
+          CHECK(json_valid(snapshot_payload) AND json_type(snapshot_payload) = 'object'),
+        content_hash TEXT NOT NULL CHECK(length(content_hash) = 64),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE
+      );
+      INSERT INTO house_resident_snapshots_rollback (
+        id,resident_id,snapshot_version,trigger_type,trigger_event_id,
+        source_event_cursor,source_event_ids,source_refs,snapshot_payload,content_hash,created_at
+      )
+      SELECT id,resident_id,snapshot_version,trigger_type,trigger_event_id,
+        source_event_cursor,source_event_ids,source_refs,snapshot_payload,content_hash,created_at
+      FROM house_resident_snapshots;
+      DROP TABLE house_resident_snapshots;
+      ALTER TABLE house_resident_snapshots_rollback RENAME TO house_resident_snapshots;
+      CREATE UNIQUE INDEX idx_house_resident_snapshots_content
+        ON house_resident_snapshots(resident_id, content_hash);
+      CREATE UNIQUE INDEX idx_house_resident_snapshots_trigger_event
+        ON house_resident_snapshots(resident_id, trigger_event_id)
+        WHERE trigger_event_id IS NOT NULL;
+      CREATE INDEX idx_house_resident_snapshots_latest
+        ON house_resident_snapshots(resident_id, source_event_cursor DESC, created_at DESC, id DESC);
     `,
   },
 ];

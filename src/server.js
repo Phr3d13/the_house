@@ -746,6 +746,7 @@ export class HouseServer {
             model: this.runtime.model,
             turnCoordinator: this.turnCoordinator,
             resourceGovernor: this.resourceGovernor,
+            humanInteractionRegistry: this.humanInteractionRegistry,
             getTemporalContext: () => this.api.getHouseTemporalContext(),
           })
         : null;
