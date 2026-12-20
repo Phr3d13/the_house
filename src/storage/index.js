@@ -1082,6 +1082,9 @@ export class DatabaseStorage {
     if (!['auto', 'manual'].includes(mode)) {
       throw new TypeError('Time-zone mode must be auto or manual');
     }
+    if (typeof timeZone !== 'string' || !timeZone.trim()) {
+      throw new TypeError('A valid IANA time-zone identifier is required');
+    }
     const resolvedTimeZone = resolveHouseTimeZone(timeZone);
     const result = this.db.prepare(`
       UPDATE house_users
