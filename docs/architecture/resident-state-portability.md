@@ -403,6 +403,7 @@ Schema 1.46.0 adds `house_resident_snapshots`. Each record stores:
 - The validated semantic payload, a stable SHA-256 content hash, and creation time.
 
 Snapshots are append-only through the storage API. Duplicate writes of the same normalized record are idempotent. A trigger event cannot produce two different snapshots for one resident, and the stored event cursor cannot move backwards. Source event references must exist in the House journal and belong to that resident. Resident deletion cascades to that resident's snapshots.
+Canonical record references are checked against resident ownership when a snapshot is created: private memories, conversations/messages, turns, work runs/checkpoints, goals, and tasks must belong to that resident; a project may be referenced by its owner or a recorded project member. These are point-in-time references rather than foreign keys, so any future reader must resolve and re-check ownership/existence before using a referenced record (a referenced record may later be deleted).
 
 The storage API supports creating a snapshot, retrieving it by ID, retrieving the latest snapshot for a resident, and listing a bounded recent history. It does not mutate memories, conversations, work records, or the runtime event journal.
 
