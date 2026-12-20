@@ -390,6 +390,7 @@ A snapshot is a compact continuity aid, not a second copy of House history and n
 - The next useful action.
 
 The schema has no field for private reasoning/chain-of-thought, credentials, provider/model configuration, runtime state, or filesystem permissions. Unrecognized fields are rejected instead of silently persisted. Payload size is capped at 64 KiB; source-reference metadata is separately bounded.
+The validator constrains structure and field sizes, but it cannot reliably classify arbitrary natural-language text. Any future snapshot generator must therefore write only concise, user-facing factual outcomes and must never put private reasoning or secret/credential values inside those text fields.
 
 ### Durable record and provenance
 
