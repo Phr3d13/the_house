@@ -2016,6 +2016,12 @@ test('human users can update only their own time-zone preference through users/m
   });
   assert.equal(invalid.status, 400);
 
+  const missingZone = await fetch(`${baseUrl}/api/v1/users/me`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ time_zone_mode: 'manual' }),
+  });
+  assert.equal(missingZone.status, 400);
+
   const verified = await fetch(`${baseUrl}/api/v1/users/me`, { headers });
   const profile = (await verified.json()).data.user;
   assert.equal(profile.time_zone, 'Europe/London');
