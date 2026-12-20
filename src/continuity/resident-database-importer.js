@@ -567,6 +567,10 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
             id: destinationTurnId,
             // Request idempotency is operational state, not portable history.
             idempotency_key: 'import:' + randomUUID(),
+            // Streaming output belongs to a completed source request. It is
+            // not a live destination stream and must never be resumed.
+            stream_content: '',
+            stream_sequence: 0,
             resident_id: mappedResident(ownerId),
             conversation_id: mappedRecord('conversations', row.conversation_id),
             user_message_id: userMessageId,
