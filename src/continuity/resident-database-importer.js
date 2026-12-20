@@ -552,9 +552,12 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           const userMessageId = mappedRecord('conversation_messages', row.user_message_id);
           if (!userMessageId) return null;
           const active = ['pending', 'running'].includes(row.status);
+          const destinationTurnId = mapRecordId('conversation_turns', row.id, [ownerId]);
           return {
             ...row,
-            id: mapRecordId('conversation_turns', row.id, [ownerId]),
+            id: destinationTurnId,
+            // Request idempotency is operational state, not portable history.
+            idempotency_key: 'import:' + randomUUID(),
             resident_id: mappedResident(ownerId),
             conversation_id: mappedRecord('conversations', row.conversation_id),
             user_message_id: userMessageId,
