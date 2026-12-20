@@ -2165,6 +2165,18 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
         </div>
     </div>
     <div class="modal hidden" id="houseSettingsModal"><div class="modal-content"><div class="modal-header"><h2 class="modal-title">House Settings</h2><button class="close-btn" id="closeSettingsBtn">&times;</button></div>
+        <section class="capability-section" aria-labelledby="houseVersionHeading">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <h3 class="form-label" id="houseVersionHeading" style="margin:0">House version</h3>
+                <button class="btn btn-secondary" id="checkHouseVersionBtn" type="button">Check for updates</button>
+            </div>
+            <p id="houseVersionInstalled" style="font-size:.86rem;line-height:1.5;margin:12px 0 6px">Loading installed version…</p>
+            <p id="houseVersionUpdateStatus" role="status" aria-live="polite" style="font-size:.86rem;line-height:1.5;margin:6px 0">Checking the upstream repository…</p>
+            <p id="houseVersionUpstream" style="color:#888;font-size:.82rem;line-height:1.5;margin:6px 0"></p>
+            <ul id="houseVersionCommitList" hidden style="font-size:.82rem;line-height:1.5;margin:8px 0 8px 18px;padding:0"></ul>
+            <a id="houseVersionCompareLink" href="#" target="_blank" rel="noopener noreferrer" hidden style="font-size:.82rem">View commit comparison</a>
+            <small id="houseVersionCheckedAt" style="display:block;color:#888;margin-top:8px"></small>
+        </section>
         <div class="form-group"><label class="form-label" for="ownerDisplayName">Your name in conversations</label><input class="form-input" id="ownerDisplayName" type="text" maxlength="60" placeholder="Owner"><small style="color:#888">This replaces “Owner” on your messages. Leave blank to use “Owner”.</small></div>
         <div class="form-group"><label class="form-label" for="defaultModel">Default model for new residents</label><select class="form-input" id="defaultModel"><option value="ollama/qwen3:0.6b">ollama/qwen3:0.6b</option></select><small style="color:#888">Changing this does not alter existing residents.</small></div>
         <section class="capability-section"><h3 class="form-label">Inference &amp; execution</h3>

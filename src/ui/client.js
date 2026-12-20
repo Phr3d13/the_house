@@ -1370,6 +1370,118 @@ async function loadModels() {
     }
 }
 
+async function loadHouseVersionStatus({ forceRefresh = false } = {}) {
+    const installedElement = document.getElementById("houseVersionInstalled");
+    const statusElement = document.getElementById("houseVersionUpdateStatus");
+    const upstreamElement = document.getElementById("houseVersionUpstream");
+    const commitList = document.getElementById("houseVersionCommitList");
+    const compareLink = document.getElementById("houseVersionCompareLink");
+    const checkedAtElement = document.getElementById("houseVersionCheckedAt");
+    const refreshButton = document.getElementById("checkHouseVersionBtn");
+    if (!installedElement || !statusElement) return;
+
+    statusElement.textContent = forceRefresh
+        ? "Checking the upstream repository…"
+        : "Loading version information…";
+    if (refreshButton) refreshButton.disabled = true;
+
+    try {
+        const suffix = forceRefresh ? "?refresh=true" : "";
+        const response = await apiFetch(`${API_BASE_URL}/system/version${suffix}`, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not load House version information");
+        }
+
+        const data = result.data || {};
+        const installed = data.installed || {};
+        const comparison = data.comparison || {};
+        const upstream = data.upstream || {};
+        if (installed.commit) {
+            const branch = installed.branch ? ` on ${installed.branch}` : "";
+            const dirty = installed.dirty === true
+                ? " · working tree has local changes"
+                : installed.dirty === false ? " · clean working tree" : "";
+            installedElement.textContent = `Running commit: ${installed.short_commit || installed.commit.slice(0, 8)}${branch}${dirty}`;
+        } else {
+            installedElement.textContent = "Running commit: unavailable (no embedded build commit or Git checkout was detected).";
+        }
+
+        const statusMessages = {
+            up_to_date: `Up to date with ${upstream.branch || "upstream"}.`,
+            update_available: `${Number(comparison.commits_ahead) || 0} newer commit${comparison.commits_ahead === 1 ? "" : "s"} available on ${upstream.branch || "upstream"}.`,
+            local_ahead: `This checkout is ${Number(comparison.commits_behind) || 0} commit${comparison.commits_behind === 1 ? "" : "s"} ahead of ${upstream.branch || "upstream"}.`,
+            diverged: "This checkout and the upstream branch have diverged. Review the comparison before replacing local work.",
+            unknown: "House could not determine whether a newer commit is available.",
+        };
+        let statusMessage = data.check_status === "unavailable"
+            ? `Could not check GitHub: ${data.check_error || "upstream unavailable"}`
+            : data.check_status === "installed_revision_unknown"
+                ? (data.check_error || "The running commit is unknown; update availability cannot be determined reliably.")
+                : (statusMessages[comparison.status] || statusMessages.unknown);
+        if (data.refresh_throttled) statusMessage += " A check was run recently; showing the cached result.";
+        if (installed.dirty === true) {
+            statusMessage += " The comparison uses the committed revision and does not include uncommitted changes.";
+        }
+        statusElement.textContent = statusMessage;
+
+        if (upstreamElement) {
+            if (upstream.commit) {
+                const date = upstream.committed_at && Number.isFinite(Date.parse(upstream.committed_at))
+                    ? ` · ${new Date(upstream.committed_at).toLocaleString()}`
+                    : "";
+                upstreamElement.textContent = `Upstream ${upstream.branch || ""}: ${upstream.short_commit || upstream.commit.slice(0, 8)} — ${upstream.message || "Latest commit"}${date}`;
+            } else {
+                upstreamElement.textContent = data.repository
+                    ? `Upstream: ${data.repository}/${upstream.branch || "main"}`
+                    : "";
+            }
+        }
+
+        if (commitList) {
+            commitList.replaceChildren();
+            const commits = Array.isArray(comparison.recent_commits) ? comparison.recent_commits : [];
+            for (const commit of commits) {
+                const item = document.createElement("li");
+                const label = `${commit.short_sha || String(commit.sha || "").slice(0, 8)} — ${commit.message || "Commit"}`;
+                if (typeof commit.url === "string" && commit.url.startsWith("https://github.com/")) {
+                    const link = document.createElement("a");
+                    link.href = commit.url;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.textContent = label;
+                    item.appendChild(link);
+                } else {
+                    item.textContent = label;
+                }
+                commitList.appendChild(item);
+            }
+            commitList.hidden = commits.length === 0 || comparison.status !== "update_available";
+        }
+        if (compareLink) {
+            if (typeof comparison.compare_url === "string" &&
+                comparison.compare_url.startsWith("https://github.com/")) {
+                compareLink.href = comparison.compare_url;
+                compareLink.hidden = false;
+            } else {
+                compareLink.hidden = true;
+                compareLink.removeAttribute("href");
+            }
+        }
+        if (checkedAtElement) {
+            checkedAtElement.textContent = data.checked_at && Number.isFinite(Date.parse(data.checked_at))
+                ? `Last checked: ${new Date(data.checked_at).toLocaleString()}`
+                : "";
+        }
+    } catch (error) {
+        statusElement.textContent = `Version check failed: ${error.message}`;
+        if (commitList) commitList.hidden = true;
+        if (compareLink) compareLink.hidden = true;
+    } finally {
+        if (refreshButton) refreshButton.disabled = false;
+    }
+}
+
 async function openSettings() {
     await loadModels();
     const response = await apiFetch(`${API_BASE_URL}/settings`); const result = await response.json();
@@ -1404,6 +1516,7 @@ async function openSettings() {
         : "No API key configured. Model catalog suggestions will be unavailable until one is saved.";
     houseSettingsStatus.textContent = "Non-secret settings are stored in settings.env. Credentials are stored separately in the private server.env file. Network listener, HTTPS, and managed-daemon startup changes require a House restart. TLS key contents stay on the server; external Ollama services are not changed.";
     settingsModal.classList.remove("hidden");
+    void loadHouseVersionStatus();
 }
 
 
@@ -7470,6 +7583,9 @@ async function init() {
         console.debug("Owner display name unavailable; using Owner:", error.message);
     }
     houseSettingsBtn?.addEventListener('click', () => openSettings().catch(e => alert(e.message)));
+    document.getElementById("checkHouseVersionBtn")?.addEventListener("click", () => {
+        void loadHouseVersionStatus({ forceRefresh: true });
+    });
     terminalConfiguratorBtn?.addEventListener("click", () => openTerminalConfigurator().catch(error => alert(error.message)));
     document.getElementById("closeTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
     document.getElementById("cancelTerminalHudBtn")?.addEventListener("click", () => terminalHudModal.classList.add("hidden"));
