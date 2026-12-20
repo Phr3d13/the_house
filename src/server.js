@@ -405,7 +405,7 @@ export class HouseServer {
       fetchImpl: options.ollamaDbFetch || globalThis.fetch,
     });
     this.ollamaDbCatalogAutoRefresh = options.ollamaDbCatalogAutoRefresh !== false;
-
+    
     // Tool and action system integration
     // Every HouseServer owns its registries and executors. Module singletons
     // allowed separate server instances (and isolated tests) to share mutable
@@ -603,7 +603,7 @@ export class HouseServer {
       console.log('Server is already initialized');
       return;
     }
-
+    
     await this.storage.initialize();
     const legacyWorkspace = await this.directoryAccessManager.initializeLegacyWorkspace(this.workspaceRoot);
     if (legacyWorkspace.error) {
@@ -781,16 +781,16 @@ export class HouseServer {
       throw error;
     }
   }
-
+  
   /**
    * Resume residents that have existing runtime_info (restart scenario)
    */
   async #resumeResidents() {
     console.log('Checking for residents to resume...');
-
+    
     // Get all residents
     const residents = this.storage.listResidents({ perPage: 1000 });
-
+    
     for (const resident of residents.data || residents) {
       // Deactivated residents retain their House records but must not have
       // runtime sessions resumed automatically.
@@ -801,7 +801,7 @@ export class HouseServer {
       if (association) {
         try {
           console.log(`Resuming resident ${resident.id} through ${adapterId}`);
-
+          
           // Runtime session data is House-native and remains opaque at this boundary.
           const resumed = await restoreRuntimeResident(this.runtime, resident.id, association);
           const nextAssociation = {
@@ -821,7 +821,7 @@ export class HouseServer {
         }
       }
     }
-
+    
     console.log('Resident resume check complete');
   }
 
@@ -4310,8 +4310,8 @@ export class HouseServer {
         const match = path.match(/^residents\/([^/]+)\/generate$/);
         if (match) {
           const residentId = match[1];
-          return {
-            statusCode: 200,
+          return { 
+            statusCode: 200, 
             body: await this.api.generateMessage(residentId, body, { idempotency_key: headers['idempotency-key'] })
           };
         }
@@ -4764,7 +4764,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   // Parse command line arguments
   const args = process.argv.slice(2);
   const options = { port: Number(process.env.HOUSE_PORT || 8000), host: process.env.HOUSE_HOST || '127.0.0.1' };
-
+  
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--debug') {
       options.debug = true;
@@ -4782,7 +4782,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       i++;
     }
   }
-
+  
   // Enable before constructing the server so startup is observable.
   if (options.debugCategories !== undefined) houseDebug.setCategories(options.debugCategories);
   else if (options.debug) houseDebug.setEnabled(true);

@@ -1392,7 +1392,7 @@ export class HouseAPI {
     }
 
     const updates = {};
-
+    
     if (body.sidebar_visible !== undefined && typeof body.sidebar_visible !== "boolean") {
       return ApiResponseSchema.parse({
         success: false,

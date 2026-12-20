@@ -2741,7 +2741,7 @@ async function updateResidentCapability(residentId, checkbox) {
             } else if (result.data?.doctor_pages_queued > 0) {
                 capabilityStatus.textContent = `Doctor appointed. House queued ${result.data.doctor_pages_queued} private review(s) for open system safety-hold incidents.`;
             } else {
-                capabilityStatus.textContent = "Doctor appointed. No open system safety-hold incidents need review.";
+                capabilityStatus.textContent = "Doctor appointed. No open system safety-hold incidents need review."; 
             }
         } else {
             capabilityStatus.textContent = `${capability.replaceAll("_", " ")} ${checkbox.checked ? "enabled" : "revoked"}.`;
