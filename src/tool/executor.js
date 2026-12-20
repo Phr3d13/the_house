@@ -218,13 +218,14 @@ export const builtinTools = {
    */
   datetime: {
     name: 'builtin-datetime',
-    description: 'Returns the current date and time in ISO format',
+    description: 'Returns House’s authoritative current UTC instant and local calendar date/time, including the configured time zone and current-month status.',
     parameters: { type: 'object', properties: {} },
     execute: async () => {
+      const now = new Date();
       return {
         success: true,
-        data: new Date().toISOString(),
-        executedAt: new Date().toISOString()
+        data: createHouseTemporalContext({ now, timeZone: process.env.HOUSE_TIME_ZONE }),
+        executedAt: now.toISOString(),
       };
     }
   },
