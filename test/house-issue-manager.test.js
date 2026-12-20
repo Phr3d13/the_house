@@ -181,7 +181,10 @@ test('database integrity and uncorrectable memory errors require owner intervent
 
 test('runtime failure events are summarized without copying error text and reconstructed after restart', async () => {
   const eventBus = new FakeEventBus();
-  const manager = new HouseIssueManager({ eventBus });
+  // Keep the fixture inside the manager's 24-hour retention window regardless
+  // of when CI happens to execute this test.
+  const now = () => new Date('2026-12-18T22:03:00.000Z');
+  const manager = new HouseIssueManager({ eventBus, now });
   await manager.start();
   await eventBus.publish({
     schema_version: 1,
@@ -230,7 +233,7 @@ test('runtime failure events are summarized without copying error text and recon
   assert.equal(snapshot.recent_runtime_failures.at(-1).status, 'isolated');
 
   await manager.stop();
-  const restarted = new HouseIssueManager({ eventBus });
+  const restarted = new HouseIssueManager({ eventBus, now });
   const restored = await restarted.start();
   assert.equal(restored.recent_runtime_failures.length, 2);
   assert.equal(restored.recent_runtime_failures[0].kind, 'turn_failure');

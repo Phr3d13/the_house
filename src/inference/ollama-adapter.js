@@ -54,9 +54,12 @@ function isContextWindowFailure(message) {
 
 function isQwenXmlToolCallParseFailure(message) {
   // The vendored Qwen parsers use Go's encoding/xml for structured tool calls.
-  // A malformed or truncated tool-call block can be resumed by House's bounded
-  // continuation path; ordinary provider errors remain non-retryable.
-  return /^XML syntax error on line \d+:/i.test(String(message || '').trim());
+  // Malformed/truncated XML and a missing Qwen <function> root are recoverable
+  // output-format failures: House can continue the same turn without executing
+  // any tool calls from the failed inference invocation.
+  const value = String(message || '').trim();
+  return /^XML syntax error on line \d+:/i.test(value) ||
+    /^expected element type <function> but have <parameter>$/i.test(value);
 }
 
 function readNonNegativeSafeInteger(value) {
