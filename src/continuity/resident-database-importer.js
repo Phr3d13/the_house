@@ -588,6 +588,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
         for (const row of sourceRows(source.db, source.tableNames, 'house_conversation_participants',
           'conversation_id = ?', [conversationSourceId])) {
           if (row.participant_kind !== 'resident') continue;
+          if (row.status && row.status !== 'accepted') continue;
           const participantId = mappedResident(row.participant_id);
           if (!participantId) continue;
           insert('house_conversation_participants', {
