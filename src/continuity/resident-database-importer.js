@@ -327,6 +327,29 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
       if (sourceId === null || sourceId === undefined) return null;
       return recordIdMap.get(mapKey(table, sourceId))?.destinationId || null;
     }
+    function loadPriorRecordMappings(receipt, sourceResidentId) {
+      for (const mapping of destinationDb.prepare(
+        'SELECT entity_table, source_id, destination_id ' +
+        'FROM house_resident_import_id_mappings WHERE receipt_id = ?',
+      ).all(receipt.id)) {
+        const key = mapKey(mapping.entity_table, mapping.source_id);
+        const existing = recordIdMap.get(key);
+        if (existing && existing.destinationId !== mapping.destination_id) {
+          fail('IMPORT_MAPPING_CONFLICT', 'Prior import receipts contain conflicting record ID mappings.', {
+            entity_table: mapping.entity_table,
+            source_id: mapping.source_id,
+          });
+        }
+        const entry = existing || {
+          table: mapping.entity_table,
+          sourceId: mapping.source_id,
+          destinationId: mapping.destination_id,
+          owners: new Set(),
+        };
+        entry.owners.add(sourceResidentId);
+        recordIdMap.set(key, entry);
+      }
+    }
     function importRowsForResident(table, ownerColumn, ownerId, transform, options) {
       let count = 0;
       for (const row of sourceRows(source.db, source.tableNames, table,
@@ -358,7 +381,31 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
             destination_resident_id: destinationId,
           });
         }
+        const mappedSourceResident = sourceRow(source.db, source.tableNames, 'residents',
+          'id = ?', [sourceId], ['id', 'name', 'system_prompt', 'state', 'created_at']);
+        if (!mappedSourceResident) {
+          fail('MAPPED_SOURCE_RESIDENT_NOT_FOUND', 'A mapped source resident no longer exists.', { source_resident_id: sourceId });
+        }
+        const mappedFingerprint = fingerprintResident(mappedSourceResident);
+        const priorReceipt = source.sourceHouseId
+          ? destinationDb.prepare(
+              'SELECT id, destination_resident_id FROM house_resident_import_receipts ' +
+              'WHERE source_house_instance_id = ? AND source_resident_id = ? LIMIT 1',
+            ).get(source.sourceHouseId, sourceId)
+          : destinationDb.prepare(
+              'SELECT id, destination_resident_id FROM house_resident_import_receipts ' +
+              'WHERE source_house_instance_id IS NULL AND source_resident_id = ? ' +
+              'AND source_resident_fingerprint = ? LIMIT 1',
+            ).get(sourceId, mappedFingerprint);
+        if (priorReceipt && priorReceipt.destination_resident_id !== destinationId) {
+          fail('MAPPED_RESIDENT_RECEIPT_CONFLICT', 'This source resident was already imported with a different destination identity. Map it to the recorded resident instead.', {
+            source_resident_id: sourceId,
+            recorded_destination_resident_id: priorReceipt.destination_resident_id,
+            requested_destination_resident_id: destinationId,
+          });
+        }
         mapResident(sourceId, destinationId);
+        if (priorReceipt) loadPriorRecordMappings(priorReceipt, sourceId);
       }
 
       // Resolve identity decisions before writing dependent rows.
@@ -393,27 +440,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
           // Rehydrate every record mapping recorded by the prior receipt. This
           // lets a later batch reuse shared projects/conversations created by
           // an earlier partial selection from the same source House.
-          for (const mapping of destinationDb.prepare(
-            'SELECT entity_table, source_id, destination_id ' +
-            'FROM house_resident_import_id_mappings WHERE receipt_id = ?',
-          ).all(receipt.id)) {
-            const key = mapKey(mapping.entity_table, mapping.source_id);
-            const existing = recordIdMap.get(key);
-            if (existing && existing.destinationId !== mapping.destination_id) {
-              fail('IMPORT_MAPPING_CONFLICT', 'Prior import receipts contain conflicting record ID mappings.', {
-                entity_table: mapping.entity_table,
-                source_id: mapping.source_id,
-              });
-            }
-            const entry = existing || {
-              table: mapping.entity_table,
-              sourceId: mapping.source_id,
-              destinationId: mapping.destination_id,
-              owners: new Set(),
-            };
-            entry.owners.add(choice.sourceId);
-            recordIdMap.set(key, entry);
-          }
+          loadPriorRecordMappings(receipt, choice.sourceId);
           alreadyImported.push({
             source_resident_id: choice.sourceId,
             destination_resident_id: receipt.destination_resident_id,
