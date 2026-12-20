@@ -227,16 +227,16 @@ test('Markdown workspace writer respects the directory write grant without owner
     const principal = createResidentPrincipal('resident-workspace');
     assert.ok(executor.getSDKTools('resident-workspace').some(tool => tool.name === 'house_workspace_write_markdown'));
     const denied = await executor.executeResidentCapability('resident-workspace', 'house_workspace_write_markdown',
-      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# blocked\\n' }, principal);
+      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# blocked\n' }, principal);
     assert.equal(denied.success, false);
     assert.match(denied.error, /read-only/);
     assert.equal(approvalRequests, 0);
     permission = 'read_write';
     const written = await executor.executeResidentCapability('resident-workspace', 'house_workspace_write_markdown',
-      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# allowed\\n' }, principal);
+      { directory_id: 'share-a', operation: 'create', path: 'notes.md', content: '# allowed\n' }, principal);
     assert.equal(written.success, true);
     assert.equal(approvalRequests, 0);
-    assert.equal(await readFile(path.join(root, 'notes.md'), 'utf8'), '# allowed\\n');
+    assert.equal(await readFile(path.join(root, 'notes.md'), 'utf8'), '# allowed\n');
   });
 });
 
