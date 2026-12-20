@@ -39,7 +39,7 @@ function parseHouseUiTimestamp(value) {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
-function formatHouseUiDate(value, options) {
+function formatWithOptions(value, options) {
   const date = parseHouseUiTimestamp(value);
   if (!date) return "Date unavailable";
   const formatOptions = { ...options };
@@ -48,13 +48,13 @@ function formatHouseUiDate(value, options) {
 }
 
 export function formatHouseUiDateTime(value) {
-  return formatHouseUiDate(value, { dateStyle: "medium", timeStyle: "short" });
+  return formatWithOptions(value, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function formatHouseUiDate(value) {
-  return formatHouseUiDate(value, { dateStyle: "medium" });
+  return formatWithOptions(value, { dateStyle: "medium" });
 }
 
 export function formatHouseUiTime(value) {
-  return formatHouseUiDate(value, { timeStyle: "short" });
+  return formatWithOptions(value, { timeStyle: "short" });
 }
