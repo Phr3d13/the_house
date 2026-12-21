@@ -135,3 +135,15 @@ test("Social browser content uses textContent and is served and fingerprinted as
   assert.ok(server.includes("/src/ui/social-workspace.js"));
   assert.ok(server.includes('from "./social-workspace.js?v='));
 });
+
+test("Social unread-count and event refreshes preserve menu nodes while in use", async () => {
+  const source = await read("../src/ui/social-workspace.js");
+  assert.match(source, /this\.navButtons = new Map\(\)/);
+  assert.match(source, /renderNav\(\) \{[\s\S]*?this\.nav\.insertBefore\(item, current\)/);
+  assert.doesNotMatch(source, /renderNav\(\) \{\s*this\.nav\.replaceChildren\(\)/);
+  assert.match(source, /queueBackgroundRefresh\(\)/);
+  assert.match(source, /surfaceIsInUse\(surface = this\.content\)/);
+  assert.match(source, /this\.queueBackgroundRefresh\(\)/);
+  assert.doesNotMatch(source, /handleSocialEvent\(type\)[\s\S]*?void this\.open\(this\.section\)/);
+});
+

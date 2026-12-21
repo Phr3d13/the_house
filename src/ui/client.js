@@ -799,6 +799,7 @@ async function loadDoctorReports() {
         renderDoctorReports();
     } catch (error) {
         if (revision !== doctorReportLoadRevision) return;
+        doctorReportRenderSignature = null;
         const container = document.getElementById("doctorReportNotifications");
         if (container && currentAccessRole === "owner") {
             container.hidden = false;
@@ -6671,7 +6672,7 @@ function renderToolUseGroupElementNow(group, calls, residentName) {
         .map(row => [row.dataset.toolCallId, row]));
     const retained = new Set();
 
-    for (const call of [...orderedCalls].reverse()) {
+    [...orderedCalls].reverse().forEach((call, index) => {
         const id = String(call.call_id || call.callId || "");
         if (!id) continue;
         retained.add(id);
@@ -6710,9 +6711,9 @@ function renderToolUseGroupElementNow(group, calls, residentName) {
         if (!error && errorLine) errorLine.remove();
         else if (errorLine) setHouseUiText(errorLine, error);
 
-        const current = callList.children[[...callList.children].indexOf(row)] || null;
+        const current = callList.children[index] || null;
         if (current !== row) callList.insertBefore(row, current);
-    }
+    });
 
     for (const row of [...callList.children]) {
         if (!retained.has(row.dataset.toolCallId)) row.remove();
@@ -9167,6 +9168,7 @@ async function loadToolApprovals() {
         }
         toolApprovalsStatus.textContent = `${pending.length} request(s) awaiting a decision. Requests expire automatically.`;
     } catch (error) {
+        toolApprovalRenderSignature = null;
         toolApprovalsList.textContent = error.message;
         toolApprovalsStatus.textContent = "Approval queue unavailable. Pending calls will fail closed on timeout.";
     }
