@@ -84,8 +84,12 @@ function sanitize(value, depth = 0) {
   for (const [key, item] of Object.entries(value)) if (!SENSITIVE_KEY.test(key)) out[key] = sanitize(item, depth + 1);
   return out;
 }
+function parseJsonValue(value, fallback) {
+  if (typeof value !== 'string') return value ?? fallback;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
 function sanitizeJson(value, fallback = {}) {
-  return JSON.stringify(sanitize(typeof value === 'string' ? parseObject(value) : (value ?? fallback)));
+  return JSON.stringify(sanitize(parseJsonValue(value, fallback)));
 }
 function projectResident(row) {
   const state = parseObject(row.state);
