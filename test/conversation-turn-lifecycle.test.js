@@ -936,8 +936,8 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
   ).get(created.turn.id);
   assert.equal(rawTurn.stream_content, '',
     'new output is not concatenated into the growing legacy TEXT field');
-  assert.equal(rawTurn.stream_sequence, 3,
-    'the append trigger advances the durable event-sequence watermark');
+  assert.equal(rawTurn.stream_sequence, 0,
+    'per-delta persistence does not rewrite the parent turn row');
   assert.equal(storage.getDatabase().prepare(
     'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
   ).get(created.turn.id).count, 2,
