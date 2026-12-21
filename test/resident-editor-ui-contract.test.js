@@ -44,7 +44,7 @@ test('resident editor exposes the soft cap, extended-work check-in, and hard cei
     assert.match(client, new RegExp('getElementById\\("' + id + '"\\)'));
   }
   assert.match(html, /Soft cap \(minutes\)/);
-  assert.match(html, /Extended checkpoint \(minutes\)/);
+  assert.match(html, /Extended-work check-in \(minutes\)/);
   assert.match(html, /Hard ceiling \(minutes\)/);
   assert.match(client, /soft_timeout_ms|timeout_ms: softMinutes/);
   assert.match(client, /extended_timeout_ms: extendedMinutes/);
