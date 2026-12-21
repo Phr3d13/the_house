@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../../src/storage/index.js';
 import { exportResidentsFromHouseDatabaseFile } from '../../src/continuity/resident-exporter.js';
 import { buildResidentExportPackage } from '../../src/continuity/resident-export-package.js';
+import { readResidentExportPackage } from '../../src/continuity/resident-export-package.js';
 import { HouseServer, TEST_OWNER_API_KEY } from '../helpers/server.js';
 
 async function startIsolatedServer(t, options = {}) {
@@ -170,4 +171,43 @@ test('corrupt portable package is rejected before destination writes', async t =
   assert.equal(result.success, false);
   assert.ok(result.code);
   assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 0);
+});
+
+
+test('portable resident export is owner-only and returns a redacted ZIP attachment', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  server.storage.createResident({
+    id: 'export-resident-a',
+    name: 'Export Jarvis',
+    system_prompt: 'Preserve the important context.',
+    state: {
+      personality: 'curious',
+      runtime_id: 'must-not-export',
+      api_key: 'must-not-export',
+    },
+  });
+
+  const endpoint = baseUrl + '/api/v1/resident-export/package';
+  const unauthorized = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resident_ids: ['export-resident-a'] }),
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resident_ids: ['export-resident-a'] }),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /application\\/zip/i);
+  assert.match(response.headers.get('content-disposition') || '', /house-residents-export[.]house[.]zip/);
+  const packageBytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(response.headers.get('content-length'), String(packageBytes.length));
+  const packageData = readResidentExportPackage(packageBytes);
+  assert.equal(packageData.package_sha256, response.headers.get('x-house-package-sha256'));
+  assert.deepEqual(packageData.manifest.residents.map(item => item.id), ['export-resident-a']);
+  const resident = packageData.manifest.collections.identity.residents[0];
+  assert.deepEqual(JSON.parse(resident.state), { personality: 'curious' });
 });

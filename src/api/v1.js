@@ -39,6 +39,8 @@ import { HouseSocialService } from '../social/social-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
 import { importResidentsFromHouseDatabaseFile, SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS } from '../continuity/resident-database-importer.js';
 import { importResidentsFromPortablePackage, withResidentPackageSourceDatabase } from '../continuity/resident-package-importer.js';
+import { exportResidentsFromHouseDatabaseFile } from '../continuity/resident-exporter.js';
+import { buildResidentExportPackage } from '../continuity/resident-export-package.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -1515,6 +1517,42 @@ export class HouseAPI {
         success: false,
         error: error?.message || 'Could not import residents from the selected House database',
         code: error?.code || 'RESIDENT_DATABASE_IMPORT_FAILED',
+        details: error?.details || null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * Export selected residents into a redacted, content-addressed portable package.
+   * The exporter reads a staged, read-only snapshot of the House database.
+   */
+  async exportResidentPackage(selectedResidentIds) {
+    try {
+      const databasePath = this.storage?.databasePath;
+      if (typeof databasePath !== 'string' || !databasePath) {
+        return {
+          success: false,
+          error: 'Destination House database is unavailable',
+          code: 'DESTINATION_STORAGE_UNAVAILABLE',
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const exported = await exportResidentsFromHouseDatabaseFile(databasePath, selectedResidentIds);
+      const packaged = buildResidentExportPackage(exported);
+      return {
+        success: true,
+        package_bytes: packaged.package_bytes,
+        package_sha256: packaged.package_sha256,
+        byte_size: packaged.byte_size,
+        resident_count: exported.manifest.residents.length,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'Could not export the selected residents',
+        code: error?.code || 'RESIDENT_PACKAGE_EXPORT_FAILED',
         details: error?.details || null,
         timestamp: new Date().toISOString(),
       };

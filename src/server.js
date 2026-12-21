@@ -1446,6 +1446,54 @@ export class HouseServer {
           return;
         }
 
+        // Owner-only package export. Only the small resident-ID selection is
+        // JSON; the resulting ZIP is returned as a binary attachment.
+        if (pathname === '/api/v1/resident-export/package' && method === 'POST') {
+          if (req.housePrincipal?.kind !== 'owner') {
+            res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'House owner access is required' }));
+            return;
+          }
+
+          let selection;
+          try {
+            selection = await this.readRequestBody(req);
+          } catch (error) {
+            res.writeHead(Number.isInteger(error?.statusCode) ? error.statusCode : 400, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({
+              success: false,
+              error: error?.publicMessage || error?.message || 'The resident export selection is invalid',
+              code: error?.code || null,
+            }));
+            return;
+          }
+
+          const result = await this.api.exportResidentPackage(selection?.resident_ids);
+          if (result.success !== true || !Buffer.isBuffer(result.package_bytes)) {
+            res.writeHead(422, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+              success: false,
+              error: result.error || 'The resident package could not be created',
+              code: result.code || 'RESIDENT_PACKAGE_EXPORT_FAILED',
+              details: result.details || null,
+            }));
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Length': String(result.byte_size),
+            'Content-Disposition': 'attachment; filename="house-residents-export.house.zip"',
+            'X-House-Package-SHA256': result.package_sha256,
+            'Cache-Control': 'no-store',
+          });
+          res.end(result.package_bytes);
+          return;
+        }
+
         // Portable resident packages share the existing owner-only streamed
         // upload boundary and transactional import plan contract.
         const residentPackageScan = pathname === '/api/v1/resident-import/package/scan' && method === 'POST';
