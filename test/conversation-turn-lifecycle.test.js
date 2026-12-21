@@ -585,7 +585,9 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  const lifecycleEvents = events.filter(event => event.data?.timer_tick !== true);
+  const lifecycleEvents = events;
+  assert.equal(events.some(event => event.data?.timer_tick === true), false,
+    'elapsed display updates must not create durable House heartbeat events');
   assert.deepEqual(lifecycleEvents.map(event => event.type), [
     'turn.started',
     'turn.progress',
@@ -928,6 +930,18 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
   assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 3, 'second'), true);
   assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 3, 'second'), false);
   assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 1, 'out of order'), false);
+
+  const rawTurn = storage.getDatabase().prepare(
+    'SELECT stream_content, stream_sequence FROM conversation_turns WHERE id = ?'
+  ).get(created.turn.id);
+  assert.equal(rawTurn.stream_content, '',
+    'new output is not concatenated into the growing legacy TEXT field');
+  assert.equal(rawTurn.stream_sequence, 3,
+    'the append trigger advances the durable event-sequence watermark');
+  assert.equal(storage.getDatabase().prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+  ).get(created.turn.id).count, 2,
+  'each accepted delta is independently durable');
 
   const active = storage.listActiveConversationTurns('conversation-turn-test')[0];
   assert.equal(active.stream_content, 'First second');
