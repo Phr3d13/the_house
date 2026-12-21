@@ -3766,7 +3766,7 @@ async function openResidentManager() {
     renderResidentExportSelection();
 }
 
-async function updateResidentAutonomy {
+async function updateResidentAutonomy() {
     const resident = residents.find(item => item.id === editingResidentId);
     if (!resident) return;
     const requestedEnabled = editAutonomyCheckbox.checked;
