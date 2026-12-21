@@ -407,6 +407,7 @@ export class DreamingCoordinator {
 
   async #infer(residentId, purpose, payload, signal, model, sessionId, stageResults, lane = 'dreaming', turnId = null, admissionLease = null, houseTurn = null) {
     const startedAt = Date.now();
+    const stageDeadlineAt = new Date(this.now().getTime() + this.stageTimeoutMs).toISOString();
     const temporalContext = this.getTemporalContext();
     const inferenceSignal = houseTurn?.cooperativeYieldSignal
       ? AbortSignal.any([signal, houseTurn.cooperativeYieldSignal])
@@ -484,7 +485,7 @@ export class DreamingCoordinator {
             ...(isRecoveryAttempt ? { thinking: false } : {}),
             response_format: DREAMING_RESPONSE_SCHEMA,
             tools: [],
-            deadline_at: new Date(this.now().getTime() + this.stageTimeoutMs).toISOString(),
+            deadline_at: stageDeadlineAt,
             signal: inferenceSignal,
           }, {
             lane,
