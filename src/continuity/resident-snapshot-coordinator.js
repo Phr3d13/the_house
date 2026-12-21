@@ -1,9 +1,10 @@
 /**
- * Durable, event-driven semantic resident snapshot generation.
+ * Restart-boundary semantic resident snapshot generation.
  *
- * Runtime events only enqueue/coalesce work. Snapshot inference runs later on
- * House's low-priority dreaming lane and never participates in the turn whose
- * completion triggered it.
+ * On startup, reconcile terminal events accumulated since the previous
+ * successful snapshot, coalesce them per resident, and generate continuity
+ * snapshots on House's low-priority dreaming lane. Normal live turns never
+ * enqueue snapshot work; durable House records remain the live source of truth.
  */
 import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -326,7 +327,6 @@ function safeSnapshotPayload(payload) {
 export class ResidentSnapshotCoordinator {
   constructor({
     storage,
-    eventBus,
     broker,
     model,
     turnCoordinator,
@@ -342,9 +342,6 @@ export class ResidentSnapshotCoordinator {
         typeof storage.createResidentSnapshot !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires House snapshot storage');
     }
-    if (!eventBus || typeof eventBus.subscribe !== 'function') {
-      throw new TypeError('ResidentSnapshotCoordinator requires the durable House event bus');
-    }
     if (!broker || typeof broker.execute !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires the House inference broker');
     }
@@ -358,7 +355,6 @@ export class ResidentSnapshotCoordinator {
       throw new TypeError('Snapshot retry must be between one second and one hour');
     }
     this.storage = storage;
-    this.eventBus = eventBus;
     this.broker = broker;
     this.model = model;
     this.turnCoordinator = turnCoordinator;
@@ -369,7 +365,6 @@ export class ResidentSnapshotCoordinator {
     this.debounceMs = debounceMs;
     this.retryMs = retryMs;
     this.maxEvidenceEvents = Math.min(Math.max(maxEvidenceEvents, 1), MAX_EVIDENCE_EVENTS);
-    this.unsubscribe = null;
     this.timer = null;
     this.timerScheduledAt = null;
     this.started = false;
@@ -383,10 +378,21 @@ export class ResidentSnapshotCoordinator {
   async start() {
     if (this.started) return this.getStats();
     this.stopping = false;
-    this.storage.recoverRunningResidentSnapshotRequests?.(this.now().toISOString());
-    this.unsubscribe = this.eventBus.subscribe(event => this.#onEvent(event));
+    const now = this.now().toISOString();
+    // A restart is the only automatic snapshot boundary. Recover any request
+    // interrupted by the previous process and make prior deferred requests
+    // eligible for this startup's reconciliation pass. Requests still blocked
+    // by an uncertain provider/capability outcome are held again by #processRequest.
+    this.storage.recoverRunningResidentSnapshotRequests?.(now);
+    const pending = this.storage.listResidentSnapshotRequests?.({
+      limit: 1000, status: 'pending',
+    }) || [];
+    for (const residentId of new Set(pending.map(item => item?.resident_id).filter(Boolean))) {
+      this.storage.wakeResidentSnapshotRequest?.(residentId, now);
+    }
     this.started = true;
-    // This reconciliation is event-cursor based, not resident-fleet polling.
+    // Read the durable event journal once at startup. There is deliberately no
+    // live event subscription: routine turns and work slices do not snapshot.
     await this.#reconcileMissedTerminalEvents();
     this.#schedulePump(0);
     return this.getStats();
@@ -401,8 +407,6 @@ export class ResidentSnapshotCoordinator {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.timerScheduledAt = null;
-    this.unsubscribe?.();
-    this.unsubscribe = null;
     for (const operation of this.active.values()) {
       const cancelledBeforeDispatch = operation.turn_id
         ? this.turnCoordinator.cancelBeforeDispatch?.(
@@ -442,23 +446,13 @@ export class ResidentSnapshotCoordinator {
     if (typeof this.storage.listResidentSnapshotEventsNeedingReview !== 'function') return;
     const events = this.storage.listResidentSnapshotEventsNeedingReview(5000);
     for (const event of events) {
-      await this.#onEvent(event, { reconcile: true });
+      await this.#queueReconciledTerminalEvent(event);
     }
   }
 
-  async #onEvent(event, { reconcile = false } = {}) {
-    if (this.stopping || !event || typeof event !== 'object') return;
-    if (event.type === 'resident.lifecycle.changed') {
-      const residentId = event.resident_id;
-      const lifecycle = event.data?.lifecycle;
-      if (typeof residentId === 'string' &&
-          !['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle?.reason)) {
-        this.storage.wakeResidentSnapshotRequest?.(residentId, this.now().toISOString());
-        this.#schedulePump(0);
-      }
-      return;
-    }
-    if (!['turn.completed','turn.failed','turn.cancelled','turn.uncertain'].includes(event.type) ||
+  async #queueReconciledTerminalEvent(event) {
+    if (this.stopping || !event || typeof event !== 'object' ||
+        !['turn.completed','turn.failed','turn.cancelled','turn.uncertain'].includes(event.type) ||
         typeof event.resident_id !== 'string' ||
         typeof event.turn_id !== 'string' ||
         !Number.isSafeInteger(event.stream_cursor) ||
@@ -482,13 +476,12 @@ export class ResidentSnapshotCoordinator {
         source_event_cursor: event.stream_cursor,
         source_event_ids: [event.event_id],
         source_refs: buildTurnReferences(this.storage, turn),
-        available_at: new Date(timestamp(this.now()).getTime() + (reconcile ? 0 : this.debounceMs)).toISOString(),
+        available_at: this.now().toISOString(),
       });
       if (result?.queued) {
         if (result.reason === 'coalesced') this.stats.requests_coalesced += 1;
         else this.stats.requests_queued += 1;
       }
-      this.#schedulePump(this.debounceMs);
     } catch (error) {
       this.lastError = error.message;
       houseDebug.error('snapshot', 'request_enqueue_failed', error, {
