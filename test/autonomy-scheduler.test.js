@@ -3685,16 +3685,23 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
   assert.equal(custom.timeout_ms, 300000);
   assert.equal(explicitThreeMinute.timeout_ms, 180000,
     'an explicitly selected value under the previous policy is not mistaken for the old default');
-  assert.equal(legacy.timeout_policy_version, 4);
-  assert.equal(previousDefault.timeout_policy_version, 4);
-  assert.equal(custom.timeout_policy_version, 4);
-  assert.equal(explicitThreeMinute.timeout_policy_version, 4);
+  assert.equal(legacy.timeout_policy_version, 5);
+  assert.equal(previousDefault.timeout_policy_version, 5);
+  assert.equal(custom.timeout_policy_version, 5);
+  assert.equal(explicitThreeMinute.timeout_policy_version, 5);
+  for (const settings of [legacy, previousDefault, custom, explicitThreeMinute]) {
+    assert.equal(settings.extended_timeout_ms, 3600000);
+    assert.equal(settings.hard_timeout_ms, 7200000);
+  }
 
   const persisted = JSON.parse(storage.db.prepare(
     'SELECT value FROM house_settings WHERE key = :key',
   ).get({ ':key': 'resident_autonomy:previous-default' }).value);
   assert.equal(persisted.timeout_ms, 1800000,
     'the upgraded policy is persisted instead of being recomputed on every read');
+  assert.equal(persisted.extended_timeout_ms, 3600000);
+  assert.equal(persisted.hard_timeout_ms, 7200000);
+  assert.equal(persisted.timeout_policy_version, 5);
 });
 
 
