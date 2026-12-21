@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../../src/storage/index.js';
 import { HouseServer, TEST_OWNER_API_KEY } from '../helpers/server.js';
+import { DATABASE_MIGRATIONS } from '../../src/storage/schema.js';
 
 async function startIsolatedServer(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-test-'));
@@ -196,6 +197,87 @@ async function createSourceHouse(t, {
   return { databasePath, directory, sourceHouseId };
 }
 
+function compareSchemaVersions(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
+  }
+  return 0;
+}
+
+async function createSchema115SourceHouse(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-1-15-'));
+  const databasePath = join(directory, 'source-house-1.15.db');
+  const db = new sqlite.Database(databasePath);
+
+  const migrations = DATABASE_MIGRATIONS
+    .filter(migration => compareSchemaVersions(migration.version, '1.15.0') <= 0)
+    .sort((left, right) => compareSchemaVersions(left.version, right.version));
+  for (const migration of migrations) {
+    db.exec(migration.up);
+    db.prepare(
+      'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)',
+    ).run(migration.version, '2026-01-01T00:00:00.000Z');
+  }
+
+  const residents = [
+    ['legacy-jarvis', 'Jarvis', { personality: 'curious', background: 'A long-standing resident.' }],
+    ['legacy-dume', 'Dum-E', { personality: 'helpful' }],
+  ];
+  const insertResident = db.prepare(
+    'INSERT INTO residents (id, name, system_prompt, state, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const [id, name, state] of residents) {
+    insertResident.run(
+      id, name, 'Legacy source instructions for ' + name, JSON.stringify(state),
+      'active', '2025-01-01T00:00:00.000Z', '2025-01-02T00:00:00.000Z',
+    );
+  }
+
+  db.prepare(
+    "INSERT INTO memories (id, resident_id, type, content, metadata, created_at) VALUES (?, ?, 'fact', ?, ?, ?)",
+  ).run(
+    'legacy-memory', 'legacy-jarvis', 'A fact preserved by the 1.15 House.',
+    JSON.stringify({ source: 'resident-directed', confidence: 0.8 }),
+    '2025-02-01T00:00:00.000Z',
+  );
+
+  db.prepare(
+    "INSERT INTO conversations (id, resident_id, room_id, summary, created_at, kind) VALUES (?, ?, NULL, ?, ?, 'chat')",
+  ).run(
+    'legacy-conversation', 'legacy-jarvis', 'Legacy conversation history.',
+    '2025-02-02T00:00:00.000Z',
+  );
+  db.prepare(
+    "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) VALUES (?, ?, 'user', ?, '{}', ?)",
+  ).run('legacy-user-message', 'legacy-conversation', 'Do you remember this?', '2025-02-02T00:00:00.000Z');
+  db.prepare(
+    "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) VALUES (?, ?, 'assistant', ?, '{}', ?)",
+  ).run('legacy-assistant-message', 'legacy-conversation', 'Yes, this is part of my history.', '2025-02-02T00:00:01.000Z');
+  db.prepare(
+    "INSERT INTO conversation_turns (id, resident_id, conversation_id, user_message_id, idempotency_key, status, assistant_message_id, created_at, started_at, finished_at, updated_at) VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)",
+  ).run(
+    'legacy-turn', 'legacy-jarvis', 'legacy-conversation', 'legacy-user-message',
+    'legacy-request-key', 'legacy-assistant-message',
+    '2025-02-02T00:00:00.000Z', '2025-02-02T00:00:00.000Z',
+    '2025-02-02T00:00:01.000Z', '2025-02-02T00:00:01.000Z',
+  );
+
+  db.prepare(
+    "INSERT INTO house_work_checkpoints (id, resident_id, intent, completed_steps, findings, unresolved_questions, next_action, status, created_at, updated_at) VALUES (?, ?, ?, '[]', ?, '[]', ?, 'active', ?, ?)",
+  ).run(
+    'legacy-checkpoint', 'legacy-jarvis', 'Research the House architecture',
+    JSON.stringify(['Reviewed the original architecture notes.']),
+    'Continue comparing the implementation with the original design.',
+    '2025-02-03T00:00:00.000Z', '2025-02-03T00:00:00.000Z',
+  );
+
+  db.close();
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return { databasePath, directory };
+}
+
 function importHeaders(plan, fileName = 'source-house.db') {
   return {
     'X-API-Key': TEST_OWNER_API_KEY,
@@ -374,6 +456,111 @@ test('transactional import preserves selected resident history, remaps collision
   ).get().total), 2);
   assert.deepEqual(await readFile(source.databasePath), sourceBytes, 'source database must remain byte-for-byte unchanged');
   assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 3);
+});
+
+test('schema 1.15 sources import through an explicit compatibility adapter without inventing later records', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const source = await createSchema115SourceHouse(t);
+  const sourceBytes = await readFile(source.databasePath);
+
+  const scanResponse = await fetch(baseUrl + '/api/v1/resident-import/scan', {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/octet-stream',
+      'X-House-Upload-Name': 'source-house-1.15.db',
+    },
+    body: sourceBytes,
+  });
+  assert.equal(scanResponse.status, 200);
+  const scan = await scanResponse.json();
+  assert.equal(scan.success, true, JSON.stringify(scan));
+  assert.equal(scan.data.schema.source_version, '1.15.0');
+  assert.equal(scan.data.source_house_id, null);
+  assert.deepEqual(scan.data.collections.memories.missing, [
+    'memory_revisions', 'memory_tags', 'memory_tag_assignments', 'memory_links',
+  ]);
+  assert.deepEqual(scan.data.collections.conversations.missing, ['house_conversation_participants']);
+  assert.deepEqual(scan.data.collections.work.missing, ['house_work_runs', 'house_work_run_interjections']);
+  assert.equal(scan.data.import_compatibility.supported, true);
+  assert.equal(
+    scan.data.import_compatibility.adapter,
+    'house-schema-1.15.0-to-1.47.0',
+  );
+  assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
+  assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
+
+  const plan = {
+    selected_residents: [
+      { source_resident_id: 'legacy-jarvis', action: 'import', name: 'Jarvis' },
+      { source_resident_id: 'legacy-dume', action: 'import', name: 'Dum-E' },
+    ],
+  };
+  const response = await importFile(baseUrl, source, plan);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.data.source_schema_version, '1.15.0');
+  assert.equal(result.data.source_house_id, null);
+  assert.equal(result.data.imported.length, 2);
+  assert.deepEqual(result.data.already_imported, []);
+
+  const destinationDb = server.storage.getDatabase();
+  const importedId = result.data.identity_map['legacy-jarvis'];
+  assert.ok(importedId);
+  assert.equal(server.storage.getResident(importedId).status, 'deactivated');
+
+  const memory = destinationDb.prepare(
+    'SELECT id, content, status, revision, updated_at FROM memories WHERE resident_id = ?',
+  ).get(importedId);
+  assert.ok(memory);
+  assert.equal(memory.content, 'A fact preserved by the 1.15 House.');
+  assert.equal(memory.status, 'active');
+  assert.equal(memory.revision, 1);
+  assert.equal(memory.updated_at, '2025-02-01T00:00:00.000Z');
+  assert.equal(Number(destinationDb.prepare(
+    'SELECT COUNT(*) AS total FROM memory_revisions WHERE memory_id = ?',
+  ).get(memory.id).total), 1, 'the destination creates one baseline revision for legacy memories');
+
+  const conversation = destinationDb.prepare(
+    'SELECT id, kind, room_id, created_by_user_id FROM conversations WHERE resident_id = ?',
+  ).get(importedId);
+  assert.ok(conversation);
+  assert.equal(conversation.kind, 'chat');
+  assert.equal(conversation.room_id, null);
+  assert.equal(conversation.created_by_user_id, null);
+  const turn = destinationDb.prepare(
+    'SELECT status, idempotency_key, stream_content, stream_sequence FROM conversation_turns WHERE resident_id = ?',
+  ).get(importedId);
+  assert.ok(turn);
+  assert.equal(turn.status, 'completed');
+  assert.match(turn.idempotency_key, /^import:/);
+  assert.equal(turn.stream_content, '');
+  assert.equal(turn.stream_sequence, 0);
+
+  const checkpoint = destinationDb.prepare(
+    'SELECT intent, status, work_item_id, work_run_id, source_turn_id FROM house_work_checkpoints WHERE resident_id = ?',
+  ).get(importedId);
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.intent, 'Research the House architecture');
+  assert.equal(checkpoint.status, 'interrupted');
+  assert.equal(checkpoint.work_item_id, null);
+  assert.equal(checkpoint.work_run_id, null);
+  assert.equal(checkpoint.source_turn_id, null);
+  assert.equal(Number(destinationDb.prepare(
+    'SELECT COUNT(*) AS total FROM house_work_runs WHERE resident_id = ?',
+  ).get(importedId).total), 0);
+  assert.equal(Number(destinationDb.prepare(
+    'SELECT COUNT(*) AS total FROM house_work_run_interjections WHERE resident_id = ?',
+  ).get(importedId).total), 0);
+
+  const secondResponse = await importFile(baseUrl, source, plan);
+  assert.equal(secondResponse.status, 200, JSON.stringify(await secondResponse.clone().json()));
+  const second = await secondResponse.json();
+  assert.equal(second.data.imported.length, 0);
+  assert.equal(second.data.already_imported.length, 2);
+  assert.deepEqual(await readFile(source.databasePath), sourceBytes, 'legacy source database must remain byte-for-byte unchanged');
+  assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 2);
 });
 
 test('schema 1.46 sources remain import-compatible without transferring snapshot storage', async t => {

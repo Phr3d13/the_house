@@ -37,7 +37,7 @@ import { buildHouseResidentContext } from '../context/resident-context.js';
 import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
-import { importResidentsFromHouseDatabaseFile, SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS } from '../continuity/resident-database-importer.js';
+import { importResidentsFromHouseDatabaseFile, getResidentImportSchemaAdapter } from '../continuity/resident-database-importer.js';
 import { importResidentsFromPortablePackage, withResidentPackageSourceDatabase } from '../continuity/resident-package-importer.js';
 import { exportResidentsFromHouseDatabaseFile } from '../continuity/resident-exporter.js';
 import { buildResidentExportPackage } from '../continuity/resident-export-package.js';
@@ -1445,23 +1445,33 @@ export class HouseAPI {
         related_residents: (entry.related_residents || []).map(nameMatchFor),
       }));
       const sourceSchemaVersion = scanned.schema?.source_version || null;
-      const schemaAdapterSupported = SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.includes(sourceSchemaVersion);
-      const collectionsComplete = Object.values(scanned.collections || {})
-        .every(collection => collection?.complete === true);
+      const schemaAdapter = getResidentImportSchemaAdapter(sourceSchemaVersion);
+      const schemaAdapterSupported = Boolean(schemaAdapter);
+      const toleratedMissingTables = new Set(schemaAdapter?.optionalMissingTables || []);
+      const collectionsCompatible = Object.values(scanned.collections || {}).every(collection =>
+        Array.isArray(collection?.missing) &&
+        collection.missing.every(table => toleratedMissingTables.has(table)),
+      );
       const integrityOkay = scanned.schema?.integrity?.ok === true;
-      const importSupported = schemaAdapterSupported && collectionsComplete && integrityOkay;
+      const importSupported = schemaAdapterSupported && collectionsCompatible && integrityOkay;
       const importReason = !schemaAdapterSupported
         ? 'No explicit resident import adapter exists for this source schema version.'
         : !integrityOkay
           ? 'SQLite integrity checks must pass before import.'
-          : !collectionsComplete
-            ? 'One or more required resident export collections are missing.'
+          : !collectionsCompatible
+            ? 'The source schema is missing tables not covered by its explicit compatibility adapter.'
             : null;
-      const importWarnings = (scanned.warnings || []).filter(warning =>
-        !(schemaAdapterSupported && String(warning).includes('explicit compatibility adapter is required')),
-      );
+      const importWarnings = (scanned.warnings || []).filter(warning => {
+        if (!schemaAdapterSupported) return true;
+        if (String(warning).includes('explicit compatibility adapter is required')) return false;
+        if (collectionsCompatible && String(warning).includes('source is missing')) return false;
+        return true;
+      });
       if (importSupported) {
         importWarnings.push('This source schema is supported by the dedicated ' + sourceSchemaVersion + ' import adapter.');
+        if (schemaAdapter.optionalMissingTables.length) {
+          importWarnings.push('The adapter imports the records available in this source schema; later-introduced tables are not synthesized.');
+        }
       } else {
         importWarnings.push('Import is disabled: ' + importReason);
       }
