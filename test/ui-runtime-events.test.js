@@ -310,7 +310,8 @@ test('House runtime events carry the originating user message ID from turn creat
 
 test('tool notices wait for their originating prompt and reconcile with live call IDs', () => {
   assert.match(source, /payload\.data\?\.user_message\?\.id \|\| payload\.user_message_id/);
-  assert.match(source, /group\.dataset\.toolCallId = latest\.call_id/);
+  assert.match(source, /const callId = latest\.call_id \|\| latest\.callId \|\| ""/);
+  assert.match(source, /if \(group\.dataset\.toolCallId !== callId\) group\.dataset\.toolCallId = callId/);
   assert.match(source, /tool-use-notice live-tool-notice/);
   assert.match(source, /const liveNotice = liveStream\?\.toolNotices\?\.find/);
   assert.match(source, /if \(!userMessage\) \{\s*existingGroup\?\.remove\(\);\s*return;/);

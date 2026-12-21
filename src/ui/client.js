@@ -6752,7 +6752,7 @@ function renderToolUseGroupElementNow(group, calls, residentName) {
 
     [...orderedCalls].reverse().forEach((call, index) => {
         const id = String(call.call_id || call.callId || "");
-        if (!id) continue;
+        if (!id) return;
         retained.add(id);
         let row = rows.get(id);
         if (!row) {
