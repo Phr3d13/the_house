@@ -3845,7 +3845,8 @@ export class HouseAPI {
     const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'house_default_timeout', 'owner_requested']
       .includes(options.timeout_source)
       ? options.timeout_source
-      : workItem ? 'resident_work_cycle' : 'owner_requested';
+      : workItem ? 'resident_work_cycle'
+        : options.source === 'autonomy' ? 'resident_autonomy_setting' : 'owner_requested';
     const maxTimeout = 12 * 60 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
