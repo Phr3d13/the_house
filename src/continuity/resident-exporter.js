@@ -169,7 +169,7 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
         'conversation_id IN (' + [...conversationIds].map(() => '?').join(',') + ') AND role <> ?', [...conversationIds, 'system'])
         .map(row => ({ ...row, metadata: row.metadata ? sanitizeJson(row.metadata, null) : null }));
       result.conversation_turns = rows(source.db, 'conversation_turns',
-        'conversation_id IN (' + [...conversationIds].map(() => '?').join(',') + ')')
+        'conversation_id IN (' + [...conversationIds].map(() => '?').join(',') + ')', [...conversationIds])
         .map(row => ({ id: row.id, resident_id: row.resident_id, conversation_id: row.conversation_id, user_message_id: row.user_message_id, status: ['pending','running'].includes(row.status) ? 'interrupted' : row.status, error: ['pending','running'].includes(row.status) ? 'Source turn was active during export; preserved as historical interrupted work.' : row.error, assistant_message_id: row.assistant_message_id, created_at: row.created_at, started_at: row.started_at, finished_at: row.finished_at, updated_at: row.updated_at }));
       const messageIds = new Set(result.conversation_messages.map(row => row.id));
       if (messageIds.size) result.conversation_message_attachments = rows(source.db, 'conversation_message_attachments',
