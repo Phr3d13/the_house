@@ -29,3 +29,70 @@ test('runtime event journal migration creates the table and supports ordered rep
     oldest_cursor: cursorOne, latest_cursor: cursorTwo,
   });
 });
+
+test('event batches commit ordered replay records and append-only stream chunks atomically', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-runtime-event-batches-'));
+  const storage = new DatabaseStorage(join(dir, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    if (storage.db) await storage.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const residentId = 'batch-resident';
+  storage.createResident({
+    id: residentId,
+    name: 'Batch Resident',
+    system_prompt: 'Test stream persistence',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'batch-conversation',
+    resident_id: residentId,
+    summary: null,
+  });
+  const created = storage.createConversationTurn({
+    resident_id: residentId,
+    conversation_id: conversation.id,
+    idempotency_key: 'batch-stream-turn',
+    user_message: { id: 'batch-user-message', content: 'Write a streamed answer' },
+  });
+  assert.equal(storage.startConversationTurn(created.turn.id).started, true);
+
+  const events = [
+    {
+      schema_version: 1, event_id: 'batch-turn-started', type: 'turn.started',
+      turn_id: created.turn.id, resident_id: residentId, sequence: 1, data: {},
+    },
+    {
+      schema_version: 1, event_id: 'batch-delta-one', type: 'assistant.content.delta',
+      turn_id: created.turn.id, resident_id: residentId, sequence: 2, data: { text: 'first ' },
+    },
+    {
+      schema_version: 1, event_id: 'batch-delta-two', type: 'assistant.content.delta',
+      turn_id: created.turn.id, resident_id: residentId, sequence: 3, data: { text: 'second' },
+    },
+  ];
+  const persisted = storage.appendHouseEventsBatch(events);
+  assert.deepEqual(persisted.map(item => item.persisted), [true, true, true]);
+  assert.deepEqual(persisted.map(item => item.stream_cursor), [1, 2, 3]);
+  assert.deepEqual(
+    storage.listHouseRuntimeEventsAfter(0).map(item => item.event_id),
+    events.map(item => item.event_id),
+  );
+
+  const active = storage.listActiveConversationTurns(conversation.id)[0];
+  assert.equal(active.stream_content, 'first second');
+  assert.equal(active.stream_sequence, 3);
+  assert.equal(storage.getConversationTurn(created.turn.id).stream_content, 'first second');
+
+  const duplicate = storage.appendHouseEventsBatch([events[2]]);
+  assert.deepEqual(duplicate, [{ persisted: true, stream_cursor: 3 }]);
+  assert.equal(storage.listActiveConversationTurns(conversation.id)[0].stream_content, 'first second');
+
+  storage.failConversationTurn(created.turn.id, 'Provider disconnected');
+  const partial = storage.listConversationPartialTurns(conversation.id)[0];
+  assert.equal(partial.stream_content, 'first second',
+    'append-only chunks remain visible after a failed turn for restart recovery');
+});
+
