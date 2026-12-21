@@ -1433,7 +1433,7 @@ export class HouseTextResidentRuntime {
           role: 'system',
           content: [
             'HOUSE AUTONOMY SOFT CAP REACHED:',
-            'Your normal 30-minute work budget has elapsed. This is a check-in, not a cancellation or a command to stop immediately.',
+            `Your normal ${Math.max(1, Math.round((autonomySoftDeadlineMs - timeoutStartedAt) / 60000))}-minute work budget has elapsed. This is a check-in, not a cancellation or a command to stop immediately.`,
             'At this safe boundary, decide whether the objective is still worthwhile and whether meaningful progress justifies continuing.',
             'Finish a near-complete operation when practical. If you yield, preserve a concise next action and do not repeat completed capabilities or claim an unverified outcome.',
             'You may continue working when there is a good reason; House will enforce the separate hard ceiling.',
@@ -1453,7 +1453,7 @@ export class HouseTextResidentRuntime {
           role: 'system',
           content: [
             'HOUSE EXTENDED-WORK CHECKPOINT REACHED:',
-            'You have now had about one hour for this autonomous turn.',
+            `You have now had about ${Math.max(1, Math.round((autonomyExtendedDeadlineMs - timeoutStartedAt) / 60000))} minutes for this autonomous turn.`,
             'Reassess whether the objective remains useful, whether the work is making meaningful progress, and whether the next step is justified.',
             'If so, continue deliberately. Otherwise, finish or preserve the useful progress and yield without manufacturing more work.',
             'Never repeat completed capabilities or treat an uncertain operation as completed.',
