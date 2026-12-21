@@ -38,13 +38,18 @@ function createStagingDatabase(filePath, manifest, assets) {
       fail('PACKAGE_RESIDENT_SET_MISMATCH', 'The package contains duplicate or inconsistent resident identities.');
     }
 
-    for (const tables of Object.values(RESIDENT_STATE_EXPORT_COLLECTIONS)) {
+    for (const [group, tables] of Object.entries(RESIDENT_STATE_EXPORT_COLLECTIONS)) {
       for (const table of tables) {
-        const rows = manifest.collections[tables === null ? '' : Object.keys(manifest.collections)
-          .find(group => manifest.collections[group] && Object.hasOwn(manifest.collections[group], table))][table];
+        const rows = manifest.collections[group][table];
         if (!rows.length) continue;
-        const columns = Object.keys(rows[0]);
-        if (rows.some(row => Object.keys(row).some(key => !columns.includes(key)))) {
+        const columns = Object.keys(rows[0]).filter(column =>
+          !(table === 'conversation_message_attachments' && column === 'sha256'),
+        );
+        if (rows.some(row => Object.keys(row).some(key =>
+          key !== 'sha256' || table !== 'conversation_message_attachments'
+            ? !columns.includes(key)
+            : false,
+        ))) {
           fail('INVALID_PACKAGE_ROWS', 'A package table contains inconsistent record fields.');
         }
         const allowedColumns = new Set(db.prepare('PRAGMA table_info("' + table + '")').all().map(column => column.name));
