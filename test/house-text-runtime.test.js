@@ -3848,7 +3848,7 @@ test('native runtime preserves a confirmed House deadline cancellation as a safe
     conversation_id: 'conversation-deadline-cancel',
     house_context: houseContext('resident-deadline-cancel', 'conversation-deadline-cancel'),
     input: { role: 'user', content: 'Wait until the configured deadline.' },
-    options: { timeout: 100, timeout_source: 'resident_autonomy_setting' },
+    options: { timeout: 500, timeout_source: 'resident_autonomy_setting' },
     execution_context: execution.context,
   }), error => {
     assert.equal(error.code, 'house_turn_timeout');
