@@ -1983,6 +1983,7 @@ export const DATABASE_MIGRATIONS = [
 
   {
     version: '1.48.0',
+    transactional: true,
     up: `
       -- Persist provider output as immutable fragments. The legacy TEXT column
       -- remains as a compatibility projection, but is no longer rewritten on
