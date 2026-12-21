@@ -520,8 +520,7 @@ function houseUiSurfaceIsInUse(surface) {
     if (surface.matches(":hover") || surface.querySelector(":hover")) return true;
 
     const active = document.activeElement;
-    if (active && (active === surface || surface.contains(active)) &&
-        active.matches("input, textarea, select, [contenteditable='true'], button[role='option'], [role='menuitem']")) return true;
+    if (active && (active === surface || surface.contains(active))) return true;
 
     const selection = window.getSelection?.();
     if (selection && !selection.isCollapsed) {
@@ -2251,11 +2250,11 @@ function renderManagedModelPull(job) {
     if (Number.isFinite(total) && total > 0 && Number.isFinite(completed) && completed >= 0) {
         const percent = Math.max(0, Math.min(100, completed / total * 100));
         managedModelPullProgressBar.value = job.status === "succeeded" ? 100 : percent;
-        managedModelPullProgressLabel.textContent =
-            `${parts.join(" · ")} · ${percent.toFixed(1)}% (${formatModelBytes(completed)} / ${formatModelBytes(total)})`;
+        setHouseUiText(managedModelPullProgressLabel,
+            `${parts.join(" · ")} · ${percent.toFixed(1)}% (${formatModelBytes(completed)} / ${formatModelBytes(total)})`);
     } else {
         managedModelPullProgressBar.removeAttribute("value");
-        managedModelPullProgressLabel.textContent = parts.join(" · ");
+        setHouseUiText(managedModelPullProgressLabel, parts.join(" · "));
     }
 
     if (["failed", "interrupted", "cancelled"].includes(job.status) &&
@@ -2266,18 +2265,18 @@ function renderManagedModelPull(job) {
     if (job.status === "succeeded") {
         if (managedModelNameInput.value.trim() === job.model) managedModelNameInput.value = "";
         managedModelPullProgressBar.value = 100;
-        managedModelPullProgressLabel.textContent = `Downloaded ${job.model}.`;
+        setHouseUiText(managedModelPullProgressLabel, `Downloaded ${job.model}.`);
         managedModelManagerStatus.textContent = `Model ${job.model} is installed in House Ollama.`;
     } else if (job.status === "failed" || job.status === "interrupted") {
-        managedModelPullProgressLabel.textContent =
-            `Download ${job.status}: ${job.error || "No additional details reported."} Retry this exact model tag to let Ollama reuse any retained partial data.`;
+        setHouseUiText(managedModelPullProgressLabel,
+            `Download ${job.status}: ${job.error || "No additional details reported."} Retry this exact model tag to let Ollama reuse any retained partial data.`);
         managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
     } else if (job.status === "cancelled") {
-        managedModelPullProgressLabel.textContent =
-            `${job.error || "Download cancelled."} Pull the same model tag again to resume any retained partial data.`;
+        setHouseUiText(managedModelPullProgressLabel,
+            `${job.error || "Download cancelled."} Pull the same model tag again to resume any retained partial data.`);
         managedModelManagerStatus.textContent = `The download request for ${job.model} was cancelled.`;
     } else if (job.status === "cancelling") {
-        managedModelPullProgressLabel.textContent = `Cancelling ${job.model}…`;
+        setHouseUiText(managedModelPullProgressLabel, `Cancelling ${job.model}…`);
     } else if (active) {
         managedModelManagerStatus.textContent =
             `House Ollama is downloading ${job.model}. Closing this window or refreshing the page will not stop the download.`;
@@ -2410,7 +2409,7 @@ async function startManagedModelPull(model) {
             "House accepted the " + tag + " download. It continues independently of this window.";
         scheduleManagedModelPullPoll(250);
     } catch (error) {
-        managedModelPullProgressLabel.textContent = "Download could not be started: " + error.message;
+        setHouseUiText(managedModelPullProgressLabel, "Download could not be started: " + error.message;
         managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
     } finally {
         managedModelPullRequestInFlight = false;
@@ -3198,9 +3197,11 @@ function managerDetail(label, value) {
     return detail;
 }
 
+const residentExportChoiceRows = new Map();
+let residentExportEmptyState = null;
+
 function renderResidentExportSelection() {
     if (!residentExportSelectionList) return;
-    residentExportSelectionList.replaceChildren();
     const availableIds = new Set(residents.map(resident => resident.id));
     for (const selectedId of [...residentExportSelectedIds]) {
         if (!availableIds.has(selectedId)) residentExportSelectedIds.delete(selectedId);
@@ -3209,42 +3210,65 @@ function renderResidentExportSelection() {
     const ordered = [...residents].sort((left, right) =>
         String(left.name || "").localeCompare(String(right.name || "")),
     );
+    const wanted = new Set();
     if (!ordered.length) {
-        const empty = document.createElement("p");
-        empty.className = "resident-editor-section-description";
-        empty.textContent = "There are no residents to export yet.";
-        residentExportSelectionList.appendChild(empty);
+        if (!residentExportEmptyState) {
+            residentExportEmptyState = document.createElement("p");
+            residentExportEmptyState.className = "resident-editor-section-description";
+            residentExportEmptyState.textContent = "There are no residents to export yet.";
+        }
+        for (const [id, row] of residentExportChoiceRows) {
+            row.remove();
+            residentExportChoiceRows.delete(id);
+        }
+        if (residentExportSelectionList.firstElementChild !== residentExportEmptyState) {
+            residentExportSelectionList.replaceChildren(residentExportEmptyState);
+        }
     } else {
-        for (const resident of ordered) {
-            const label = document.createElement("label");
-            label.className = "resident-export-choice";
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
-            checkbox.checked = residentExportSelectedIds.has(resident.id);
-            checkbox.disabled = residentExportBusy;
-            checkbox.setAttribute("aria-label", "Include " + (resident.name || resident.id) + " in portable export");
-            checkbox.addEventListener("change", () => {
-                if (checkbox.checked) residentExportSelectedIds.add(resident.id);
-                else residentExportSelectedIds.delete(resident.id);
-                renderResidentExportSelection();
-            });
-            const copy = document.createElement("span");
-            copy.className = "resident-export-choice-copy";
-            const name = document.createElement("strong");
-            name.textContent = resident.name || "Unnamed resident";
-            const meta = document.createElement("span");
-            meta.textContent = resident.id + " · " + (resident.status || "unknown status");
-            copy.append(name, meta);
-            label.append(checkbox, copy);
-            residentExportSelectionList.appendChild(label);
+        residentExportEmptyState?.remove();
+        ordered.forEach((resident, index) => {
+            wanted.add(resident.id);
+            let entry = residentExportChoiceRows.get(resident.id);
+            if (!entry) {
+                const label = document.createElement("label");
+                label.className = "resident-export-choice";
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.setAttribute("aria-label", "Include " + (resident.name || resident.id) + " in portable export");
+                checkbox.addEventListener("change", () => {
+                    if (checkbox.checked) residentExportSelectedIds.add(resident.id);
+                    else residentExportSelectedIds.delete(resident.id);
+                    renderResidentExportSelection();
+                });
+                const copy = document.createElement("span");
+                copy.className = "resident-export-choice-copy";
+                const name = document.createElement("strong");
+                const meta = document.createElement("span");
+                copy.append(name, meta);
+                label.append(checkbox, copy);
+                entry = { label, checkbox, name, meta };
+                residentExportChoiceRows.set(resident.id, entry);
+            }
+            entry.checkbox.checked = residentExportSelectedIds.has(resident.id);
+            entry.checkbox.disabled = residentExportBusy;
+            entry.checkbox.setAttribute("aria-label", "Include " + (resident.name || resident.id) + " in portable export");
+            setHouseUiText(entry.name, resident.name || "Unnamed resident");
+            setHouseUiText(entry.meta, resident.id + " · " + (resident.status || "unknown status"));
+            const current = residentExportSelectionList.children[index] || null;
+            if (current !== entry.label) residentExportSelectionList.insertBefore(entry.label, current);
+        });
+        for (const [id, entry] of residentExportChoiceRows) {
+            if (wanted.has(id)) continue;
+            entry.label.remove();
+            residentExportChoiceRows.delete(id);
         }
     }
 
     if (residentExportButton) {
         residentExportButton.disabled = residentExportBusy || residentExportSelectedIds.size === 0;
-        residentExportButton.textContent = residentExportBusy
+        setHouseUiText(residentExportButton, residentExportBusy
             ? "Preparing package…"
-            : "Export selected (" + residentExportSelectedIds.size + ")";
+            : "Export selected (" + residentExportSelectedIds.size + ")");
     }
     if (residentExportSelectAllBtn) residentExportSelectAllBtn.disabled = residentExportBusy || ordered.length === 0;
     if (residentExportSelectNoneBtn) residentExportSelectNoneBtn.disabled = residentExportBusy || residentExportSelectedIds.size === 0;
@@ -5606,7 +5630,9 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
         return;
     }
     inferenceUsagePanel.hidden = false;
-    inferenceUsageSummary.textContent = "Loading inference usage…";
+    if (!inferenceUsageSnapshotSignatures.has(residentId)) {
+        setHouseUiText(inferenceUsageSummary, "Loading inference usage…");
+    }
     try {
         const response = await apiFetch(`${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/inference-usage?limit=20`, { cache: "no-store" });
         const result = await response.json();
@@ -9112,7 +9138,7 @@ let toolApprovalRenderSignature = null;
 
 const toolApprovalCards = new Map();
 let toolApprovalEmptyState = null;
-let toolApprovalRenderSignature = null;
+
 
 function displayToolApprovalArguments(value) {
     if (Array.isArray(value)) return value.map(displayToolApprovalArguments);

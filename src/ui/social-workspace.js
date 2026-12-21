@@ -303,6 +303,8 @@ export class HouseSocialWorkspace {
 
   async open(section = this.section) {
     if (!this.visible || !this.role) return;
+    this.pendingBackgroundRefresh = false;
+    this.flushBackgroundRefresh = null;
     const generation = ++this.viewGeneration;
     this.section = this.role === "owner"
       ? (["oversight", "access-log"].includes(section) ? section : "oversight")

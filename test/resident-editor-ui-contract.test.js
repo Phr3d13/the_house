@@ -202,3 +202,16 @@ test('resident recovery panels compare durable content signatures, not fresh res
   assert.match(client, /entry\.workRecoveryControls\.setAttribute\(\s*"aria-busy"/);
 });
 
+
+test('keyboard-focused controls and export multi-select rows retain stable DOM during state changes', () => {
+  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
+  assert.match(client, /const residentExportChoiceRows = new Map\(\)/);
+  const exportStart = client.indexOf('function renderResidentExportSelection()');
+  const exportEnd = client.indexOf('async function exportSelectedResidents', exportStart);
+  const exportRenderer = client.slice(exportStart, exportEnd);
+  assert.match(exportRenderer, /residentExportChoiceRows\.get\(resident\.id\)/);
+  assert.match(exportRenderer, /residentExportSelectionList\.insertBefore\(entry\.label, current\)/);
+  assert.doesNotMatch(exportRenderer, /residentExportSelectionList\.replaceChildren\(\)/);
+  assert.match(client, /if \(!inferenceUsageSnapshotSignatures\.has\(residentId\)\)/);
+});
+
