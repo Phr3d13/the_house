@@ -772,7 +772,7 @@ export class HouseAPI {
       adapterId,
       sourceKind: 'house',
       sink: async event => {
-        const turn = this.storage.getConversationTurn?.(turnId);
+        const turn = this.storage.getConversationTurnTiming?.(turnId) || this.storage.getConversationTurn?.(turnId);
         if (turn) {
           event = {
             ...event,
