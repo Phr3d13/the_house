@@ -737,3 +737,47 @@ test('revoking a capability hides its held schema without deleting the tool from
   assert.deepEqual(workStack.getToolBench(resident.id).tools, ['house_datetime'],
     'revocation suspends availability without silently putting the resident tool down');
 });
+
+
+test('agency API exposes confirmed side-effect-free House deadline failures as safely retryable', async t => {
+  const harness = await createNativeToolHarness(t);
+  const { storage, resident, runtime, api } = harness;
+  runtime.executeTurn = async turnRequest => {
+    const error = new Error('House turn exceeded its execution deadline');
+    error.code = 'house_turn_timeout';
+    error.houseRuntimeDeadlineExceeded = true;
+    error.cancellationConfirmed = true;
+    error.houseRuntimeTimeout = {
+      timeout_ms: turnRequest.options.timeout,
+      timeout_source: turnRequest.options.timeout_source,
+      deadline_at: turnRequest.options.deadline_at,
+    };
+    throw error;
+  };
+
+  const result = await api.runAgencyCycle(resident.id, { timeout: 120000 }, {
+    idempotency_key: 'agency-confirmed-deadline-timeout',
+    source: 'autonomy',
+    timeout_source: 'resident_autonomy_setting',
+    work_item: {
+      id: 'agency-deadline-work',
+      type: 'continuation',
+      source_id: 'agency-deadline-work',
+      payload: { reason: 'Resume the bounded resident investigation.' },
+    },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  assert.equal(result.data.error_code, 'house_turn_timeout');
+  assert.equal(result.data.retryable, true);
+  assert.equal(result.data.safe_to_retry, true);
+  assert.equal(result.data.timeout.timeout_ms, 120000);
+  assert.equal(result.data.timeout.timeout_source, 'resident_autonomy_setting');
+
+  const activity = storage.listAgencyActivity(resident.id)
+    .find(item => item.details?.turn_id === result.data.turn.id);
+  assert.equal(activity.details.timeout_ms, 120000);
+  assert.equal(activity.details.timeout_source, 'resident_autonomy_setting');
+  assert.equal(activity.details.safe_to_retry, true);
+});
