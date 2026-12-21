@@ -430,6 +430,28 @@ test('a resident cannot read another resident autonomy session, even from privat
   assert.match(result.error, /not found for this resident/);
 });
 
+test('historical Doctor confidentiality blocks self-history reads in a shared chat', async () => {
+  const harness = createHarness();
+  harness.storage.getConversation = id => id === 'shared-chat'
+    ? { id, resident_id: 'doctor-a', kind: 'chat', room_id: null }
+    : null;
+  harness.storage.getConversationParticipants = () => [
+    { participant_kind: 'resident', participant_id: 'doctor-a', status: 'accepted' },
+    { participant_kind: 'resident', participant_id: 'patient-a', status: 'accepted' },
+  ];
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_list_autonomy_sessions', {},
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance,
+      conversation_id: 'shared-chat',
+      lifecycle_work_item: null,
+    },
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /confidentiality/);
+});
+
 test('appointed Doctor cannot read private autonomy or tool history from a Social conversation', async () => {
   const harness = createHarness();
   harness.storage.getConversation = id => id === 'doctor-social'
