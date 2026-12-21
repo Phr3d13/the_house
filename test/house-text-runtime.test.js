@@ -382,6 +382,42 @@ test('native text runtime converts timeout_ms into an absolute inference deadlin
   await runtime.stop();
 });
 
+
+test('native runtime announces autonomy milestones at the next inference boundary', async () => {
+  const broker = makeBroker({ resultText: 'The objective remains useful.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-autonomy-milestones' });
+  const execution = executionContext();
+  const now = Date.now();
+  const progress = [];
+  await runtime.executeTurn({
+    turn_id: 'turn-autonomy-milestones',
+    resident_id: 'resident-autonomy-milestones',
+    conversation_id: 'conversation-autonomy-milestones',
+    house_context: houseContext('resident-autonomy-milestones', 'conversation-autonomy-milestones'),
+    input: { role: 'user', content: 'Continue the autonomous objective.' },
+    options: {
+      timeout: 5 * 60 * 1000,
+      autonomy_soft_deadline_at: new Date(now - 30 * 60 * 1000).toISOString(),
+      autonomy_extended_deadline_at: new Date(now - 1 * 60 * 1000).toISOString(),
+    },
+    event_reporter: async (type, payload) => {
+      if (type === 'turn.progress' && String(payload.status || '').startsWith('autonomy_')) progress.push(payload.status);
+    },
+    execution_context: execution.context,
+  });
+
+  const systemMessages = broker.calls[0].messages.filter(message => message.role === 'system');
+  assert.ok(systemMessages.some(message => message.content.includes('HOUSE AUTONOMY SOFT CAP REACHED')));
+  assert.ok(systemMessages.some(message => message.content.includes('HOUSE EXTENDED-WORK CHECKPOINT REACHED')));
+  assert.deepEqual(progress, [
+    'autonomy_soft_cap_reached',
+    'autonomy_extended_checkpoint_reached',
+  ]);
+  await runtime.stop();
+});
+
 test('native text runtime accepts and forwards a two-hour absolute deadline', async () => {
   const broker = makeBroker({ resultText: 'Extended response.' });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:4b' });
