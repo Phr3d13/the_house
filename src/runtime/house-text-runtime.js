@@ -2410,6 +2410,21 @@ export class HouseTextResidentRuntime {
             throw abortReason;
           }
 
+          if (!cancellationConfirmed) {
+            const uncertain = new Error(terminalReason);
+            uncertain.code = 'inference_cancellation_unconfirmed';
+            uncertain.cancellationConfirmed = false;
+            uncertain.houseRuntimeOutcomeUncertain = true;
+            uncertain.houseRuntimeProviderOutcomeUncertain = true;
+            uncertain.inference_request_id = nextRequestId;
+            uncertain.inferenceResult = Object.freeze({
+              status: result.status,
+              terminal,
+              events: Object.freeze([...(result.events || [])]),
+            });
+            throw uncertain;
+          }
+
           const deadlineAbortReason = [
             turnController.signal.aborted ? turnController.signal.reason : null,
             abortReason,
@@ -2435,21 +2450,6 @@ export class HouseTextResidentRuntime {
               events: Object.freeze([...(result.events || [])]),
             });
             throw timeoutError;
-          }
-
-          if (!cancellationConfirmed) {
-            const uncertain = new Error(terminalReason);
-            uncertain.code = 'inference_cancellation_unconfirmed';
-            uncertain.cancellationConfirmed = false;
-            uncertain.houseRuntimeOutcomeUncertain = true;
-            uncertain.houseRuntimeProviderOutcomeUncertain = true;
-            uncertain.inference_request_id = nextRequestId;
-            uncertain.inferenceResult = Object.freeze({
-              status: result.status,
-              terminal,
-              events: Object.freeze([...(result.events || [])]),
-            });
-            throw uncertain;
           }
 
           const cancelled = new Error(terminalReason);
