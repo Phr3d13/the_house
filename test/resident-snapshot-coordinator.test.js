@@ -13,6 +13,7 @@ async function createFixture(t, {
   short = false,
   brokerMode = 'success',
   lifecycleReason = null,
+  terminalEventType = 'turn.completed',
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-snapshot-coordinator-'));
   const databasePath = join(directory, 'house.db');
@@ -79,6 +80,19 @@ async function createFixture(t, {
     content: assistantContent,
   });
   assert.equal(completed.turn.status, 'completed');
+  // Simulate the durable journal left by the previous House process. The
+  // startup-only coordinator consumes this record; it does not watch live turns.
+  storage.appendHouseRuntimeEvent({
+    schema_version: 1,
+    event_id: 'snapshot-terminal-event',
+    type: terminalEventType,
+    turn_id: turnId,
+    resident_id: residentId,
+    conversation_id: conversation.id,
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'house', adapter_id: 'test-previous-runtime' },
+    data: {},
+  });
 
   const inferenceScheduler = new InferenceScheduler({ maxConcurrent: 1 });
   const turnCoordinator = new HouseTurnCoordinator({ inferenceScheduler });
@@ -138,6 +152,8 @@ async function createFixture(t, {
     getTemporalContext: () => ({ timestamp_utc: '2026-12-20T20:00:00.000Z' }),
   });
   await coordinator.start();
+  assert.equal(eventBus.subscriberCount, 0,
+    'semantic snapshots must not subscribe to live runtime activity');
   t.after(async () => {
     await coordinator.stop();
     turnCoordinator.close();
@@ -148,18 +164,6 @@ async function createFixture(t, {
     storage, eventBus, coordinator, turnCoordinator, residentId, conversation,
     turnId, assistantMessageId, brokerCalls: () => brokerCalls,
   };
-}
-
-async function publishTerminal(fixture, type = 'turn.completed', eventId = 'snapshot-terminal-event') {
-  return fixture.eventBus.publish({
-    schema_version: 1,
-    event_id: eventId,
-    type,
-    turn_id: fixture.turnId,
-    resident_id: fixture.residentId,
-    conversation_id: fixture.conversation.id,
-    data: {},
-  });
 }
 
 async function waitFor(predicate, message) {
@@ -173,7 +177,6 @@ async function waitFor(predicate, message) {
 
 test('a meaningful completed turn generates a private, scoped snapshot without altering the owner turn', async t => {
   const fixture = await createFixture(t);
-  await publishTerminal(fixture);
   await waitFor(
     () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
     () => 'snapshot worker did not persist the semantic snapshot: ' +
@@ -245,8 +248,10 @@ test('routine short conversation endings do not invoke background inference', as
 });
 
 test('uncertain snapshots resume only after reconciliation and wake their deferred timer', async t => {
-  const fixture = await createFixture(t, { lifecycleReason: 'provider_outcome_uncertain' });
-  await publishTerminal(fixture, 'turn.uncertain', 'snapshot-uncertain-event');
+  const fixture = await createFixture(t, {
+    lifecycleReason: 'provider_outcome_uncertain',
+    terminalEventType: 'turn.uncertain',
+  });
   await waitFor(
     () => fixture.storage.listResidentSnapshotRequests({ status: 'pending' })
       .some(request => request.trigger_type === 'recovery' &&
@@ -280,9 +285,19 @@ test('uncertain snapshots resume only after reconciliation and wake their deferr
     source: { kind: 'house', adapter_id: 'test-recovery' },
     data: { lifecycle: { mode: 'awake', phase: 'idle', reason: 'provider_outcome_reconciled' } },
   });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(fixture.brokerCalls(), 0,
+    'a live lifecycle event must not trigger semantic snapshot inference');
+  assert.equal(fixture.storage.listResidentSnapshotRequests({ status: 'pending' }).length, 1,
+    'the deferred snapshot remains durable until the next restart catch-up');
+
+  // A subsequent start represents the next House process. It recovers and
+  // consumes the durable gap once the provider uncertainty has been resolved.
+  await fixture.coordinator.stop();
+  await fixture.coordinator.start();
   await waitFor(
     () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
-    'a resolved recovery hold did not wake its deferred snapshot request',
+    'the next restart did not resume the deferred continuity snapshot',
   );
   await fixture.coordinator.waitForIdle();
   assert.equal(fixture.brokerCalls(), 1);
