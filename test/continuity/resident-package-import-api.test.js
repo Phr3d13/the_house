@@ -201,7 +201,7 @@ test('portable resident export is owner-only and returns a redacted ZIP attachme
     body: JSON.stringify({ resident_ids: ['export-resident-a'] }),
   });
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type') || '', /application\\/zip/i);
+  assert.equal(response.headers.get('content-type'), 'application/zip');
   assert.match(response.headers.get('content-disposition') || '', /house-residents-export[.]house[.]zip/);
   const packageBytes = Buffer.from(await response.arrayBuffer());
   assert.equal(response.headers.get('content-length'), String(packageBytes.length));
