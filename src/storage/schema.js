@@ -1979,6 +1979,7 @@ export const DATABASE_MIGRATIONS = [
       CREATE INDEX idx_house_resident_snapshots_latest
         ON house_resident_snapshots(resident_id, source_event_cursor DESC, created_at DESC, id DESC);
     `,
+  },
   {
     version: '1.48.0',
     transactional: true,
@@ -2017,7 +2018,6 @@ export const DATABASE_MIGRATIONS = [
       -- The previous representation cannot be restored without returning to
       -- whole-response concatenation on every token delta.
     `,
-  },
   },
 ];
 
