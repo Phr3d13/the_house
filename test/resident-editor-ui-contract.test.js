@@ -106,3 +106,121 @@ test('resident manager offers explicit activation for deactivated residents', ()
   assert.match(activation, /Activation failed for/);
 });
 
+
+test('live resident lifecycle updates preserve stable recovery panel DOM and text selection', () => {
+  const renderStart = client.indexOf('function createResidentListItem(resident)');
+  const renderEnd = client.indexOf('\nfunction updateResidentLiveActivity', renderStart);
+  const renderer = client.slice(renderStart, renderEnd);
+  assert.ok(renderStart >= 0 && renderEnd > renderStart);
+  assert.match(client, /const residentListItemCache = new Map\(\)/);
+  assert.match(renderer, /function createResidentListItem\(resident\)/);
+  assert.match(renderer, /function updateResidentListItem\(resident\)/);
+  assert.match(renderer, /workRecoveryControls\.replaceChildren\(\)/);
+  assert.match(renderer, /const workRecoverySignature = JSON\.stringify\(workRecoveryData\)/);
+  assert.match(renderer, /residentList\.insertBefore\(entry\.item, currentAtIndex\)/);
+  assert.doesNotMatch(renderer, /residentList\.innerHTML\s*=\s*["']["']/);
+
+  const liveStart = client.indexOf('function updateResidentLiveActivity(residentId, status)');
+  const liveEnd = client.indexOf('\nfunction describeSystemPauseReason', liveStart);
+  const liveUpdater = client.slice(liveStart, liveEnd);
+  assert.match(liveUpdater, /updateResidentListItem\(/);
+  assert.doesNotMatch(liveUpdater, /renderResidentList\(\)/);
+
+  assert.match(client, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\);\s*updateResidentListItem\(/);
+});
+
+
+test('background UI refreshes defer while a surface is being used and flush afterward', () => {
+  assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
+  assert.match(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /selection\.anchorNode/);
+  assert.match(client, /function updateHouseUiSurface\(surface, update\)/);
+  assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
+  assert.match(client, /function flushDeferredHouseUiUpdates\(\)/);
+  assert.match(client, /document\.addEventListener\("selectionchange", \(\) => \{/);
+  assert.match(client, /function setHouseUiText\(element, value\)/);
+  assert.match(client, /element\.dataset\.housePendingText/);
+});
+
+test('poll-driven dynamic surfaces retain stable resident, tool, and model-history nodes', () => {
+  assert.match(client, /function renderResidentList\(\)\s*\{\s*return updateHouseUiSurface\(residentList, renderResidentListNow\)/);
+  assert.match(client, /function updateResidentListItem\(resident\)[\s\S]*?updateHouseUiSurface\(existing\.item/);
+  assert.match(client, /function renderToolUseGroupElement\(group, calls, residentName\)[\s\S]*?renderToolUseGroupElementNow/);
+  assert.match(client, /tool-use-call-target/);
+  assert.match(client, /managedModelPullHistoryRows = new Map\(\)/);
+  assert.match(client, /managedModelPullHistoryList\.insertBefore\(row, current\)/);
+  assert.match(client, /toolApprovalRenderSignature/);
+  assert.match(client, /inferenceUsageSnapshotSignatures/);
+  assert.match(client, /paletteLibraryRenderSignature/);
+});
+
+
+test('background surface updates are deferred while users hover, focus controls, or select text', () => {
+  assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
+  assert.match(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
+  assert.match(client, /selection\.anchorNode/);
+  assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
+  assert.match(client, /document\.addEventListener\("selectionchange"/);
+  assert.match(client, /function flushHouseUiPendingText\(\)/);
+  assert.match(client, /element\.dataset\.housePendingText/);
+});
+
+test('live chat and menu reconciliations retain stable DOM on unchanged state', () => {
+  assert.match(client, /function renderResidentList\(\)\s*\{\s*return updateHouseUiSurface\(residentList, renderResidentListNow\)/);
+  assert.match(client, /function renderToolUseGroupElement\(group, calls, residentName\)[\s\S]*?renderToolUseGroupElementNow/);
+  assert.match(client, /managedModelPullHistoryRows = new Map\(\)/);
+  assert.match(client, /toolApprovalRenderSignature/);
+  assert.match(client, /inferenceUsageSnapshotSignatures/);
+  assert.match(client, /paletteLibraryRenderSignature/);
+  assert.match(client, /managedModelSuggestionSignature/);
+  assert.match(client, /conversationThreadSelect, \(\) =>/);
+  assert.match(client, /residentManagerRenderSignature/);
+});
+
+
+test('approval queue and inference history reconcile keyed rows instead of replacing whole panels', () => {
+  assert.match(client, /const toolApprovalCards = new Map\(\)/);
+  assert.match(client, /function updateToolApprovalCard\(card, request\)/);
+  assert.match(client, /toolApprovalsList\.insertBefore\(card, current\)/);
+  assert.match(client, /const inferenceUsageMetricNodes = new Map\(\)/);
+  assert.match(client, /const inferenceUsageRows = new Map\(\)/);
+  assert.match(client, /function renderInferenceUsageHistory\(invocations\)/);
+  const historyStart = client.indexOf('function renderInferenceUsageHistory(invocations)');
+  const historyEnd = client.indexOf('async function loadInferenceUsage', historyStart);
+  assert.doesNotMatch(client.slice(historyStart, historyEnd), /inferenceUsageHistory\.replaceChildren/);
+});
+
+
+test('resident recovery panels compare durable content signatures, not fresh response object identity', () => {
+  assert.match(client, /const workRunSignature = JSON\.stringify\(workRunData\)/);
+  assert.match(client, /const workRecoverySignature = JSON\.stringify\(workRecoveryData\)/);
+  assert.doesNotMatch(client, /entry\.workRecoveryData !== workRecoveryData/);
+  assert.doesNotMatch(client, /entry\.workRunData !== workRunData/);
+  assert.match(client, /function updateResidentWorkRunButtonState\(entry, resident\)/);
+  assert.match(client, /data-resident-pause-required/);
+  assert.match(client, /entry\.workRecoveryControls\.setAttribute\(\s*"aria-busy"/);
+});
+
+
+test('keyboard-focused controls and export multi-select rows retain stable DOM during state changes', () => {
+  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
+  assert.match(client, /const residentExportChoiceRows = new Map\(\)/);
+  const exportStart = client.indexOf('function renderResidentExportSelection()');
+  const exportEnd = client.indexOf('async function exportSelectedResidents', exportStart);
+  const exportRenderer = client.slice(exportStart, exportEnd);
+  assert.match(exportRenderer, /residentExportChoiceRows\.get\(resident\.id\)/);
+  assert.match(exportRenderer, /residentExportSelectionList\.insertBefore\(entry\.label, current\)/);
+  assert.doesNotMatch(exportRenderer, /residentExportSelectionList\.replaceChildren\(\)/);
+  assert.match(client, /if \(!inferenceUsageSnapshotSignatures\.has\(residentId\)\)/);
+});
+
+
+test('resident sidebar card reconciliation keeps all authorized residents visible to human users', () => {
+  const updateStart = client.indexOf('function updateResidentListItemNow(resident)');
+  const updateEnd = client.indexOf('\\nfunction updateResidentLiveActivity', updateStart);
+  const updater = client.slice(updateStart, updateEnd);
+  assert.doesNotMatch(updater, /currentAccessRole === "user" && resident\\.sidebar_visible === false/);
+  assert.match(client, /currentAccessRole === "user" \\|\\| resident\\.sidebar_visible !== false/);
+});
+

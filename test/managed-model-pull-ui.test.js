@@ -12,6 +12,6 @@ test('Model Manager renders retained pull attempts with same-tag retry actions',
   assert.match(html, /id="managedModelPullHistoryList"/);
   assert.match(client, /managedModelPullJobs = Array\.isArray\(status\.jobs\)/);
   assert.match(client, /\["failed", "cancelled", "interrupted"\]\.includes\(job\.status\)/);
-  assert.match(client, /startManagedModelPull\(job\.model\)/);
+  assert.match(client, /void startManagedModelPull\(latest\.model\)/);
   assert.match(client, /slice\(0, 10\)/);
 });

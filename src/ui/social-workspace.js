@@ -70,6 +70,8 @@ export class HouseSocialWorkspace {
     this.content = null;
     this.status = null;
     this.nav = null;
+    this.navButtons = new Map();
+    this.pendingBackgroundRefresh = false;
     this.setRole(role);
   }
 
@@ -107,6 +109,43 @@ export class HouseSocialWorkspace {
     }
   }
 
+  surfaceIsInUse(surface = this.content) {
+    if (!surface?.isConnected) return false;
+    if (surface.matches(":hover") || surface.querySelector(":hover")) return true;
+    const active = document.activeElement;
+    if (active && (active === surface || surface.contains(active))) return true;
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed) {
+      const anchor = selection.anchorNode;
+      const focus = selection.focusNode;
+      if ((anchor && (anchor === surface || surface.contains(anchor))) ||
+          (focus && (focus === surface || surface.contains(focus)))) return true;
+    }
+    return false;
+  }
+
+  queueBackgroundRefresh() {
+    if (!this.visible) return;
+    if (this.surfaceIsInUse()) {
+      if (this.pendingBackgroundRefresh) return;
+      this.pendingBackgroundRefresh = true;
+      this.flushBackgroundRefresh = () => {
+        if (!this.pendingBackgroundRefresh || !this.visible || this.surfaceIsInUse()) return;
+        this.pendingBackgroundRefresh = false;
+        void this.open(this.section);
+      };
+      if (!this._refreshListenersInstalled) {
+        this._refreshListenersInstalled = true;
+        const flush = () => window.requestAnimationFrame(() => this.flushBackgroundRefresh?.());
+        document.addEventListener("pointerout", flush, true);
+        document.addEventListener("focusout", flush, true);
+        document.addEventListener("selectionchange", flush);
+      }
+      return;
+    }
+    void this.open(this.section);
+  }
+
   handleSocialEvent(type) {
     if (this.role !== "user") return;
     void this.refreshNotificationSummary().then(() => {
@@ -123,7 +162,7 @@ export class HouseSocialWorkspace {
           ((messageDeliveryEvent || type === "social.message_request.accepted") && this.section === "inbox") ||
           ((type === "social.contact_request.accepted" || contactRelationshipEvent) && this.section === "contacts") ||
           (contactRelationshipEvent && this.section === "safety")) {
-        void this.open(this.section);
+        this.queueBackgroundRefresh();
       }
     });
   }
@@ -131,7 +170,7 @@ export class HouseSocialWorkspace {
   handleReplayReset() {
     if (this.role !== "user") return;
     void this.refreshNotificationSummary().then(() => {
-      if (this.visible) void this.open(this.section);
+      if (this.visible) this.queueBackgroundRefresh();
     });
   }
 
@@ -145,6 +184,8 @@ export class HouseSocialWorkspace {
 
   hide() {
     this.visible = false;
+    this.pendingBackgroundRefresh = false;
+    this.flushBackgroundRefresh = null;
     this.viewGeneration += 1;
     this.root.hidden = true;
   }
@@ -199,17 +240,32 @@ export class HouseSocialWorkspace {
   }
 
   renderNav() {
-    this.nav.replaceChildren();
+    if (!this.nav) return;
     const sections = this.role === "owner"
       ? [["oversight", "Resident conversations"], ["access-log", "Inspection history"]]
       : SECTIONS;
-    for (const [id, label] of sections) {
+    const wanted = new Set();
+    sections.forEach(([id, label], index) => {
+      wanted.add(id);
       const shownLabel = id === "notifications" && this.unreadNotificationCount > 0
         ? label + " (" + this.unreadNotificationCount + ")" : label;
-      const item = button(shownLabel, () => this.open(id), "nav");
+      let item = this.navButtons.get(id);
+      if (!item) {
+        item = button(shownLabel, () => this.open(id), "nav");
+        item.dataset.socialSection = id;
+        this.navButtons.set(id, item);
+      } else if (item.textContent !== shownLabel) {
+        item.textContent = shownLabel;
+      }
       item.classList.toggle("is-active", this.section === id);
       item.setAttribute("aria-current", this.section === id ? "page" : "false");
-      this.nav.append(item);
+      const current = this.nav.children[index] || null;
+      if (current !== item) this.nav.insertBefore(item, current);
+    });
+    for (const [id, item] of this.navButtons) {
+      if (wanted.has(id)) continue;
+      item.remove();
+      this.navButtons.delete(id);
     }
   }
 
@@ -247,6 +303,8 @@ export class HouseSocialWorkspace {
 
   async open(section = this.section) {
     if (!this.visible || !this.role) return;
+    this.pendingBackgroundRefresh = false;
+    this.flushBackgroundRefresh = null;
     const generation = ++this.viewGeneration;
     this.section = this.role === "owner"
       ? (["oversight", "access-log"].includes(section) ? section : "oversight")
