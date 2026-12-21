@@ -651,8 +651,15 @@ export class ResidentSnapshotCoordinator {
         const slash = selected.indexOf('/');
         const model = { provider_id: selected.slice(0, slash), model_id: selected.slice(slash + 1) };
 
+        const sourceRefs = request.source_refs || {};
         const timeline = buildResidentExperienceTimeline(this.storage, residentId, {
           limit: 200, sort: 'desc', offset: 0,
+          conversation_id: sourceRefs.conversation_ids?.at(-1) || undefined,
+          work_run_id: sourceRefs.work_run_ids?.at(-1) || undefined,
+          checkpoint_ids: sourceRefs.checkpoint_ids?.length
+            ? [sourceRefs.checkpoint_ids.at(-1)] : [],
+          task_id: sourceRefs.task_ids?.at(-1) || undefined,
+          goal_id: sourceRefs.goal_ids?.at(-1) || undefined,
           conversation_limit: 100, messages_per_conversation: 30,
           activity_limit: 300, checkpoint_limit: 200,
         });

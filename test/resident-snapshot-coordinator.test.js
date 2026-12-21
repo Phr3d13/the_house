@@ -35,6 +35,17 @@ async function createFixture(t, {
     resident_id: residentId,
     summary: 'A private owner conversation.',
   });
+  const otherConversation = storage.createConversation({
+    id: 'snapshot-other-private-conversation',
+    resident_id: residentId,
+    summary: 'A different private thread belonging to the same resident.',
+  });
+  storage.createConversationMessage({
+    id: 'snapshot-other-thread-message',
+    conversation_id: otherConversation.id,
+    role: 'assistant',
+    content: 'OTHER_THREAD_PRIVATE_SENTINEL',
+  });
   storage.addAgencyActivity({
     id: 'snapshot-safe-activity',
     resident_id: residentId,
@@ -81,6 +92,11 @@ async function createFixture(t, {
         request.messages[1].content.includes('SNAPSHOT_PRIVATE_RAW_DETAIL_SENTINEL'),
         false,
         'arbitrary activity details must not enter the snapshot prompt',
+      );
+      assert.equal(
+        request.messages[1].content.includes('OTHER_THREAD_PRIVATE_SENTINEL'),
+        false,
+        'a resident snapshot must not blend a different private conversation into this thread',
       );
       assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
       if (brokerMode === 'yield') {
