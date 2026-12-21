@@ -741,7 +741,6 @@ export class HouseServer {
       this.snapshotCoordinator = this.runtime?.broker && this.runtime?.model
         ? new ResidentSnapshotCoordinator({
             storage: this.storage,
-            eventBus: this.eventBus,
             broker: this.runtime.broker,
             model: this.runtime.model,
             turnCoordinator: this.turnCoordinator,
@@ -750,16 +749,6 @@ export class HouseServer {
             getTemporalContext: () => this.api.getHouseTemporalContext(),
           })
         : null;
-      if (this.snapshotCoordinator) {
-        try {
-          await this.snapshotCoordinator.start();
-          houseDebug.log('snapshot', 'coordinator_started', this.snapshotCoordinator.getStats());
-        } catch (error) {
-          this.snapshotCoordinator = null;
-          houseDebug.error('snapshot', 'coordinator_start_failed', error);
-          console.warn('[House snapshots] Automatic semantic continuity is unavailable:', error.message);
-        }
-      }
       const residencyBroker = this.runtime?.broker &&
         typeof this.runtime.broker.setResidentAwake === 'function' &&
         typeof this.runtime.broker.setResidentAsleep === 'function'
@@ -1017,6 +1006,22 @@ export class HouseServer {
     }
     if (this.shutdownRequested) return;
     await this.maintenanceRunbooks.start();
+    if (this.shutdownRequested) return;
+
+    // Snapshot catch-up is a restart boundary, and its resource-pressure
+    // decision must use the initial host-health report rather than unknown
+    // startup telemetry. Start it before autonomy admission, but after the
+    // initial health/resource reconciliation has completed.
+    if (this.snapshotCoordinator) {
+      try {
+        await this.snapshotCoordinator.start();
+        houseDebug.log('snapshot', 'coordinator_started', this.snapshotCoordinator.getStats());
+      } catch (error) {
+        this.snapshotCoordinator = null;
+        houseDebug.error('snapshot', 'coordinator_start_failed', error);
+        console.warn('[House snapshots] Automatic semantic continuity is unavailable:', error.message);
+      }
+    }
     if (this.shutdownRequested) return;
 
     const requestHandler = async (req, res) => {

@@ -1,9 +1,10 @@
 /**
- * Durable, event-driven semantic resident snapshot generation.
+ * Restart-boundary semantic resident snapshot generation.
  *
- * Runtime events only enqueue/coalesce work. Snapshot inference runs later on
- * House's low-priority dreaming lane and never participates in the turn whose
- * completion triggered it.
+ * On startup, reconcile terminal events accumulated since the previous
+ * successful snapshot, coalesce them per resident, and generate continuity
+ * snapshots on House's low-priority dreaming lane. Normal live turns never
+ * enqueue snapshot work; durable House records remain the live source of truth.
  */
 import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -13,7 +14,6 @@ import { buildHouseTemporalGuidance } from '../context/temporal-context.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { isMutatingResidentCapabilityInvocation } from '../tool/action-limit.js';
 
-const DEFAULT_DEBOUNCE_MS = 15_000;
 const DEFAULT_RETRY_MS = 60_000;
 const UNCERTAIN_RETRY_MS = 5 * 60_000;
 const MAX_EVIDENCE_EVENTS = 60;
@@ -326,7 +326,6 @@ function safeSnapshotPayload(payload) {
 export class ResidentSnapshotCoordinator {
   constructor({
     storage,
-    eventBus,
     broker,
     model,
     turnCoordinator,
@@ -334,7 +333,6 @@ export class ResidentSnapshotCoordinator {
     humanInteractionRegistry = null,
     getTemporalContext = () => ({ timestamp_utc: new Date().toISOString() }),
     now = () => new Date(),
-    debounceMs = DEFAULT_DEBOUNCE_MS,
     retryMs = DEFAULT_RETRY_MS,
     maxEvidenceEvents = MAX_EVIDENCE_EVENTS,
   } = {}) {
@@ -342,23 +340,16 @@ export class ResidentSnapshotCoordinator {
         typeof storage.createResidentSnapshot !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires House snapshot storage');
     }
-    if (!eventBus || typeof eventBus.subscribe !== 'function') {
-      throw new TypeError('ResidentSnapshotCoordinator requires the durable House event bus');
-    }
     if (!broker || typeof broker.execute !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires the House inference broker');
     }
     if (!turnCoordinator || typeof turnCoordinator.runTurn !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires the House turn coordinator');
     }
-    if (!Number.isSafeInteger(debounceMs) || debounceMs < 0 || debounceMs > 5 * 60_000) {
-      throw new TypeError('Snapshot debounce must be between 0 and five minutes');
-    }
     if (!Number.isSafeInteger(retryMs) || retryMs < 1_000 || retryMs > 60 * 60_000) {
       throw new TypeError('Snapshot retry must be between one second and one hour');
     }
     this.storage = storage;
-    this.eventBus = eventBus;
     this.broker = broker;
     this.model = model;
     this.turnCoordinator = turnCoordinator;
@@ -366,12 +357,9 @@ export class ResidentSnapshotCoordinator {
     this.humanInteractionRegistry = humanInteractionRegistry;
     this.getTemporalContext = getTemporalContext;
     this.now = now;
-    this.debounceMs = debounceMs;
     this.retryMs = retryMs;
     this.maxEvidenceEvents = Math.min(Math.max(maxEvidenceEvents, 1), MAX_EVIDENCE_EVENTS);
-    this.unsubscribe = null;
     this.timer = null;
-    this.timerScheduledAt = null;
     this.started = false;
     this.stopping = false;
     this.pumpPromise = null;
@@ -383,12 +371,28 @@ export class ResidentSnapshotCoordinator {
   async start() {
     if (this.started) return this.getStats();
     this.stopping = false;
-    this.storage.recoverRunningResidentSnapshotRequests?.(this.now().toISOString());
-    this.unsubscribe = this.eventBus.subscribe(event => this.#onEvent(event));
+    const now = this.now().toISOString();
+    // A restart is the only automatic snapshot boundary. Recover any request
+    // interrupted by the previous process and make prior deferred requests
+    // eligible for this startup's reconciliation pass. Requests still blocked
+    // by an uncertain provider/capability outcome are held again by #processRequest.
+    this.storage.recoverRunningResidentSnapshotRequests?.(now);
+    const pending = this.storage.listResidentSnapshotRequests?.({
+      limit: 1000, status: 'pending',
+    }) || [];
+    const failed = this.storage.listResidentSnapshotRequests?.({
+      limit: 1000, status: 'failed',
+    }) || [];
+    for (const residentId of new Set(
+      [...pending, ...failed].map(item => item?.resident_id).filter(Boolean),
+    )) {
+      this.storage.wakeResidentSnapshotRequest?.(residentId, now);
+    }
     this.started = true;
-    // This reconciliation is event-cursor based, not resident-fleet polling.
+    // Read the durable event journal once at startup. There is deliberately no
+    // live event subscription: routine turns and work slices do not snapshot.
     await this.#reconcileMissedTerminalEvents();
-    this.#schedulePump(0);
+    this.#schedulePump();
     return this.getStats();
   }
 
@@ -400,9 +404,6 @@ export class ResidentSnapshotCoordinator {
     this.stopping = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.timerScheduledAt = null;
-    this.unsubscribe?.();
-    this.unsubscribe = null;
     for (const operation of this.active.values()) {
       const cancelledBeforeDispatch = operation.turn_id
         ? this.turnCoordinator.cancelBeforeDispatch?.(
@@ -442,23 +443,13 @@ export class ResidentSnapshotCoordinator {
     if (typeof this.storage.listResidentSnapshotEventsNeedingReview !== 'function') return;
     const events = this.storage.listResidentSnapshotEventsNeedingReview(5000);
     for (const event of events) {
-      await this.#onEvent(event, { reconcile: true });
+      await this.#queueReconciledTerminalEvent(event);
     }
   }
 
-  async #onEvent(event, { reconcile = false } = {}) {
-    if (this.stopping || !event || typeof event !== 'object') return;
-    if (event.type === 'resident.lifecycle.changed') {
-      const residentId = event.resident_id;
-      const lifecycle = event.data?.lifecycle;
-      if (typeof residentId === 'string' &&
-          !['provider_outcome_uncertain','capability_outcome_uncertain'].includes(lifecycle?.reason)) {
-        this.storage.wakeResidentSnapshotRequest?.(residentId, this.now().toISOString());
-        this.#schedulePump(0);
-      }
-      return;
-    }
-    if (!['turn.completed','turn.failed','turn.cancelled','turn.uncertain'].includes(event.type) ||
+  async #queueReconciledTerminalEvent(event) {
+    if (this.stopping || !event || typeof event !== 'object' ||
+        !['turn.completed','turn.failed','turn.cancelled','turn.uncertain'].includes(event.type) ||
         typeof event.resident_id !== 'string' ||
         typeof event.turn_id !== 'string' ||
         !Number.isSafeInteger(event.stream_cursor) ||
@@ -482,13 +473,12 @@ export class ResidentSnapshotCoordinator {
         source_event_cursor: event.stream_cursor,
         source_event_ids: [event.event_id],
         source_refs: buildTurnReferences(this.storage, turn),
-        available_at: new Date(timestamp(this.now()).getTime() + (reconcile ? 0 : this.debounceMs)).toISOString(),
+        available_at: this.now().toISOString(),
       });
       if (result?.queued) {
         if (result.reason === 'coalesced') this.stats.requests_coalesced += 1;
         else this.stats.requests_queued += 1;
       }
-      this.#schedulePump(this.debounceMs);
     } catch (error) {
       this.lastError = error.message;
       houseDebug.error('snapshot', 'request_enqueue_failed', error, {
@@ -497,27 +487,17 @@ export class ResidentSnapshotCoordinator {
     }
   }
 
-  #schedulePump(delayMs = this.debounceMs) {
-    if (!this.started || this.stopping || this.pumpPromise) return;
-    const delay = Math.max(0, Math.min(5 * 60_000, Number(delayMs) || 0));
-    const scheduledAt = timestamp(this.now()).getTime() + delay;
-    // A new activity or recovery-resolution event may make an existing
-    // deferred request runnable earlier. Keep the earliest timer, not the
-    // first timer that happened to be scheduled.
-    if (this.timer) {
-      if (Number.isFinite(this.timerScheduledAt) && this.timerScheduledAt <= scheduledAt) return;
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    this.timerScheduledAt = scheduledAt;
+  #schedulePump() {
+    if (!this.started || this.stopping || this.pumpPromise || this.timer) return;
+    // One startup pass only. Deferred or failed work waits for the next
+    // House restart; there is no live retry timer or event-triggered wake-up.
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.timerScheduledAt = null;
       void this.#pump().catch(error => {
         this.lastError = error.message;
         houseDebug.error('snapshot', 'pump_failed', error);
       });
-    }, delay);
+    }, 0);
     this.timer.unref?.();
   }
 
@@ -534,15 +514,6 @@ export class ResidentSnapshotCoordinator {
     try { await operation; }
     finally {
       if (this.pumpPromise === operation) this.pumpPromise = null;
-      const next = this.started && !this.stopping
-        ? this.storage.getNextResidentSnapshotRequest?.() : null;
-      if (next?.available_at) {
-        const dueAt = Date.parse(next.available_at);
-        const delay = Number.isFinite(dueAt)
-          ? Math.max(0, dueAt - timestamp(this.now()).getTime())
-          : 1000;
-        this.#schedulePump(delay);
-      }
     }
   }
 
@@ -569,7 +540,7 @@ export class ResidentSnapshotCoordinator {
       this.storage.settleResidentSnapshotRequest({
         request_id: request.id, lease_token: request.lease_token,
         generation: request.generation, outcome: 'yielded',
-        retry_at: new Date(this.now().getTime() + this.debounceMs + this.retryMs).toISOString(),
+        retry_at: new Date(this.now().getTime() + this.retryMs).toISOString(),
         error: 'Snapshot generation deferred while a human interaction lease is active.',
       });
       return;
