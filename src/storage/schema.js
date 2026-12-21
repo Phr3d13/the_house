@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.47.0';
+export const SCHEMA_VERSION = '1.48.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1979,6 +1979,45 @@ export const DATABASE_MIGRATIONS = [
       CREATE INDEX idx_house_resident_snapshots_latest
         ON house_resident_snapshots(resident_id, source_event_cursor DESC, created_at DESC, id DESC);
     `,
+  {
+    version: '1.48.0',
+    transactional: true,
+    up: `
+      -- Keep partial assistant output durable without rewriting the growing
+      -- stream_content value for every accepted token delta.
+      CREATE TABLE conversation_turn_stream_chunks (
+        turn_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL CHECK(sequence > 0),
+        content TEXT NOT NULL,
+        PRIMARY KEY(turn_id, sequence),
+        FOREIGN KEY(turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE
+      );
+
+      -- Carry forward partial output written by earlier House versions.
+      INSERT INTO conversation_turn_stream_chunks (turn_id, sequence, content)
+      SELECT id, CASE WHEN stream_sequence > 0 THEN stream_sequence ELSE 1 END, stream_content
+      FROM conversation_turns
+      WHERE length(stream_content) > 0;
+      UPDATE conversation_turns
+      SET stream_sequence = MAX(stream_sequence, 1)
+      WHERE length(stream_content) > 0 AND stream_sequence < 1;
+      UPDATE conversation_turns SET stream_content = '' WHERE length(stream_content) > 0;
+
+      CREATE TRIGGER conversation_turn_stream_chunks_advance_sequence
+      AFTER INSERT ON conversation_turn_stream_chunks
+      BEGIN
+        UPDATE conversation_turns
+        SET stream_sequence = MAX(stream_sequence, NEW.sequence),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = NEW.turn_id AND status = 'running';
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS conversation_turn_stream_chunks_advance_sequence;
+      -- The previous representation cannot be restored without returning to
+      -- whole-response concatenation on every token delta.
+    `,
+  },
   },
 ];
 
@@ -1986,7 +2025,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.47.0',
+      version: '1.48.0',
     },
   },
 ];
