@@ -371,6 +371,87 @@ test('Doctor report cannot be submitted without a same-turn inspection receipt',
 });
 
 
+test('a resident with historical Doctor confidentiality can read their own autonomy session from private chat', async () => {
+  const harness = createHarness();
+  // The Doctor role is no longer enabled; historical Doctor records retain
+  // confidentiality classification without taking away self-observation.
+  harness.storage.isResidentCapabilityEnabled = (_residentId, capability) => capability !== 'house_doctor';
+  harness.storage.listAgencyActivity = () => [{
+    id: 'old-doctor-report',
+    resident_id: 'doctor-a',
+    activity_type: 'note',
+    details: { doctor_record_type: 'report' },
+  }];
+  harness.storage.getConversation = id => id === 'doctor-private'
+    ? { id, resident_id: 'doctor-a', kind: 'chat', room_id: null }
+    : id === 'own-autonomy'
+      ? { id, resident_id: 'doctor-a', kind: 'autonomy', room_id: null }
+      : null;
+  harness.storage.getConversationTurn = id => id === 'own-session'
+    ? {
+        id, resident_id: 'doctor-a', conversation_id: 'own-autonomy',
+        status: 'completed', user_message_id: 'own-user-message',
+        assistant_message_id: 'own-assistant-message',
+      }
+    : null;
+  harness.storage.getConversationMessage = id => ({
+    id, role: id === 'own-user-message' ? 'user' : 'assistant',
+    content: id === 'own-user-message' ? 'Check my recent autonomy work.' : 'I completed the review.',
+  });
+  harness.storage.listConversationTurnToolCalls = () => [];
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_read_autonomy_session', { turn_id: 'own-session' },
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance, lifecycle_work_item: null,
+    },
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.session_id, 'own-session');
+  assert.equal(result.data.messages.length, 2);
+});
+
+test('a resident cannot read another resident autonomy session, even from private chat', async () => {
+  const harness = createHarness();
+  harness.storage.getConversation = id => id === 'doctor-private'
+    ? { id, resident_id: 'doctor-a', kind: 'chat', room_id: null }
+    : id === 'patient-autonomy'
+      ? { id, resident_id: 'patient-a', kind: 'autonomy', room_id: null }
+      : null;
+  harness.storage.getConversationTurn = id => id === 'patient-session'
+    ? { id, resident_id: 'patient-a', conversation_id: 'patient-autonomy' }
+    : null;
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_read_autonomy_session', { turn_id: 'patient-session' },
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance, lifecycle_work_item: null,
+    },
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /not found for this resident/);
+});
+
+test('historical Doctor confidentiality blocks self-history reads in a shared chat', async () => {
+  const harness = createHarness();
+  harness.storage.getConversation = id => id === 'shared-chat'
+    ? { id, resident_id: 'doctor-a', kind: 'chat', room_id: null }
+    : null;
+  harness.storage.getConversationParticipants = () => [
+    { participant_kind: 'resident', participant_id: 'doctor-a', status: 'accepted' },
+    { participant_kind: 'resident', participant_id: 'patient-a', status: 'accepted' },
+  ];
+  const result = await harness.executor.executeResidentCapability(
+    'doctor-a', 'house_list_autonomy_sessions', {},
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance,
+      conversation_id: 'shared-chat',
+      lifecycle_work_item: null,
+    },
+  );
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /confidentiality/);
+});
+
 test('appointed Doctor cannot read private autonomy or tool history from a Social conversation', async () => {
   const harness = createHarness();
   harness.storage.getConversation = id => id === 'doctor-social'
