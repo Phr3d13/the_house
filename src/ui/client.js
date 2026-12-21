@@ -5515,14 +5515,76 @@ function formatUsageDuration(value) {
     const ms = Number(value);
     return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
+const inferenceUsageMetricNodes = new Map();
+const inferenceUsageRows = new Map();
+let inferenceUsageEmptyState = null;
+
 function appendUsageMetric(label, value) {
-    const item = document.createElement("span");
-    item.className = "inference-usage-metric";
-    const strong = document.createElement("strong");
-    strong.textContent = value;
-    item.append(document.createTextNode(`${label}: `), strong);
-    inferenceUsageMetrics.appendChild(item);
+    let item = inferenceUsageMetricNodes.get(label);
+    if (!item) {
+        item = document.createElement("span");
+        item.className = "inference-usage-metric";
+        const strong = document.createElement("strong");
+        item.append(document.createTextNode(label + ": "), strong);
+        item._houseValue = strong;
+        inferenceUsageMetricNodes.set(label, item);
+        inferenceUsageMetrics.appendChild(item);
+    }
+    setHouseUiText(item._houseValue, value);
 }
+
+function renderInferenceUsageHistory(invocations) {
+    const wanted = new Set();
+    const rows = Array.isArray(invocations) ? invocations : [];
+    rows.forEach((invocation, index) => {
+        const key = String(invocation.id || [
+            invocation.started_at || "unknown",
+            invocation.provider_id || "",
+            invocation.model_id || "",
+            invocation.status || "",
+            index,
+        ].join(":"));
+        wanted.add(key);
+        let row = inferenceUsageRows.get(key);
+        if (!row) {
+            row = document.createElement("div");
+            row.className = "inference-usage-row";
+            const left = document.createElement("span");
+            const right = document.createElement("span");
+            row.append(left, right);
+            row._houseParts = { left, right };
+            inferenceUsageRows.set(key, row);
+        }
+        const { left, right } = row._houseParts;
+        setHouseUiText(left, (invocation.started_at
+            ? formatHouseUiDateTime(invocation.started_at) : "Unknown time") +
+            " · " + (invocation.model_id || invocation.provider_id || "Unknown model") +
+            " · " + invocation.status);
+        setHouseUiText(right, formatUsageNumber(invocation.total_tokens) +
+            " tokens · " + formatUsageDuration(invocation.wall_duration_ms));
+        const current = inferenceUsageHistory.children[index] || null;
+        if (current !== row) inferenceUsageHistory.insertBefore(row, current);
+    });
+
+    for (const [key, row] of inferenceUsageRows) {
+        if (wanted.has(key)) continue;
+        row.remove();
+        inferenceUsageRows.delete(key);
+    }
+
+    if (!rows.length) {
+        if (!inferenceUsageEmptyState) {
+            inferenceUsageEmptyState = document.createElement("div");
+            inferenceUsageEmptyState.textContent = "No recorded inference invocations yet.";
+        }
+        if (inferenceUsageHistory.firstElementChild !== inferenceUsageEmptyState) {
+            inferenceUsageHistory.insertBefore(inferenceUsageEmptyState, inferenceUsageHistory.firstChild);
+        }
+    } else {
+        inferenceUsageEmptyState?.remove();
+    }
+}
+
 async function loadInferenceUsage(residentId = selectedResidentId) {
     if (currentAccessRole === "user") {
         if (inferenceUsagePanel) inferenceUsagePanel.hidden = true;
@@ -5548,7 +5610,6 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
             if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
             inferenceUsageSnapshotSignatures.set(residentId, snapshotSignature);
         setHouseUiText(inferenceUsageSummary, `${formatUsageNumber(summary.invocation_count)} inferences · ${formatUsageNumber(summary.total_tokens)} tokens · avg first content ${formatUsageDuration(summary.average_time_to_first_content_ms)}`);
-        inferenceUsageMetrics.replaceChildren();
         appendUsageMetric("Completed", formatUsageNumber(summary.completed_count));
         appendUsageMetric("Failed", formatUsageNumber(summary.failed_count));
         appendUsageMetric("Input tokens", formatUsageNumber(summary.input_tokens));
@@ -5557,23 +5618,7 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
         appendUsageMetric("Avg provider time", formatUsageDuration(summary.average_provider_duration_ms));
         appendUsageMetric("Avg wall time", formatUsageDuration(summary.average_wall_duration_ms));
         appendUsageMetric("Avg first content", formatUsageDuration(summary.average_time_to_first_content_ms));
-        inferenceUsageHistory.replaceChildren();
-        if (!invocations.length) {
-            const empty = document.createElement("div");
-            empty.textContent = "No recorded inference invocations yet.";
-            inferenceUsageHistory.appendChild(empty);
-        } else {
-            for (const invocation of invocations) {
-                const row = document.createElement("div");
-                row.className = "inference-usage-row";
-                const left = document.createElement("span");
-                const right = document.createElement("span");
-                left.textContent = `${invocation.started_at ? formatHouseUiDateTime(invocation.started_at) : "Unknown time"} · ${invocation.model_id || invocation.provider_id || "Unknown model"} · ${invocation.status}`;
-                right.textContent = `${formatUsageNumber(invocation.total_tokens)} tokens · ${formatUsageDuration(invocation.wall_duration_ms)}`;
-                row.append(left, right);
-                inferenceUsageHistory.appendChild(row);
-            }
-        }
+        renderInferenceUsageHistory(invocations);
         });
     } catch (error) {
         if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
