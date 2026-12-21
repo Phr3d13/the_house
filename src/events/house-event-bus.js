@@ -1,4 +1,8 @@
 /** Durable, globally ordered House event distribution with isolated observers. */
+const EVENT_BATCH_MAX_EVENTS = 64;
+const EVENT_BATCH_MAX_BYTES = 2 * 1024 * 1024;
+const EVENT_BATCH_DELAY_MS = 8;
+
 const HOUSE_SOCIAL_EVENT_TYPES = new Set([
   'social.contact_request.created',
   'social.contact_request.accepted',
@@ -20,13 +24,25 @@ const HOUSE_SOCIAL_EVENT_TYPES = new Set([
 
 export class HouseEventBus {
   #subscribers = new Set();
-  constructor({ storage = null } = {}) { this.storage = storage; }
+  #pending = [];
+  #pendingBytes = 0;
+  #flushTimer = null;
+  #flushPromise = null;
+
+  constructor({ storage = null } = {}) {
+    this.storage = storage;
+    this.persistsAssistantStreamDeltas = Boolean(
+      storage && typeof storage.appendHouseEventsBatch === 'function',
+    );
+  }
+
   subscribe(listener) {
     if (typeof listener !== 'function') throw new TypeError('House event subscriber must be a function');
     this.#subscribers.add(listener);
     let active = true;
     return () => { if (active) { active = false; this.#subscribers.delete(listener); } };
   }
+
   async publish(event) {
     const social = event?.scope === 'social';
     if (social) {
@@ -46,31 +62,122 @@ export class HouseEventBus {
         typeof event.resident_id !== 'string') {
       throw new TypeError('House event bus accepts only normalized House runtime events');
     }
-    // Fail closed: never fan out an event that cannot be replayed later.
-    const durable = this.storage
-      ? {
-          ...event,
-          stream_cursor: social
-            ? this.storage.appendHouseSocialEvent(event)
-            : this.storage.appendHouseRuntimeEvent(event),
-        }
-      : event;
-    const subscribers = [...this.#subscribers];
-    const results = await Promise.allSettled(subscribers.map(listener =>
-      Promise.resolve().then(() => listener(durable))));
-    return {
-      delivered: results.filter(result => result.status === 'fulfilled').length,
-      failed: results.filter(result => result.status === 'rejected').length,
-      subscriber_count: subscribers.length,
-      ...(Number.isSafeInteger(durable.stream_cursor) ? { stream_cursor: durable.stream_cursor } : {}),
-    };
+
+    let serialized;
+    try { serialized = JSON.stringify(event); }
+    catch (error) { throw new TypeError('House events must be JSON serializable', { cause: error }); }
+    if (typeof serialized !== 'string') throw new TypeError('House events must be JSON serializable');
+    const bytes = Buffer.byteLength(serialized, 'utf8');
+
+    const result = new Promise((resolve, reject) => {
+      this.#pending.push({ event, social, bytes, resolve, reject });
+      this.#pendingBytes += bytes;
+    });
+
+    if (this.#pending.length >= EVENT_BATCH_MAX_EVENTS ||
+        this.#pendingBytes >= EVENT_BATCH_MAX_BYTES) {
+      void this.#flush();
+    } else {
+      this.#scheduleFlush(EVENT_BATCH_DELAY_MS);
+    }
+    return result;
   }
+
+  #scheduleFlush(delayMs) {
+    if (this.#flushTimer || this.#pending.length === 0) return;
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = null;
+      void this.#flush();
+    }, delayMs);
+  }
+
+  async #flush() {
+    if (this.#flushPromise) return this.#flushPromise;
+    if (this.#pending.length === 0) return;
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
+
+    const batch = this.#pending.splice(0, EVENT_BATCH_MAX_EVENTS);
+    const batchBytes = batch.reduce((sum, item) => sum + item.bytes, 0);
+    this.#pendingBytes = Math.max(0, this.#pendingBytes - batchBytes);
+
+    const operation = (async () => {
+      let persistenceResults;
+      try {
+        if (this.storage && typeof this.storage.appendHouseEventsBatch === 'function') {
+          persistenceResults = this.storage.appendHouseEventsBatch(batch.map(item => item.event));
+        } else if (this.storage) {
+          persistenceResults = batch.map(item => ({
+            persisted: true,
+            stream_cursor: item.social
+              ? this.storage.appendHouseSocialEvent(item.event)
+              : this.storage.appendHouseRuntimeEvent(item.event),
+          }));
+        } else {
+          persistenceResults = batch.map(() => ({ persisted: true, stream_cursor: null }));
+        }
+        if (!Array.isArray(persistenceResults) || persistenceResults.length !== batch.length) {
+          throw new Error('House storage returned an invalid event batch result');
+        }
+      } catch (error) {
+        for (const item of batch) item.reject(error);
+        return;
+      }
+
+      // Persistence commits before fanout. Delivery remains ordered by the
+      // globally assigned cursor, and a failed write never reaches subscribers.
+      for (let index = 0; index < batch.length; index += 1) {
+        const item = batch[index];
+        const persisted = persistenceResults[index];
+        if (persisted?.persisted === false) {
+          item.resolve({ delivered: 0, failed: 0, subscriber_count: 0 });
+          continue;
+        }
+        const durable = Number.isSafeInteger(persisted?.stream_cursor)
+          ? { ...item.event, stream_cursor: persisted.stream_cursor }
+          : item.event;
+        const subscribers = [...this.#subscribers];
+        const results = await Promise.allSettled(subscribers.map(listener =>
+          Promise.resolve().then(() => listener(durable))));
+        item.resolve({
+          delivered: results.filter(result => result.status === 'fulfilled').length,
+          failed: results.filter(result => result.status === 'rejected').length,
+          subscriber_count: subscribers.length,
+          ...(Number.isSafeInteger(durable.stream_cursor)
+            ? { stream_cursor: durable.stream_cursor } : {}),
+        });
+      }
+    })();
+
+    this.#flushPromise = operation;
+    try {
+      await operation;
+    } finally {
+      if (this.#flushPromise === operation) this.#flushPromise = null;
+      if (this.#pending.length) this.#scheduleFlush(
+        this.#pending.length >= EVENT_BATCH_MAX_EVENTS ? 0 : EVENT_BATCH_DELAY_MS,
+      );
+    }
+  }
+
+  /** Drain all buffered durable events before House closes SQLite. */
+  async flush() {
+    if (this.#flushTimer) clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
+    while (this.#flushPromise || this.#pending.length) {
+      if (this.#flushPromise) await this.#flushPromise;
+      else await this.#flush();
+    }
+    return true;
+  }
+
   replayAfter(cursor, limit = 1000) {
     if (!this.storage) return { events: [], bounds: null, reset_required: false };
     const bounds = this.storage.getHouseRuntimeEventBounds();
     const reset_required = bounds.oldest_cursor !== null && cursor < bounds.oldest_cursor - 1;
     return { events: reset_required ? [] : this.storage.listHouseRuntimeEventsAfter(cursor, limit), bounds, reset_required };
   }
+
   get subscriberCount() { return this.#subscribers.size; }
   clear() { this.#subscribers.clear(); }
 }
