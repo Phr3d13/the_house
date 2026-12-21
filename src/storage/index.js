@@ -78,13 +78,9 @@ function mapConversationTurnRow(row) {
 function conversationTurnStreamChunkProjection(alias = 'turn') {
   return `
     COALESCE((
-      SELECT group_concat(ordered_chunk.content, '')
-      FROM (
-        SELECT content
-        FROM conversation_turn_stream_chunks
-        WHERE turn_id = ${alias}.id
-        ORDER BY sequence ASC
-      ) AS ordered_chunk
+      SELECT group_concat(content, '' ORDER BY sequence)
+      FROM conversation_turn_stream_chunks
+      WHERE turn_id = ${alias}.id
     ), '') AS stream_chunks_content,
     COALESCE((
       SELECT MAX(sequence)
@@ -3317,8 +3313,14 @@ export class DatabaseStorage {
       SELECT :id, :sequence, :content
       WHERE EXISTS (
         SELECT 1 FROM conversation_turns
-        WHERE id = :id AND status = 'running' AND stream_sequence < :sequence
+        WHERE id = :id AND status = 'running'
       )
+        AND :sequence > COALESCE((
+          SELECT MAX(sequence) FROM conversation_turn_stream_chunks WHERE turn_id = :id
+        ), 0)
+        AND :sequence > COALESCE((
+          SELECT stream_sequence FROM conversation_turns WHERE id = :id
+        ), 0)
       ON CONFLICT(turn_id, sequence) DO NOTHING
       RETURNING sequence
     `).get({ ':id': id, ':sequence': sequence, ':content': content });
