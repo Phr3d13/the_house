@@ -67,6 +67,44 @@ function validateBeforeExecution(validate) {
   }
 }
 
+function validateSocialMessageInvocation(args = {}) {
+  const requiredFields = {
+    set_preferences: ['message_request_policy'],
+    mute_actor: ['other_actor_kind', 'other_actor_id'],
+    unmute_actor: ['other_actor_kind', 'other_actor_id'],
+    mute_conversation: ['conversation_id'],
+    unmute_conversation: ['conversation_id'],
+    send_request: ['other_actor_kind', 'other_actor_id', 'message'],
+    accept_request: ['request_id'],
+    decline_request: ['request_id'],
+    withdraw_request: ['request_id'],
+    send_message: ['conversation_id', 'content'],
+  };
+  const fields = requiredFields[args.action] || [];
+  for (const field of fields) {
+    if (typeof args[field] !== 'string' || !args[field].trim()) {
+      const labels = {
+        conversation_id: 'A direct conversation ID is required',
+        request_id: 'A message request ID is required',
+        other_actor_kind: 'A target actor kind is required',
+        other_actor_id: 'A target actor ID is required',
+        message_request_policy: 'A message request policy is required',
+        message: args.action === 'send_request' ? 'A non-empty message request is required' : 'A message is required',
+        content: 'A non-empty direct message is required',
+      };
+      throw new TypeError(labels[field] || `Social action ${args.action} requires ${field}`);
+    }
+  }
+  if (['mute_actor', 'unmute_actor', 'send_request'].includes(args.action) &&
+      !['user', 'resident'].includes(args.other_actor_kind)) {
+    throw new TypeError('Social target actor kind must be user or resident');
+  }
+  if (args.action === 'set_preferences' &&
+      !['open', 'contacts_only', 'closed'].includes(args.message_request_policy)) {
+    throw new TypeError('Message request policy must be open, contacts_only, or closed');
+  }
+}
+
 async function getProviderRecoveryResolutionTarget(inspector, residentId, args = {}, sourceTurnId = null) {
   if (typeof args.turn_id !== 'string' || !args.turn_id.trim()) {
     throw markNotExecuted(new Error('A House turn ID is required for provider recovery'));
@@ -847,6 +885,9 @@ export class ToolExecutor {
       // durable execution boundary. A rejected palette cannot have changed
       // resident state, so journal it as not_executed rather than uncertain.
       if (capability === 'house_propose_color_palette') validateResidentPalette(args);
+      if (capability === 'house_social_messages') {
+        validateBeforeExecution(() => validateSocialMessageInvocation(args));
+      }
       await provenance.onExecutionStarting?.();
       if (signal?.aborted) throw new Error('Tool execution cancelled');
       // The journal/approval transition above is asynchronous. Re-check the
