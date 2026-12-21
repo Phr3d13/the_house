@@ -962,6 +962,31 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
 });
 
 
+test('completed turns transfer streamed output to the canonical message before releasing chunks', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'completed-stream-chunk-cleanup',
+    user_message: { id: 'completed-stream-user', content: 'Finish the streamed response' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 2, 'Streamed draft'), true);
+
+  const completed = storage.completeConversationTurn(created.turn.id, {
+    id: 'completed-stream-assistant',
+    content: 'The complete canonical answer.',
+  });
+
+  assert.equal(completed.assistant_message.content, 'The complete canonical answer.');
+  assert.equal(completed.turn.stream_content, '');
+  assert.equal(storage.getDatabase().prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+  ).get(created.turn.id).count, 0,
+  'temporary chunks are deleted only after the canonical assistant message is committed');
+});
+
+
 test('failed turns expose their last durable assistant output in conversation snapshots', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
