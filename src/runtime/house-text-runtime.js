@@ -1452,7 +1452,7 @@ export class HouseTextResidentRuntime {
         messages.push({
           role: 'system',
           content: [
-            'HOUSE EXTENDED-WORK CHECKPOINT REACHED:',
+            'HOUSE EXTENDED-WORK CHECK-IN:',
             `You have now had about ${Math.max(1, Math.round((autonomyExtendedDeadlineMs - timeoutStartedAt) / 60000))} minutes for this autonomous turn.`,
             'Reassess whether the objective remains useful, whether the work is making meaningful progress, and whether the next step is justified.',
             'If so, continue deliberately. Otherwise, finish or preserve the useful progress and yield without manufacturing more work.',
@@ -1460,7 +1460,7 @@ export class HouseTextResidentRuntime {
           ].join(' '),
         });
         await reportEvent('turn.progress', {
-          status: 'autonomy_extended_checkpoint_reached',
+          status: 'autonomy_extended_checkin_reached',
           phase: 'autonomy_time_budget',
           elapsed_ms: Math.max(0, now - timeoutStartedAt),
         });
