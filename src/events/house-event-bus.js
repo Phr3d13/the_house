@@ -85,8 +85,15 @@ export class HouseEventBus {
       this.#pendingBytes += bytes;
     });
 
+    const immediateStreamDelta = event.type === 'assistant.content.delta' &&
+      !this.#flushPromise && this.#pending.length === 1;
     if (this.#pending.length >= EVENT_BATCH_MAX_EVENTS ||
-        this.#pendingBytes >= EVENT_BATCH_MAX_BYTES) {
+        this.#pendingBytes >= EVENT_BATCH_MAX_BYTES ||
+        immediateStreamDelta) {
+      // The native runtime awaits each content reporter call. Commit the first
+      // delta immediately when no other work is queued, avoiding a fixed
+      // per-chunk delay for a single resident. Concurrent publishers can still
+      // join the active flush or its short follow-up batch.
       void this.#flush();
     } else {
       this.#scheduleFlush(EVENT_BATCH_DELAY_MS);
