@@ -741,7 +741,6 @@ export class HouseServer {
       this.snapshotCoordinator = this.runtime?.broker && this.runtime?.model
         ? new ResidentSnapshotCoordinator({
             storage: this.storage,
-            eventBus: this.eventBus,
             broker: this.runtime.broker,
             model: this.runtime.model,
             turnCoordinator: this.turnCoordinator,
