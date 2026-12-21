@@ -236,6 +236,15 @@ export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null
   }
 
   if (call.status === 'succeeded') return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+  // A direct-message send without its conversation identity cannot reach
+  // HouseSocialService's write path. This also resolves legacy journal entries
+  // created before executor-side preflight validation was added.
+  const invocationArgs = readRecord(call.arguments);
+  if (call.capability === 'house_social_messages' &&
+      invocationArgs.action === 'send_message' &&
+      (typeof invocationArgs.conversation_id !== 'string' || !invocationArgs.conversation_id.trim())) {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+  }
   // Tool-catalog actions are idempotent House configuration updates. A retry
   // may safely reapply pickup/put-down even if the journal write was interrupted.
   if (getCapabilityExecutionPolicy(call.capability)?.repeatability === 'idempotent_configuration') {
