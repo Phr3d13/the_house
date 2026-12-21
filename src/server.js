@@ -2166,6 +2166,21 @@ export class HouseServer {
       );
     }
 
+    // Event publications are short-lived RAM batches. All producers and
+    // accepted handlers have drained, so commit the final batch before runtime
+    // teardown and before DatabaseStorage closes its SQLite connection.
+    const eventJournalFlushed = await attempt(
+      'House event journal flush',
+      () => this.eventBus?.flush?.(),
+    );
+    if (!eventJournalFlushed) {
+      this.shuttingDown = false;
+      throw new AggregateError(
+        failures,
+        'House shutdown is incomplete: buffered durable events did not flush; runtime and storage were intentionally kept available. Retry shutdown.',
+      );
+    }
+
     this.server = null;
     this.listenerClosePromise = null;
 
