@@ -325,7 +325,6 @@ function safeSnapshotPayload(payload) {
 export class ResidentSnapshotCoordinator {
   constructor({
     storage,
-    eventBus,
     broker,
     model,
     turnCoordinator,
@@ -341,9 +340,6 @@ export class ResidentSnapshotCoordinator {
         typeof storage.createResidentSnapshot !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires House snapshot storage');
     }
-    if (!eventBus || typeof eventBus.subscribe !== 'function') {
-      throw new TypeError('ResidentSnapshotCoordinator requires the durable House event bus');
-    }
     if (!broker || typeof broker.execute !== 'function') {
       throw new TypeError('ResidentSnapshotCoordinator requires the House inference broker');
     }
@@ -357,7 +353,6 @@ export class ResidentSnapshotCoordinator {
       throw new TypeError('Snapshot retry must be between one second and one hour');
     }
     this.storage = storage;
-    this.eventBus = eventBus;
     this.broker = broker;
     this.model = model;
     this.turnCoordinator = turnCoordinator;
