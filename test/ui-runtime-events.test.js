@@ -295,7 +295,8 @@ test('conversation history restores durable tool-use notices after reload and sy
   assert.match(source, /renderConversationMessages\(messages, state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /renderConversationMessages\(state\.messages \|\| \[\], state\.tool_calls \|\| \[\], state\.turn_timings \|\| \[\]\)/);
   assert.match(source, /function renderToolCallNotice\(call\)/);
-  assert.match(source, /group\.dataset\.toolCallId = latest\.call_id/);
+  assert.match(source, /const callId = latest\.call_id \|\| latest\.callId \|\| ""/);
+  assert.match(source, /if \(group\.dataset\.toolCallId !== callId\) group\.dataset\.toolCallId = callId/);
   assert.ok(source.includes("${residentName} used ${capability}."));
   assert.match(source, /userMessage\.after\(group\)/);
   assert.match(source, /tool-use-notice/);

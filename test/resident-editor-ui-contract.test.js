@@ -108,7 +108,7 @@ test('resident manager offers explicit activation for deactivated residents', ()
 
 
 test('live resident lifecycle updates preserve stable recovery panel DOM and text selection', () => {
-  const renderStart = client.indexOf('function renderResidentList()');
+  const renderStart = client.indexOf('function createResidentListItem(resident)');
   const renderEnd = client.indexOf('\nfunction updateResidentLiveActivity', renderStart);
   const renderer = client.slice(renderStart, renderEnd);
   assert.ok(renderStart >= 0 && renderEnd > renderStart);
@@ -139,7 +139,7 @@ test('background UI refreshes defer while a surface is being used and flush afte
   assert.match(client, /function flushDeferredHouseUiUpdates\(\)/);
   assert.match(client, /document\.addEventListener\("selectionchange", \(\) => \{/);
   assert.match(client, /function setHouseUiText\(element, value\)/);
-  assert.match(client, /data\.housePendingText/);
+  assert.match(client, /element\.dataset\.housePendingText/);
 });
 
 test('poll-driven dynamic surfaces retain stable resident, tool, and model-history nodes', () => {

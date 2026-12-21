@@ -2409,7 +2409,7 @@ async function startManagedModelPull(model) {
             "House accepted the " + tag + " download. It continues independently of this window.";
         scheduleManagedModelPullPoll(250);
     } catch (error) {
-        setHouseUiText(managedModelPullProgressLabel, "Download could not be started: " + error.message;
+        setHouseUiText(managedModelPullProgressLabel, "Download could not be started: " + error.message);
         managedModelManagerStatus.textContent = managedModelPullProgressLabel.textContent;
     } finally {
         managedModelPullRequestInFlight = false;
