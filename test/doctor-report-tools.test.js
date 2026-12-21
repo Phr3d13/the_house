@@ -401,7 +401,9 @@ test('a resident with historical Doctor confidentiality can read their own auton
   harness.storage.listConversationTurnToolCalls = () => [];
   const result = await harness.executor.executeResidentCapability(
     'doctor-a', 'house_read_autonomy_session', { turn_id: 'own-session' },
-    createResidentPrincipal('doctor-a'), null, harness.provenance,
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance, lifecycle_work_item: null,
+    },
   );
   assert.equal(result.success, true);
   assert.equal(result.data.session_id, 'own-session');
@@ -420,7 +422,9 @@ test('a resident cannot read another resident autonomy session, even from privat
     : null;
   const result = await harness.executor.executeResidentCapability(
     'doctor-a', 'house_read_autonomy_session', { turn_id: 'patient-session' },
-    createResidentPrincipal('doctor-a'), null, harness.provenance,
+    createResidentPrincipal('doctor-a'), null, {
+      ...harness.provenance, lifecycle_work_item: null,
+    },
   );
   assert.equal(result.success, false);
   assert.match(result.error, /not found for this resident/);
