@@ -2004,19 +2004,20 @@ export const DATABASE_MIGRATIONS = [
       WHERE length(stream_content) > 0 AND stream_sequence < 1;
       UPDATE conversation_turns SET stream_content = '' WHERE length(stream_content) > 0;
 
-      CREATE TRIGGER conversation_turn_stream_chunks_advance_sequence
-      AFTER INSERT ON conversation_turn_stream_chunks
-      BEGIN
-        UPDATE conversation_turns
-        SET stream_sequence = MAX(stream_sequence, NEW.sequence),
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = NEW.turn_id AND status = 'running';
-      END;
     `,
     down: `
-      DROP TRIGGER IF EXISTS conversation_turn_stream_chunks_advance_sequence;
-      -- The previous representation cannot be restored without returning to
-      -- whole-response concatenation on every token delta.
+      UPDATE conversation_turns
+      SET stream_content = stream_content || COALESCE((
+            SELECT group_concat(content, '' ORDER BY sequence)
+            FROM conversation_turn_stream_chunks
+            WHERE turn_id = conversation_turns.id
+          ), ''),
+          stream_sequence = MAX(stream_sequence, COALESCE((
+            SELECT MAX(sequence)
+            FROM conversation_turn_stream_chunks
+            WHERE turn_id = conversation_turns.id
+          ), 0));
+      DROP TABLE conversation_turn_stream_chunks;
     `,
   },
 ];
