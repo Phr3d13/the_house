@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sqlite from 'node:sqlite';
-import { createHash } from 'node:crypto';
 import { DATABASE_MIGRATIONS } from '../../src/storage/schema.js';
 import { buildResidentExportPackage } from '../../src/continuity/resident-export-package.js';
 import { importResidentsFromPortablePackage } from '../../src/continuity/resident-package-importer.js';
