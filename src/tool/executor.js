@@ -658,12 +658,14 @@ export class ToolExecutor {
         ? participants.filter(participant => participant?.participant_kind === 'user')
         : [];
       const privateChatContext = privateConversation &&
-        conversation.kind !== 'autonomy' &&
+        conversation.kind === 'chat' &&
         residentParticipants.length === 1 &&
         residentParticipants[0].participant_id === residentId &&
         residentParticipants[0].status === 'accepted' &&
         participants.length === residentParticipants.length + userParticipants.length &&
-        userParticipants.every(participant => participant.status === 'accepted');
+        userParticipants.length <= 1 &&
+        userParticipants.every(participant =>
+          participant.status === 'accepted' && participant.role === 'owner');
       if (!autonomyContext && !privateChatContext) {
         return {
           success: false,
