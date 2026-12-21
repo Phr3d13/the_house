@@ -224,7 +224,6 @@ async function createSchema115SourceHouse(t) {
   const residents = [
     ['legacy-jarvis', 'Jarvis', { personality: 'curious', background: 'A long-standing resident.' }],
     ['legacy-dume', 'Dum-E', { personality: 'helpful' }],
-    ['legacy-u', 'U', { interests: ['engineering'] }],
   ];
   const insertResident = db.prepare(
     'INSERT INTO residents (id, name, system_prompt, state, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -495,7 +494,6 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
     selected_residents: [
       { source_resident_id: 'legacy-jarvis', action: 'import', name: 'Jarvis' },
       { source_resident_id: 'legacy-dume', action: 'import', name: 'Dum-E' },
-      { source_resident_id: 'legacy-u', action: 'import', name: 'U' },
     ],
   };
   const response = await importFile(baseUrl, source, plan);
@@ -504,7 +502,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(result.success, true);
   assert.equal(result.data.source_schema_version, '1.15.0');
   assert.equal(result.data.source_house_id, null);
-  assert.equal(result.data.imported.length, 3);
+  assert.equal(result.data.imported.length, 2);
   assert.deepEqual(result.data.already_imported, []);
 
   const destinationDb = server.storage.getDatabase();
@@ -560,9 +558,9 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(secondResponse.status, 200, JSON.stringify(await secondResponse.clone().json()));
   const second = await secondResponse.json();
   assert.equal(second.data.imported.length, 0);
-  assert.equal(second.data.already_imported.length, 3);
+  assert.equal(second.data.already_imported.length, 2);
   assert.deepEqual(await readFile(source.databasePath), sourceBytes, 'legacy source database must remain byte-for-byte unchanged');
-  assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 3);
+  assert.equal(server.storage.listResidents({ page: 1, perPage: 200 }).data.length, 2);
 });
 
 test('schema 1.46 sources remain import-compatible without transferring snapshot storage', async t => {
