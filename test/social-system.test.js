@@ -530,6 +530,40 @@ test('resident social capabilities are opt-in and remain bound to the resident p
   assert.equal(storage.isHouseUserGrantedResident(user.id, resident.id), false);
 });
 
+test('resident direct-message validation runs before the durable side-effect boundary', async t => {
+  const { storage, createResident } = await createFixture(t);
+  const resident = createResident('resident-social-message-preflight');
+  storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const api = new HouseAPI(storage);
+  const executor = new ToolExecutor({ api });
+  executor.setStorage(storage);
+  let executionStarting = 0;
+
+  const result = await executor.executeResidentCapability(
+    resident.id,
+    'house_social_messages',
+    {
+      action: 'send_message',
+      other_actor_kind: 'resident',
+      other_actor_id: 'resident-social-message-recipient',
+      content: 'This message has no conversation ID.',
+    },
+    createResidentPrincipal(resident.id),
+    null,
+    {
+      house_native_runtime: true,
+      turn_id: 'social-message-preflight-turn',
+      call_id: 'social-message-preflight-call',
+      onExecutionStarting: () => { executionStarting += 1; },
+    },
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /direct conversation ID is required/i);
+  assert.equal(executionStarting, 0, 'invalid Social messages must be rejected before execution starts');
+});
+
 test('resident Social capability mutations publish through the shared live event bus', async t => {
   const { storage, createResident, createUser } = await createFixture(t);
   const eventBus = new HouseEventBus({ storage });
