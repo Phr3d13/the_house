@@ -2677,19 +2677,15 @@ export class DatabaseStorage {
     this.db.prepare(`
       DELETE FROM house_runtime_events
       WHERE cursor <= :cutoff
-        AND NOT (
-          event_scope = 'runtime'
-          AND event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
-          AND cursor = (
-            SELECT MAX(pending.cursor)
-            FROM house_runtime_events pending
-            LEFT JOIN house_resident_snapshot_state state
-              ON state.resident_id = pending.resident_id
-            WHERE pending.event_scope = 'runtime'
-              AND pending.resident_id = house_runtime_events.resident_id
-              AND pending.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
-              AND pending.cursor > COALESCE(state.last_evaluated_event_cursor, 0)
-          )
+        AND cursor NOT IN (
+          SELECT MAX(pending.cursor)
+          FROM house_runtime_events pending
+          LEFT JOIN house_resident_snapshot_state state
+            ON state.resident_id = pending.resident_id
+          WHERE pending.event_scope = 'runtime'
+            AND pending.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
+            AND pending.cursor > COALESCE(state.last_evaluated_event_cursor, 0)
+          GROUP BY pending.resident_id
         )
     `).run({ ':cutoff': cutoff });
   }
