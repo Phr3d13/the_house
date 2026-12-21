@@ -488,7 +488,9 @@ export class DreamingCoordinator {
             signal: inferenceSignal,
           }, {
             lane,
-            ...(admissionLease ? { admissionLease } : {}),
+            // A dispatched first attempt consumes the one-shot admission lease.
+            // A bounded recovery request must acquire a fresh scheduler permit.
+            ...(admissionLease && !isRecoveryAttempt ? { admissionLease } : {}),
             ...(houseTurn?.cooperativeYieldSignal ? { queueSignal: houseTurn.cooperativeYieldSignal } : {}),
             onEvent: event => {
               if (event.type === 'content.delta') content += event.data.text;
