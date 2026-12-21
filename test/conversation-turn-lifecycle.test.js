@@ -585,7 +585,7 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  const lifecycleEvents = events.filter(event => event.data?.timer_tick !== true);
+  const lifecycleEvents = events;
   assert.deepEqual(lifecycleEvents.map(event => event.type), [
     'turn.started',
     'turn.progress',
