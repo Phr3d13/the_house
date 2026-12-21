@@ -1633,6 +1633,8 @@ export class AutonomyScheduler {
         continue;
       }
       const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
+      const defaultSliceTimeoutSource = Number.isSafeInteger(settings.timeout_ms)
+        ? 'resident_autonomy_setting' : 'house_default_timeout';
       // Long slices renew a short lease in the background. A crash therefore
       // becomes recoverable promptly instead of leaving a many-hour stale claim.
       const workLeaseMs = this.workItemLeaseMs;
@@ -1804,6 +1806,7 @@ export class AutonomyScheduler {
           {
             idempotency_key: idempotencyKey,
             source: isWorkRunSlice ? 'work_run' : 'autonomy',
+            timeout_source: isWorkRunSlice ? 'work_run_slice' : defaultSliceTimeoutSource,
             wake_reason: isWorkRunSlice ? `work_run:${workRun.id}` :
               workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
             work_item: workItem,

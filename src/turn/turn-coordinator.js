@@ -43,6 +43,7 @@ export class HouseTurnCoordinator {
 
   async runTurn({
     turnId, residentId, onPhase, deadline_at = null,
+    timeout_ms = null, timeout_source = null,
     inferenceLane = 'interactive', cooperativeYieldable = false,
     cooperativeYieldOnHumanInteraction = false,
   }, operation) {
@@ -77,6 +78,23 @@ export class HouseTurnCoordinator {
         const error = new Error('House turn deadline exceeded before runtime dispatch');
         error.code = 'house_turn_timeout';
         error.houseRuntimeDeadlineExceeded = true;
+        // The deadline fired before the runtime/provider handoff. No model
+        // request or capability could have executed, so this is a confirmed,
+        // side-effect-free timeout that may be retried by bounded autonomy.
+        error.cancellationConfirmed = true;
+        error.retryable = true;
+        error.houseRuntimeSideEffects = false;
+        error.houseRuntimeTimeout = Object.freeze({
+          timeout_ms: Number.isSafeInteger(timeout_ms) ? timeout_ms : null,
+          timeout_source: typeof timeout_source === 'string' ? timeout_source : 'unspecified',
+          deadline_at,
+          phase: 'before_runtime_dispatch',
+        });
+        houseDebug.error('turn', 'deadline_exceeded_before_dispatch', error, {
+          turn_id: turnId,
+          resident_id: residentId,
+          ...error.houseRuntimeTimeout,
+        });
         lease.cancelBeforeDispatch(error);
       };
       const remaining = Date.parse(deadline_at) - Date.now();

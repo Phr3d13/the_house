@@ -3842,6 +3842,11 @@ export class HouseAPI {
     const timeout = body.timeout === undefined
       ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 1800000)
       : Number(body.timeout);
+    const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'house_default_timeout', 'owner_requested']
+      .includes(options.timeout_source)
+      ? options.timeout_source
+      : workItem ? 'resident_work_cycle'
+        : options.source === 'autonomy' ? 'resident_autonomy_setting' : 'owner_requested';
     const maxTimeout = 12 * 60 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
@@ -3981,6 +3986,8 @@ export class HouseAPI {
     const metadata = {
       source: cycleSource,
       owner_triggered: ownerTriggered,
+      timeout_ms: timeout,
+      timeout_source: timeoutSource,
       ...(workItem ? {
         work_item_id: workItem.id || null,
         work_item_type: workItem.type || null,
@@ -4136,6 +4143,7 @@ export class HouseAPI {
               ? { work_run_id: workItem.payload.work_run_id } : {}),
             isolatedConversation: true,
             timeout,
+            timeout_source: timeoutSource,
           },
         },
       );
@@ -4214,6 +4222,12 @@ export class HouseAPI {
           status: result.data?.status || 'failed',
           error: result.data?.error || turn?.error || result.error || null,
           dispatch_state: result.data?.dispatch_state || 'not_reported',
+          timeout_ms: timeout,
+          timeout_source: timeoutSource,
+          inference_request_id: result.data?.inference_request_id || null,
+          error_code: result.data?.error_code || null,
+          retryable: result.data?.retryable === true,
+          safe_to_retry: result.data?.safe_to_retry === true,
         },
       });
       return {
@@ -5829,6 +5843,11 @@ export class HouseAPI {
     const validSuppliedTimeout = Number.isSafeInteger(suppliedTimeout) &&
       suppliedTimeout >= 0 && suppliedTimeout <= 24 * 60 * 60 * 1000;
     const timeoutBudget = validSuppliedTimeout ? suppliedTimeout : this.conversationTurnTimeoutMs;
+    const timeoutSource = typeof dispatchRuntimeOptions.timeout_source === 'string' &&
+        dispatchRuntimeOptions.timeout_source.trim()
+      ? dispatchRuntimeOptions.timeout_source.trim().slice(0, 80)
+      : validSuppliedTimeout ? 'caller_supplied_timeout' : 'conversation_default';
+    dispatchRuntimeOptions.timeout_source = timeoutSource;
     if (dispatchRuntimeOptions.deadline_at == null) {
       dispatchRuntimeOptions.deadline_at = timeoutBudget > 0
         ? new Date(deadlineStartedAt + timeoutBudget).toISOString()
@@ -5839,6 +5858,11 @@ export class HouseAPI {
         deadlineStartedAt + suppliedTimeout,
       )).toISOString();
     }
+    const turnDeadlineContext = Object.freeze({
+      timeout_ms: timeoutBudget,
+      timeout_source: timeoutSource,
+      deadline_at: dispatchRuntimeOptions.deadline_at || null,
+    });
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
@@ -6224,6 +6248,8 @@ export class HouseAPI {
             turnId: turn.id,
             residentId,
             deadline_at: runtimeOptions.deadline_at || null,
+            timeout_ms: turnDeadlineContext.timeout_ms,
+            timeout_source: turnDeadlineContext.timeout_source,
             inferenceLane: inferenceLane || 'interactive',
             cooperativeYieldable: !isSocialDirect && (runtimeOptions.agencyCycle === true ||
               (role === 'user' && actor?.kind !== 'resident')),
@@ -6379,6 +6405,12 @@ export class HouseAPI {
 
       // Keep the user message and terminal failure record. A process crash
       // instead leaves a running turn for explicit interrupted-turn recovery.
+      if (runtimeError?.houseRuntimeDeadlineExceeded === true) {
+        runtimeError.houseRuntimeTimeout ||= turnDeadlineContext;
+        if (runtimeError.cancellationConfirmed === true) {
+          runtimeError.retryable = true;
+        }
+      }
       console.error('[House conversation] Resident turn failed:', runtimeError);
       if (runtimeError?.houseRuntimeCancelled === true) {
         const cancellationReason = runtimeError.houseRuntimeCancellationReason ||
@@ -6453,10 +6485,19 @@ export class HouseAPI {
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
       this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
+        turn_id: turn.id,
+        resident_id: residentId,
+        ...(runtimeError.inference_request_id ? { inference_request_id: runtimeError.inference_request_id } : {}),
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
         error_code: runtimeError.code || 'runtime_failure',
         retryable: runtimeError.retryable === true,
+        safe_to_retry: runtimeError.retryable === true &&
+          runtimeError.houseRuntimeSideEffects !== true &&
+          runtimeError.houseRuntimeOutcomeUncertain !== true &&
+          (runtimeError.houseRuntimeDeadlineExceeded !== true ||
+            runtimeError.cancellationConfirmed === true),
         side_effects_possible: runtimeError.houseRuntimeSideEffects === true,
+        ...(runtimeError.houseRuntimeTimeout ? { timeout: runtimeError.houseRuntimeTimeout } : {}),
         dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched'
           : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
       });
@@ -6469,9 +6510,15 @@ export class HouseAPI {
           status: failedTurn.status,
           error: failedTurn.error,
           error_code: runtimeError.code || null,
+          ...(runtimeError.inference_request_id ? { inference_request_id: runtimeError.inference_request_id } : {}),
           inference_diagnostics: runtimeError.diagnostics || null,
           retryable: runtimeError.retryable === true,
-          safe_to_retry: runtimeError.retryable === true && runtimeError.houseRuntimeSideEffects !== true && runtimeError.houseRuntimeOutcomeUncertain !== true,
+          safe_to_retry: runtimeError.retryable === true &&
+            runtimeError.houseRuntimeSideEffects !== true &&
+            runtimeError.houseRuntimeOutcomeUncertain !== true &&
+            (runtimeError.houseRuntimeDeadlineExceeded !== true ||
+              runtimeError.cancellationConfirmed === true),
+          ...(runtimeError.houseRuntimeTimeout ? { timeout: runtimeError.houseRuntimeTimeout } : {}),
           dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
         },
         timestamp: new Date().toISOString(),

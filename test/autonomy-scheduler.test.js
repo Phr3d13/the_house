@@ -403,20 +403,27 @@ test('autonomy scheduler retries only safe transient failures with a fresh idemp
     payload: { reason: 'continue a bounded investigation' },
   });
   const idempotencyKeys = [];
+  const timeoutSources = [];
   let calls = 0;
   const api = {
     async runAgencyCycle(_id, _body, options) {
       calls += 1;
       idempotencyKeys.push(options.idempotency_key);
+      timeoutSources.push(options.timeout_source);
       if (calls === 1) {
         return {
           success: true,
           data: {
             status: 'failed',
-            error: 'fetch failed',
-            error_code: 'ollama_transport_error',
+            error: 'House turn exceeded its execution deadline',
+            error_code: 'house_turn_timeout',
             retryable: true,
             safe_to_retry: true,
+            timeout: {
+              timeout_ms: 60000,
+              timeout_source: 'resident_autonomy_setting',
+              cancellation_confirmed: true,
+            },
           },
         };
       }
@@ -431,6 +438,7 @@ test('autonomy scheduler retries only safe transient failures with a fresh idemp
   const pending = state.items.find(item => item.id === 'continuation-retry');
   assert.equal(pending.status, 'pending');
   assert.equal(pending.attempts, 1);
+  assert.equal(timeoutSources[0], 'resident_autonomy_setting');
   assert.equal(settings.last_status, 'retry_scheduled');
   assert.equal(Date.parse(pending.available_at), Date.parse('2026-12-09T12:00:05.000Z'));
 
