@@ -158,7 +158,7 @@ test('poll-driven dynamic surfaces retain stable resident, tool, and model-histo
 test('background surface updates are deferred while users hover, focus controls, or select text', () => {
   assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
   assert.match(client, /surface\.matches\(":hover"\)/);
-  assert.match(client, /active\.matches\("input, textarea, select/);
+  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
   assert.match(client, /selection\.anchorNode/);
   assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
   assert.match(client, /document\.addEventListener\("selectionchange"/);
