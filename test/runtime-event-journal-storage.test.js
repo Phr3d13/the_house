@@ -31,6 +31,67 @@ test('runtime event journal migration creates the table and supports ordered rep
   });
 });
 
+test('legacy partial stream text is migrated into append-only chunks on upgrade', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-stream-chunk-upgrade-'));
+  const databasePath = join(dir, 'house.db');
+  let storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  t.after(async () => {
+    if (storage?.db) await storage.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const residentId = 'legacy-stream-resident';
+  storage.createResident({
+    id: residentId,
+    name: 'Legacy Stream Resident',
+    system_prompt: 'Test legacy stream migration',
+    state: {},
+  });
+  const conversation = storage.createConversation({
+    id: 'legacy-stream-conversation',
+    resident_id: residentId,
+    summary: null,
+  });
+  const created = storage.createConversationTurn({
+    resident_id: residentId,
+    conversation_id: conversation.id,
+    idempotency_key: 'legacy-stream-upgrade',
+    user_message: { id: 'legacy-stream-user', content: 'Continue a partial response' },
+  });
+  assert.equal(storage.startConversationTurn(created.turn.id).started, true);
+  storage.getDatabase().prepare(`
+    UPDATE conversation_turns
+    SET stream_content = ?, stream_sequence = 7
+    WHERE id = ?
+  `).run('Legacy partial response', created.turn.id);
+
+  // Recreate a pre-1.48 database: the old text column contains the checkpoint,
+  // the new chunk table/version record do not yet exist.
+  storage.getDatabase().exec('DROP TABLE conversation_turn_stream_chunks');
+  storage.getDatabase().prepare(
+    "DELETE FROM schema_version WHERE version = '1.48.0'",
+  ).run();
+  await storage.close();
+
+  storage = new DatabaseStorage(databasePath);
+  await storage.initialize();
+  const migrated = storage.getConversationTurn(created.turn.id);
+  assert.equal(migrated.stream_content, 'Legacy partial response');
+  assert.equal(migrated.stream_sequence, 7);
+  const chunk = storage.getDatabase().prepare(
+    'SELECT sequence, content FROM conversation_turn_stream_chunks WHERE turn_id = ?',
+  ).get(created.turn.id);
+  assert.deepEqual(chunk, { sequence: 7, content: 'Legacy partial response' });
+
+  storage.failConversationTurn(created.turn.id, 'Restarted during generation');
+  assert.equal(
+    storage.listConversationPartialTurns(conversation.id)[0].stream_content,
+    'Legacy partial response',
+    'legacy output remains visible after migration and interruption',
+  );
+});
+
 test('event batches commit ordered replay records and append-only stream chunks atomically', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'house-runtime-event-batches-'));
   const storage = new DatabaseStorage(join(dir, 'house.db'));
