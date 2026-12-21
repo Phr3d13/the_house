@@ -91,6 +91,19 @@ test('exports relationships only when both residents are selected', async t => {
   assert.equal(exported.manifest.collections.relationships.house_relationships.length, 1);
 });
 
+
+test('preserves JSON arrays while sanitizing checkpoint and evidence fields', async t => {
+  const f = await fixture(t);
+  f.db.prepare('INSERT INTO house_work_checkpoints VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+    'checkpoint-json','resident-a',null,null,null,'Research','["step one","step two"]','{"summary":"done"}','["question one"]','continue','complete','2026-01-01','2026-01-01',null,1,'["event-a","event-b"]',null,'resident','owner',null,
+  );
+  const exported = await exportResidentsFromHouseDatabaseFile(f.path, ['resident-a']);
+  const checkpoint = exported.manifest.collections.work.house_work_checkpoints[0];
+  assert.deepEqual(JSON.parse(checkpoint.completed_steps), ['step one', 'step two']);
+  assert.deepEqual(JSON.parse(checkpoint.unresolved_questions), ['question one']);
+  assert.deepEqual(JSON.parse(checkpoint.source_event_ids), []);
+});
+
 test('rejects invalid or missing resident selections before producing an artifact', async t => {
   const f = await fixture(t);
   await assert.rejects(exportResidentsFromHouseDatabaseFile(f.path, []), error =>
