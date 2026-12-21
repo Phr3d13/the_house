@@ -87,10 +87,14 @@ function createStagingDatabase(filePath, manifest, assets) {
 }
 
 /**
- * Import a validated portable resident package through the existing all-or-nothing
- * database importer. The temporary source database is isolated and always removed.
+ * Run a callback against a fully materialized, validated package source database.
+ * The temporary database and directory are removed before this function settles.
  */
-export async function importResidentsFromPortablePackage(packageBytes, destinationDb, plan) {
+export async function withResidentPackageSourceDatabase(packageBytes, callback) {
+  if (typeof callback !== 'function') {
+    throw new TypeError('A package source database callback is required');
+  }
+
   let packageData;
   try {
     packageData = readResidentExportPackage(packageBytes);
@@ -105,21 +109,42 @@ export async function importResidentsFromPortablePackage(packageBytes, destinati
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'house-resident-package-'));
   const sourcePath = path.join(tempDirectory, 'resident-package.sqlite');
   try {
-    createStagingDatabase(sourcePath, packageData.manifest, packageData.assets);
-    const result = await importResidentsFromHouseDatabaseFile(sourcePath, destinationDb, plan);
-    return {
-      ...result,
-      source_package_sha256: packageData.package_sha256,
-      source_schema_version: packageData.manifest.source?.schema_version || null,
-    };
-  } catch (error) {
-    if (error instanceof ResidentPackageImportError) throw error;
-    throw new ResidentPackageImportError(
-      error?.code || 'RESIDENT_PACKAGE_IMPORT_FAILED',
-      error?.message || 'The resident package could not be imported.',
-      { cause: error },
-    );
+    try {
+      createStagingDatabase(sourcePath, packageData.manifest, packageData.assets);
+    } catch (error) {
+      if (error instanceof ResidentPackageImportError) throw error;
+      throw new ResidentPackageImportError(
+        error?.code || 'PACKAGE_STAGING_FAILED',
+        error?.message || 'The resident package could not be staged.',
+        { cause: error },
+      );
+    }
+    return await callback(sourcePath, packageData);
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }
+}
+
+/**
+ * Import a validated portable resident package through the existing all-or-nothing
+ * database importer. The temporary source database is isolated and always removed.
+ */
+export async function importResidentsFromPortablePackage(packageBytes, destinationDb, plan) {
+  return withResidentPackageSourceDatabase(packageBytes, async (sourcePath, packageData) => {
+    try {
+      const result = await importResidentsFromHouseDatabaseFile(sourcePath, destinationDb, plan);
+      return {
+        ...result,
+        source_package_sha256: packageData.package_sha256,
+        source_schema_version: packageData.manifest.source?.schema_version || null,
+      };
+    } catch (error) {
+      if (error instanceof ResidentPackageImportError) throw error;
+      throw new ResidentPackageImportError(
+        error?.code || 'RESIDENT_PACKAGE_IMPORT_FAILED',
+        error?.message || 'The resident package could not be imported.',
+        { cause: error },
+      );
+    }
+  });
 }

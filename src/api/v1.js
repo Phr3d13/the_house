@@ -3,6 +3,8 @@
  * REST API endpoints for House Core
  */
 
+import { readFile } from 'node:fs/promises';
+
 import {
   ResidentSchema,
   RoomSchema,
@@ -36,6 +38,7 @@ import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
 import { importResidentsFromHouseDatabaseFile, SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS } from '../continuity/resident-database-importer.js';
+import { importResidentsFromPortablePackage, withResidentPackageSourceDatabase } from '../continuity/resident-package-importer.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { classifyWorkAttemptTurnLookup, inspectTurnRecoveryAttempts, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../tool/recovery-coordinator.js';
 import { hasExplicitProviderOutcomeUncertainty } from '../inference/provider-outcome-classification.js';
@@ -1512,6 +1515,66 @@ export class HouseAPI {
         success: false,
         error: error?.message || 'Could not import residents from the selected House database',
         code: error?.code || 'RESIDENT_DATABASE_IMPORT_FAILED',
+        details: error?.details || null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * Scan a portable resident package using the same destination-aware preview
+   * and conflict analysis as a direct House database import.
+   */
+  async scanResidentPackageFile(filePath, { sourceFileName = null } = {}) {
+    try {
+      const packageBytes = await readFile(filePath);
+      return await withResidentPackageSourceDatabase(packageBytes, async (sourcePath, packageData) => {
+        const preview = await this.scanResidentDatabaseFile(sourcePath, { sourceFileName });
+        if (!preview.success || !preview.data) return preview;
+        return {
+          ...preview,
+          data: {
+            ...preview.data,
+            source_package_sha256: packageData.package_sha256,
+            source_artifact_id: packageData.manifest.artifact_id,
+            source_schema_version: packageData.manifest.source?.schema_version || null,
+          },
+        };
+      });
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'Could not scan the selected portable resident package',
+        code: error?.code || 'RESIDENT_PACKAGE_SCAN_FAILED',
+        details: error?.details || null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * Import selected residents from a portable package via the existing
+   * transactional database importer.
+   */
+  async importResidentPackageFile(filePath, plan = {}) {
+    try {
+      const database = this.storage?.getDatabase?.();
+      if (!database) {
+        return {
+          success: false,
+          error: 'Destination House database is unavailable',
+          code: 'DESTINATION_STORAGE_UNAVAILABLE',
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const packageBytes = await readFile(filePath);
+      const data = await importResidentsFromPortablePackage(packageBytes, database, plan);
+      return { success: true, data, timestamp: new Date().toISOString() };
+    } catch (error) {
+      return {
+        success: false,
+        error: error?.message || 'Could not import residents from the selected portable package',
+        code: error?.code || 'RESIDENT_PACKAGE_IMPORT_FAILED',
         details: error?.details || null,
         timestamp: new Date().toISOString(),
       };
