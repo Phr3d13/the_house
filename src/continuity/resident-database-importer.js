@@ -6,7 +6,61 @@ import {
 } from './resident-state-contract.js';
 import { withStagedReadOnlyHouseDatabase } from './resident-database-scanner.js';
 
-export const SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0', '1.47.0']);
+const CURRENT_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0', '1.47.0']);
+
+const LEGACY_1_15_REQUIRED_COLUMNS = Object.freeze({
+  residents: ['id', 'name', 'system_prompt', 'state', 'created_at'],
+  memories: ['id', 'resident_id', 'type', 'content', 'metadata', 'created_at'],
+  conversations: ['id', 'resident_id', 'room_id', 'summary', 'created_at', 'kind'],
+  conversation_messages: ['id', 'conversation_id', 'role', 'content', 'metadata', 'created_at'],
+  conversation_turns: [
+    'id', 'resident_id', 'conversation_id', 'user_message_id', 'idempotency_key',
+    'status', 'error', 'assistant_message_id', 'created_at', 'started_at', 'finished_at', 'updated_at',
+  ],
+  conversation_message_attachments: ['id', 'message_id', 'mime_type', 'byte_size', 'data', 'created_at'],
+  house_goals: ['id', 'resident_id', 'title', 'description', 'status', 'priority', 'rationale', 'review_at', 'created_at', 'updated_at'],
+  house_tasks: ['id', 'resident_id', 'goal_id', 'title', 'description', 'status', 'priority', 'due_at', 'next_action', 'provenance', 'created_at', 'updated_at'],
+  house_projects: ['id', 'owner_resident_id', 'title', 'description', 'status', 'shared_context', 'created_at', 'updated_at'],
+  house_project_members: ['project_id', 'resident_id', 'role', 'joined_at'],
+  house_agency_activity: ['id', 'resident_id', 'goal_id', 'task_id', 'activity_type', 'status', 'summary', 'details', 'created_at'],
+  house_work_checkpoints: [
+    'id', 'resident_id', 'goal_id', 'task_id', 'conversation_id', 'intent',
+    'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status', 'created_at', 'updated_at',
+  ],
+  house_relationships: ['id', 'resident_a_id', 'resident_b_id', 'relationship_type', 'status', 'context', 'created_at', 'updated_at'],
+  house_shared_conversations: ['id', 'title', 'created_by_resident_id', 'status', 'created_at', 'updated_at'],
+  house_shared_conversation_members: ['conversation_id', 'resident_id', 'role', 'joined_at'],
+  house_shared_messages: ['id', 'conversation_id', 'sender_resident_id', 'content', 'metadata', 'created_at'],
+});
+
+const LEGACY_RESIDENT_IMPORT_ADAPTERS = Object.freeze({
+  '1.15.0': Object.freeze({
+    optionalMissingTables: Object.freeze([
+      'memory_revisions',
+      'memory_tags',
+      'memory_tag_assignments',
+      'memory_links',
+      'house_conversation_participants',
+      'house_work_runs',
+      'house_work_run_interjections',
+    ]),
+    requiredColumnsByTable: LEGACY_1_15_REQUIRED_COLUMNS,
+  }),
+});
+
+export const SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze([
+  ...Object.keys(LEGACY_RESIDENT_IMPORT_ADAPTERS),
+  ...CURRENT_RESIDENT_IMPORT_SCHEMA_VERSIONS,
+]);
+
+export function getResidentImportSchemaAdapter(version) {
+  const legacy = LEGACY_RESIDENT_IMPORT_ADAPTERS[version];
+  if (legacy) return legacy;
+  if (CURRENT_RESIDENT_IMPORT_SCHEMA_VERSIONS.includes(version)) {
+    return { optionalMissingTables: [], requiredColumnsByTable: null };
+  }
+  return null;
+}
 
 const SAFE_RESIDENT_STATE_KEYS = new Set([
   'personality', 'background', 'interests', 'preferences',
@@ -244,21 +298,29 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
 
   return withStagedReadOnlyHouseDatabase(sourcePath, async source => {
     if (!source.integrity?.ok) fail('SOURCE_INTEGRITY_FAILED', 'SQLite integrity checks must pass before residents can be imported.');
-    if (!SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.includes(source.schemaVersion)) {
+    const schemaAdapter = getResidentImportSchemaAdapter(source.schemaVersion);
+    if (!schemaAdapter) {
       fail('UNSUPPORTED_SOURCE_SCHEMA', 'This importer supports House schemas ' + SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.join(', ') + ' only. No data was imported.', {
         source_schema_version: source.schemaVersion || null,
         supported_versions: SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS,
       });
     }
     if (!hasTable(source.tableNames, 'residents')) fail('NOT_A_HOUSE_DATABASE', 'The source database has no residents table.');
-    const missingExportTables = RESIDENT_STATE_EXPORT_TABLES.filter(table => !hasTable(source.tableNames, table));
+    const optionalMissingTables = new Set(schemaAdapter.optionalMissingTables);
+    const missingExportTables = RESIDENT_STATE_EXPORT_TABLES.filter(table =>
+      !hasTable(source.tableNames, table) && !optionalMissingTables.has(table),
+    );
     if (missingExportTables.length) {
-      fail('SOURCE_EXPORT_COLLECTIONS_INCOMPLETE', 'The source schema is missing required resident export tables; nothing was imported.', {
+      fail('SOURCE_EXPORT_COLLECTIONS_INCOMPLETE', 'The source schema is missing resident export tables not covered by its explicit compatibility adapter; nothing was imported.', {
         missing_tables: missingExportTables,
+        source_schema_version: source.schemaVersion,
+        tolerated_missing_tables: schemaAdapter.optionalMissingTables,
       });
     }
     const missingSourceColumns = [];
-    for (const [table, requiredColumns] of Object.entries(TABLE_COLUMNS)) {
+    const requiredColumnsByTable = schemaAdapter.requiredColumnsByTable || TABLE_COLUMNS;
+    for (const [table, requiredColumns] of Object.entries(requiredColumnsByTable)) {
+      if (!hasTable(source.tableNames, table) && optionalMissingTables.has(table)) continue;
       const actualColumns = listColumns(source.db, table);
       for (const column of requiredColumns) {
         if (!actualColumns.has(column)) missingSourceColumns.push({ table, column });
