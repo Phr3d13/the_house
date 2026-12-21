@@ -166,7 +166,7 @@ test('House API prefers adapter-neutral turn execution and persists opaque adapt
     resident_id: 'house-resident-1',
     conversation_id: 'house-conversation-1',
     input: { role: 'user', content: 'Use the neutral turn contract.' },
-    options: { houseConversationId: 'house-conversation-1' },
+    options: { houseConversationId: 'house-conversation-1', timeout_source: 'conversation_default' },
   });
   assert.equal(typeof received.event_reporter, 'function',
     'House supplies the adapter with a normalized progress reporter');
