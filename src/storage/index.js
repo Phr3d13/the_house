@@ -2668,6 +2668,32 @@ export class DatabaseStorage {
     };
   }
 
+  /**
+   * Retain a resident's latest unreviewed terminal event until the next
+   * startup catch-up advances its snapshot cursor. Routine journal traffic may
+   * roll over, but it must not erase the only restart bridge for a resident.
+   */
+  #pruneHouseRuntimeEvents(cutoff) {
+    this.db.prepare(`
+      DELETE FROM house_runtime_events
+      WHERE cursor <= :cutoff
+        AND NOT (
+          event_scope = 'runtime'
+          AND event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
+          AND cursor = (
+            SELECT MAX(pending.cursor)
+            FROM house_runtime_events pending
+            LEFT JOIN house_resident_snapshot_state state
+              ON state.resident_id = pending.resident_id
+            WHERE pending.event_scope = 'runtime'
+              AND pending.resident_id = house_runtime_events.resident_id
+              AND pending.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
+              AND pending.cursor > COALESCE(state.last_evaluated_event_cursor, 0)
+          )
+        )
+    `).run({ ':cutoff': cutoff });
+  }
+
   /** Append one event to the globally ordered House event journal. */
   #appendHouseEvent(event, eventScope) {
     const payload = JSON.stringify(event);
@@ -2690,8 +2716,7 @@ export class DatabaseStorage {
       throw new Error(`Conflicting House event identity: ${event.event_id}`);
     }
     const cursor = Number(persisted.cursor);
-    if (cursor > 100_000) this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
-      .run({ ':cutoff': cursor - 100_000 });
+    if (cursor > 100_000) this.#pruneHouseRuntimeEvents(cursor - 100_000);
     return cursor;
   }
 
@@ -2819,8 +2844,7 @@ export class DatabaseStorage {
 
       // Retention cleanup runs once per committed batch, not once per event.
       if (newEventCount > 0 && highestNewCursor > 100_000) {
-        this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
-          .run({ ':cutoff': highestNewCursor - 100_000 });
+        this.#pruneHouseRuntimeEvents(highestNewCursor - 100_000);
       }
       this.db.exec('COMMIT');
       return results;
