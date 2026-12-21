@@ -27,6 +27,8 @@ async function fixture(t) {
     conversation_turns: ['id','resident_id','conversation_id','user_message_id','status','error','assistant_message_id','created_at','started_at','finished_at','updated_at'],
     house_projects: ['id','owner_resident_id','title','description','status','shared_context','created_at','updated_at'],
     house_project_members: ['project_id','resident_id','role','joined_at'],
+    house_work_runs: ['id','resident_id','conversation_id','title','objective','status','max_duration_ms','slice_timeout_ms','started_at','deadline_at','completed_slices','next_action','last_checkpoint_id','source_turn_id','last_turn_id','error','created_at','updated_at','finished_at','archived_at'],
+    house_work_checkpoints: ['id','resident_id','goal_id','task_id','conversation_id','intent','completed_steps','findings','unresolved_questions','next_action','status','created_at','updated_at','work_item_id','checkpoint_version','source_event_ids','work_run_id','origin','created_by','source_turn_id'],
     house_work_run_interjections: ['id','run_id','resident_id','content','status','delivered_turn_id','created_at','delivered_at'],
     house_relationships: ['id','resident_a_id','resident_b_id','relationship_type','status','context','created_at','updated_at'],
     house_shared_conversations: ['id','title','created_by_resident_id','status','created_at','updated_at'],
@@ -95,4 +97,41 @@ test('rejects invalid or missing resident selections before producing an artifac
     error instanceof ResidentExportError && error.code === 'INVALID_EXPORT_SELECTION');
   await assert.rejects(exportResidentsFromHouseDatabaseFile(f.path, ['missing']), error =>
     error instanceof ResidentExportError && error.code === 'EXPORT_RESIDENT_NOT_FOUND');
+});
+
+test('shared conversations follow selected membership and live work is exported as inert history', async t => {
+  const f = await fixture(t);
+  f.db.prepare('INSERT INTO house_shared_conversations VALUES (?, ?, ?, ?, ?, ?)').run(
+    'shared-a','Shared history','resident-b','active','2026-01-01','2026-01-02',
+  );
+  f.db.prepare('INSERT INTO house_shared_conversation_members VALUES (?, ?, ?, ?)').run(
+    'shared-a','resident-a','member','2026-01-01',
+  );
+  f.db.prepare('INSERT INTO house_shared_conversation_members VALUES (?, ?, ?, ?)').run(
+    'shared-a','resident-b','owner','2026-01-01',
+  );
+  f.db.prepare('INSERT INTO house_shared_messages VALUES (?, ?, ?, ?, ?, ?)').run(
+    'shared-message','shared-a','resident-b','Shared content','{}','2026-01-01',
+  );
+  f.db.prepare('INSERT INTO house_work_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+    'run-a','resident-a',null,'Research','Explore','running',300000,30000,'2026-01-01','2026-01-02',0,'continue',null,null,null,null,'2026-01-01','2026-01-01',null,null,
+  );
+  f.db.prepare('INSERT INTO house_work_checkpoints VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+    'checkpoint-a','resident-a',null,null,null,'Research','[]','{}','[]','continue','active','2026-01-01','2026-01-01',null,1,'[]', 'run-a','resident','owner',null,
+  );
+  f.db.prepare('INSERT INTO house_work_run_interjections VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'pending-interjection','run-a','resident-a','Do something','pending',null,'2026-01-01',null,
+  );
+  f.db.prepare('INSERT INTO house_work_run_interjections VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'delivered-interjection','run-a','resident-a','Already delivered','delivered',null,'2026-01-01','2026-01-01',
+  );
+  const exported = await exportResidentsFromHouseDatabaseFile(f.path, ['resident-a']);
+  const shared = exported.manifest.collections.relationships;
+  assert.equal(shared.house_shared_conversations.length, 1);
+  assert.deepEqual(shared.house_shared_conversation_members.map(row => row.resident_id), ['resident-a']);
+  assert.equal(shared.house_shared_messages.length, 1);
+  const work = exported.manifest.collections.work;
+  assert.equal(work.house_work_runs[0].status, 'cancelled');
+  assert.equal(work.house_work_checkpoints[0].status, 'interrupted');
+  assert.deepEqual(work.house_work_run_interjections.map(row => row.id), ['delivered-interjection']);
 });
