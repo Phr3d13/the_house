@@ -2468,7 +2468,7 @@ export class DatabaseStorage {
   listConversationTurns(conversation_id, { limit = 100, offset = 0 } = {}) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 1000)) : 100;
     const boundedOffset = Number.isInteger(offset) ? Math.max(0, offset) : 0;
-    return this.db.prepare(`
+    const turns = this.db.prepare(`
       SELECT * FROM conversation_turns
       WHERE conversation_id = :conversation_id
       ORDER BY created_at DESC, rowid DESC
@@ -2478,6 +2478,7 @@ export class DatabaseStorage {
       ':limit': boundedLimit,
       ':offset': boundedOffset,
     });
+    return this.attachConversationTurnStreamContent(turns);
   }
 
   attachConversationTurnStreamContent(turns) {
@@ -2763,7 +2764,10 @@ export class DatabaseStorage {
           if (existing.payload !== payload) {
             throw new Error(`Conflicting House event identity: ${event.event_id}`);
           }
-          results.push({ persisted: true, stream_cursor: Number(existing.cursor) });
+          results.push({
+            persisted: event.type !== 'assistant.content.delta',
+            stream_cursor: Number(existing.cursor),
+          });
           continue;
         }
 
