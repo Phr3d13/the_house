@@ -229,6 +229,155 @@ function responseBroker({ desires = [], failDesires = false, uncertainPurpose = 
 }
 
 
+test('Dreaming recovers empty and truncated structured output with one direct-JSON retry', async () => {
+  const scenarios = [
+    { name: 'thinking-only empty output', firstResponse: '' },
+    { name: 'unterminated JSON output', firstResponse: '{"items":[{"type":"desire","content":"unfinished' },
+  ];
+
+  for (const scenario of scenarios) {
+    const events = Array.from({ length: 5 }, (_, index) => ({
+      id: `structured-recovery-${scenario.name.replaceAll(' ', '-')}-${index}`,
+      content: `Recorded experience ${index}`,
+      occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+    }));
+    const storage = makeStorage({ events });
+    const requests = [];
+    let desireAttempts = 0;
+    const broker = {
+      async execute(request, { onEvent }) {
+        requests.push(request);
+        const payload = JSON.parse(request.messages[1].content);
+        let response;
+        let finishReason = 'stop';
+        if (payload.purpose === 'reflect_batch') {
+          response = JSON.stringify({
+            items: [{
+              type: 'lesson',
+              content: 'A durable lesson supported by the recorded experience.',
+              source_ids: payload.experiences.map(event => event.id),
+            }],
+          });
+        } else if (payload.purpose === 'consolidate_reflections') {
+          response = JSON.stringify({ items: payload.proposals || [] });
+        } else {
+          desireAttempts += 1;
+          response = desireAttempts === 1 ? scenario.firstResponse : '{"items":[]}';
+          if (desireAttempts === 1) finishReason = 'length';
+        }
+        if (response) {
+          await onEvent({ type: 'content.delta', data: { text: response } });
+        }
+        return {
+          status: 'completed',
+          terminal: { type: 'completed', data: { finish_reason: finishReason } },
+          events: [],
+        };
+      },
+    };
+    const coordinator = new DreamingCoordinator({
+      storage,
+      turnCoordinator: storage.turnCoordinator,
+      broker,
+      model: { provider_id: 'ollama', model_id: 'ornith-1.5:9b' },
+      now: () => new Date('2026-12-11T00:00:00.000Z'),
+      minExperiences: 5,
+    });
+
+    const result = await coordinator.runManual('resident-a', { turn_id: 'turn-manual' });
+
+    assert.equal(result.status, 'completed', scenario.name);
+    const desireRequests = requests.filter(request =>
+      JSON.parse(request.messages[1].content).purpose === 'identify_desires'
+    );
+    assert.equal(desireRequests.length, 2, scenario.name);
+    assert.notEqual(desireRequests[0].request_id, desireRequests[1].request_id,
+      'each provider retry must have a fresh request ID');
+    assert.equal(desireRequests[0].turn_id, desireRequests[1].turn_id,
+      'both attempts must remain attached to the same running House turn');
+    assert.equal(desireRequests[0].options.max_output_tokens, 4096);
+    assert.equal(desireRequests[0].thinking, undefined,
+      'the first attempt preserves the selected model default reasoning mode');
+    assert.equal(desireRequests[1].options.max_output_tokens, 8192);
+    assert.equal(desireRequests[1].thinking, false,
+      'the recovery attempt disables hidden reasoning so the JSON response can complete');
+
+    const durableRun = storage.db.prepare(
+      'SELECT stage_results FROM memory_dreaming_runs WHERE resident_id = ?',
+    ).get('resident-a');
+    const desireStage = JSON.parse(durableRun.stage_results)
+      .find(stage => stage.stage === 'identify_desires');
+    assert.equal(desireStage.attempt_count, 2);
+    assert.equal(desireStage.attempt_diagnostics[0].status, 'invalid_structured_output');
+    assert.equal(desireStage.attempt_diagnostics[1].status, 'completed');
+  }
+});
+
+test('Dreaming stops after two malformed structured-output attempts and keeps the cursor unconsumed', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `structured-failure-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const requests = [];
+  let desireAttempts = 0;
+  const broker = {
+    async execute(request, { onEvent }) {
+      requests.push(request);
+      const payload = JSON.parse(request.messages[1].content);
+      let response;
+      if (payload.purpose === 'reflect_batch') {
+        response = JSON.stringify({
+          items: [{
+            type: 'lesson',
+            content: 'A durable lesson supported by the recorded experience.',
+            source_ids: payload.experiences.map(event => event.id),
+          }],
+        });
+      } else if (payload.purpose === 'consolidate_reflections') {
+        response = JSON.stringify({ items: payload.proposals || [] });
+      } else {
+        desireAttempts += 1;
+        response = '{"items":[{"type":"desire","content":"unfinished';
+      }
+      if (response) await onEvent({ type: 'content.delta', data: { text: response } });
+      return {
+        status: 'completed',
+        terminal: { type: 'completed', data: { finish_reason: 'length' } },
+        events: [],
+      };
+    },
+  };
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'ornith-1.5:9b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runManual('resident-a', { turn_id: 'turn-manual' });
+
+  assert.equal(result.status, 'partial');
+  assert.match(result.desire_error, /invalid structured JSON/);
+  const desireRequests = requests.filter(request =>
+    JSON.parse(request.messages[1].content).purpose === 'identify_desires'
+  );
+  assert.equal(desireRequests.length, 2, 'recovery is bounded to one additional provider attempt');
+  assert.notEqual(desireRequests[0].request_id, desireRequests[1].request_id);
+  assert.equal(desireRequests[1].thinking, false);
+  assert.equal(storage.getResidentAutonomySettings('resident-a').last_dream_status, 'partial');
+  assert.equal(
+    storage.db.prepare('SELECT COUNT(*) AS count FROM memory_dreaming_cursors').get().count,
+    0,
+    'failed structured output must not advance the durable experience cursor',
+  );
+});
+
+
+
 test('scheduled dreaming uses a real running House turn for every durable provider attempt', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-dreaming-turn-lifecycle-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
