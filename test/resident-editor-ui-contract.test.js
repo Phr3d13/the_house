@@ -129,3 +129,28 @@ test('live resident lifecycle updates preserve stable recovery panel DOM and tex
   assert.match(client, /residentLifecycleStates\.set\(residentId, \{ \.\.\.previous, \.\.\.lifecycle \}\);\s*updateResidentListItem\(/);
 });
 
+
+test('background UI refreshes defer while a surface is being used and flush afterward', () => {
+  assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
+  assert.match(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /selection\.anchorNode/);
+  assert.match(client, /function updateHouseUiSurface\(surface, update\)/);
+  assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
+  assert.match(client, /function flushDeferredHouseUiUpdates\(\)/);
+  assert.match(client, /document\.addEventListener\("selectionchange", flushDeferredHouseUiUpdates\)/);
+  assert.match(client, /function setHouseUiText\(element, value\)/);
+  assert.match(client, /data\.housePendingText/);
+});
+
+test('poll-driven dynamic surfaces retain stable resident, tool, and model-history nodes', () => {
+  assert.match(client, /function renderResidentList\(\)\s*\{\s*return updateHouseUiSurface\(residentList, renderResidentListNow\)/);
+  assert.match(client, /function updateResidentListItem\(resident\)[\s\S]*?updateHouseUiSurface\(existing\.item/);
+  assert.match(client, /function renderToolUseGroupElement\(group, calls, residentName\)[\s\S]*?renderToolUseGroupElementNow/);
+  assert.match(client, /tool-use-call-target/);
+  assert.match(client, /managedModelPullHistoryRows = new Map\(\)/);
+  assert.match(client, /managedModelPullHistoryList\.insertBefore\(row, current\)/);
+  assert.match(client, /toolApprovalRenderSignature/);
+  assert.match(client, /inferenceUsageSnapshotSignatures/);
+  assert.match(client, /paletteLibraryRenderSignature/);
+});
+

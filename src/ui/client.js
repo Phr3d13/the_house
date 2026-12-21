@@ -506,7 +506,91 @@ const residentListItemCache = new Map();
 let selectedResidentId = null;
 const doctorReports = new Map();
 let doctorReportLoadRevision = 0;
+let doctorReportRenderSignature = null;
+
+const deferredHouseUiUpdates = new Map();
+
+/**
+ * Background refreshes must not replace a surface while the owner is reading,
+ * selecting text, hovering its menu, or editing a control inside it. Keep the
+ * newest update and apply it when the interaction ends.
+ */
+function houseUiSurfaceIsInUse(surface) {
+    if (!surface?.isConnected) return false;
+    if (surface.matches(":hover") || surface.querySelector(":hover")) return true;
+
+    const active = document.activeElement;
+    if (active && (active === surface || surface.contains(active))) return true;
+
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed) {
+        const anchor = selection.anchorNode;
+        const focus = selection.focusNode;
+        if ((anchor && (anchor === surface || surface.contains(anchor))) ||
+            (focus && (focus === surface || surface.contains(focus)))) return true;
+    }
+    return false;
+}
+
+function setHouseUiText(element, value) {
+    if (!element) return;
+    const next = String(value ?? "");
+    if (element.textContent === next) {
+        delete element.dataset.housePendingText;
+        return;
+    }
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed) {
+        const anchor = selection.anchorNode;
+        const focus = selection.focusNode;
+        if ((anchor && (anchor === element || element.contains(anchor))) ||
+            (focus && (focus === element || element.contains(focus)))) {
+            element.dataset.housePendingText = next;
+            return;
+        }
+    }
+    element.textContent = next;
+    delete element.dataset.housePendingText;
+}
+
+function updateHouseUiSurface(surface, update) {
+    if (typeof update !== "function") return false;
+    if (!surface?.isConnected) {
+        update();
+        return true;
+    }
+    if (houseUiSurfaceIsInUse(surface)) {
+        deferredHouseUiUpdates.set(surface, update);
+        return false;
+    }
+    deferredHouseUiUpdates.delete(surface);
+    update();
+    return true;
+}
+
+function flushDeferredHouseUiUpdates() {
+    for (const [surface, update] of deferredHouseUiUpdates) {
+        if (!surface?.isConnected) {
+            deferredHouseUiUpdates.delete(surface);
+            continue;
+        }
+        if (houseUiSurfaceIsInUse(surface)) continue;
+        deferredHouseUiUpdates.delete(surface);
+        try { update(); }
+        catch (error) { console.warn("Deferred House UI update failed:", error); }
+    }
+}
+
+document.addEventListener("pointerout", () => {
+    window.requestAnimationFrame(flushDeferredHouseUiUpdates);
+}, true);
+document.addEventListener("focusout", () => {
+    window.requestAnimationFrame(flushDeferredHouseUiUpdates);
+}, true);
+document.addEventListener("selectionchange", flushDeferredHouseUiUpdates);
+
 let inferenceUsageRevision = 0;
+const inferenceUsageSnapshotSignatures = new Map();
 let conversations = [];
 let activeConversationId = null;
 
@@ -527,6 +611,14 @@ let groupTargetResidentId = null;
 
 
 function renderDoctorReports() {
+    const signature = JSON.stringify([...doctorReports.values()]);
+    if (signature === doctorReportRenderSignature) return;
+    const containerForRefresh = document.getElementById("doctorReportNotifications");
+    if (containerForRefresh?.isConnected && houseUiSurfaceIsInUse(containerForRefresh)) {
+        updateHouseUiSurface(containerForRefresh, renderDoctorReports);
+        return;
+    }
+    doctorReportRenderSignature = signature;
     const container = document.getElementById("doctorReportNotifications");
     if (!container) return;
     if (currentAccessRole !== "owner" || doctorReports.size === 0) {
@@ -1996,66 +2088,90 @@ function isManagedModelPullActive(job) {
     return Boolean(job && ["starting", "pulling", "cancelling"].includes(job.status));
 }
 
+const managedModelPullHistoryRows = new Map();
+
 function renderManagedModelPullHistory(jobs = managedModelPullJobs) {
     if (!managedModelPullHistory || !managedModelPullHistoryList) return;
     const attempts = Array.isArray(jobs) ? jobs.slice(0, 10) : [];
     managedModelPullHistory.hidden = attempts.length === 0;
-    managedModelPullHistoryList.replaceChildren();
-
-    for (const job of attempts) {
-        const row = document.createElement("div");
-        row.className = "capability-row";
-        row.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px;margin:7px 0";
-
-        const details = document.createElement("div");
-        details.style.cssText = "min-width:0;flex:1";
-        const heading = document.createElement("strong");
-        heading.textContent = String(job.model || "Unknown model") + " · " + String(job.status || "unknown");
-        details.appendChild(heading);
-
-        const progress = job.progress && typeof job.progress === "object" ? job.progress : {};
-        const total = Number(progress.total);
-        const completed = Number(progress.completed);
-        const percent = progress.completed !== null && progress.completed !== undefined &&
-            Number.isFinite(total) && total > 0 && Number.isFinite(completed)
-            ? " · " + Math.max(0, Math.min(100, completed / total * 100)).toFixed(1) + "%"
-            : "";
-        const timestamp = job.finished_at || job.updated_at || job.created_at;
-        const parsedTimestamp = parseHouseUiTimestamp(timestamp)?.getTime() ?? NaN;
-        const dateLabel = Number.isFinite(parsedTimestamp)
-            ? formatHouseUiDateTime(parsedTimestamp)
-            : "Time unavailable";
-        const meta = document.createElement("div");
-        meta.style.cssText = "color:var(--house-muted);font-size:.76rem;margin-top:3px";
-        meta.textContent = dateLabel + percent;
-        details.appendChild(meta);
-
-        if (job.error) {
-            const diagnostic = document.createElement("div");
-            diagnostic.style.cssText = "color:var(--house-muted);font-size:.76rem;line-height:1.4;margin-top:4px;overflow-wrap:anywhere";
-            const message = String(job.error);
-            diagnostic.textContent = message.length > 320 ? message.slice(0, 317) + "…" : message;
+    updateHouseUiSurface(managedModelPullHistoryList, () => {
+        const wanted = new Set();
+        attempts.forEach((job, index) => {
+            if (!job || typeof job.id !== "string") return;
+            wanted.add(job.id);
+            let row = managedModelPullHistoryRows.get(job.id);
+            if (!row) {
+                row = document.createElement("div");
+                row.className = "capability-row";
+                row.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px;margin:7px 0";
+                const details = document.createElement("div");
+                details.style.cssText = "min-width:0;flex:1";
+                const heading = document.createElement("strong");
+                const meta = document.createElement("div");
+                meta.style.cssText = "color:var(--house-muted);font-size:.76rem;margin-top:3px";
+                const diagnostic = document.createElement("div");
+                diagnostic.style.cssText = "color:var(--house-muted);font-size:.76rem;line-height:1.4;margin-top:4px;overflow-wrap:anywhere";
+                details.append(heading, meta, diagnostic);
+                const actions = document.createElement("div");
+                actions.className = "managed-model-pull-history-actions";
+                row.append(details, actions);
+                row._houseParts = { heading, meta, diagnostic, actions };
+                managedModelPullHistoryRows.set(job.id, row);
+            }
+            row._houseJob = job;
+            const { heading, meta, diagnostic, actions } = row._houseParts;
+            setHouseUiText(heading, String(job.model || "Unknown model") + " · " + String(job.status || "unknown"));
+            const progress = job.progress && typeof job.progress === "object" ? job.progress : {};
+            const total = Number(progress.total);
+            const completed = Number(progress.completed);
+            const percent = progress.completed !== null && progress.completed !== undefined &&
+                Number.isFinite(total) && total > 0 && Number.isFinite(completed)
+                ? " · " + Math.max(0, Math.min(100, completed / total * 100)).toFixed(1) + "%"
+                : "";
+            const timestamp = job.finished_at || job.updated_at || job.created_at;
+            const parsedTimestamp = parseHouseUiTimestamp(timestamp)?.getTime() ?? NaN;
+            const dateLabel = Number.isFinite(parsedTimestamp)
+                ? formatHouseUiDateTime(parsedTimestamp) : "Time unavailable";
+            setHouseUiText(meta, dateLabel + percent);
+            const message = job.error ? String(job.error) : "";
+            setHouseUiText(diagnostic, message.length > 320 ? message.slice(0, 317) + "…" : message);
             diagnostic.title = message;
-            details.appendChild(diagnostic);
-        }
+            diagnostic.hidden = !message;
 
-        row.appendChild(details);
-        if (["failed", "cancelled", "interrupted"].includes(job.status)) {
-            const retry = document.createElement("button");
-            retry.type = "button";
-            retry.className = "btn btn-secondary";
-            retry.textContent = "Retry";
-            retry.setAttribute("aria-label", "Retry download of " + String(job.model || "this model"));
-            retry.disabled = isManagedModelPullActive(managedModelPullJob) || managedModelPullRequestInFlight;
-            retry.addEventListener("click", () => {
-                managedModelNameInput.value = job.model || "";
-                void startManagedModelPull(job.model);
-            });
-            row.appendChild(retry);
-        }
+            const retryable = ["failed", "cancelled", "interrupted"].includes(job.status);
+            let retry = actions.querySelector("button[data-retry-model]");
+            if (retryable && !retry) {
+                retry = document.createElement("button");
+                retry.type = "button";
+                retry.className = "btn btn-secondary";
+                retry.dataset.retryModel = "true";
+                retry.addEventListener("click", () => {
+                    const latest = retry.closest(".capability-row")?._houseJob;
+                    if (!latest) return;
+                    managedModelNameInput.value = latest.model || "";
+                    void startManagedModelPull(latest.model);
+                });
+                actions.appendChild(retry);
+            } else if (!retryable && retry) {
+                retry.remove();
+                retry = null;
+            }
+            if (retry) {
+                setHouseUiText(retry, "Retry");
+                retry.setAttribute("aria-label", "Retry download of " + String(job.model || "this model"));
+                retry.disabled = isManagedModelPullActive(managedModelPullJob) || managedModelPullRequestInFlight;
+            }
 
-        managedModelPullHistoryList.appendChild(row);
-    }
+            const current = managedModelPullHistoryList.children[index] || null;
+            if (current !== row) managedModelPullHistoryList.insertBefore(row, current);
+        });
+        for (const [id, row] of managedModelPullHistoryRows) {
+            if (wanted.has(id)) continue;
+            row.remove();
+            managedModelPullHistoryRows.delete(id);
+        }
+        if (!attempts.length) managedModelPullHistoryList.textContent = "";
+    });
 }
 
 function rememberManagedModelPullJob(job) {
@@ -4099,7 +4215,7 @@ function createResidentListItem(resident) {
     };
 }
 
-function updateResidentListItem(resident) {
+function updateResidentListItemNow(resident) {
     if (!resident || !resident.id) return;
     if (currentAccessRole === "user" && resident.sidebar_visible === false) return;
 
@@ -4183,12 +4299,24 @@ function updateResidentListItem(resident) {
     return entry;
 }
 
+
+function updateResidentListItem(resident) {
+    if (!resident?.id) return null;
+    const existing = residentListItemCache.get(resident.id);
+    if (!existing) return updateResidentListItemNow(resident);
+    updateHouseUiSurface(existing.item, () => {
+        const latest = residents.find(item => item.id === resident.id) || resident;
+        updateResidentListItemNow(latest);
+    });
+    return existing;
+}
+
 /**
  * Render the resident sidebar while retaining stable card and recovery-panel
  * DOM nodes. Live lifecycle events must not replace a user's current text
  * selection inside an expanded recovery panel.
  */
-function renderResidentList() {
+function renderResidentListNow() {
     updateWorkspaceHeader();
 
     if (residents.length === 0) {
@@ -4225,6 +4353,10 @@ function renderResidentList() {
         residentListItemCache.delete(residentId);
     }
 }
+function renderResidentList() {
+    return updateHouseUiSurface(residentList, renderResidentListNow);
+}
+
 function updateResidentLiveActivity(residentId, status) {
     if (typeof residentId !== "string") return;
     const previous = residentLifecycleStates.get(residentId) || {};
@@ -5364,7 +5496,12 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
         if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
         const summary = result.data?.summary || {};
         const invocations = Array.isArray(result.data?.invocations) ? result.data.invocations : [];
-        inferenceUsageSummary.textContent = `${formatUsageNumber(summary.invocation_count)} inferences · ${formatUsageNumber(summary.total_tokens)} tokens · avg first content ${formatUsageDuration(summary.average_time_to_first_content_ms)}`;
+        const snapshotSignature = JSON.stringify({ summary, invocations });
+        if (inferenceUsageSnapshotSignatures.get(residentId) === snapshotSignature) return;
+        updateHouseUiSurface(inferenceUsagePanel, () => {
+            if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
+            inferenceUsageSnapshotSignatures.set(residentId, snapshotSignature);
+        setHouseUiText(inferenceUsageSummary, `${formatUsageNumber(summary.invocation_count)} inferences · ${formatUsageNumber(summary.total_tokens)} tokens · avg first content ${formatUsageDuration(summary.average_time_to_first_content_ms)}`);
         inferenceUsageMetrics.replaceChildren();
         appendUsageMetric("Completed", formatUsageNumber(summary.completed_count));
         appendUsageMetric("Failed", formatUsageNumber(summary.failed_count));
@@ -5391,11 +5528,15 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
                 inferenceUsageHistory.appendChild(row);
             }
         }
+        });
     } catch (error) {
         if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
-        inferenceUsageSummary.textContent = `Usage unavailable: ${error.message}`;
-        inferenceUsageMetrics.replaceChildren();
-        inferenceUsageHistory.replaceChildren();
+        updateHouseUiSurface(inferenceUsagePanel, () => {
+            setHouseUiText(inferenceUsageSummary, "Usage unavailable: " + error.message);
+            inferenceUsageMetrics.replaceChildren();
+            inferenceUsageHistory.replaceChildren();
+            inferenceUsageSnapshotSignatures.delete(residentId);
+        });
     }
 }
 
@@ -5579,7 +5720,7 @@ function renderResidentPaletteReview(proposal, residentId, revision) {
     }
 }
 
-function renderResidentPaletteLibrary(entries, residentId, revision) {
+function renderResidentPaletteLibraryNow(entries, residentId, revision) {
     const wasOpen = paletteLibraryToggle?.getAttribute("aria-expanded") === "true";
     paletteLibraryPopover?.replaceChildren();
     const library = Array.isArray(entries) ? entries : [];
@@ -5731,6 +5872,20 @@ function renderResidentPaletteLibrary(entries, residentId, revision) {
     }
     paletteLibraryPopover.appendChild(panel);
     setPaletteLibraryPopoverOpen(wasOpen);
+}
+
+
+let paletteLibraryRenderSignature = null;
+function renderResidentPaletteLibrary(entries, residentId, revision) {
+    const library = Array.isArray(entries) ? entries : [];
+    const available = library.length > 0 && residentId === selectedResidentId && revision === residentSelectionRevision;
+    const signature = JSON.stringify({ residentId, revision, available, library });
+    if (signature === paletteLibraryRenderSignature) return;
+    updateHouseUiSurface(paletteLibraryPopover, () => {
+        if (residentId !== selectedResidentId || revision !== residentSelectionRevision) return;
+        paletteLibraryRenderSignature = signature;
+        renderResidentPaletteLibraryNow(library, residentId, revision);
+    });
 }
 
 /**
@@ -6413,6 +6568,12 @@ function describeToolUseCall(call, residentName) {
 }
 
 function renderToolUseGroupElement(group, calls, residentName) {
+    return updateHouseUiSurface(group, () =>
+        renderToolUseGroupElementNow(group, calls, residentName)
+    );
+}
+
+function renderToolUseGroupElementNow(group, calls, residentName) {
     const orderedCalls = [...calls].sort((left, right) => {
         const leftTime = parseHouseUiTimestamp(left.created_at)?.getTime() ?? NaN;
         const rightTime = parseHouseUiTimestamp(right.created_at)?.getTime() ?? NaN;
@@ -6428,56 +6589,94 @@ function renderToolUseGroupElement(group, calls, residentName) {
     }
 
     group.classList.add("tool-use-group");
-    group.dataset.toolCallId = latest.call_id || latest.callId || "";
-    if (latest.turn_id) group.dataset.toolTurnId = latest.turn_id;
-    group.title = latest.error ? String(latest.error) : "Tool activity · latest call";
+    const turnId = latest.turn_id || group.dataset.toolTurnId || "";
+    const callId = latest.call_id || latest.callId || "";
+    if (group.dataset.toolCallId !== callId) group.dataset.toolCallId = callId;
+    if (turnId && group.dataset.toolTurnId !== turnId) group.dataset.toolTurnId = turnId;
+    const title = latest.error ? String(latest.error) : "Tool activity · latest call";
+    if (group.title !== title) group.title = title;
 
-    let summary = group.querySelector("summary");
-    if (!summary) summary = document.createElement("summary");
-    summary.className = "tool-use-group-summary";
-    summary.replaceChildren();
+    let summary = group.querySelector(":scope > summary");
+    if (!summary) {
+        summary = document.createElement("summary");
+        summary.className = "tool-use-group-summary";
+        const latestLabel = document.createElement("span");
+        latestLabel.className = "tool-use-group-latest";
+        const count = document.createElement("span");
+        count.className = "tool-use-group-count";
+        summary.append(latestLabel, count);
+        group.insertBefore(summary, group.firstChild);
+    }
+    const latestLabel = summary.querySelector(".tool-use-group-latest");
+    const count = summary.querySelector(".tool-use-group-count");
+    const latestText = describeToolUseCall(latest, residentName);
+    const countText = orderedCalls.length === 1 ? "1 call" : orderedCalls.length + " calls";
+    if (latestLabel) setHouseUiText(latestLabel, latestText);
+    if (count) setHouseUiText(count, countText);
+    summary.setAttribute("aria-label", latestText + ". " + countText + ". Expand to inspect tool activity.");
 
-    const latestLabel = document.createElement("span");
-    latestLabel.className = "tool-use-group-latest";
-    latestLabel.textContent = describeToolUseCall(latest, residentName);
-    const count = document.createElement("span");
-    count.className = "tool-use-group-count";
-    count.textContent = orderedCalls.length === 1 ? "1 call" : `${orderedCalls.length} calls`;
-    summary.setAttribute("aria-label", `${latestLabel.textContent}. ${count.textContent}. Expand to inspect tool activity.`);
-    summary.append(latestLabel, count);
+    let callList = group.querySelector(":scope > .tool-use-group-calls");
+    if (!callList) {
+        callList = document.createElement("div");
+        callList.className = "tool-use-group-calls";
+        group.appendChild(callList);
+    }
+    const rows = new Map([...callList.children]
+        .filter(row => row.dataset.toolCallId)
+        .map(row => [row.dataset.toolCallId, row]));
+    const retained = new Set();
 
-    let callList = group.querySelector(".tool-use-group-calls");
-    if (!callList) callList = document.createElement("div");
-    callList.className = "tool-use-group-calls";
-    callList.replaceChildren();
     for (const call of [...orderedCalls].reverse()) {
-        const row = document.createElement("div");
-        row.className = "tool-use-call";
+        const id = String(call.call_id || call.callId || "");
+        if (!id) continue;
+        retained.add(id);
+        let row = rows.get(id);
+        if (!row) {
+            row = document.createElement("div");
+            row.className = "tool-use-call";
+            row.dataset.toolCallId = id;
+            const label = document.createElement("div");
+            label.className = "tool-use-call-label";
+            row.appendChild(label);
+        }
+
         row.dataset.status = String(call.status || "unknown");
+        const label = row.querySelector(".tool-use-call-label");
+        if (label) setHouseUiText(label, describeToolUseCall(call, residentName));
 
-        const label = document.createElement("div");
-        label.className = "tool-use-call-label";
-        label.textContent = describeToolUseCall(call, residentName);
-        row.appendChild(label);
-
-        const rawTarget = call.display_target || call.displayTarget || "";
-        const target = typeof rawTarget === "string" ? rawTarget.trim() : "";
-        if (target) {
-            const targetLine = document.createElement("div");
+        let targetLine = row.querySelector(".tool-use-call-target");
+        const target = typeof (call.display_target || call.displayTarget || "") === "string"
+            ? String(call.display_target || call.displayTarget || "").trim() : "";
+        if (target && !targetLine) {
+            targetLine = document.createElement("div");
             targetLine.className = "tool-use-call-target";
-            targetLine.textContent = target;
             row.appendChild(targetLine);
         }
-        if (call.error) {
-            const errorLine = document.createElement("div");
+        if (!target && targetLine) targetLine.remove();
+        else if (targetLine) setHouseUiText(targetLine, target);
+
+        let errorLine = row.querySelector(".tool-use-call-error");
+        const error = call.error ? String(call.error) : "";
+        if (error && !errorLine) {
+            errorLine = document.createElement("div");
             errorLine.className = "tool-use-call-error";
-            errorLine.textContent = String(call.error);
             row.appendChild(errorLine);
         }
-        callList.appendChild(row);
+        if (!error && errorLine) errorLine.remove();
+        else if (errorLine) setHouseUiText(errorLine, error);
+
+        const current = callList.children[[...callList.children].indexOf(row)] || null;
+        if (current !== row) callList.insertBefore(row, current);
     }
 
-    group.replaceChildren(summary, callList);
+    for (const row of [...callList.children]) {
+        if (!retained.has(row.dataset.toolCallId)) row.remove();
+    }
+    const desiredChildren = [summary, callList];
+    desiredChildren.forEach((child, index) => {
+        const current = group.children[index] || null;
+        if (current !== child) group.insertBefore(child, current);
+    });
 }
 
 function renderToolCallNotice(call) {
@@ -8810,6 +9009,7 @@ const closeToolApprovalsBtn = document.getElementById("closeToolApprovalsBtn");
 const toolApprovalsList = document.getElementById("toolApprovalsList");
 const toolApprovalsStatus = document.getElementById("toolApprovalsStatus");
 let toolApprovalRefreshTimer = null;
+let toolApprovalRenderSignature = null;
 
 async function loadToolApprovals() {
     if (!toolApprovalsList) return;
@@ -8819,6 +9019,23 @@ async function loadToolApprovals() {
         if (!response.ok || !result.success) throw new Error(result.error || "Could not load pending tool requests");
         toolApprovalsList.replaceChildren();
         const pending = Array.isArray(result.data) ? result.data : [];
+        const signature = JSON.stringify(pending);
+        if (signature === toolApprovalRenderSignature) {
+            setHouseUiText(toolApprovalsStatus, pending.length
+                ? pending.length + " request(s) awaiting a decision. Requests expire automatically."
+                : "");
+            return;
+        }
+        if (houseUiSurfaceIsInUse(toolApprovalsList)) {
+            updateHouseUiSurface(toolApprovalsList, () => {
+                if (signature !== toolApprovalRenderSignature) {
+                    toolApprovalRenderSignature = null;
+                    void loadToolApprovals();
+                }
+            });
+            return;
+        }
+        toolApprovalRenderSignature = signature;
         if (!pending.length) {
             toolApprovalsList.textContent = "There are no pending resident tool requests.";
             toolApprovalsStatus.textContent = "";
