@@ -1363,9 +1363,31 @@ export class HouseTextResidentRuntime {
       finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
+    const timeoutSource = typeof options.timeout_source === 'string' && options.timeout_source.trim()
+      ? options.timeout_source.trim().slice(0, 80) : 'unspecified';
+    const timeoutDiagnostics = Object.freeze({
+      configured_timeout_ms: Number.isSafeInteger(options.timeout) ? options.timeout : null,
+      effective_timeout_ms: turnTimeoutMs,
+      timeout_source: timeoutSource,
+      deadline_at: deadlineAt,
+    });
+    if (turnTimeoutMs !== null) {
+      houseDebug.log('runtime', 'turn_deadline_configured', {
+        turn_id: turnId,
+        resident_id: residentId,
+        ...timeoutDiagnostics,
+      });
+    }
     const turnTimeout = turnTimeoutMs !== null ? setTimeout(() => {
       const timeoutError = new Error(`House turn exceeded its ${turnTimeoutMs}ms execution deadline`);
       timeoutError.code = 'house_turn_timeout';
+      timeoutError.houseRuntimeDeadlineExceeded = true;
+      timeoutError.houseRuntimeTimeout = timeoutDiagnostics;
+      houseDebug.error('runtime', 'turn_deadline_exceeded', timeoutError, {
+        turn_id: turnId,
+        resident_id: residentId,
+        ...timeoutDiagnostics,
+      });
       turnController.abort(timeoutError);
     }, turnTimeoutMs) : null;
     let inferenceInvocations = 0;
@@ -2199,6 +2221,25 @@ export class HouseTextResidentRuntime {
         // successful segments and receive a new durable inference request ID.
         inferenceInvocations += 1;
         if (invocationError) {
+          const abortReason = turnSignal.aborted ? turnSignal.reason : null;
+          if (abortReason?.houseRuntimeCancelled === true &&
+              invocationError.code !== 'inference_cancellation_unconfirmed' &&
+              invocationError.cancellationConfirmed !== false) {
+            throw abortReason;
+          }
+          if (turnController.signal.aborted &&
+              turnController.signal.reason?.code === 'house_turn_timeout' &&
+              invocationError.code !== 'inference_cancellation_unconfirmed' &&
+              invocationError.cancellationConfirmed !== false) {
+            const timeoutError = turnController.signal.reason;
+            timeoutError.cancellationConfirmed =
+              invocationError.cancellationConfirmed === true ||
+              invocationError.code === 'inference_cancelled_before_dispatch';
+            timeoutError.retryable = timeoutError.cancellationConfirmed === true;
+            timeoutError.inference_request_id = nextRequestId;
+            timeoutError.inference_invocations = inferenceInvocations;
+            throw timeoutError;
+          }
           // A context-window rejection occurs before provider output is
           // committed. Compact only complete prior tool exchanges and retry
           // only when this failed step emitted no text or tool calls; never
@@ -2348,7 +2389,67 @@ export class HouseTextResidentRuntime {
         }
         consecutiveStreamResumeAttempts = 0;
         if (result.status !== 'completed') {
-          throw new Error('House text inference did not complete');
+          const terminal = result.terminal || null;
+          const terminalReason = typeof terminal?.data?.reason === 'string'
+            ? terminal.data.reason : 'House inference was cancelled';
+          const cancellationConfirmed = terminal?.data?.confirmed === true;
+          const abortReason = turnSignal.aborted ? turnSignal.reason : null;
+          if (abortReason?.houseRuntimeCancelled === true && cancellationConfirmed) {
+            abortReason.inference_request_id = nextRequestId;
+            abortReason.inference_invocations = inferenceInvocations;
+            throw abortReason;
+          }
+
+          const turnDeadlineExpired = turnController.signal.aborted &&
+              turnController.signal.reason?.code === 'house_turn_timeout' ||
+            (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs &&
+              /deadline exceeded/i.test(terminalReason));
+          if (turnDeadlineExpired) {
+            const timeoutError = turnController.signal.reason?.code === 'house_turn_timeout'
+              ? turnController.signal.reason
+              : new Error(`House turn exceeded its ${timeoutDiagnostics.effective_timeout_ms ?? 'configured'}ms execution deadline`);
+            timeoutError.code = 'house_turn_timeout';
+            timeoutError.houseRuntimeDeadlineExceeded = true;
+            timeoutError.houseRuntimeTimeout = timeoutDiagnostics;
+            timeoutError.cancellationConfirmed = cancellationConfirmed;
+            timeoutError.retryable = cancellationConfirmed;
+            timeoutError.inference_request_id = nextRequestId;
+            timeoutError.inference_invocations = inferenceInvocations;
+            timeoutError.inference_terminal_reason = terminalReason;
+            timeoutError.inferenceResult = Object.freeze({
+              status: result.status,
+              terminal,
+              events: Object.freeze([...(result.events || [])]),
+            });
+            throw timeoutError;
+          }
+
+          if (!cancellationConfirmed) {
+            const uncertain = new Error(terminalReason);
+            uncertain.code = 'inference_cancellation_unconfirmed';
+            uncertain.cancellationConfirmed = false;
+            uncertain.houseRuntimeOutcomeUncertain = true;
+            uncertain.houseRuntimeProviderOutcomeUncertain = true;
+            uncertain.inference_request_id = nextRequestId;
+            uncertain.inferenceResult = Object.freeze({
+              status: result.status,
+              terminal,
+              events: Object.freeze([...(result.events || [])]),
+            });
+            throw uncertain;
+          }
+
+          const cancelled = new Error(terminalReason);
+          cancelled.code = 'inference_cancelled';
+          cancelled.cancellationConfirmed = true;
+          cancelled.inference_request_id = nextRequestId;
+          cancelled.inference_invocations = inferenceInvocations;
+          cancelled.inferenceResult = Object.freeze({
+            status: result.status,
+            terminal,
+            events: Object.freeze([...(result.events || [])]),
+          });
+          throw cancelled;
         }
         if (responseRecoveryAttempt) {
           const visibleOutputCharacters = invocationContent.join('').length;
