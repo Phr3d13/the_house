@@ -31,6 +31,86 @@ test('runtime event journal migration creates the table and supports ordered rep
   });
 });
 
+test('journal retention preserves the latest terminal event until restart snapshot evaluation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-event-retention-'));
+  const storage = new DatabaseStorage(join(dir, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    if (storage.db) await storage.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const residentId = 'retained-snapshot-resident';
+  storage.createResident({
+    id: residentId,
+    name: 'Retention Resident',
+    system_prompt: 'Test restart snapshot retention',
+    state: {},
+  });
+  const terminalEvent = {
+    schema_version: 1,
+    event_id: 'retained-terminal-event',
+    type: 'turn.completed',
+    turn_id: 'retained-terminal-turn',
+    resident_id: residentId,
+    occurred_at: new Date().toISOString(),
+    source: { kind: 'house', adapter_id: 'retention-test' },
+    data: {},
+  };
+  const db = storage.getDatabase();
+  db.prepare(`
+    INSERT INTO house_runtime_events
+      (cursor,event_id,turn_id,resident_id,event_scope,conversation_id,event_type,payload)
+    VALUES (1,?,?,?,?,?,?,?)
+  `).run(
+    terminalEvent.event_id,
+    terminalEvent.turn_id,
+    residentId,
+    'runtime',
+    null,
+    terminalEvent.type,
+    JSON.stringify(terminalEvent),
+  );
+  db.prepare(`
+    INSERT INTO house_runtime_events
+      (cursor,event_id,turn_id,resident_id,event_scope,conversation_id,event_type,payload)
+    VALUES (100001,'retention-noise-event','noise-turn','noise-resident','runtime',NULL,'turn.progress',?)
+  `).run(JSON.stringify({
+    schema_version: 1, event_id: 'retention-noise-event', type: 'turn.progress',
+    turn_id: 'noise-turn', resident_id: 'noise-resident', data: {},
+  }));
+
+  storage.appendHouseRuntimeEvent({
+    schema_version: 1,
+    event_id: 'retention-trigger-event',
+    type: 'turn.started',
+    turn_id: 'retention-trigger-turn',
+    resident_id: 'retention-trigger-resident',
+    data: {},
+  });
+
+  assert.deepEqual(
+    storage.listResidentSnapshotEventsNeedingReview().map(event => event.event_id),
+    [terminalEvent.event_id],
+    'the latest unreviewed terminal event remains available even after rolling retention',
+  );
+
+  storage.advanceResidentSnapshotEvaluationCursor(residentId, 1);
+  storage.appendHouseRuntimeEvent({
+    schema_version: 1,
+    event_id: 'retention-second-trigger',
+    type: 'turn.started',
+    turn_id: 'retention-second-trigger-turn',
+    resident_id: 'retention-trigger-resident',
+    data: {},
+  });
+  assert.deepEqual(
+    storage.getHouseRuntimeEventsByIds([terminalEvent.event_id], residentId),
+    [],
+    'the terminal event can be pruned after its snapshot cursor is evaluated',
+  );
+});
+
 test('legacy partial stream text is migrated into append-only chunks on upgrade', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'house-stream-chunk-upgrade-'));
   const databasePath = join(dir, 'house.db');
