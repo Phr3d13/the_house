@@ -36,6 +36,24 @@ function storageWithLifecycle(lifecycle, extra = {}) {
   };
 }
 
+test('social direct-message attempts missing a conversation ID are provably not executed', () => {
+  const call = mutation('house_social_messages', {
+    action: 'send_message',
+    other_actor_kind: 'resident',
+    other_actor_id: 'resident-social-recovery',
+    content: 'This cannot be delivered without a conversation ID.',
+  }, { error: 'A direct conversation ID is required' });
+
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(call, null, { turn }),
+    CLASS.NOT_EXECUTED,
+  );
+  assert.equal(
+    requiresCapabilityRecoveryReview(call, turn.status, null, { turn }),
+    false,
+  );
+});
+
 test('intention mutations reconcile from the exact resident decision and turn identity', () => {
   const intention = {
     id: 'intention-1',
