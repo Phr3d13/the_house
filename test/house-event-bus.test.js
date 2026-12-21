@@ -99,6 +99,53 @@ test('durable event bus assigns a global cursor and replays events in journal or
   assert.equal(bus.replayAfter(2).events.length, 0);
 });
 
+test('House event bus backpressures publishers while a full batch is draining', async () => {
+  const batches = [];
+  const storage = {
+    appendHouseEventsBatch(events) {
+      batches.push(events);
+      let cursor = batches.slice(0, -1).reduce((sum, batch) => sum + batch.length, 0);
+      return events.map(() => ({ persisted: true, stream_cursor: ++cursor }));
+    },
+  };
+  const bus = new HouseEventBus({ storage });
+  let releaseFirstDelivery;
+  const firstDeliveryGate = new Promise(resolve => { releaseFirstDelivery = resolve; });
+  let firstDeliveryStarted = false;
+  bus.subscribe(async value => {
+    if (value.event_id === 'turn-1:1') {
+      firstDeliveryStarted = true;
+      await firstDeliveryGate;
+    }
+  });
+
+  const firstBatch = Array.from({ length: 64 }, (_, index) =>
+    bus.publish({ ...event, event_id: `turn-1:${index + 1}`, sequence: index + 1 }),
+  );
+  for (let attempt = 0; attempt < 100 && !firstDeliveryStarted; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  assert.equal(firstDeliveryStarted, true);
+  assert.equal(batches.length, 1);
+
+  const queuedBatch = Array.from({ length: 64 }, (_, index) =>
+    bus.publish({ ...event, event_id: `turn-2:${index + 1}`, turn_id: 'turn-2', sequence: index + 1 }),
+  );
+  let overflowResolved = false;
+  const overflow = bus.publish({
+    ...event, event_id: 'turn-3:1', turn_id: 'turn-3', sequence: 1,
+  }).then(() => { overflowResolved = true; });
+  await new Promise(resolve => setTimeout(resolve, 12));
+  assert.equal(overflowResolved, false,
+    'publishers beyond the pending batch budget wait instead of growing RAM without limit');
+  assert.equal(batches.length, 1, 'the next batch waits for the active delivery batch');
+
+  releaseFirstDelivery();
+  await Promise.all([...firstBatch, ...queuedBatch, overflow]);
+  await bus.flush();
+  assert.equal(batches.length, 3);
+});
+
 test('House event bus coalesces concurrent publications into one durable batch', async () => {
   const batches = [];
   const storage = {
