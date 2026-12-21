@@ -323,7 +323,7 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
     const durableRun = storage.db.prepare(
       'SELECT stage_results FROM memory_dreaming_runs WHERE resident_id = ?',
     ).get('resident-a');
-    const desireStage = JSON.parse(durableRun.stage_results)
+    const desireStage = JSON.parse(durableRun.stage_results).stages
       .find(stage => stage.stage === 'identify_desires');
     assert.equal(desireStage.attempt_count, 2);
     assert.equal(
