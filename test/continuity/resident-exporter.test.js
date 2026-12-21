@@ -19,6 +19,7 @@ async function fixture(t) {
   db.prepare('INSERT INTO house_social_instance VALUES (?, ?)').run('primary', 'source-house');
   const all = [...new Set(Object.values(RESIDENT_STATE_EXPORT_COLLECTIONS).flat())];
   const columns = {
+    memories: ['id','resident_id','type','content','metadata','created_at','status','revision','updated_at'],
     residents: ['id','name','system_prompt','state','created_at'],
     conversations: ['id','resident_id','summary','created_at','kind','updated_at'],
     conversation_messages: ['id','conversation_id','role','content','metadata','created_at'],
