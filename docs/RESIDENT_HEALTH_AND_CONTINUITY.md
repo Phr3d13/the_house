@@ -144,6 +144,12 @@ Owner escalation is appropriate only when:
 
 The escalation should state the observed evidence, what House already did, what remains blocked, and the exact external action needed. Routine retries, stale queue entries, model stream failures, and recoverable internal errors should not create owner tasks.
 
+## Restart-boundary continuity snapshots
+
+Semantic resident snapshots are a bridge across House restarts, not a live memory-maintenance loop. The coordinator performs one startup catch-up pass against the durable event cursor, coalesces the prior run's unprocessed terminal activity per resident, and then remains dormant. It does not subscribe to live turn/lifecycle events, snapshot after ordinary work slices, or retry deferred generation while House is running. Pending snapshot requests stay durable and become eligible again at the next House start. Explicit durable work checkpoints and turn/event journals remain the authoritative state during normal operation.
+
+This keeps routine resident activity in its native ledgers and avoids competing with active residents for inference merely to repeatedly summarize their latest work. A graceful or unclean restart is the boundary at which semantic continuity is reconciled.
+
 ## Implementation sequence
 
 1. **Lifecycle terminal semantics (implemented in this batch):** house_rest is a terminal native-runtime control. House records rest, stops the current inference chain, returns a deterministic acknowledgment, completes the House conversation turn, and does not execute later calls in that model tool batch. Pending work remains durable. The UI clears the live-turn state and displays resident-chosen rest even when scheduled autonomy is disabled.
