@@ -69,6 +69,17 @@ export class HouseEventBus {
     if (typeof serialized !== 'string') throw new TypeError('House events must be JSON serializable');
     const bytes = Buffer.byteLength(serialized, 'utf8');
 
+    // A flush owns the active batch while subscribers are notified. Do not let
+    // another burst accumulate behind it without limit: wait for capacity, then
+    // retry admission. One individually oversized event is still allowed as a
+    // singleton batch so large legitimate domain events remain supported.
+    if (this.#flushPromise &&
+        (this.#pending.length >= EVENT_BATCH_MAX_EVENTS ||
+         (this.#pending.length > 0 && this.#pendingBytes + bytes > EVENT_BATCH_MAX_BYTES))) {
+      await this.#flushPromise.catch(() => {});
+      return this.publish(event);
+    }
+
     const result = new Promise((resolve, reject) => {
       this.#pending.push({ event, social, bytes, resolve, reject });
       this.#pendingBytes += bytes;
