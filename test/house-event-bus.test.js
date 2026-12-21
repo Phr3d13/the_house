@@ -99,6 +99,39 @@ test('durable event bus assigns a global cursor and replays events in journal or
   assert.equal(bus.replayAfter(2).events.length, 0);
 });
 
+test('House event bus coalesces concurrent publications into one durable batch', async () => {
+  const batches = [];
+  const storage = {
+    appendHouseEventsBatch(events) {
+      batches.push(events);
+      const firstCursor = batches.reduce((sum, batch) => sum + batch.length, 0) - events.length + 1;
+      return events.map((item, index) => ({
+        persisted: true,
+        stream_cursor: firstCursor + index,
+      }));
+    },
+  };
+  const bus = new HouseEventBus({ storage });
+  const received = [];
+  bus.subscribe(value => received.push(value));
+
+  const publications = [
+    bus.publish(event),
+    bus.publish({ ...event, event_id: 'turn-1:2', sequence: 2, type: 'turn.progress' }),
+    bus.publish({ ...event, event_id: 'turn-1:3', sequence: 3, type: 'turn.progress' }),
+  ];
+  const results = await Promise.all(publications);
+
+  assert.equal(bus.persistsAssistantStreamDeltas, true);
+  assert.equal(batches.length, 1, 'nearby publications should share one SQLite batch');
+  assert.deepEqual(batches[0].map(item => item.event_id), [
+    'turn-1:1', 'turn-1:2', 'turn-1:3',
+  ]);
+  assert.deepEqual(received.map(item => item.stream_cursor), [1, 2, 3]);
+  assert.deepEqual(results.map(item => item.stream_cursor), [1, 2, 3]);
+  assert.equal(await bus.flush(), true);
+});
+
 test('House event bus persists Social domain events without resident or turn identity', async () => {
   const rows = [];
   const storage = {
