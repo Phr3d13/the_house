@@ -36,9 +36,9 @@ const COLUMNS = Object.freeze({
   house_projects: ['id','owner_resident_id','title','description','status','shared_context','created_at','updated_at'],
   house_project_members: ['project_id','resident_id','role','joined_at'],
   house_agency_activity: ['id','resident_id','goal_id','task_id','activity_type','status','summary','details','created_at'],
-  house_work_runs: ['id','resident_id','conversation_id','title','objective','status','max_duration_ms','slice_timeout_ms','started_at','deadline_at','completed_slices','next_action','last_checkpoint_id','error','created_at','updated_at','finished_at','archived_at'],
+  house_work_runs: ['id','resident_id','conversation_id','title','objective','status','max_duration_ms','slice_timeout_ms','started_at','deadline_at','completed_slices','next_action','last_checkpoint_id','source_turn_id','last_turn_id','error','created_at','updated_at','finished_at','archived_at'],
   house_work_checkpoints: ['id','resident_id','goal_id','task_id','conversation_id','intent','completed_steps','findings','unresolved_questions','next_action','status','created_at','updated_at','work_item_id','checkpoint_version','source_event_ids','work_run_id','origin','created_by','source_turn_id'],
-  house_work_run_interjections: ['id','run_id','resident_id','content','status','created_at','delivered_at'],
+  house_work_run_interjections: ['id','run_id','resident_id','content','status','delivered_turn_id','created_at','delivered_at'],
   house_relationships: ['id','resident_a_id','resident_b_id','relationship_type','status','context','created_at','updated_at'],
   house_shared_conversations: ['id','title','created_by_resident_id','status','created_at','updated_at'],
   house_shared_conversation_members: ['conversation_id','resident_id','role','joined_at'],
@@ -182,8 +182,13 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
     result.house_relationships = rows(source.db, 'house_relationships',
       'resident_a_id IN (' + [...residentIds].map(() => '?').join(',') + ') AND resident_b_id IN (' + [...residentIds].map(() => '?').join(',') + ')',
       [...residentIds, ...residentIds]);
+    const memberSharedRows = rows(source.db, 'house_shared_conversation_members',
+      'resident_id IN (' + [...residentIds].map(() => '?').join(',') + ')', [...residentIds]);
+    const sharedCandidateIds = new Set(memberSharedRows.map(row => row.conversation_id));
     result.house_shared_conversations = rows(source.db, 'house_shared_conversations',
-      'created_by_resident_id IN (' + [...residentIds].map(() => '?').join(',') + ')', [...residentIds]);
+      'created_by_resident_id IN (' + [...residentIds].map(() => '?').join(',') + ')' +
+      (sharedCandidateIds.size ? ' OR id IN (' + [...sharedCandidateIds].map(() => '?').join(',') + ')' : ''),
+      [...residentIds, ...sharedCandidateIds]);
     const sharedIds = new Set(result.house_shared_conversations.map(row => row.id));
     if (sharedIds.size) {
       result.house_shared_conversation_members = rows(source.db, 'house_shared_conversation_members',
@@ -192,6 +197,21 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
       result.house_shared_messages = rows(source.db, 'house_shared_messages',
         'conversation_id IN (' + [...sharedIds].map(() => '?').join(',') + ')', [...sharedIds]);
     }
+
+    result.house_work_runs = result.house_work_runs.map(row => {
+      const active = ['queued', 'running', 'paused', 'blocked_uncertain'].includes(row.status);
+      return {
+        ...row,
+        status: active ? 'cancelled' : row.status,
+        error: active ? 'Source work was active during export; preserved as historical work requiring owner review.' : row.error,
+        finished_at: active ? (row.finished_at || new Date().toISOString()) : row.finished_at,
+      };
+    });
+    result.house_work_checkpoints = result.house_work_checkpoints.map(row => ({
+      ...row,
+      status: row.status === 'active' ? 'interrupted' : row.status,
+      source_event_ids: '[]',
+    }));
 
     // Sanitize JSON-bearing fields and strip operational turn state.
     for (const table of ['memories','memory_revisions','memory_links','house_tasks','house_projects','house_work_checkpoints','house_shared_messages']) {
