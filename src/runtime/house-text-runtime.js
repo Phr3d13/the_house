@@ -1363,6 +1363,7 @@ export class HouseTextResidentRuntime {
       finished, resolveFinished,
     };
     this.activeTurns.set(residentId, active);
+    let activeInferenceRequestId = null;
     const timeoutSource = typeof options.timeout_source === 'string' && options.timeout_source.trim()
       ? options.timeout_source.trim().slice(0, 80) : 'unspecified';
     const timeoutDiagnostics = Object.freeze({
@@ -1383,9 +1384,11 @@ export class HouseTextResidentRuntime {
       timeoutError.code = 'house_turn_timeout';
       timeoutError.houseRuntimeDeadlineExceeded = true;
       timeoutError.houseRuntimeTimeout = timeoutDiagnostics;
+      timeoutError.inference_request_id = activeInferenceRequestId;
       houseDebug.error('runtime', 'turn_deadline_exceeded', timeoutError, {
         turn_id: turnId,
         resident_id: residentId,
+        request_id: activeInferenceRequestId,
         ...timeoutDiagnostics,
       });
       turnController.abort(timeoutError);
@@ -2120,6 +2123,7 @@ export class HouseTextResidentRuntime {
             house_context: houseContext.measurement || null,
           });
         })();
+        activeInferenceRequestId = nextRequestId;
         houseDebug.log('context', 'context.inference_dispatched', {
           turn_id: turnId,
           resident_id: residentId,
@@ -2211,6 +2215,7 @@ export class HouseTextResidentRuntime {
           invocationError = error;
         } finally {
           active.inferenceInFlight = false;
+          activeInferenceRequestId = null;
           if (!turnSignal.aborted ||
               (result?.status === 'cancelled' && result?.terminal?.data?.confirmed === true)) {
             active.backendCancellationConfirmed = true;
