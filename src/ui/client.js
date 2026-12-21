@@ -501,6 +501,7 @@ const recoveryActionInFlight = new Set();
 const residentWorkRunStates = new Map();
 const residentWorkRunsOpen = new Set();
 const workRunControlInFlight = new Set();
+const residentListItemCache = new Map();
 
 let selectedResidentId = null;
 const doctorReports = new Map();
@@ -4039,11 +4040,159 @@ function updateSendButton() {
         : "Send a message to the selected resident.";
 }
 
+function residentLifecycleControlsSignature(state, busy) {
+    if (!state && !busy) return "empty";
+    return JSON.stringify({
+        owner_paused: state?.owner_paused === true,
+        owner_pause_reason: state?.owner_pause_reason || null,
+        system_paused: state?.system_paused === true,
+        system_pause_reason: state?.system_pause_reason || null,
+        reason: state?.reason || null,
+        last_system_pause_reason: state?.last_system_pause_reason || null,
+        rest_kind: state?.rest_kind || null,
+        rest_until: state?.rest_until || null,
+        current_action: state?.current_action?.summary || null,
+        phase: state?.phase || null,
+        pending_work_count: state?.pending_work_count ?? state?.pending_work?.length ?? null,
+        last_status: state?.last_status || null,
+        last_error: state?.last_error || null,
+        busy,
+    });
+}
+
+function createResidentListItem(resident) {
+    const item = document.createElement("div");
+    item.className = "resident-item";
+    item.dataset.residentId = resident.id;
+
+    const name = document.createElement("div");
+    name.className = "resident-name";
+    const status = document.createElement("div");
+    status.className = "resident-status";
+    const autonomy = document.createElement("div");
+    autonomy.className = "resident-autonomy";
+    const lifecycleControls = document.createElement("div");
+    lifecycleControls.className = "resident-lifecycle-controls-slot";
+    const workRunControls = document.createElement("div");
+    workRunControls.className = "resident-work-runs-slot";
+    const workRecoveryControls = document.createElement("div");
+    workRecoveryControls.className = "resident-work-recovery-slot";
+
+    item.append(name, status, autonomy, lifecycleControls, workRunControls, workRecoveryControls);
+    item.addEventListener("click", () => selectResident(resident.id));
+
+    return {
+        item,
+        name,
+        status,
+        autonomy,
+        lifecycleControls,
+        workRunControls,
+        workRecoveryControls,
+        lifecycleSignature: null,
+        workRunData: undefined,
+        workRunBusy: undefined,
+        workRunPauseSignature: undefined,
+        workRecoveryData: undefined,
+        workRecoveryBusy: undefined,
+        workRecoveryPauseSignature: undefined,
+    };
+}
+
+function updateResidentListItem(resident) {
+    if (!resident || !resident.id) return;
+    if (currentAccessRole === "user" && resident.sidebar_visible === false) return;
+
+    let entry = residentListItemCache.get(resident.id);
+    if (!entry) {
+        entry = createResidentListItem(resident);
+        residentListItemCache.set(resident.id, entry);
+    }
+
+    entry.item.classList.toggle("active", resident.id === selectedResidentId);
+    entry.name.textContent = resident.name || "Unnamed resident";
+
+    const lifecycleState = residentLifecycleStates.get(resident.id) || null;
+    const currentStatus = resident.status === "deactivated"
+        ? "Deactivated"
+        : resident.status && resident.status !== "active"
+            ? String(resident.status)
+            : residentLifecycleLabel(lifecycleState);
+    entry.status.textContent = currentStatus;
+    entry.status.title = residentLifecycleTitle(lifecycleState);
+    entry.status.hidden = !currentStatus;
+    entry.status.style.display = currentStatus ? "" : "none";
+
+    const autonomyEnabled = resident.autonomy?.enabled === true;
+    const nextWake = resident.autonomy?.next_wake_at
+        ? formatHouseUiDateTime(resident.autonomy.next_wake_at)
+        : null;
+    entry.autonomy.className = "resident-autonomy " + (autonomyEnabled ? "enabled" : "disabled");
+    entry.autonomy.textContent = "Autonomy: " + (autonomyEnabled ? "Enabled" : "Disabled");
+    entry.autonomy.title = autonomyEnabled
+        ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + nextWake : "")
+        : "Scheduled autonomy disabled";
+
+    if (currentAccessRole !== "user") {
+        const lifecycleSignature = residentLifecycleControlsSignature(
+            lifecycleState,
+            lifecycleControlInFlight.has(resident.id),
+        );
+        if (entry.lifecycleSignature !== lifecycleSignature) {
+            entry.lifecycleControls.replaceChildren();
+            appendResidentLifecycleControls(entry.lifecycleControls, resident);
+            entry.lifecycleSignature = lifecycleSignature;
+        }
+
+        const workRunData = residentWorkRunStates.get(resident.id) || null;
+        const workRunBusy = workRunControlInFlight.has(resident.id);
+        const workRunPauseSignature = String(lifecycleState?.owner_paused === true) + ":" +
+            String(lifecycleState?.system_paused === true);
+        if (entry.workRunData !== workRunData ||
+            entry.workRunBusy !== workRunBusy ||
+            entry.workRunPauseSignature !== workRunPauseSignature) {
+            entry.workRunControls.replaceChildren();
+            appendResidentWorkRunControls(entry.workRunControls, resident);
+            entry.workRunData = workRunData;
+            entry.workRunBusy = workRunBusy;
+            entry.workRunPauseSignature = workRunPauseSignature;
+        }
+
+        const workRecoveryData = residentWorkRecoveryStates.get(resident.id) || null;
+        const workRecoveryBusy = recoveryActionInFlight.has(resident.id);
+        const workRecoveryPauseSignature = String(lifecycleState?.owner_paused === true) + ":" +
+            String(lifecycleState?.system_paused === true);
+        if (entry.workRecoveryData !== workRecoveryData ||
+            entry.workRecoveryBusy !== workRecoveryBusy ||
+            entry.workRecoveryPauseSignature !== workRecoveryPauseSignature) {
+            entry.workRecoveryControls.replaceChildren();
+            appendResidentWorkRecoveryControls(entry.workRecoveryControls, resident);
+            entry.workRecoveryData = workRecoveryData;
+            entry.workRecoveryBusy = workRecoveryBusy;
+            entry.workRecoveryPauseSignature = workRecoveryPauseSignature;
+        }
+    } else {
+        entry.lifecycleControls.replaceChildren();
+        entry.workRunControls.replaceChildren();
+        entry.workRecoveryControls.replaceChildren();
+        entry.lifecycleSignature = null;
+        entry.workRunData = null;
+        entry.workRecoveryData = null;
+    }
+
+    return entry;
+}
+
+/**
+ * Render the resident sidebar while retaining stable card and recovery-panel
+ * DOM nodes. Live lifecycle events must not replace a user's current text
+ * selection inside an expanded recovery panel.
+ */
 function renderResidentList() {
     updateWorkspaceHeader();
-    residentList.innerHTML = "";
 
     if (residents.length === 0) {
+        residentListItemCache.clear();
         residentList.innerHTML = '<div style="padding: 16px; color: #888;">No residents yet. Click "+ Add Resident" to create one.</div>';
         return;
     }
@@ -4052,42 +4201,27 @@ function renderResidentList() {
         currentAccessRole === "user" || resident.sidebar_visible !== false,
     );
     if (visibleResidents.length === 0) {
-        residentList.textContent = residents.length
-            ? "No residents are visible in this sidebar. Open Resident Manager to show one."
-            : 'No residents yet. Click "+ Add Resident" to create one.';
+        residentListItemCache.clear();
+        residentList.textContent = "No residents are visible in this sidebar. Open Resident Manager to show one.";
         return;
     }
 
-    visibleResidents.forEach(resident => {
-        const residentItem = document.createElement("div");
-        residentItem.className = "resident-item";
-        if (resident.id === selectedResidentId) {
-            residentItem.classList.add("active");
+    const visibleIds = new Set();
+    visibleResidents.forEach((resident, index) => {
+        visibleIds.add(resident.id);
+        const entry = updateResidentListItem(resident);
+        const currentAtIndex = residentList.children[index] || null;
+        if (currentAtIndex !== entry.item) {
+            residentList.insertBefore(entry.item, currentAtIndex);
         }
-        const lifecycleState = residentLifecycleStates.get(resident.id) || null;
-        const currentStatus = resident.status === "deactivated"
-            ? "Deactivated"
-            : resident.status && resident.status !== "active"
-                ? String(resident.status)
-                : residentLifecycleLabel(lifecycleState);
-        const autonomyEnabled = resident.autonomy?.enabled === true;
-        const nextWake = resident.autonomy?.next_wake_at ? formatHouseUiDateTime(resident.autonomy.next_wake_at) : null;
-        residentItem.innerHTML = `
-            <div class="resident-name">${escapeHtml(resident.name)}</div>
-            ${currentStatus ? `<div class="resident-status" title="${escapeHtml(residentLifecycleTitle(lifecycleState))}">${escapeHtml(currentStatus)}</div>` : ""}
-            <div class="resident-autonomy ${autonomyEnabled ? "enabled" : "disabled"}" title="${autonomyEnabled ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + escapeHtml(nextWake) : "") : "Scheduled autonomy disabled"}">Autonomy: ${autonomyEnabled ? "Enabled" : "Disabled"}</div>
-        `;
-        if (currentAccessRole !== "user") {
-            appendResidentLifecycleControls(residentItem, resident);
-            appendResidentWorkRunControls(residentItem, resident);
-            appendResidentWorkRecoveryControls(residentItem, resident);
-        }
-        residentItem.addEventListener("click", () => selectResident(resident.id));
-        residentList.appendChild(residentItem);
     });
+
+    for (const [residentId, entry] of residentListItemCache) {
+        if (visibleIds.has(residentId)) continue;
+        entry.item.remove();
+        residentListItemCache.delete(residentId);
+    }
 }
-
-
 function updateResidentLiveActivity(residentId, status) {
     if (typeof residentId !== "string") return;
     const previous = residentLifecycleStates.get(residentId) || {};
@@ -4096,7 +4230,7 @@ function updateResidentLiveActivity(residentId, status) {
     if (status) next.live_turn_status = status;
     else delete next.live_turn_status;
     residentLifecycleStates.set(residentId, next);
-    renderResidentList();
+    updateResidentListItem(residents.find(resident => resident.id === residentId));
 }
 
 function describeSystemPauseReason(reason) {
@@ -7537,7 +7671,7 @@ function connectHouseEventStream() {
         if (typeof residentId !== "string" || !lifecycle || typeof lifecycle !== "object") return;
         const previous = residentLifecycleStates.get(residentId) || {};
         residentLifecycleStates.set(residentId, { ...previous, ...lifecycle });
-        renderResidentList();
+        updateResidentListItem(residents.find(resident => resident.id === residentId));
     });
 
     source.addEventListener("turn.started", event => {

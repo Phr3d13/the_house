@@ -106,3 +106,24 @@ test('resident manager offers explicit activation for deactivated residents', ()
   assert.match(activation, /Activation failed for/);
 });
 
+test('live resident lifecycle updates preserve stable recovery panel DOM and text selection', () => {
+  const renderStart = client.indexOf('function renderResidentList()');
+  const renderEnd = client.indexOf('\\nfunction updateResidentLiveActivity', renderStart);
+  const renderer = client.slice(renderStart, renderEnd);
+  assert.ok(renderStart >= 0 && renderEnd > renderStart);
+  assert.match(client, /const residentListItemCache = new Map\\(\\)/);
+  assert.match(renderer, /function createResidentListItem\\(resident\\)/);
+  assert.match(renderer, /function updateResidentListItem\\(resident\\)/);
+  assert.match(renderer, /workRecoveryControls\\.replaceChildren\\(\\)/);
+  assert.match(renderer, /entry\\.workRecoveryData !== workRecoveryData/);
+  assert.doesNotMatch(renderer, /residentList\\.innerHTML\\s*=\\s*["']["']/);
+
+  const liveStart = client.indexOf('function updateResidentLiveActivity(residentId, status)');
+  const liveEnd = client.indexOf('\\nfunction describeSystemPauseReason', liveStart);
+  const liveUpdater = client.slice(liveStart, liveEnd);
+  assert.match(liveUpdater, /updateResidentListItem\\(/);
+  assert.doesNotMatch(liveUpdater, /renderResidentList\\(\\)/);
+
+  assert.match(client, /residentLifecycleStates\\.set\\(residentId, \\{ \\.\\.\\.previous, \\.\\.\\.lifecycle \\}\\);\\s*updateResidentListItem\\(/);
+});
+
