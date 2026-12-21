@@ -4223,6 +4223,7 @@ export class HouseAPI {
           dispatch_state: result.data?.dispatch_state || 'not_reported',
           timeout_ms: timeout,
           timeout_source: timeoutSource,
+          inference_request_id: result.data?.inference_request_id || null,
           error_code: result.data?.error_code || null,
           retryable: result.data?.retryable === true,
           safe_to_retry: result.data?.safe_to_retry === true,
@@ -6483,6 +6484,9 @@ export class HouseAPI {
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
       this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
+        turn_id: turn.id,
+        resident_id: residentId,
+        ...(runtimeError.inference_request_id ? { inference_request_id: runtimeError.inference_request_id } : {}),
         error: failedTurn?.error || runtimeError.message || 'Resident runtime failed',
         error_code: runtimeError.code || 'runtime_failure',
         retryable: runtimeError.retryable === true,
@@ -6505,6 +6509,7 @@ export class HouseAPI {
           status: failedTurn.status,
           error: failedTurn.error,
           error_code: runtimeError.code || null,
+          ...(runtimeError.inference_request_id ? { inference_request_id: runtimeError.inference_request_id } : {}),
           inference_diagnostics: runtimeError.diagnostics || null,
           retryable: runtimeError.retryable === true,
           safe_to_retry: runtimeError.retryable === true &&
