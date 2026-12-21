@@ -146,6 +146,32 @@ test('House event bus backpressures publishers while a full batch is draining', 
   assert.equal(batches.length, 3);
 });
 
+test('a lone assistant delta persists immediately without a batching timer delay', async () => {
+  const batches = [];
+  const bus = new HouseEventBus({
+    storage: {
+      appendHouseEventsBatch(events) {
+        batches.push(events);
+        return events.map((item, index) => ({
+          persisted: true,
+          stream_cursor: index + 1,
+        }));
+      },
+    },
+  });
+  const delta = {
+    ...event,
+    type: 'assistant.content.delta',
+    event_id: 'turn-1:delta-1',
+    sequence: 2,
+    data: { text: 'Hello' },
+  };
+  const publication = bus.publish(delta);
+  assert.equal(batches.length, 1,
+    'an isolated stream delta should commit immediately instead of waiting 8ms');
+  await publication;
+});
+
 test('House event bus coalesces concurrent publications into one durable batch', async () => {
   const batches = [];
   const storage = {
