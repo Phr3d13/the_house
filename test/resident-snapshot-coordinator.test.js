@@ -215,7 +215,6 @@ test('a meaningful completed turn generates a private, scoped snapshot without a
 
 test('a human interaction safely yields background snapshot inference and leaves its request pending', async t => {
   const fixture = await createFixture(t, { brokerMode: 'yield' });
-  await publishTerminal(fixture);
   await waitFor(
     () => fixture.coordinator.getStats().yielded === 1,
     () => 'snapshot worker did not yield to the human interaction: ' +
@@ -240,14 +239,13 @@ test('a human interaction safely yields background snapshot inference and leaves
 
 test('routine short conversation endings do not invoke background inference', async t => {
   const fixture = await createFixture(t, { short: true });
-  await publishTerminal(fixture);
   await fixture.coordinator.waitForIdle();
   assert.equal(fixture.brokerCalls(), 0);
   assert.equal(fixture.storage.listResidentSnapshotRequests({ status: 'pending' }).length, 0);
   assert.equal(fixture.coordinator.getStats().snapshots_created, 0);
 });
 
-test('uncertain snapshots resume only after reconciliation and wake their deferred timer', async t => {
+test('deferred recovery snapshots resume during the next restart catch-up', async t => {
   const fixture = await createFixture(t, {
     lifecycleReason: 'provider_outcome_uncertain',
     terminalEventType: 'turn.uncertain',
