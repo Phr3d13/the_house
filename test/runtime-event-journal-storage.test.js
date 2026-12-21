@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { HouseEventBus } from '../src/events/house-event-bus.js';
 
 test('runtime event journal migration creates the table and supports ordered replay', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'house-runtime-events-'));
@@ -73,9 +74,14 @@ test('event batches commit ordered replay records and append-only stream chunks 
       turn_id: created.turn.id, resident_id: residentId, sequence: 3, data: { text: 'second' },
     },
   ];
-  const persisted = storage.appendHouseEventsBatch(events);
-  assert.deepEqual(persisted.map(item => item.persisted), [true, true, true]);
+  const bus = new HouseEventBus({ storage });
+  const delivered = [];
+  bus.subscribe(value => delivered.push(value));
+  assert.equal(bus.persistsAssistantStreamDeltas, true);
+  const persisted = await Promise.all(events.map(item => bus.publish(item)));
   assert.deepEqual(persisted.map(item => item.stream_cursor), [1, 2, 3]);
+  assert.deepEqual(delivered.map(item => item.event_id), events.map(item => item.event_id));
+  assert.deepEqual(delivered.map(item => item.stream_cursor), [1, 2, 3]);
   assert.deepEqual(
     storage.listHouseRuntimeEventsAfter(0).map(item => item.event_id),
     events.map(item => item.event_id),
