@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../../src/storage/index.js';
 import { HouseServer, TEST_OWNER_API_KEY } from '../helpers/server.js';
+import { DATABASE_MIGRATIONS } from '../../src/storage/schema.js';
 
 async function startIsolatedServer(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-test-'));
@@ -194,6 +195,88 @@ async function createSourceHouse(t, {
 
   t.after(() => rm(directory, { recursive: true, force: true }));
   return { databasePath, directory, sourceHouseId };
+}
+
+function compareSchemaVersions(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
+  }
+  return 0;
+}
+
+async function createSchema115SourceHouse(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-import-1-15-'));
+  const databasePath = join(directory, 'source-house-1.15.db');
+  const db = new sqlite.Database(databasePath);
+
+  const migrations = DATABASE_MIGRATIONS
+    .filter(migration => compareSchemaVersions(migration.version, '1.15.0') <= 0)
+    .sort((left, right) => compareSchemaVersions(left.version, right.version));
+  for (const migration of migrations) {
+    db.exec(migration.up);
+    db.prepare(
+      'INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)',
+    ).run(migration.version, '2026-01-01T00:00:00.000Z');
+  }
+
+  const residents = [
+    ['legacy-jarvis', 'Jarvis', { personality: 'curious', background: 'A long-standing resident.' }],
+    ['legacy-dume', 'Dum-E', { personality: 'helpful' }],
+    ['legacy-u', 'U', { interests: ['engineering'] }],
+  ];
+  const insertResident = db.prepare(
+    'INSERT INTO residents (id, name, system_prompt, state, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const [id, name, state] of residents) {
+    insertResident.run(
+      id, name, 'Legacy source instructions for ' + name, JSON.stringify(state),
+      'active', '2025-01-01T00:00:00.000Z', '2025-01-02T00:00:00.000Z',
+    );
+  }
+
+  db.prepare(
+    "INSERT INTO memories (id, resident_id, type, content, metadata, created_at) VALUES (?, ?, 'fact', ?, ?, ?)",
+  ).run(
+    'legacy-memory', 'legacy-jarvis', 'A fact preserved by the 1.15 House.',
+    JSON.stringify({ source: 'resident-directed', confidence: 0.8 }),
+    '2025-02-01T00:00:00.000Z',
+  );
+
+  db.prepare(
+    "INSERT INTO conversations (id, resident_id, room_id, summary, created_at, kind) VALUES (?, ?, NULL, ?, ?, 'chat')",
+  ).run(
+    'legacy-conversation', 'legacy-jarvis', 'Legacy conversation history.',
+    '2025-02-02T00:00:00.000Z',
+  );
+  db.prepare(
+    "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) VALUES (?, ?, 'user', ?, '{}', ?)",
+  ).run('legacy-user-message', 'legacy-conversation', 'Do you remember this?', '2025-02-02T00:00:00.000Z');
+  db.prepare(
+    "INSERT INTO conversation_messages (id, conversation_id, role, content, metadata, created_at) VALUES (?, ?, 'assistant', ?, '{}', ?)",
+  ).run('legacy-assistant-message', 'legacy-conversation', 'Yes, this is part of my history.', '2025-02-02T00:00:01.000Z');
+  db.prepare(
+    "INSERT INTO conversation_turns (id, resident_id, conversation_id, user_message_id, idempotency_key, status, assistant_message_id, created_at, started_at, finished_at, updated_at) VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)",
+  ).run(
+    'legacy-turn', 'legacy-jarvis', 'legacy-conversation', 'legacy-user-message',
+    'legacy-request-key', 'legacy-assistant-message',
+    '2025-02-02T00:00:00.000Z', '2025-02-02T00:00:00.000Z',
+    '2025-02-02T00:00:01.000Z', '2025-02-02T00:00:01.000Z',
+  );
+
+  db.prepare(
+    "INSERT INTO house_work_checkpoints (id, resident_id, intent, completed_steps, findings, unresolved_questions, next_action, status, created_at, updated_at) VALUES (?, ?, ?, '[]', ?, '[]', ?, 'active', ?, ?)",
+  ).run(
+    'legacy-checkpoint', 'legacy-jarvis', 'Research the House architecture',
+    JSON.stringify(['Reviewed the original architecture notes.']),
+    'Continue comparing the implementation with the original design.',
+    '2025-02-03T00:00:00.000Z', '2025-02-03T00:00:00.000Z',
+  );
+
+  db.close();
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return { databasePath, directory };
 }
 
 function importHeaders(plan, fileName = 'source-house.db') {
