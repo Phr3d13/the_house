@@ -7561,7 +7561,7 @@ function connectHouseEventStream() {
             user_message_id: payload.user_message_id || null,
         });
         const status = payload.data?.status;
-        if (payload.data?.timer_tick || !status) return;
+        if (!status) return;
         const activity = ({
             waiting_for_resident_slot: "waiting_for_resident_slot",
             waiting_for_model_slot: "waiting_for_model_slot",
