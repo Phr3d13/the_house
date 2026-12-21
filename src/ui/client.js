@@ -1392,6 +1392,13 @@ const residentImportChooseFileBtn = document.getElementById("residentImportChoos
 const residentImportClearBtn = document.getElementById("residentImportClearBtn");
 const residentImportStatus = document.getElementById("residentImportStatus");
 const residentImportPreview = document.getElementById("residentImportPreview");
+const residentExportSelectionList = document.getElementById("residentExportSelectionList");
+const residentExportSelectAllBtn = document.getElementById("residentExportSelectAllBtn");
+const residentExportSelectNoneBtn = document.getElementById("residentExportSelectNoneBtn");
+const residentExportButton = document.getElementById("residentExportButton");
+const residentExportStatus = document.getElementById("residentExportStatus");
+let residentExportBusy = false;
+const residentExportSelectedIds = new Set();
 let residentImportPreviewData = null;
 let residentImportSourceFile = null;
 let residentImportBusy = false;
@@ -3032,6 +3039,98 @@ function managerDetail(label, value) {
     return detail;
 }
 
+function renderResidentExportSelection() {
+    if (!residentExportSelectionList) return;
+    residentExportSelectionList.replaceChildren();
+    const availableIds = new Set(residents.map(resident => resident.id));
+    for (const selectedId of [...residentExportSelectedIds]) {
+        if (!availableIds.has(selectedId)) residentExportSelectedIds.delete(selectedId);
+    }
+
+    const ordered = [...residents].sort((left, right) =>
+        String(left.name || "").localeCompare(String(right.name || "")),
+    );
+    if (!ordered.length) {
+        const empty = document.createElement("p");
+        empty.className = "resident-editor-section-description";
+        empty.textContent = "There are no residents to export yet.";
+        residentExportSelectionList.appendChild(empty);
+    } else {
+        for (const resident of ordered) {
+            const label = document.createElement("label");
+            label.className = "resident-export-choice";
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = residentExportSelectedIds.has(resident.id);
+            checkbox.disabled = residentExportBusy;
+            checkbox.setAttribute("aria-label", "Include " + (resident.name || resident.id) + " in portable export");
+            checkbox.addEventListener("change", () => {
+                if (checkbox.checked) residentExportSelectedIds.add(resident.id);
+                else residentExportSelectedIds.delete(resident.id);
+                renderResidentExportSelection();
+            });
+            const copy = document.createElement("span");
+            copy.className = "resident-export-choice-copy";
+            const name = document.createElement("strong");
+            name.textContent = resident.name || "Unnamed resident";
+            const meta = document.createElement("span");
+            meta.textContent = resident.id + " · " + (resident.status || "unknown status");
+            copy.append(name, meta);
+            label.append(checkbox, copy);
+            residentExportSelectionList.appendChild(label);
+        }
+    }
+
+    if (residentExportButton) {
+        residentExportButton.disabled = residentExportBusy || residentExportSelectedIds.size === 0;
+        residentExportButton.textContent = residentExportBusy
+            ? "Preparing package…"
+            : "Export selected (" + residentExportSelectedIds.size + ")";
+    }
+    if (residentExportSelectAllBtn) residentExportSelectAllBtn.disabled = residentExportBusy || ordered.length === 0;
+    if (residentExportSelectNoneBtn) residentExportSelectNoneBtn.disabled = residentExportBusy || residentExportSelectedIds.size === 0;
+}
+
+async function exportSelectedResidents() {
+    if (residentExportBusy || residentExportSelectedIds.size === 0) return;
+    const selectedIds = [...residentExportSelectedIds];
+    residentExportBusy = true;
+    if (residentExportStatus) residentExportStatus.textContent =
+        "Creating a read-only portable package for " + selectedIds.length + " resident(s)…";
+    renderResidentExportSelection();
+    try {
+        const response = await apiFetch(API_BASE_URL + "/resident-export/package", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ resident_ids: selectedIds }),
+        });
+        if (!response.ok) {
+            const failure = await response.json().catch(() => ({}));
+            throw new Error(failure.error || "Resident export failed (" + response.status + ")");
+        }
+        const blob = await response.blob();
+        if (!blob.size) throw new Error("House returned an empty resident package.");
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = "house-residents-export.house.zip";
+        link.hidden = true;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+        const digest = response.headers.get("X-House-Package-SHA256");
+        if (residentExportStatus) residentExportStatus.textContent =
+            "Exported " + selectedIds.length + " resident(s) to house-residents-export.house.zip" +
+            (digest ? " · SHA-256 " + digest : "") + ".";
+    } catch (error) {
+        if (residentExportStatus) residentExportStatus.textContent = "Portable export failed: " + error.message;
+    } finally {
+        residentExportBusy = false;
+        renderResidentExportSelection();
+    }
+}
+
 function renderResidentManager() {
     if (!residentManagerList) return;
     const query = (residentManagerSearch?.value || "").trim().toLocaleLowerCase();
@@ -3240,10 +3339,12 @@ async function commitResidentImport() {
     let committed = null;
     let failure = null;
     try {
-        const response = await apiFetch(API_BASE_URL + "/resident-import/import", {
+        const portablePackage = isPortableResidentPackageFile(file);
+        const response = await apiFetch(API_BASE_URL + (portablePackage
+            ? "/resident-import/package/import" : "/resident-import/import"), {
             method: "POST",
             headers: {
-                "Content-Type": "application/octet-stream",
+                "Content-Type": portablePackage ? "application/zip" : "application/octet-stream",
                 "X-House-Upload-Name": file.name,
                 "X-House-Import-Plan": encodedPlan,
             },
@@ -3270,6 +3371,7 @@ async function commitResidentImport() {
     try {
         await fetchResidents({ quiet: true });
         renderResidentManager();
+        renderResidentExportSelection();
     } catch (error) {
         console.warn("Residents were imported, but the resident list could not be refreshed:", error);
     }
@@ -3568,10 +3670,18 @@ function clearResidentImportPreview() {
     renderResidentImportPreview();
 }
 
+function isPortableResidentPackageFile(file) {
+    return /[.]zip$/i.test(file?.name || "") ||
+        String(file?.type || "").toLowerCase() === "application/zip";
+}
+
 async function scanResidentImportFile(file) {
     if (!file || residentImportBusy) return;
-    if (!/[.](db|sqlite|sqlite3)$/i.test(file.name || "")) {
-        if (residentImportStatus) residentImportStatus.textContent = "Choose a House .db, .sqlite, or .sqlite3 file.";
+    const portablePackage = isPortableResidentPackageFile(file);
+    const databaseFile = /[.](db|sqlite|sqlite3)$/i.test(file.name || "");
+    if (!portablePackage && !databaseFile) {
+        if (residentImportStatus) residentImportStatus.textContent =
+            "Choose a House .db, .sqlite, .sqlite3, or portable .house.zip package.";
         return;
     }
     residentImportBusy = true;
@@ -3583,12 +3693,14 @@ async function scanResidentImportFile(file) {
     renderResidentImportPreview();
     if (residentImportChooseFileBtn) residentImportChooseFileBtn.disabled = true;
     if (residentImportStatus) residentImportStatus.textContent =
-        "Uploading " + file.name + " (" + (file.size / (1024 * 1024)).toFixed(1) + " MiB) for read-only scanning…";
+        "Uploading " + file.name + " (" + (file.size / (1024 * 1024)).toFixed(1) + " MiB) for read-only " +
+        (portablePackage ? "package validation" : "database scanning") + "…";
     try {
-        const response = await apiFetch(API_BASE_URL + "/resident-import/scan", {
+        const response = await apiFetch(API_BASE_URL + (portablePackage
+            ? "/resident-import/package/scan" : "/resident-import/scan"), {
             method: "POST",
             headers: {
-                "Content-Type": "application/octet-stream",
+                "Content-Type": portablePackage ? "application/zip" : "application/octet-stream",
                 "X-House-Upload-Name": file.name,
             },
             body: file,
@@ -3651,9 +3763,10 @@ async function openResidentManager() {
     renderResidentManager();
     await fetchResidents({ quiet: true });
     renderResidentManager();
+    renderResidentExportSelection();
 }
 
-async function updateResidentAutonomy() {
+async function updateResidentAutonomy {
     const resident = residents.find(item => item.id === editingResidentId);
     if (!resident) return;
     const requestedEnabled = editAutonomyCheckbox.checked;
@@ -8272,6 +8385,15 @@ async function init() {
         if (event.target === residentManagerModal) residentManagerModal.classList.add("hidden");
     });
     residentManagerSearch?.addEventListener("input", renderResidentManager);
+    residentExportSelectAllBtn?.addEventListener("click", () => {
+        for (const resident of residents) residentExportSelectedIds.add(resident.id);
+        renderResidentExportSelection();
+    });
+    residentExportSelectNoneBtn?.addEventListener("click", () => {
+        residentExportSelectedIds.clear();
+        renderResidentExportSelection();
+    });
+    residentExportButton?.addEventListener("click", () => void exportSelectedResidents());
     residentImportChooseFileBtn?.addEventListener("click", () => {
         if (!residentImportBusy) residentImportFileInput?.click();
     });

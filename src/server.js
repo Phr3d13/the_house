@@ -1446,6 +1446,126 @@ export class HouseServer {
           return;
         }
 
+        // Owner-only package export. Only the small resident-ID selection is
+        // JSON; the resulting ZIP is returned as a binary attachment.
+        if (pathname === '/api/v1/resident-export/package' && method === 'POST') {
+          if (req.housePrincipal?.kind !== 'owner') {
+            res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'House owner access is required' }));
+            return;
+          }
+
+          let selection;
+          try {
+            selection = await this.readRequestBody(req);
+          } catch (error) {
+            res.writeHead(Number.isInteger(error?.statusCode) ? error.statusCode : 400, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({
+              success: false,
+              error: error?.publicMessage || error?.message || 'The resident export selection is invalid',
+              code: error?.code || null,
+            }));
+            return;
+          }
+
+          const result = await this.api.exportResidentPackage(selection?.resident_ids);
+          if (result.success !== true || !Buffer.isBuffer(result.package_bytes)) {
+            res.writeHead(422, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+              success: false,
+              error: result.error || 'The resident package could not be created',
+              code: result.code || 'RESIDENT_PACKAGE_EXPORT_FAILED',
+              details: result.details || null,
+            }));
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Length': String(result.byte_size),
+            'Content-Disposition': 'attachment; filename="house-residents-export.house.zip"',
+            'X-House-Package-SHA256': result.package_sha256,
+            'Cache-Control': 'no-store',
+          });
+          res.end(result.package_bytes);
+          return;
+        }
+
+        // Portable resident packages share the existing owner-only streamed
+        // upload boundary and transactional import plan contract.
+        const residentPackageScan = pathname === '/api/v1/resident-import/package/scan' && method === 'POST';
+        const residentPackageImport = pathname === '/api/v1/resident-import/package/import' && method === 'POST';
+        if (residentPackageScan || residentPackageImport) {
+          if (req.housePrincipal?.kind !== 'owner') {
+            res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'House owner access is required' }));
+            return;
+          }
+
+          const contentType = String(req.headers['content-type'] || '').toLowerCase().split(';', 1)[0].trim();
+          if (!['application/zip', 'application/x-zip-compressed', 'application/octet-stream'].includes(contentType)) {
+            res.writeHead(415, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ success: false, error: 'Upload the portable resident package as application/zip' }));
+            return;
+          }
+
+          let plan = null;
+          if (residentPackageImport) {
+            const encodedPlan = req.headers['x-house-import-plan'];
+            if (typeof encodedPlan !== 'string' || encodedPlan.length < 1 ||
+                encodedPlan.length > 12 * 1024 || !/^[A-Za-z0-9_-]+$/.test(encodedPlan)) {
+              res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify({ success: false, error: 'A valid bounded resident import plan is required' }));
+              return;
+            }
+            try {
+              const planJson = Buffer.from(encodedPlan, 'base64url').toString('utf8');
+              if (Buffer.byteLength(planJson, 'utf8') > 8 * 1024) throw new Error('Import plan exceeds the maximum size');
+              plan = JSON.parse(planJson);
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify({ success: false, error: 'The resident import plan is invalid or too large' }));
+              return;
+            }
+          }
+
+          let upload = null;
+          try {
+            upload = await this.receiveResidentDatabaseUpload(req);
+            const result = residentPackageImport
+              ? await this.api.importResidentPackageFile(upload.filePath, plan)
+              : await this.api.scanResidentPackageFile(upload.filePath, {
+                sourceFileName: req.headers['x-house-upload-name'] || null,
+              });
+            res.writeHead(result.success ? 200 : 422, {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify(result));
+          } catch (error) {
+            if (!res.destroyed && !res.headersSent) {
+              const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 400;
+              res.writeHead(statusCode, {
+                'Content-Type': 'application/json',
+                'Cache-Control': 'no-store',
+              });
+              res.end(JSON.stringify({
+                success: false,
+                error: error?.publicMessage || error?.message || 'Resident package import failed',
+                code: error?.code || null,
+              }));
+            }
+          } finally {
+            if (upload?.directory) {
+              try { await rm(upload.directory, { recursive: true, force: true }); } catch {}
+            }
+          }
+          return;
+        }
+
         // Transactional import uses an encoded, bounded plan header so the
         // database itself remains a streamed raw binary body.
         if (pathname === '/api/v1/resident-import/import' && method === 'POST') {

@@ -1135,6 +1135,25 @@
             background: var(--house-panel, #202833);
         }
         .resident-import-panel h3 { margin: 0; color: var(--house-text, #eee); font-size: .98rem; }
+        .resident-export-selection-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 7px;
+        }
+        .resident-export-choice {
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+            min-width: 0;
+            padding: 8px 10px;
+            border: 1px solid var(--house-border, #333);
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        .resident-export-choice input { margin-top: 3px; accent-color: var(--house-link, #4a90d9); }
+        .resident-export-choice-copy { display: grid; gap: 3px; min-width: 0; }
+        .resident-export-choice-copy strong { color: var(--house-text, #eee); overflow-wrap: anywhere; font-size: .82rem; }
+        .resident-export-choice-copy span { color: var(--house-muted, #aaa); overflow-wrap: anywhere; font-size: .72rem; }
         .resident-import-panel p { margin: 0; color: var(--house-muted, #aaa); font-size: .82rem; line-height: 1.45; }
         .resident-import-actions, .resident-import-selection-actions {
             display: flex;
@@ -2682,13 +2701,26 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                     placeholder="Find a resident…" aria-label="Find a resident">
                 <div class="resident-manager-status" id="residentManagerStatus" role="status" aria-live="polite"></div>
             </div>
+            <section class="resident-import-panel" aria-labelledby="residentExportHeading">
+                <div>
+                    <h3 id="residentExportHeading">Take residents to another House</h3>
+                    <p>Export selected residents as a portable .house.zip package. It includes their eligible identity and history, but never House users, permissions, credentials, autonomy, runtime links, or social consent.</p>
+                </div>
+                <div class="resident-import-selection-actions">
+                    <button class="btn btn-secondary" id="residentExportSelectAllBtn" type="button">Select all</button>
+                    <button class="btn btn-secondary" id="residentExportSelectNoneBtn" type="button">Select none</button>
+                    <button class="btn btn-primary" id="residentExportButton" type="button" disabled>Export selected (0)</button>
+                </div>
+                <div class="resident-export-selection-list" id="residentExportSelectionList" aria-label="Residents available for export"></div>
+                <div class="resident-import-status" id="residentExportStatus" role="status" aria-live="polite"></div>
+            </section>
             <section class="resident-import-panel" aria-labelledby="residentImportHeading">
                 <div>
                     <h3 id="residentImportHeading">Bring residents from another House</h3>
-                    <p>Choose a House SQLite database. Shut down the source House cleanly before copying its database so the file includes all committed changes. Preview only: scanning is read-only; no residents are imported yet.</p>
+                    <p>Choose a portable .house.zip package or a House SQLite database. Portable packages are self-contained and can be imported while the source House is running; shut down the source House cleanly before copying a raw database file. Preview only: scanning is read-only; no residents are imported yet.</p>
                 </div>
                 <div class="resident-import-actions">
-                    <input id="residentImportFileInput" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/x-sqlite3" hidden>
+                    <input id="residentImportFileInput" type="file" accept=".house.zip,.zip,.db,.sqlite,.sqlite3,application/zip,application/vnd.sqlite3,application/x-sqlite3" hidden>
                     <button class="btn btn-secondary" id="residentImportChooseFileBtn" type="button">Import from database file</button>
                     <button class="btn btn-secondary" id="residentImportClearBtn" type="button" hidden>Clear preview</button>
                 </div>
