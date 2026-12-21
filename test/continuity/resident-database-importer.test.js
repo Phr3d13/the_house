@@ -174,21 +174,29 @@ async function createSourceHouse(t, {
       DROP TABLE IF EXISTS house_resident_import_receipts;
       DROP TABLE IF EXISTS house_resident_snapshot_requests;
       DROP TABLE IF EXISTS house_resident_snapshot_state;
-      DELETE FROM schema_version WHERE version IN ('1.45.0', '1.46.0', '1.47.0');
+      DROP TABLE IF EXISTS conversation_turn_stream_chunks;
+      DELETE FROM schema_version WHERE version IN ('1.45.0', '1.46.0', '1.47.0', '1.48.0');
     `);
   } else if (schemaVersion === '1.46.0') {
     versionDb.exec(`
       DROP TABLE IF EXISTS house_resident_snapshot_requests;
       DROP TABLE IF EXISTS house_resident_snapshot_state;
+      DROP TABLE IF EXISTS conversation_turn_stream_chunks;
       ALTER TABLE house_resident_snapshots DROP COLUMN pinned_at;
-      DELETE FROM schema_version WHERE version = '1.47.0';
+      DELETE FROM schema_version WHERE version IN ('1.47.0', '1.48.0');
     `);
   } else if (schemaVersion === '1.45.0') {
     versionDb.exec(`
       DROP TABLE IF EXISTS house_resident_snapshot_requests;
       DROP TABLE IF EXISTS house_resident_snapshot_state;
       DROP TABLE IF EXISTS house_resident_snapshots;
-      DELETE FROM schema_version WHERE version IN ('1.46.0', '1.47.0');
+      DROP TABLE IF EXISTS conversation_turn_stream_chunks;
+      DELETE FROM schema_version WHERE version IN ('1.46.0', '1.47.0', '1.48.0');
+    `);
+  } else if (schemaVersion === '1.47.0') {
+    versionDb.exec(`
+      DROP TABLE IF EXISTS conversation_turn_stream_chunks;
+      DELETE FROM schema_version WHERE version = '1.48.0';
     `);
   }
   versionDb.close();
@@ -485,7 +493,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.47.0',
+    'house-schema-1.15.0-to-1.48.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
