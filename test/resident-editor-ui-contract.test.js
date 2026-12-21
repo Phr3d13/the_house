@@ -84,3 +84,25 @@ test('resident manager shows the actual House capability grants on each resident
   assert.match(client, /No House capabilities are currently enabled/);
   assert.match(html, /resident-manager-visible/);
 });
+
+test('resident manager offers explicit activation for deactivated residents', () => {
+  assert.match(client, /if \(resident\.status === "deactivated"\) \{/);
+  assert.match(client, /activateButton\.textContent = "Activate resident"/);
+  assert.match(client, /activateResidentFromManager\(resident, activateButton\)/);
+
+  const activationStart = client.indexOf('async function activateResidentFromManager(resident, button)');
+  const activationEnd = client.indexOf('function residentImportChoiceFor(resident)', activationStart);
+  const activation = client.slice(activationStart, activationEnd);
+  assert.ok(activationStart >= 0 && activationEnd > activationStart);
+  assert.ok(activation.indexOf('window.confirm(confirmation)') < activation.indexOf('apiFetch('),
+    'owner confirmation must happen before the activation request');
+  assert.match(activation, /\/activate/);
+  assert.match(activation, /method: "POST"/);
+  assert.match(activation, /Scheduled autonomy and House permissions will not be changed/);
+  assert.match(activation, /runtime will resume lazily on the next turn/);
+  assert.match(activation, /resident\.status = result\.data\.status \|\| "active"/);
+  assert.match(activation, /renderResidentList\(\)/);
+  assert.match(activation, /renderResidentManager\(\)/);
+  assert.match(activation, /Activation failed for/);
+});
+
