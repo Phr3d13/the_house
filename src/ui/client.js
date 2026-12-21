@@ -3245,7 +3245,18 @@ function renderResidentManager() {
                 residentManagerStatus.textContent = "Resident editor could not open: " + error.message;
             });
         });
-        actions.append(visibilityGroup, editButton);
+        if (resident.status === "deactivated") {
+            const activateButton = document.createElement("button");
+            activateButton.type = "button";
+            activateButton.className = "btn btn-primary";
+            activateButton.textContent = "Activate resident";
+            activateButton.addEventListener("click", () => {
+                void activateResidentFromManager(resident, activateButton);
+            });
+            actions.append(visibilityGroup, activateButton, editButton);
+        } else {
+            actions.append(visibilityGroup, editButton);
+        }
         card.appendChild(actions);
         residentManagerList.appendChild(card);
     }
@@ -3256,6 +3267,54 @@ function renderResidentManager() {
     }
 }
 
+
+
+async function activateResidentFromManager(resident, button) {
+    if (!resident || resident.status !== "deactivated" || button.disabled) return;
+
+    const residentName = resident.name || "Resident";
+    const confirmation = [
+        "Activate " + residentName + "?",
+        "",
+        "This restores the resident's participation in House without creating a new identity.",
+        "Their existing identity and history remain intact. Their runtime will resume lazily on the next turn.",
+        "Scheduled autonomy and House permissions will not be changed.",
+    ].join("\n");
+    if (!window.confirm(confirmation)) return;
+
+    const originalLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = "Activating…";
+    if (residentManagerStatus) residentManagerStatus.textContent = "Activating " + residentName + "…";
+
+    try {
+        const response = await apiFetch(
+            `${API_BASE_URL}/residents/${encodeURIComponent(resident.id)}/activate`,
+            { method: "POST" },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true || !result.data ||
+            (result.data.status && result.data.status !== "active")) {
+            throw new Error(result.error || "House did not confirm resident activation.");
+        }
+
+        resident.status = result.data.status || "active";
+        resident.status_reason = result.data.status_reason ?? null;
+        resident.status_updated_at = result.data.status_updated_at ?? null;
+        renderResidentList();
+        renderResidentManager();
+        if (residentManagerStatus) {
+            residentManagerStatus.textContent =
+                residentName + " is active and can receive turns. Their runtime will start on their next turn.";
+        }
+    } catch (error) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+        if (residentManagerStatus) {
+            residentManagerStatus.textContent = "Activation failed for " + residentName + ": " + error.message;
+        }
+    }
+}
 
 function residentImportChoiceFor(resident) {
     const existing = residentImportChoices.get(resident.id);
