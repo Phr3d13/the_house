@@ -2410,14 +2410,17 @@ export class HouseTextResidentRuntime {
             throw abortReason;
           }
 
-          const turnDeadlineExpired = turnController.signal.aborted &&
-              turnController.signal.reason?.code === 'house_turn_timeout' ||
+          const deadlineAbortReason = [
+            turnController.signal.aborted ? turnController.signal.reason : null,
+            abortReason,
+          ].find(reason => reason?.houseRuntimeDeadlineExceeded === true ||
+            reason?.code === 'house_turn_timeout') || null;
+          const turnDeadlineExpired = Boolean(deadlineAbortReason) ||
             (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs &&
               /deadline exceeded/i.test(terminalReason));
           if (turnDeadlineExpired) {
-            const timeoutError = turnController.signal.reason?.code === 'house_turn_timeout'
-              ? turnController.signal.reason
-              : new Error(`House turn exceeded its ${timeoutDiagnostics.effective_timeout_ms ?? 'configured'}ms execution deadline`);
+            const timeoutError = deadlineAbortReason ||
+              new Error(`House turn exceeded its ${timeoutDiagnostics.effective_timeout_ms ?? 'configured'}ms execution deadline`);
             timeoutError.code = 'house_turn_timeout';
             timeoutError.houseRuntimeDeadlineExceeded = true;
             timeoutError.houseRuntimeTimeout = timeoutDiagnostics;
