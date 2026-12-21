@@ -93,17 +93,6 @@ function projectResident(row) {
   for (const key of SAFE_RESIDENT_STATE_KEYS) if (Object.hasOwn(state, key)) safeState[key] = sanitize(state[key]);
   return { id: row.id, name: row.name, system_prompt: row.system_prompt, state: JSON.stringify(safeState), created_at: row.created_at };
 }
-function addRows(target, source, ids, ownerColumn) {
-  if (!ids.size) return;
-  const list = [...ids];
-  const marks = list.map(() => '?').join(',');
-  target.push(...rows(source, target.table, quote(ownerColumn) + ' IN (' + marks + ')', list));
-}
-function uniqueRows(items, key) {
-  const seen = new Set();
-  return items.filter(item => { const id = key(item); if (seen.has(id)) return false; seen.add(id); return true; });
-}
-
 /**
  * Build the portable, typed resident export payload from a read-only staged
  * House database. Binary attachment bytes are returned separately as assets;
@@ -134,7 +123,6 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
       fail('EXPORT_RESIDENT_NOT_FOUND', 'One or more selected residents no longer exist.', { missing_resident_ids: [...selected].filter(id => !found.has(id)) });
     }
     const residentIds = new Set(residents.map(row => row.id));
-    const collections = Object.fromEntries(Object.keys(RESIDENT_STATE_EXPORT_COLLECTIONS).map(name => [name, {}]));
     const result = {};
     for (const table of Object.values(RESIDENT_STATE_EXPORT_COLLECTIONS).flat()) result[table] = [];
     result.residents = residents.map(projectResident);
