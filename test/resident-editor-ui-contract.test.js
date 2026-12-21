@@ -116,7 +116,7 @@ test('live resident lifecycle updates preserve stable recovery panel DOM and tex
   assert.match(renderer, /function createResidentListItem\(resident\)/);
   assert.match(renderer, /function updateResidentListItem\(resident\)/);
   assert.match(renderer, /workRecoveryControls\.replaceChildren\(\)/);
-  assert.match(renderer, /entry\.workRecoveryData !== workRecoveryData/);
+  assert.match(renderer, /const workRecoverySignature = JSON\.stringify\(workRecoveryData\)/);
   assert.match(renderer, /residentList\.insertBefore\(entry\.item, currentAtIndex\)/);
   assert.doesNotMatch(renderer, /residentList\.innerHTML\s*=\s*["']["']/);
 
@@ -137,7 +137,7 @@ test('background UI refreshes defer while a surface is being used and flush afte
   assert.match(client, /function updateHouseUiSurface\(surface, update\)/);
   assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
   assert.match(client, /function flushDeferredHouseUiUpdates\(\)/);
-  assert.match(client, /document\.addEventListener\("selectionchange", flushDeferredHouseUiUpdates\)/);
+  assert.match(client, /document\.addEventListener\("selectionchange", \(\) => \{/);
   assert.match(client, /function setHouseUiText\(element, value\)/);
   assert.match(client, /data\.housePendingText/);
 });
