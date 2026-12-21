@@ -123,6 +123,7 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
       fail('EXPORT_RESIDENT_NOT_FOUND', 'One or more selected residents no longer exist.', { missing_resident_ids: [...selected].filter(id => !found.has(id)) });
     }
     const residentIds = new Set(residents.map(row => row.id));
+    const collections = Object.fromEntries(Object.keys(RESIDENT_STATE_EXPORT_COLLECTIONS).map(name => [name, {}]));
     const result = {};
     for (const table of Object.values(RESIDENT_STATE_EXPORT_COLLECTIONS).flat()) result[table] = [];
     result.residents = residents.map(projectResident);
