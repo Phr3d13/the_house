@@ -40,14 +40,14 @@ function addTerminalEvent(storage, residentId, eventId, turnId = eventId) {
   });
 }
 
-function enqueue(storage, residentId, eventId, cursor) {
+function enqueue(storage, residentId, eventId, cursor, sourceRefs = {}) {
   return storage.queueResidentSnapshotRequest({
     resident_id: residentId,
     trigger_type: 'discovery',
     trigger_event_id: eventId,
     source_event_cursor: cursor,
     source_event_ids: [eventId],
-    source_refs: {},
+    source_refs: sourceRefs,
     available_at: new Date(Date.now() - 1000).toISOString(),
   });
 }
@@ -57,19 +57,35 @@ test('snapshot requests coalesce, persist, recover abandoned leases, and discard
   let storage = fixture.storage;
   addResident(storage, 'queue-resident');
   addResident(storage, 'other-resident');
+  const firstConversation = storage.createConversation({
+    id: 'queue-private-thread-one', resident_id: 'queue-resident',
+  });
+  const secondConversation = storage.createConversation({
+    id: 'queue-private-thread-two', resident_id: 'queue-resident',
+  });
 
   const firstCursor = addTerminalEvent(storage, 'queue-resident', 'queue-event-1');
-  const first = enqueue(storage, 'queue-resident', 'queue-event-1', firstCursor);
+  const first = enqueue(storage, 'queue-resident', 'queue-event-1', firstCursor, {
+    conversation_ids: [firstConversation.id],
+  });
   assert.equal(first.queued, true);
   assert.equal(first.reason, 'created');
   const secondCursor = addTerminalEvent(storage, 'queue-resident', 'queue-event-2');
-  const second = enqueue(storage, 'queue-resident', 'queue-event-2', secondCursor);
+  const second = enqueue(storage, 'queue-resident', 'queue-event-2', secondCursor, {
+    conversation_ids: [secondConversation.id],
+  });
   assert.equal(second.queued, true);
   assert.equal(second.reason, 'coalesced');
   assert.equal(second.request.id, first.request.id);
   assert.equal(second.request.generation, 2);
   assert.equal(second.request.source_event_cursor, secondCursor);
   assert.deepEqual(second.request.source_event_ids, ['queue-event-1', 'queue-event-2']);
+  assert.deepEqual(second.request.source_refs.conversation_ids, [
+    firstConversation.id, secondConversation.id,
+  ], 'coalesced history retains provenance from both events');
+  assert.deepEqual(second.request.trigger_source_refs.conversation_ids, [
+    secondConversation.id,
+  ], 'the active generation scope belongs only to the latest trigger');
 
   const otherCursor = addTerminalEvent(storage, 'other-resident', 'foreign-event');
   assert.throws(

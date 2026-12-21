@@ -127,7 +127,7 @@ function isSafeSnapshotConversation(storage, residentId, conversationId) {
 }
 
 function snapshotScopeForRequest(request) {
-  const refs = request?.source_refs || {};
+  const refs = request?.trigger_source_refs || request?.source_refs || {};
   if (refs.work_run_ids?.length) return { work_run_id: refs.work_run_ids.at(-1) };
   if (refs.checkpoint_ids?.length) return { checkpoint_id: refs.checkpoint_ids.at(-1) };
   if (refs.task_ids?.length) return { task_id: refs.task_ids.at(-1) };
@@ -651,7 +651,7 @@ export class ResidentSnapshotCoordinator {
         const slash = selected.indexOf('/');
         const model = { provider_id: selected.slice(0, slash), model_id: selected.slice(slash + 1) };
 
-        const sourceRefs = request.source_refs || {};
+        const sourceRefs = request.trigger_source_refs || request.source_refs || {};
         const timeline = buildResidentExperienceTimeline(this.storage, residentId, {
           limit: 200, sort: 'desc', offset: 0,
           conversation_id: sourceRefs.conversation_ids?.at(-1) || undefined,
@@ -718,7 +718,7 @@ export class ResidentSnapshotCoordinator {
               resident: { id: residentId, name: resident.name },
               trigger_type: request.trigger_type,
               request_source_event_ids: request.source_event_ids,
-              source_references: request.source_refs || {},
+              source_references: sourceRefs,
               previous_snapshot: this.storage.getApplicableResidentSnapshot?.(
                 residentId, snapshotScopeForRequest(request),
               )?.payload || null,
@@ -785,9 +785,9 @@ export class ResidentSnapshotCoordinator {
           ? request.trigger_event_id : eventIds.at(-1) || null;
         const refs = collectEvidenceReferences(
           boundedEvidence.filter(item => evidenceIds.includes(item.id)),
-          request.source_refs,
+          sourceRefs,
         );
-        const sourceRefs = normalizeSourceRefs(this.storage, residentId, refs);
+        const validatedSourceRefs = normalizeSourceRefs(this.storage, residentId, refs);
         const write = this.storage.createResidentSnapshot({
           resident_id: residentId,
           // Trigger provenance is a House-owned classification. Model output
@@ -796,7 +796,7 @@ export class ResidentSnapshotCoordinator {
           trigger_event_id: triggerEventId,
           source_event_cursor: request.source_event_cursor,
           source_event_ids: eventIds,
-          source_refs: sourceRefs,
+          source_refs: validatedSourceRefs,
           payload,
         });
         if (write.created) this.stats.snapshots_created += 1;

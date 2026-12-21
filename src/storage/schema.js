@@ -1913,6 +1913,8 @@ export const DATABASE_MIGRATIONS = [
           CHECK(json_valid(source_event_ids) AND json_type(source_event_ids) = 'array'),
         source_refs TEXT NOT NULL
           CHECK(json_valid(source_refs) AND json_type(source_refs) = 'object'),
+        trigger_source_refs TEXT NOT NULL DEFAULT '{}'
+          CHECK(json_valid(trigger_source_refs) AND json_type(trigger_source_refs) = 'object'),
         status TEXT NOT NULL DEFAULT 'pending'
           CHECK(status IN ('pending','running','failed')),
         generation INTEGER NOT NULL DEFAULT 1 CHECK(generation >= 1),

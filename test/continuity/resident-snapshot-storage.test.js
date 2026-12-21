@@ -86,6 +86,7 @@ test('schema 1.47 extends the transactional resident snapshot store with durable
   assert.match(lifecycleMigration.up, /ALTER TABLE house_resident_snapshots ADD COLUMN pinned_at TEXT/);
   assert.match(lifecycleMigration.up, /CREATE TABLE house_resident_snapshot_state/);
   assert.match(lifecycleMigration.up, /CREATE TABLE house_resident_snapshot_requests/);
+  assert.match(lifecycleMigration.up, /trigger_source_refs TEXT NOT NULL DEFAULT '\{\}'/);
   assert.match(lifecycleMigration.down, /DROP TABLE IF EXISTS house_resident_snapshot_requests/);
   assert.match(lifecycleMigration.down, /INSERT INTO house_resident_snapshots_rollback/);
 });

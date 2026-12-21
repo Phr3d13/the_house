@@ -39,6 +39,8 @@ function mapResidentSnapshotRequest(row) {
     source_event_cursor: Number(row.source_event_cursor),
     source_event_ids: JSON.parse(row.source_event_ids),
     source_refs: JSON.parse(row.source_refs),
+    trigger_source_refs: row.trigger_source_refs
+      ? JSON.parse(row.trigger_source_refs) : JSON.parse(row.source_refs),
     generation: Number(row.generation),
     attempt_count: Number(row.attempt_count),
   };
@@ -2803,7 +2805,9 @@ export class DatabaseStorage {
         this.db.exec('COMMIT');
         return { queued: false, reason: 'duplicate_event', request: mapResidentSnapshotRequest(existing) };
       }
-      const previousRefs = existing ? JSON.parse(existing.source_refs) : {};
+      const previousRefs = existing
+        ? filterResidentSnapshotReferenceOwnership(this.db, residentId, JSON.parse(existing.source_refs))
+        : {};
       const mergedRefs = {};
       for (const field of ['memory_ids','conversation_ids','message_ids','turn_ids','work_run_ids','checkpoint_ids','goal_ids','task_ids','project_ids']) {
         mergedRefs[field] = [...new Set([...(previousRefs[field] || []), ...(refs[field] || [])])].slice(-256);
@@ -2820,6 +2824,7 @@ export class DatabaseStorage {
               source_event_cursor = MAX(source_event_cursor, :cursor),
               source_event_ids = :event_ids,
               source_refs = :source_refs,
+              trigger_source_refs = :trigger_source_refs,
               generation = generation + 1,
               status = :status,
               attempt_count = CASE WHEN :status = 'pending' THEN 0 ELSE attempt_count END,
@@ -2833,6 +2838,7 @@ export class DatabaseStorage {
           ':cursor': input.source_event_cursor,
           ':event_ids': JSON.stringify(mergedIds),
           ':source_refs': JSON.stringify(normalizedRefs),
+          ':trigger_source_refs': JSON.stringify(refs),
           ':status': status,
           ':available_at': availableAt,
           ':updated_at': now,
@@ -2848,13 +2854,13 @@ export class DatabaseStorage {
       this.db.prepare(`
         INSERT INTO house_resident_snapshot_requests (
           id, resident_id, trigger_type, trigger_event_id, source_event_cursor,
-          source_event_ids, source_refs, status, generation, attempt_count,
+          source_event_ids, source_refs, trigger_source_refs, status, generation, attempt_count,
           available_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1, 0, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 0, ?, ?, ?)
       `).run(
         id, residentId, input.trigger_type, input.trigger_event_id,
         input.source_event_cursor, JSON.stringify(eventIds), JSON.stringify(normalizedRefs),
-        availableAt, now, now,
+        JSON.stringify(refs), availableAt, now, now,
       );
       const row = this.db.prepare(
         'SELECT * FROM house_resident_snapshot_requests WHERE resident_id = ?',
