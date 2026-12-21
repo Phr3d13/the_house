@@ -384,11 +384,12 @@ test('uncertain provider outcome detail stays inside the originating live turn b
 });
 
 
-test('turn duration is owned by House and pinned beneath the final assistant message', () => {
+test('turn duration is anchored by House and ticked locally beneath the final assistant message', () => {
   assert.match(source, /const turnTimingsByUserMessage = new Map\(\)/);
   assert.match(source, /function applyHouseTurnTiming\(timing\)/);
   assert.match(source, /state\.turn_timings \|\| \[\]/);
-  assert.match(source, /payload\.data\?\.timer_tick/);
+  assert.doesNotMatch(source, /payload\.data\?\.timer_tick/);
+  assert.match(source, /window\.setInterval\(\(\) => tickActiveHouseTurnElapsedDisplays\(\), 1000\)/);
   assert.match(source, /getHouseTurnTimingForAssistantMessage/);
   assert.match(source, /assistant_message_id/);
   assert.match(source, /finished_at/);
@@ -400,7 +401,7 @@ test('turn duration is owned by House and pinned beneath the final assistant mes
   assert.match(source, /live-message-elapsed/);
   assert.doesNotMatch(source, /promptElapsedTimers|activePromptByResident|registerPromptElapsedTicker|finishPromptElapsedTicker|registerPromptElapsedForMessage|setInterval\(tickPromptElapsedTimers/);
   assert.match(apiSource, /projectHouseTurnTiming/);
-  assert.match(apiSource, /setInterval\(\(\) => \{[\s\S]*?emitRuntimeEvent\('turn\.progress', \{ timer_tick: true \}\)/);
+  assert.doesNotMatch(apiSource, /timer_tick|setInterval\(/);
   assert.match(apiSource, /turn_timings: turnTimings/);
 });
 
