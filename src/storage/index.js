@@ -2693,6 +2693,137 @@ export class DatabaseStorage {
     return cursor;
   }
 
+  /**
+   * Persist a short ordered event batch in one SQLite transaction. Assistant
+   * output chunks and their replay events commit together, so subscribers
+   * never see stream text that is missing from durable recovery state.
+   */
+  appendHouseEventsBatch(events) {
+    if (!Array.isArray(events) || events.length === 0) return [];
+    for (const event of events) {
+      if (!event || event.schema_version !== 1 ||
+          typeof event.event_id !== 'string' || !event.event_id ||
+          typeof event.type !== 'string' || !event.type) {
+        throw new TypeError('A normalized House event batch is required');
+      }
+      if (event.scope === 'social') {
+        const actor = event.data?.actor;
+        const target = event.data?.target;
+        if (!event.type.startsWith('social.') ||
+            event.turn_id !== null || event.resident_id !== null ||
+            !actor || !['user', 'resident'].includes(actor.kind) || typeof actor.id !== 'string' ||
+            !target || !['user', 'resident'].includes(target.kind) || typeof target.id !== 'string') {
+          throw new TypeError('A normalized House Social domain event is required');
+        }
+      } else if (typeof event.resident_id !== 'string' ||
+          !(typeof event.turn_id === 'string' ||
+            (event.type === 'resident.lifecycle.changed' && event.turn_id === null))) {
+        throw new TypeError('A normalized House runtime event is required');
+      }
+      if (event.type === 'assistant.content.delta' &&
+          (typeof event.turn_id !== 'string' || !Number.isSafeInteger(event.sequence) ||
+           event.sequence < 1 || typeof event.data?.text !== 'string' || !event.data.text.length)) {
+        throw new TypeError('Assistant stream deltas require a turn ID, positive sequence, and non-empty text');
+      }
+    }
+
+    const insertEvent = this.db.prepare(`
+      INSERT OR IGNORE INTO house_runtime_events
+        (event_id, turn_id, resident_id, event_scope, conversation_id, event_type, payload)
+      VALUES (:event_id, :turn_id, :resident_id, :event_scope, :conversation_id, :event_type, :payload)
+    `);
+    const findEvent = this.db.prepare(
+      'SELECT cursor, payload FROM house_runtime_events WHERE event_id = :event_id',
+    );
+    const turnState = this.db.prepare(
+      'SELECT status, stream_sequence FROM conversation_turns WHERE id = :turn_id',
+    );
+    const insertChunk = this.db.prepare(`
+      INSERT OR IGNORE INTO conversation_turn_stream_chunks
+        (turn_id, sequence, content, created_at)
+      VALUES (:turn_id, :sequence, :content, :created_at)
+    `);
+    const updateStreamSequence = this.db.prepare(`
+      UPDATE conversation_turns
+      SET stream_sequence = :sequence, updated_at = CURRENT_TIMESTAMP
+      WHERE id = :turn_id AND status = 'running' AND stream_sequence < :sequence
+    `);
+
+    const results = [];
+    let highestNewCursor = 0;
+    let newEventCount = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const event of events) {
+        const payload = JSON.stringify(event);
+        const existing = findEvent.get({ ':event_id': event.event_id });
+        if (existing) {
+          if (existing.payload !== payload) {
+            throw new Error(`Conflicting House event identity: ${event.event_id}`);
+          }
+          results.push({ persisted: true, stream_cursor: Number(existing.cursor) });
+          continue;
+        }
+
+        if (event.type === 'assistant.content.delta') {
+          const state = turnState.get({ ':turn_id': event.turn_id });
+          if (!state || state.status !== 'running' ||
+              Number(state.stream_sequence || 0) >= event.sequence) {
+            // Match the old checkpoint contract: late or duplicate deltas are
+            // dropped, and are never journaled or broadcast as new output.
+            results.push({ persisted: false, stream_cursor: null });
+            continue;
+          }
+          const insertedChunk = insertChunk.run({
+            ':turn_id': event.turn_id,
+            ':sequence': event.sequence,
+            ':content': event.data.text,
+            ':created_at': event.occurred_at || new Date().toISOString(),
+          });
+          if (Number(insertedChunk.changes) !== 1) {
+            throw new Error(`Conflicting assistant stream chunk sequence for turn ${event.turn_id}`);
+          }
+          const updated = updateStreamSequence.run({
+            ':turn_id': event.turn_id,
+            ':sequence': event.sequence,
+          });
+          if (Number(updated.changes) !== 1) {
+            throw new Error(`Assistant stream checkpoint lost its running turn: ${event.turn_id}`);
+          }
+        }
+
+        insertEvent.run({
+          ':event_id': event.event_id,
+          ':turn_id': event.turn_id ?? null,
+          ':resident_id': event.resident_id ?? null,
+          ':event_scope': event.scope === 'social' ? 'social' : 'runtime',
+          ':conversation_id': event.conversation_id ?? null,
+          ':event_type': event.type,
+          ':payload': payload,
+        });
+        const persisted = findEvent.get({ ':event_id': event.event_id });
+        if (!persisted || persisted.payload !== payload) {
+          throw new Error(`Conflicting House event identity: ${event.event_id}`);
+        }
+        const cursor = Number(persisted.cursor);
+        highestNewCursor = Math.max(highestNewCursor, cursor);
+        newEventCount += 1;
+        results.push({ persisted: true, stream_cursor: cursor });
+      }
+
+      // Retention cleanup runs once per committed batch, not once per event.
+      if (newEventCount > 0 && highestNewCursor > 100_000) {
+        this.db.prepare('DELETE FROM house_runtime_events WHERE cursor <= :cutoff')
+          .run({ ':cutoff': highestNewCursor - 100_000 });
+      }
+      this.db.exec('COMMIT');
+      return results;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
   appendHouseRuntimeEvent(event) {
     if (!event || typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
         typeof event.resident_id !== 'string' ||
