@@ -233,6 +233,7 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
   const scenarios = [
     { name: 'thinking-only empty output', firstResponse: '' },
     { name: 'unterminated JSON output', firstResponse: '{"items":[{"type":"desire","content":"unfinished' },
+    { name: 'provider-confirmed empty completion', firstResponse: '', retryableProviderFailure: true },
   ];
 
   for (const scenario of scenarios) {
@@ -263,7 +264,22 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
         } else {
           desireAttempts += 1;
           response = desireAttempts === 1 ? scenario.firstResponse : '{"items":[]}';
-          if (desireAttempts === 1) finishReason = 'length';
+          if (desireAttempts === 1) {
+            finishReason = 'length';
+            if (scenario.retryableProviderFailure) {
+              const error = new Error('Ollama completed with thinking output but no assistant content.');
+              error.code = 'ollama_empty_response';
+              error.retryable = true;
+              error.inferenceResult = {
+                status: 'failed',
+                terminal: {
+                  type: 'failed',
+                  data: { code: 'ollama_empty_response', retryable: true },
+                },
+              };
+              throw error;
+            }
+          }
         }
         if (response) {
           await onEvent({ type: 'content.delta', data: { text: response } });
@@ -308,7 +324,10 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
     const desireStage = JSON.parse(durableRun.stage_results)
       .find(stage => stage.stage === 'identify_desires');
     assert.equal(desireStage.attempt_count, 2);
-    assert.equal(desireStage.attempt_diagnostics[0].status, 'invalid_structured_output');
+    assert.equal(
+      desireStage.attempt_diagnostics[0].status,
+      scenario.retryableProviderFailure ? 'provider_failed' : 'invalid_structured_output',
+    );
     assert.equal(desireStage.attempt_diagnostics[1].status, 'completed');
   }
 });
