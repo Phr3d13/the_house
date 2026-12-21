@@ -40,7 +40,7 @@ function safeManifest(manifest) {
       manifest.format_version !== RESIDENT_STATE_FORMAT_VERSION ||
       manifest.artifact_kind !== 'resident_export' ||
       typeof manifest.artifact_id !== 'string' || !manifest.artifact_id ||
-      !Array.isArray(manifest.residents) || manifest.residents.length < 1 ||
+      !Array.isArray(manifest.residents) || manifest.residents.length < 1 || manifest.residents.length > 1000 ||
       !manifest.collections || typeof manifest.collections !== 'object' || Array.isArray(manifest.collections) ||
       !Array.isArray(manifest.assets)) {
     fail('INVALID_MANIFEST', 'The resident export manifest is missing required fields or uses an unsupported format.');
@@ -61,6 +61,7 @@ function safeManifest(manifest) {
       }
     }
   }
+  if (manifest.assets.length > MAX_ENTRIES - 1) fail('PACKAGE_TOO_MANY_ENTRIES', 'The manifest declares too many assets.');
   const seen = new Set();
   for (const asset of manifest.assets) {
     if (!asset || !SHA256.test(asset.sha256) || !Number.isSafeInteger(asset.byte_size) || asset.byte_size < 0 || seen.has(asset.sha256)) {
@@ -170,6 +171,7 @@ function readZip(bytes) {
   }
   const files = new Map();
   const occupiedRanges = [];
+  let expandedBytes = 0;
   let cursor = centralOffset;
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > eocd || bytes.readUInt32LE(cursor) !== 0x02014b50) fail('INVALID_ZIP', 'The ZIP central directory is malformed.');
@@ -219,6 +221,8 @@ function readZip(bytes) {
       fail('OVERLAPPING_ZIP_ENTRIES', 'ZIP entries overlap in the package data region.');
     }
     occupiedRanges.push([localOffset, dataEnd]);
+    expandedBytes += size;
+    if (expandedBytes > MAX_PACKAGE_BYTES) fail('PACKAGE_EXPANSION_LIMIT', 'The expanded ZIP contents exceed the 2 GiB limit.');
     const compressed = bytes.subarray(dataStart, dataEnd);
     let data;
     try { data = method === 0 ? Buffer.from(compressed) : inflateRawSync(compressed, { maxOutputLength: MAX_PACKAGE_BYTES }); }
