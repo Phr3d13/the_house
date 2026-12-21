@@ -2534,9 +2534,10 @@ export class DatabaseStorage {
   }
 
   getConversationTurnByIdempotencyKey(residentId, key) {
-    return this.db.prepare(
+    const turn = this.db.prepare(
       'SELECT * FROM conversation_turns WHERE resident_id = :resident_id AND idempotency_key = :key'
     ).get({ ':resident_id': residentId, ':key': key }) || null;
+    return turn ? this.attachConversationTurnStreamContent([turn])[0] : null;
   }
 
   /**
