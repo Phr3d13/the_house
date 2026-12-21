@@ -3816,3 +3816,134 @@ test('native runtime lists categories and picks up a complete permitted category
   assert.deepEqual(categoryPutDown.result.data.put_down_tools, ['house_workspace_read', 'house_workspace_search']);
   await runtime.stop();
 });
+
+
+test('native runtime preserves a confirmed House deadline cancellation as a safely retryable timeout', async () => {
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await new Promise(resolve => {
+        if (request.signal.aborted) return resolve();
+        request.signal.addEventListener('abort', resolve, { once: true });
+      });
+      return {
+        status: 'cancelled',
+        request_id: request.request_id,
+        terminal: {
+          type: 'cancelled',
+          data: { confirmed: true, reason: request.signal.reason?.message || 'House turn deadline exceeded' },
+        },
+        events: [],
+      };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-deadline-cancel' });
+  const execution = executionContext();
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-deadline-cancel',
+    resident_id: 'resident-deadline-cancel',
+    conversation_id: 'conversation-deadline-cancel',
+    house_context: houseContext('resident-deadline-cancel', 'conversation-deadline-cancel'),
+    input: { role: 'user', content: 'Wait until the configured deadline.' },
+    options: { timeout: 100, timeout_source: 'resident_autonomy_setting' },
+    execution_context: execution.context,
+  }), error => {
+    assert.equal(error.code, 'house_turn_timeout');
+    assert.equal(error.houseRuntimeDeadlineExceeded, true);
+    assert.equal(error.cancellationConfirmed, true);
+    assert.equal(error.retryable, true);
+    assert.equal(error.houseRuntimeTimeout.timeout_source, 'resident_autonomy_setting');
+    assert.equal(error.inferenceResult.terminal.data.confirmed, true);
+    return true;
+  });
+
+  await runtime.stop();
+});
+
+test('native runtime maps confirmed pre-dispatch deadline cancellation to a safe timeout', async () => {
+  const broker = {
+    async execute(request) {
+      await new Promise(resolve => {
+        if (request.signal.aborted) return resolve();
+        request.signal.addEventListener('abort', resolve, { once: true });
+      });
+      const error = new Error(request.signal.reason?.message || 'Inference cancelled before dispatch');
+      error.code = 'inference_cancelled_before_dispatch';
+      error.cancellationConfirmed = true;
+      error.cause = request.signal.reason;
+      throw error;
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-queued-deadline' });
+  const execution = executionContext();
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-queued-deadline',
+    resident_id: 'resident-queued-deadline',
+    conversation_id: 'conversation-queued-deadline',
+    house_context: houseContext('resident-queued-deadline', 'conversation-queued-deadline'),
+    input: { role: 'user', content: 'Wait for admission until the deadline.' },
+    options: { timeout: 100, timeout_source: 'work_run_slice' },
+    execution_context: execution.context,
+  }), error => {
+    assert.equal(error.code, 'house_turn_timeout');
+    assert.equal(error.houseRuntimeDeadlineExceeded, true);
+    assert.equal(error.cancellationConfirmed, true);
+    assert.equal(error.retryable, true);
+    assert.equal(error.houseRuntimeTimeout.timeout_source, 'work_run_slice');
+    assert.equal(error.inference_cancellation_code, 'inference_cancelled_before_dispatch');
+    return true;
+  });
+
+  await runtime.stop();
+});
+
+test('native runtime preserves intentional owner cancellation instead of making it retryable', async () => {
+  const ownerController = new AbortController();
+  const ownerCancellation = new Error('Cancelled by House owner');
+  ownerCancellation.houseRuntimeCancelled = true;
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      ownerController.abort(ownerCancellation);
+      return {
+        status: 'cancelled',
+        request_id: request.request_id,
+        terminal: {
+          type: 'cancelled',
+          data: { confirmed: true, reason: ownerCancellation.message },
+        },
+        events: [],
+      };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-owner-cancel' });
+
+  await assert.rejects(runtime.executeTurn({
+    turn_id: 'turn-owner-cancel',
+    resident_id: 'resident-owner-cancel',
+    conversation_id: 'conversation-owner-cancel',
+    house_context: houseContext('resident-owner-cancel', 'conversation-owner-cancel'),
+    input: { role: 'user', content: 'This turn will be stopped by its owner.' },
+    execution_context: Object.freeze({
+      signal: ownerController.signal,
+      inferenceAdmission: new HouseInferenceAdmissionLease(() => {}),
+      markDispatched() {},
+    }),
+  }), error => {
+    assert.equal(error.houseRuntimeCancelled, true);
+    assert.equal(error.message, 'Cancelled by House owner');
+    assert.notEqual(error.retryable, true);
+    assert.notEqual(error.houseRuntimeDeadlineExceeded, true);
+    return true;
+  });
+
+  await runtime.stop();
+});
