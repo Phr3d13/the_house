@@ -2222,22 +2222,32 @@ export class HouseTextResidentRuntime {
         inferenceInvocations += 1;
         if (invocationError) {
           const abortReason = turnSignal.aborted ? turnSignal.reason : null;
+          const errorCause = invocationError.cause instanceof Error ? invocationError.cause : null;
+          const deadlineAbortReason = [
+            turnController.signal.aborted ? turnController.signal.reason : null,
+            abortReason,
+            errorCause,
+          ].find(reason => reason?.houseRuntimeDeadlineExceeded === true ||
+            reason?.code === 'house_turn_timeout') || null;
           if (abortReason?.houseRuntimeCancelled === true &&
               invocationError.code !== 'inference_cancellation_unconfirmed' &&
               invocationError.cancellationConfirmed !== false) {
             throw abortReason;
           }
-          if (turnController.signal.aborted &&
-              turnController.signal.reason?.code === 'house_turn_timeout' &&
+          if (deadlineAbortReason &&
               invocationError.code !== 'inference_cancellation_unconfirmed' &&
               invocationError.cancellationConfirmed !== false) {
-            const timeoutError = turnController.signal.reason;
+            const timeoutError = deadlineAbortReason;
+            timeoutError.code = 'house_turn_timeout';
+            timeoutError.houseRuntimeDeadlineExceeded = true;
+            timeoutError.houseRuntimeTimeout ||= timeoutDiagnostics;
             timeoutError.cancellationConfirmed =
               invocationError.cancellationConfirmed === true ||
               invocationError.code === 'inference_cancelled_before_dispatch';
             timeoutError.retryable = timeoutError.cancellationConfirmed === true;
             timeoutError.inference_request_id = nextRequestId;
             timeoutError.inference_invocations = inferenceInvocations;
+            timeoutError.inference_cancellation_code = invocationError.code || null;
             throw timeoutError;
           }
           // A context-window rejection occurs before provider output is
