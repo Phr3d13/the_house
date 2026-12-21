@@ -184,6 +184,8 @@ export class HouseSocialWorkspace {
 
   hide() {
     this.visible = false;
+    this.pendingBackgroundRefresh = false;
+    this.flushBackgroundRefresh = null;
     this.viewGeneration += 1;
     this.root.hidden = true;
   }
