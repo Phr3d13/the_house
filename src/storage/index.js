@@ -2704,7 +2704,8 @@ export class DatabaseStorage {
     for (const event of events) {
       if (!event || event.schema_version !== 1 ||
           typeof event.event_id !== 'string' || !event.event_id ||
-          typeof event.type !== 'string' || !event.type) {
+          typeof event.type !== 'string' || !event.type ||
+          (event.scope && !['runtime', 'owner', 'social'].includes(event.scope))) {
         throw new TypeError('A normalized House event batch is required');
       }
       if (event.scope === 'social') {
