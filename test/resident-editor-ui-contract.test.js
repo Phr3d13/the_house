@@ -154,3 +154,27 @@ test('poll-driven dynamic surfaces retain stable resident, tool, and model-histo
   assert.match(client, /paletteLibraryRenderSignature/);
 });
 
+
+test('background surface updates are deferred while users hover, focus controls, or select text', () => {
+  assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
+  assert.match(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /active\.matches\("input, textarea, select/);
+  assert.match(client, /selection\.anchorNode/);
+  assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
+  assert.match(client, /document\.addEventListener\("selectionchange"/);
+  assert.match(client, /function flushHouseUiPendingText\(\)/);
+  assert.match(client, /element\.dataset\.housePendingText/);
+});
+
+test('live chat and menu reconciliations retain stable DOM on unchanged state', () => {
+  assert.match(client, /function renderResidentList\(\)\s*\{\s*return updateHouseUiSurface\(residentList, renderResidentListNow\)/);
+  assert.match(client, /function renderToolUseGroupElement\(group, calls, residentName\)[\s\S]*?renderToolUseGroupElementNow/);
+  assert.match(client, /managedModelPullHistoryRows = new Map\(\)/);
+  assert.match(client, /toolApprovalRenderSignature/);
+  assert.match(client, /inferenceUsageSnapshotSignatures/);
+  assert.match(client, /paletteLibraryRenderSignature/);
+  assert.match(client, /managedModelSuggestionSignature/);
+  assert.match(client, /conversationThreadSelect, \(\) =>/);
+  assert.match(client, /residentManagerRenderSignature/);
+});
+

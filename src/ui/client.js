@@ -520,7 +520,8 @@ function houseUiSurfaceIsInUse(surface) {
     if (surface.matches(":hover") || surface.querySelector(":hover")) return true;
 
     const active = document.activeElement;
-    if (active && (active === surface || surface.contains(active))) return true;
+    if (active && (active === surface || surface.contains(active)) &&
+        active.matches("input, textarea, select, [contenteditable='true'], button[role='option'], [role='menuitem']")) return true;
 
     const selection = window.getSelection?.();
     if (selection && !selection.isCollapsed) {
@@ -581,13 +582,33 @@ function flushDeferredHouseUiUpdates() {
     }
 }
 
+function flushHouseUiPendingText() {
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed) return;
+    for (const element of document.querySelectorAll("[data-house-pending-text]")) {
+        const next = element.dataset.housePendingText;
+        element.textContent = next;
+        delete element.dataset.housePendingText;
+    }
+}
+
+
 document.addEventListener("pointerout", () => {
-    window.requestAnimationFrame(flushDeferredHouseUiUpdates);
+    window.requestAnimationFrame(() => {
+        flushDeferredHouseUiUpdates();
+        flushHouseUiPendingText();
+    });
 }, true);
 document.addEventListener("focusout", () => {
-    window.requestAnimationFrame(flushDeferredHouseUiUpdates);
+    window.requestAnimationFrame(() => {
+        flushDeferredHouseUiUpdates();
+        flushHouseUiPendingText();
+    });
 }, true);
-document.addEventListener("selectionchange", flushDeferredHouseUiUpdates);
+document.addEventListener("selectionchange", () => {
+    flushDeferredHouseUiUpdates();
+    flushHouseUiPendingText();
+});
 
 let inferenceUsageRevision = 0;
 const inferenceUsageSnapshotSignatures = new Map();
@@ -872,20 +893,26 @@ function renderConversationToolbar() {
     });
     const threadSignature = JSON.stringify(threadOptions);
     if (threadSignature !== conversationThreadOptionsSignature) {
-        const options = threadOptions.length ? threadOptions : [{ value: "", label: "No threads yet" }];
-        const fragment = document.createDocumentFragment();
-        for (const item of options) {
-            const option = document.createElement("option");
-            option.value = item.value;
-            option.textContent = item.label;
-            fragment.appendChild(option);
-        }
-        conversationThreadSelect.replaceChildren(fragment);
-        conversationThreadSelect.disabled = threadOptions.length === 0;
-        conversationThreadOptionsSignature = threadSignature;
+        updateHouseUiSurface(conversationThreadSelect, () => {
+            if (threadSignature === conversationThreadOptionsSignature) return;
+            const options = threadOptions.length ? threadOptions : [{ value: "", label: "No threads yet" }];
+            const fragment = document.createDocumentFragment();
+            for (const item of options) {
+                const option = document.createElement("option");
+                option.value = item.value;
+                option.textContent = item.label;
+                fragment.appendChild(option);
+            }
+            conversationThreadSelect.replaceChildren(fragment);
+            conversationThreadSelect.disabled = threadOptions.length === 0;
+            conversationThreadOptionsSignature = threadSignature;
+            const selected = activeConversationId || "";
+            if (conversationThreadSelect.value !== selected) conversationThreadSelect.value = selected;
+        });
+    } else {
+        const selectedThread = activeConversationId || "";
+        if (conversationThreadSelect.value !== selectedThread) conversationThreadSelect.value = selectedThread;
     }
-    const selectedThread = activeConversationId || "";
-    if (conversationThreadSelect.value !== selectedThread) conversationThreadSelect.value = selectedThread;
 
     newConversationButton.disabled = !selectedResidentId;
     newGroupConversationButton.disabled = !selectedResidentId;
@@ -897,15 +924,18 @@ function renderConversationToolbar() {
     }));
     const targetSignature = JSON.stringify(targetOptions);
     if (targetSignature !== conversationTargetOptionsSignature) {
-        const fragment = document.createDocumentFragment();
-        for (const item of targetOptions) {
-            const option = document.createElement("option");
-            option.value = item.value;
-            option.textContent = item.label;
-            fragment.appendChild(option);
-        }
-        conversationTargetSelect.replaceChildren(fragment);
-        conversationTargetOptionsSignature = targetSignature;
+        updateHouseUiSurface(conversationTargetSelect, () => {
+            if (targetSignature === conversationTargetOptionsSignature) return;
+            const fragment = document.createDocumentFragment();
+            for (const item of targetOptions) {
+                const option = document.createElement("option");
+                option.value = item.value;
+                option.textContent = item.label;
+                fragment.appendChild(option);
+            }
+            conversationTargetSelect.replaceChildren(fragment);
+            conversationTargetOptionsSignature = targetSignature;
+        });
     }
     conversationTargetSelect.hidden = residentParticipants.length < 2;
     if (residentParticipants.length) {
@@ -1865,7 +1895,7 @@ function selectManagedCatalogModel(model) {
     managedModelNameInput.focus();
 }
 
-function renderManagedModelSuggestions(models, query, source = "cache") {
+function renderManagedModelSuggestionsNow(models, query, source = "cache") {
     if (!managedModelSuggestions) return;
     managedModelSuggestions.replaceChildren();
     if (!models.length) {
@@ -1901,6 +1931,17 @@ function renderManagedModelSuggestions(models, query, source = "cache") {
     managedModelSuggestions.hidden = false;
     managedModelNameInput.setAttribute("aria-expanded", "true");
     managedModelCatalogStatus.textContent = `${models.length} suggestions from ${source === "cache+ollamadb" ? "OllamaDB" : "the local catalog cache"}.`;
+}
+
+
+let managedModelSuggestionSignature = null;
+function renderManagedModelSuggestions(models, query, source = "cache") {
+    const signature = JSON.stringify({ models, query, source });
+    if (signature === managedModelSuggestionSignature) return;
+    updateHouseUiSurface(managedModelSuggestions, () => {
+        managedModelSuggestionSignature = signature;
+        renderManagedModelSuggestionsNow(models, query, source);
+    });
 }
 
 function scheduleManagedModelCatalogSearch() {
@@ -3248,9 +3289,13 @@ async function exportSelectedResidents() {
     }
 }
 
+let residentManagerRenderSignature = null;
 function renderResidentManager() {
     if (!residentManagerList) return;
     const query = (residentManagerSearch?.value || "").trim().toLocaleLowerCase();
+    const signature = JSON.stringify({ query, residents });
+    if (signature === residentManagerRenderSignature) return;
+    residentManagerRenderSignature = signature;
     const ordered = [...residents].sort((left, right) =>
         String(left.name || "").localeCompare(String(right.name || "")),
     );
