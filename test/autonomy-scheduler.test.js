@@ -48,7 +48,7 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 43200001 }).success, false);
-  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 3600000 }).success, false,
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 3600001 }).success, false,
     'the soft cap cannot exceed the configured extended checkpoint');
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { hard_timeout_ms: 1800000 }).success, false,
     'the hard ceiling cannot be below the extended checkpoint');
