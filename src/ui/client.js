@@ -3371,6 +3371,7 @@ async function commitResidentImport() {
     try {
         await fetchResidents({ quiet: true });
         renderResidentManager();
+        renderResidentExportSelection();
     } catch (error) {
         console.warn("Residents were imported, but the resident list could not be refreshed:", error);
     }
