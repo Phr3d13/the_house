@@ -630,6 +630,10 @@ export class ToolExecutor {
     ]);
     if (doctorPrivateHistoryCapabilities.has(capability) &&
         hasDoctorConfidentiality(this.storage, residentId)) {
+      // Doctor confidentiality protects private history from being surfaced in
+      // Social/shared conversations. It does not revoke a resident's access to
+      // their own history: a verified one-to-one private chat or the resident's
+      // own private autonomy context remains a valid self-inspection context.
       const conversationId = provenance.conversation_id;
       const conversation = typeof conversationId === 'string'
         ? this.storage.getConversation?.(conversationId) : null;
@@ -637,14 +641,33 @@ export class ToolExecutor {
       if (conversation && typeof this.storage.getConversationParticipants === 'function') {
         try { participants = this.storage.getConversationParticipants(conversationId); } catch { participants = null; }
       }
-      if (!conversation || conversation.resident_id !== residentId ||
-          conversation.kind !== 'autonomy' || conversation.room_id ||
-          !Array.isArray(participants) || participants.some(participant =>
-            participant?.status === 'accepted' &&
-            !(participant.participant_kind === 'resident' && participant.participant_id === residentId))) {
+      const privateConversation = Boolean(
+        conversation &&
+        conversation.resident_id === residentId &&
+        conversation.kind !== 'social_direct' &&
+        conversation.room_id == null &&
+        Array.isArray(participants)
+      );
+      const autonomyContext = privateConversation &&
+        conversation.kind === 'autonomy' &&
+        participants.length === 0;
+      const residentParticipants = Array.isArray(participants)
+        ? participants.filter(participant => participant?.participant_kind === 'resident')
+        : [];
+      const userParticipants = Array.isArray(participants)
+        ? participants.filter(participant => participant?.participant_kind === 'user')
+        : [];
+      const privateChatContext = privateConversation &&
+        conversation.kind !== 'autonomy' &&
+        residentParticipants.length === 1 &&
+        residentParticipants[0].participant_id === residentId &&
+        residentParticipants[0].status === 'accepted' &&
+        participants.length === residentParticipants.length + userParticipants.length &&
+        userParticipants.every(participant => participant.status === 'accepted');
+      if (!autonomyContext && !privateChatContext) {
         return {
           success: false,
-          error: 'House Doctor confidentiality prevents access to private autonomy-session and tool history outside the Doctor’s private House work context.',
+          error: 'House Doctor confidentiality prevents access to private autonomy-session and tool history from Social or shared conversations.',
           not_executed: true,
         };
       }
