@@ -2450,10 +2450,19 @@ export class DatabaseStorage {
 
   // ==================== Durable Conversation Turns ====================
 
-  getConversationTurn(id) {
+  getConversationTurnTiming(id) {
     return this.db.prepare(
+      `SELECT id, resident_id, user_message_id, assistant_message_id,
+              status, created_at, started_at, finished_at
+       FROM conversation_turns WHERE id = :id`
+    ).get({ ':id': id }) || null;
+  }
+
+  getConversationTurn(id) {
+    const turn = this.db.prepare(
       'SELECT * FROM conversation_turns WHERE id = :id'
     ).get({ ':id': id }) || null;
+    return turn ? this.attachConversationTurnStreamContent([turn])[0] : null;
   }
 
   listConversationTurns(conversation_id, { limit = 100, offset = 0 } = {}) {
@@ -2471,8 +2480,31 @@ export class DatabaseStorage {
     });
   }
 
+  attachConversationTurnStreamContent(turns) {
+    if (!Array.isArray(turns) || turns.length === 0) return [];
+    const hydrated = turns.map(turn => ({ ...turn, stream_content: turn.stream_content || '' }));
+    const byId = new Map(hydrated.map(turn => [turn.id, turn]));
+    const ids = [...byId.keys()];
+    // Stay below SQLite's conservative bind-parameter limit for large rooms.
+    for (let offset = 0; offset < ids.length; offset += 400) {
+      const page = ids.slice(offset, offset + 400);
+      const placeholders = page.map(() => '?').join(', ');
+      const chunks = this.db.prepare(`
+        SELECT turn_id, sequence, content
+        FROM conversation_turn_stream_chunks
+        WHERE turn_id IN (${placeholders})
+        ORDER BY turn_id ASC, sequence ASC
+      `).all(...page);
+      for (const chunk of chunks) {
+        const turn = byId.get(chunk.turn_id);
+        if (turn) turn.stream_content += chunk.content;
+      }
+    }
+    return hydrated;
+  }
+
   listActiveConversationTurns(conversation_id) {
-    return this.db.prepare(
+    const turns = this.db.prepare(
       `SELECT id, resident_id, conversation_id, user_message_id, assistant_message_id,
               status, error, created_at, started_at, finished_at,
               stream_content, stream_sequence
@@ -2480,6 +2512,7 @@ export class DatabaseStorage {
        WHERE conversation_id = :conversation_id AND status IN ('pending', 'running')
        ORDER BY created_at ASC, rowid ASC`
     ).all({ ':conversation_id': conversation_id });
+    return this.attachConversationTurnStreamContent(turns);
   }
 
   listActiveConversationTurnsForResident(residentId) {
@@ -3259,16 +3292,42 @@ export class DatabaseStorage {
     }
     if (typeof content !== 'string' || content.length === 0) return false;
 
-    const result = this.db.prepare(`
-      UPDATE conversation_turns
-      SET stream_content = stream_content || :content,
-          stream_sequence = :sequence,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = :id
-        AND status = 'running'
-        AND stream_sequence < :sequence
-    `).run({ ':id': id, ':sequence': sequence, ':content': content });
-    return Number(result.changes) === 1;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const turn = this.db.prepare(
+        'SELECT status, stream_sequence FROM conversation_turns WHERE id = :id',
+      ).get({ ':id': id });
+      if (!turn || turn.status !== 'running' || Number(turn.stream_sequence || 0) >= sequence) {
+        this.db.exec('COMMIT');
+        return false;
+      }
+      const inserted = this.db.prepare(`
+        INSERT OR IGNORE INTO conversation_turn_stream_chunks
+          (turn_id, sequence, content, created_at)
+        VALUES (:turn_id, :sequence, :content, :created_at)
+      `).run({
+        ':turn_id': id,
+        ':sequence': sequence,
+        ':content': content,
+        ':created_at': new Date().toISOString(),
+      });
+      if (Number(inserted.changes) !== 1) {
+        throw new Error(`Conflicting assistant stream chunk sequence for turn ${id}`);
+      }
+      const updated = this.db.prepare(`
+        UPDATE conversation_turns
+        SET stream_sequence = :sequence, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'running' AND stream_sequence < :sequence
+      `).run({ ':id': id, ':sequence': sequence });
+      if (Number(updated.changes) !== 1) {
+        throw new Error(`Assistant stream checkpoint lost its running turn: ${id}`);
+      }
+      this.db.exec('COMMIT');
+      return true;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   }
 
   /**
@@ -3277,7 +3336,7 @@ export class DatabaseStorage {
    */
   listConversationPartialTurns(conversation_id, limit = 10) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 10;
-    return this.db.prepare(`
+    const turns = this.db.prepare(`
       SELECT id, resident_id, conversation_id, user_message_id, assistant_message_id,
              status, error, created_at, started_at, finished_at,
              stream_content, stream_sequence, updated_at
@@ -3285,10 +3344,16 @@ export class DatabaseStorage {
       WHERE conversation_id = :conversation_id
         AND status NOT IN ('pending', 'running', 'completed')
         AND assistant_message_id IS NULL
-        AND length(stream_content) > 0
+        AND (
+          length(stream_content) > 0 OR EXISTS (
+            SELECT 1 FROM conversation_turn_stream_chunks chunk
+            WHERE chunk.turn_id = conversation_turns.id
+          )
+        )
       ORDER BY updated_at DESC, created_at DESC, rowid DESC
       LIMIT :limit
     `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit });
+    return this.attachConversationTurnStreamContent(turns);
   }
 
   completeConversationTurn(id, assistant_message) {
@@ -3317,6 +3382,7 @@ export class DatabaseStorage {
             error = NULL, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = CURRENT_TIMESTAMP
         WHERE id = :id AND status = 'running'
       `).run({ ':assistant_message_id': assistant_message.id, ':id': id });
+      this.db.prepare('DELETE FROM conversation_turn_stream_chunks WHERE turn_id = :id').run({ ':id': id });
       this.db.exec('COMMIT');
       return {
         turn: this.getConversationTurn(id),
