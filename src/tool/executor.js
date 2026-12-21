@@ -103,6 +103,18 @@ function validateSocialMessageInvocation(args = {}) {
       !['open', 'contacts_only', 'closed'].includes(args.message_request_policy)) {
     throw new TypeError('Message request policy must be open, contacts_only, or closed');
   }
+  const maxLengths = {
+    other_actor_id: 200,
+    request_id: 200,
+    conversation_id: 200,
+    message: 2000,
+    content: 8000,
+  };
+  for (const [field, maximum] of Object.entries(maxLengths)) {
+    if (typeof args[field] === 'string' && args[field].length > maximum) {
+      throw new TypeError(`Social action ${args.action} field ${field} exceeds ${maximum} characters`);
+    }
+  }
 }
 
 async function getProviderRecoveryResolutionTarget(inspector, residentId, args = {}, sourceTurnId = null) {
@@ -2989,7 +3001,13 @@ export class ToolExecutor {
           }
           return { kind: args.other_actor_kind, id: args.other_actor_id };
         };
-        switch (args.action) {
+        const atomicSocialActions = new Set([
+          'set_preferences', 'mute_actor', 'unmute_actor',
+          'mute_conversation', 'unmute_conversation', 'send_request',
+          'accept_request', 'decline_request', 'withdraw_request',
+        ]);
+        try {
+          switch (args.action) {
           case 'get_inbox':
             data = this.socialService.getMessageInbox(actor, {
               limit: args.limit ?? 20,
@@ -3068,6 +3086,9 @@ export class ToolExecutor {
           }
           default:
             throw new Error('Unsupported House social messages action');
+        } catch (error) {
+          if (atomicSocialActions.has(args.action)) throw markNotExecuted(error);
+          throw error;
         }
       } else if (capability === 'house_propose_color_palette') {
         data = proposeResidentPalette(this.storage, residentId, args);
