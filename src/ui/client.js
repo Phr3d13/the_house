@@ -9102,13 +9102,116 @@ const toolApprovalsStatus = document.getElementById("toolApprovalsStatus");
 let toolApprovalRefreshTimer = null;
 let toolApprovalRenderSignature = null;
 
+const toolApprovalCards = new Map();
+let toolApprovalEmptyState = null;
+let toolApprovalRenderSignature = null;
+
+function displayToolApprovalArguments(value) {
+    if (Array.isArray(value)) return value.map(displayToolApprovalArguments);
+    if (value && typeof value === "object") {
+        const residentNameForId = new Map(residents.map(resident => [resident.id, resident.name]));
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+            key,
+            /resident.?id/i.test(key) && typeof item === "string"
+                ? (residentNameForId.get(item) || item)
+                : displayToolApprovalArguments(item),
+        ]));
+    }
+    return value;
+}
+
+function createToolApprovalCard(request) {
+    const card = document.createElement("section");
+    card.className = "capability-row";
+    card.style.display = "block";
+    card.style.padding = "14px";
+
+    const heading = document.createElement("strong");
+    const description = document.createElement("p");
+    description.style.cssText = "color:#bbb;margin:8px 0;line-height:1.45";
+    const argsLabel = document.createElement("div");
+    argsLabel.style.cssText = "font-size:.8rem;color:#999;margin:8px 0 4px";
+    argsLabel.textContent = "Exact arguments for this invocation";
+    const args = document.createElement("pre");
+    args.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;font-size:.8rem;max-height:180px;overflow:auto";
+    const expiry = document.createElement("small");
+    expiry.style.color = "#999";
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;gap:8px;margin-top:12px";
+    const approve = document.createElement("button");
+    approve.className = "btn btn-primary";
+    approve.textContent = "Approve once";
+    const approveSession = document.createElement("button");
+    approveSession.className = "btn btn-secondary";
+    approveSession.textContent = "Allow all of this type for this session";
+    const deny = document.createElement("button");
+    deny.className = "btn btn-secondary";
+    deny.textContent = "Deny";
+
+    const decide = async decision => {
+        const current = card._houseRequest;
+        if (!current) return;
+        approve.disabled = true;
+        approveSession.disabled = true;
+        deny.disabled = true;
+        let reason = "";
+        if (decision === "deny") reason = window.prompt("Optional reason to send to the resident:", "") || "";
+        try {
+            const resultResponse = await apiFetch(
+                API_BASE_URL + "/tool-approvals/" + encodeURIComponent(current.id) + "/decision",
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ decision, reason }),
+                },
+            );
+            const outcome = await resultResponse.json();
+            if (!resultResponse.ok || !outcome.success) {
+                throw new Error(outcome.error || "Decision was not accepted");
+            }
+            setHouseUiText(toolApprovalsStatus, decision === "approve_session"
+                ? "Approved " + current.tool_name + " for this conversation session."
+                : "Request " + (decision === "approve" ? "approved once" : "denied") + ".");
+            await loadToolApprovals();
+        } catch (error) {
+            setHouseUiText(toolApprovalsStatus, error.message);
+            approve.disabled = false;
+            approveSession.disabled = !card._houseRequest?.session_id;
+            deny.disabled = false;
+        }
+    };
+
+    approve.addEventListener("click", () => void decide("approve"));
+    approveSession.addEventListener("click", () => void decide("approve_session"));
+    deny.addEventListener("click", () => void decide("deny"));
+    actions.append(approve, approveSession, deny);
+    card.append(heading, description, argsLabel, args, expiry, actions);
+    card._houseParts = { heading, description, args, expiry, approveSession };
+    return card;
+}
+
+function updateToolApprovalCard(card, request) {
+    card._houseRequest = request;
+    const { heading, description, args, expiry, approveSession } = card._houseParts;
+    setHouseUiText(heading, request.resident_name + " requests " + request.tool_name);
+    setHouseUiText(description, request.description || "");
+    setHouseUiText(args, JSON.stringify(displayToolApprovalArguments(request.arguments), null, 2));
+    setHouseUiText(expiry, "Expires " + formatHouseUiTime(request.expires_at));
+    approveSession.disabled = !request.session_id;
+    approveSession.title = request.session_id
+        ? "Automatically approve this exact tool type for this resident in this conversation only."
+        : "This request has no conversation session, so a session grant is unavailable.";
+}
+
 async function loadToolApprovals() {
     if (!toolApprovalsList) return;
     try {
-        const response = await apiFetch(`${API_BASE_URL}/tool-approvals`, { cache: "no-store" });
+        const response = await apiFetch(API_BASE_URL + "/tool-approvals", { cache: "no-store" });
         const result = await response.json();
-        if (!response.ok || !result.success) throw new Error(result.error || "Could not load pending tool requests");
-        toolApprovalsList.replaceChildren();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not load pending tool requests");
+        }
         const pending = Array.isArray(result.data) ? result.data : [];
         const signature = JSON.stringify(pending);
         if (signature === toolApprovalRenderSignature) {
@@ -9117,108 +9220,55 @@ async function loadToolApprovals() {
                 : "");
             return;
         }
-        if (houseUiSurfaceIsInUse(toolApprovalsList)) {
-            updateHouseUiSurface(toolApprovalsList, () => {
-                if (signature !== toolApprovalRenderSignature) {
-                    toolApprovalRenderSignature = null;
-                    void loadToolApprovals();
+
+        updateHouseUiSurface(toolApprovalsList, () => {
+            if (signature === toolApprovalRenderSignature) return;
+            toolApprovalRenderSignature = signature;
+            const wanted = new Set();
+            if (!pending.length) {
+                for (const [id, card] of toolApprovalCards) {
+                    card.remove();
+                    toolApprovalCards.delete(id);
                 }
+                if (!toolApprovalEmptyState) {
+                    toolApprovalEmptyState = document.createElement("p");
+                    toolApprovalEmptyState.textContent = "There are no pending resident tool requests.";
+                }
+                if (toolApprovalsList.firstElementChild !== toolApprovalEmptyState) {
+                    toolApprovalsList.replaceChildren(toolApprovalEmptyState);
+                }
+                setHouseUiText(toolApprovalsStatus, "");
+                return;
+            }
+
+            toolApprovalEmptyState?.remove();
+            pending.forEach((request, index) => {
+                if (!request || typeof request.id !== "string") return;
+                wanted.add(request.id);
+                let card = toolApprovalCards.get(request.id);
+                if (!card) {
+                    card = createToolApprovalCard(request);
+                    toolApprovalCards.set(request.id, card);
+                }
+                updateToolApprovalCard(card, request);
+                const current = toolApprovalsList.children[index] || null;
+                if (current !== card) toolApprovalsList.insertBefore(card, current);
             });
-            return;
-        }
-        toolApprovalRenderSignature = signature;
-        if (!pending.length) {
-            toolApprovalsList.textContent = "There are no pending resident tool requests.";
-            toolApprovalsStatus.textContent = "";
-            return;
-        }
-        for (const request of pending) {
-            const card = document.createElement("section");
-            card.className = "capability-row";
-            card.style.display = "block";
-            card.style.padding = "14px";
-            const heading = document.createElement("strong");
-            heading.textContent = `${request.resident_name} requests ${request.tool_name}`;
-            const description = document.createElement("p");
-            description.style.cssText = "color:#bbb;margin:8px 0;line-height:1.45";
-            description.textContent = request.description;
-            const argsLabel = document.createElement("div");
-            argsLabel.style.cssText = "font-size:.8rem;color:#999;margin:8px 0 4px";
-            argsLabel.textContent = "Exact arguments for this invocation";
-            const args = document.createElement("pre");
-            args.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:10px;border-radius:5px;font-size:.8rem;max-height:180px;overflow:auto";
-            const residentNameForId = new Map(residents.map(resident => [resident.id, resident.name]));
-            const displayArguments = (value) => {
-                if (Array.isArray(value)) return value.map(displayArguments);
-                if (value && typeof value === "object") {
-                    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
-                        key,
-                        /resident.?id/i.test(key) && typeof item === "string"
-                            ? (residentNameForId.get(item) || item)
-                            : displayArguments(item)
-                    ]));
-                }
-                return value;
-            };
-            args.textContent = JSON.stringify(displayArguments(request.arguments), null, 2);
-            const expiry = document.createElement("small");
-            expiry.style.color = "#999";
-            expiry.textContent = `Expires ${formatHouseUiTime(request.expires_at)}`;
-            const actions = document.createElement("div");
-            actions.style.cssText = "display:flex;gap:8px;margin-top:12px";
-            const approve = document.createElement("button");
-            approve.className = "btn btn-primary";
-            approve.textContent = "Approve once";
-            const approveSession = document.createElement("button");
-            approveSession.className = "btn btn-secondary";
-            approveSession.textContent = "Allow all of this type for this session";
-            approveSession.disabled = !request.session_id;
-            approveSession.title = request.session_id
-                ? "Automatically approve this exact tool type for this resident in this conversation only."
-                : "This request has no conversation session, so a session grant is unavailable.";
-            const deny = document.createElement("button");
-            deny.className = "btn btn-secondary";
-            deny.textContent = "Deny";
-            const decide = async (decision) => {
-                approve.disabled = true;
-                approveSession.disabled = true;
-                deny.disabled = true;
-                let reason = "";
-                if (decision === "deny") reason = window.prompt("Optional reason to send to the resident:", "") || "";
-                try {
-                    const resultResponse = await apiFetch(`${API_BASE_URL}/tool-approvals/${encodeURIComponent(request.id)}/decision`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ decision, reason })
-                    });
-                    const outcome = await resultResponse.json();
-                    if (!resultResponse.ok || !outcome.success) throw new Error(outcome.error || "Decision was not accepted");
-                    toolApprovalsStatus.textContent = decision === "approve_session"
-                        ? `Approved ${request.tool_name} for this conversation session.`
-                        : `Request ${decision === "approve" ? "approved once" : "denied"}.`;
-                    await loadToolApprovals();
-                } catch (error) {
-                    toolApprovalsStatus.textContent = error.message;
-                    approve.disabled = false;
-                    approveSession.disabled = !request.session_id;
-                    deny.disabled = false;
-                }
-            };
-            approve.addEventListener("click", () => decide("approve"));
-            approveSession.addEventListener("click", () => decide("approve_session"));
-            deny.addEventListener("click", () => decide("deny"));
-            actions.append(approve, approveSession, deny);
-            card.append(heading, description, argsLabel, args, expiry, actions);
-            toolApprovalsList.appendChild(card);
-        }
-        toolApprovalsStatus.textContent = `${pending.length} request(s) awaiting a decision. Requests expire automatically.`;
+
+            for (const [id, card] of toolApprovalCards) {
+                if (wanted.has(id)) continue;
+                card.remove();
+                toolApprovalCards.delete(id);
+            }
+            setHouseUiText(toolApprovalsStatus,
+                pending.length + " request(s) awaiting a decision. Requests expire automatically.");
+        });
     } catch (error) {
         toolApprovalRenderSignature = null;
-        toolApprovalsList.textContent = error.message;
-        toolApprovalsStatus.textContent = "Approval queue unavailable. Pending calls will fail closed on timeout.";
+        setHouseUiText(toolApprovalsStatus, "Approval queue unavailable. Pending calls will fail closed on timeout.");
+        if (!toolApprovalCards.size) setHouseUiText(toolApprovalsList, error.message);
     }
 }
-
 toolApprovalsBtn?.addEventListener("click", async () => {
     toolApprovalsModal.classList.remove("hidden");
     await loadToolApprovals();

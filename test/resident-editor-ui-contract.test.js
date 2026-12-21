@@ -178,3 +178,16 @@ test('live chat and menu reconciliations retain stable DOM on unchanged state', 
   assert.match(client, /residentManagerRenderSignature/);
 });
 
+
+test('approval queue and inference history reconcile keyed rows instead of replacing whole panels', () => {
+  assert.match(client, /const toolApprovalCards = new Map\(\)/);
+  assert.match(client, /function updateToolApprovalCard\(card, request\)/);
+  assert.match(client, /toolApprovalsList\.insertBefore\(card, current\)/);
+  assert.match(client, /const inferenceUsageMetricNodes = new Map\(\)/);
+  assert.match(client, /const inferenceUsageRows = new Map\(\)/);
+  assert.match(client, /function renderInferenceUsageHistory\(invocations\)/);
+  const historyStart = client.indexOf('function renderInferenceUsageHistory(invocations)');
+  const historyEnd = client.indexOf('async function loadInferenceUsage', historyStart);
+  assert.doesNotMatch(client.slice(historyStart, historyEnd), /inferenceUsageHistory\.replaceChildren/);
+});
+
