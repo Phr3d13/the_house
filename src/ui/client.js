@@ -5972,13 +5972,18 @@ function applyHouseTurnTiming(timing) {
 
     const incomingElapsed = Number(timing.elapsed_ms);
     const elapsed = Number.isFinite(incomingElapsed) ? Math.max(0, incomingElapsed) : 0;
+    const nextElapsed = previous?.finished_at
+        ? previous.elapsed_ms
+        : Math.max(previous?.elapsed_ms || 0, elapsed);
     const next = {
         ...(previous || {}),
         ...timing,
         user_message_id: userMessageId,
-        elapsed_ms: previous?.finished_at
-            ? previous.elapsed_ms
-            : Math.max(previous?.elapsed_ms || 0, elapsed),
+        elapsed_ms: nextElapsed,
+        // The browser owns the display ticker. These anchors are deliberately
+        // transient UI state; House persists only lifecycle timestamps/results.
+        _elapsedAnchorMs: nextElapsed,
+        _elapsedAnchorAtMs: Date.now(),
         finished_at: timing.finished_at || previous?.finished_at || null,
     };
     turnTimingsByUserMessage.set(userMessageId, next);
@@ -5994,6 +5999,25 @@ function applyHouseTurnTiming(timing) {
     updateTurnElapsedDisplay(userMessageId);
     return next;
 }
+
+function tickActiveHouseTurnElapsedDisplays(now = Date.now()) {
+    for (const [userMessageId, timing] of turnTimingsByUserMessage) {
+        if (timing.finished_at || !["pending", "running"].includes(timing.status)) continue;
+        const baseElapsed = Number(timing._elapsedAnchorMs ?? timing.elapsed_ms ?? 0);
+        const anchorAt = Number(timing._elapsedAnchorAtMs ?? now);
+        const elapsed = Math.max(
+            Number(timing.elapsed_ms) || 0,
+            baseElapsed + Math.max(0, now - anchorAt),
+        );
+        if (elapsed === timing.elapsed_ms) continue;
+        timing.elapsed_ms = elapsed;
+        updateTurnElapsedDisplay(userMessageId);
+    }
+}
+
+// A single local UI timer replaces one durable House event per active turn
+// per second. It has no database, event-journal, or network side effects.
+window.setInterval(() => tickActiveHouseTurnElapsedDisplays(), 1000);
 
 function getHouseTurnTimingForAssistantMessage(messageId) {
     if (typeof messageId !== "string" || !messageId) return null;
