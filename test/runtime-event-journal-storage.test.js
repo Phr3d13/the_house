@@ -22,6 +22,11 @@ test('runtime event journal migration creates the table and supports ordered rep
   };
   const second = { ...first, event_id: 'event-two', type: 'assistant.content.delta', data: { text: 'world' } };
   const cursorOne = storage.appendHouseRuntimeEvent(first);
+  assert.equal(storage.appendHouseRuntimeEvent(first), cursorOne,
+    'an exact event retry returns its original cursor without creating a duplicate');
+  assert.throws(() => storage.appendHouseRuntimeEvent({
+    ...first, data: { prompt: 'different payload' },
+  }), /Conflicting House event identity/);
   const cursorTwo = storage.appendHouseRuntimeEvent(second);
   assert.ok(cursorTwo > cursorOne);
   assert.deepEqual(storage.listHouseRuntimeEventsAfter(cursorOne).map(event => event.event_id), ['event-two']);
