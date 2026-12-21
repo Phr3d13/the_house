@@ -496,9 +496,8 @@ export class ResidentSnapshotCoordinator {
     if (!this.started || this.stopping || this.pumpPromise) return;
     const delay = Math.max(0, Math.min(5 * 60_000, Number(delayMs) || 0));
     const scheduledAt = timestamp(this.now()).getTime() + delay;
-    // A new activity or recovery-resolution event may make an existing
-    // deferred request runnable earlier. Keep the earliest timer, not the
-    // first timer that happened to be scheduled.
+    // Startup catch-up is scheduled once. The coordinator has no live
+    // subscription and does not reschedule deferred work during this run.
     if (this.timer) {
       if (Number.isFinite(this.timerScheduledAt) && this.timerScheduledAt <= scheduledAt) return;
       clearTimeout(this.timer);
@@ -529,15 +528,9 @@ export class ResidentSnapshotCoordinator {
     try { await operation; }
     finally {
       if (this.pumpPromise === operation) this.pumpPromise = null;
-      const next = this.started && !this.stopping
-        ? this.storage.getNextResidentSnapshotRequest?.() : null;
-      if (next?.available_at) {
-        const dueAt = Date.parse(next.available_at);
-        const delay = Number.isFinite(dueAt)
-          ? Math.max(0, dueAt - timestamp(this.now()).getTime())
-          : 1000;
-        this.#schedulePump(delay);
-      }
+      // This is a single startup catch-up pass, not a resident background
+      // service. Failed, deferred, or newly coalesced requests stay durable
+      // until the next House restart rather than scheduling live retries.
     }
   }
 
