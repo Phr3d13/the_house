@@ -392,7 +392,7 @@ export class ResidentSnapshotCoordinator {
     // Read the durable event journal once at startup. There is deliberately no
     // live event subscription: routine turns and work slices do not snapshot.
     await this.#reconcileMissedTerminalEvents();
-    this.#schedulePump(0);
+    this.#schedulePump();
     return this.getStats();
   }
 
@@ -540,7 +540,7 @@ export class ResidentSnapshotCoordinator {
       this.storage.settleResidentSnapshotRequest({
         request_id: request.id, lease_token: request.lease_token,
         generation: request.generation, outcome: 'yielded',
-        retry_at: new Date(this.now().getTime() + this.debounceMs + this.retryMs).toISOString(),
+        retry_at: new Date(this.now().getTime() + this.retryMs).toISOString(),
         error: 'Snapshot generation deferred while a human interaction lease is active.',
       });
       return;
