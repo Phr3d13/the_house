@@ -3842,7 +3842,7 @@ export class HouseAPI {
     const timeout = body.timeout === undefined
       ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 1800000)
       : Number(body.timeout);
-    const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'owner_requested']
+    const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'house_default_timeout', 'owner_requested']
       .includes(options.timeout_source)
       ? options.timeout_source
       : workItem ? 'resident_work_cycle' : 'owner_requested';
