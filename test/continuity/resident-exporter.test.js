@@ -27,6 +27,7 @@ async function fixture(t) {
     conversation_turns: ['id','resident_id','conversation_id','user_message_id','status','error','assistant_message_id','created_at','started_at','finished_at','updated_at'],
     house_projects: ['id','owner_resident_id','title','description','status','shared_context','created_at','updated_at'],
     house_project_members: ['project_id','resident_id','role','joined_at'],
+    house_work_run_interjections: ['id','run_id','resident_id','content','status','delivered_turn_id','created_at','delivered_at'],
     house_relationships: ['id','resident_a_id','resident_b_id','relationship_type','status','context','created_at','updated_at'],
     house_shared_conversations: ['id','title','created_by_resident_id','status','created_at','updated_at'],
     house_shared_conversation_members: ['conversation_id','resident_id','role','joined_at'],
