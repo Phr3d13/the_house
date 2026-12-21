@@ -3098,6 +3098,18 @@ export class DatabaseStorage {
     return Number(result.changes);
   }
 
+  wakePendingResidentSnapshotRequests(now = new Date().toISOString()) {
+    if (typeof now !== 'string' || !Number.isFinite(Date.parse(now))) {
+      throw new TypeError('A valid restart timestamp is required for snapshot catch-up');
+    }
+    const result = this.db.prepare(`
+      UPDATE house_resident_snapshot_requests
+      SET available_at = ?, lease_token = NULL, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'pending'
+    `).run(now);
+    return Number(result.changes);
+  }
+
   wakeResidentSnapshotRequest(residentId, now = new Date().toISOString()) {
     if (typeof residentId !== 'string' || !residentId.trim()) return false;
     const result = this.db.prepare(`
