@@ -7,7 +7,7 @@ import {
 } from './resident-state-contract.js';
 
 const MAX_PACKAGE_BYTES = 2 *  1024 * 1024 * 1024;
-const MAX_ENTRIES = 100_002;
+const MAX_ENTRIES = 65_535;
 const SHA256 = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -169,6 +169,7 @@ function readZip(bytes) {
     fail('UNSUPPORTED_ZIP_LAYOUT', 'Multi-disk, ZIP64, trailing-data, or malformed ZIP packages are not supported.');
   }
   const files = new Map();
+  const occupiedRanges = [];
   let cursor = centralOffset;
   for (let index = 0; index < count; index++) {
     if (cursor + 46 > eocd || bytes.readUInt32LE(cursor) !== 0x02014b50) fail('INVALID_ZIP', 'The ZIP central directory is malformed.');
@@ -196,15 +197,28 @@ function readZip(bytes) {
         localOffset + 30 > centralOffset || bytes.readUInt32LE(localOffset) !== 0x04034b50) {
       fail('INVALID_ZIP_ENTRY', 'A ZIP entry has invalid bounds or a malformed local header.');
     }
+    const localFlags = bytes.readUInt16LE(localOffset + 6);
+    const localMethod = bytes.readUInt16LE(localOffset + 8);
+    const localCrc = bytes.readUInt32LE(localOffset + 14);
+    const localCompressedSize = bytes.readUInt32LE(localOffset + 18);
+    const localSize = bytes.readUInt32LE(localOffset + 22);
     const localNameLength = bytes.readUInt16LE(localOffset + 26);
     const localExtraLength = bytes.readUInt16LE(localOffset + 28);
     const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    if (localFlags !== flags || localMethod !== method || localCrc !== crc ||
+        localCompressedSize !== compressedSize || localSize !== size) {
+      fail('INVALID_ZIP_ENTRY', 'The ZIP local and central entry metadata do not match.');
+    }
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > centralOffset || dataStart > dataEnd) fail('INVALID_ZIP_ENTRY', 'A ZIP entry extends outside the file data region.');
     let localName;
     try { localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
     catch { fail('INVALID_ENTRY_NAME', 'A ZIP local entry name is not valid UTF-8.'); }
     if (localName !== name) fail('INVALID_ZIP_ENTRY', 'The ZIP local and central entry names do not match.');
+    if (occupiedRanges.some(([start, end]) => localOffset < end && dataEnd > start)) {
+      fail('OVERLAPPING_ZIP_ENTRIES', 'ZIP entries overlap in the package data region.');
+    }
+    occupiedRanges.push([localOffset, dataEnd]);
     const compressed = bytes.subarray(dataStart, dataEnd);
     let data;
     try { data = method === 0 ? Buffer.from(compressed) : inflateRawSync(compressed, { maxOutputLength: MAX_PACKAGE_BYTES }); }
