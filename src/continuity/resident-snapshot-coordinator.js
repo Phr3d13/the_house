@@ -1,9 +1,8 @@
 /**
  * Durable, event-driven semantic resident snapshot generation.
  *
- * Runtime events only enqueue/coalesce work. Snapshot inference runs later on
- * House's low-priority dreaming lane and never participates in the turn whose
- * completion triggered it.
+ * A startup-only catch-up pass bridges durable history across House restarts.
+ * Normal runtime events never trigger semantic snapshot generation.
  */
 import { randomUUID } from 'node:crypto';
 import { buildResidentExperienceTimeline } from '../agency/experience-timeline.js';
@@ -384,9 +383,10 @@ export class ResidentSnapshotCoordinator {
     if (this.started) return this.getStats();
     this.stopping = false;
     this.storage.recoverRunningResidentSnapshotRequests?.(this.now().toISOString());
-    this.unsubscribe = this.eventBus.subscribe(event => this.#onEvent(event));
     this.started = true;
-    // This reconciliation is event-cursor based, not resident-fleet polling.
+    // Semantic snapshots bridge House restarts. Only inspect the durable
+    // journal accumulated since the previous restart snapshot; never subscribe
+    // to live turn/lifecycle events or generate snapshots during normal work.
     await this.#reconcileMissedTerminalEvents();
     this.#schedulePump(0);
     return this.getStats();
