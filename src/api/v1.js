@@ -764,13 +764,10 @@ export class HouseAPI {
   }
 
   #createTurnEventEmitter({ turnId, residentId, conversationId, userMessageId, adapterId }) {
-    let elapsedPulse = null;
-    const stopElapsedPulse = () => {
-      if (!elapsedPulse) return false;
-      clearInterval(elapsedPulse);
-      elapsedPulse = null;
-      return true;
-    };
+    let turnSnapshot = null;
+    const terminalEventTypes = new Set([
+      'turn.completed', 'turn.failed', 'turn.cancelled', 'turn.uncertain',
+    ]);
     const emitRuntimeEvent = createRuntimeEventEmitter({
       turnId,
       residentId,
@@ -779,18 +776,19 @@ export class HouseAPI {
       adapterId,
       sourceKind: 'house',
       sink: async event => {
-        const turn = this.storage.getConversationTurn?.(turnId);
-        if (turn) {
+        // Turn identity and start time are stable for the whole execution.
+        // Refresh only on first use/start and at the terminal boundary, not
+        // for every token or progress event.
+        if (!turnSnapshot || event.type === 'turn.started' || terminalEventTypes.has(event.type)) {
+          turnSnapshot = this.storage.getConversationTurn?.(turnId) || turnSnapshot;
+        }
+        if (turnSnapshot) {
           event = {
             ...event,
             data: {
-              ...projectHouseTurnTiming(turn),
+              ...projectHouseTurnTiming(turnSnapshot),
               ...event.data,
-              // `status` on progress events describes the current phase
-              // (model_processing, resident_model_handoff, etc.). Keep the
-              // canonical conversation-turn state in its own field so the
-              // UI can render both without one overwriting the other.
-              turn_status: turn.status,
+              turn_status: turnSnapshot.status,
             },
           };
         }
@@ -803,13 +801,8 @@ export class HouseAPI {
               event.sequence,
               event.data.text,
             );
-            // Duplicate or late deltas are already represented by the
-            // checkpoint (or belong to a turn that is no longer running).
             if (!checkpointed) return;
           } catch (error) {
-            // Do not broadcast text that House could not checkpoint. Failing
-            // this turn is safer than showing output that would disappear on
-            // refresh while claiming the live stream is recoverable.
             console.error(`[House live stream] Could not checkpoint turn ${turnId}: ${error.message}`);
             throw new Error(`House could not durably checkpoint assistant output: ${error.message}`, {
               cause: error,
@@ -834,44 +827,14 @@ export class HouseAPI {
       },
     });
 
-    const emit = async (type, data = {}, eventOptions = {}) => {
-      // Uncertainty is terminal for the local House turn just like completion,
-      // failure, and confirmed cancellation. Stop the pulse before publishing
-      // so no delayed callback can outlive the durable interrupted state.
-      const terminal = ['turn.completed', 'turn.failed', 'turn.cancelled', 'turn.uncertain'].includes(type);
-      if (terminal) stopElapsedPulse();
-      const event = await emitRuntimeEvent(type, data, eventOptions);
-      if (type === 'turn.started' && this.eventBus && !elapsedPulse) {
-        // House emits its own elapsed-time heartbeat. Browser clients only
-        // render the authoritative value; they never run the turn clock.
-        elapsedPulse = setInterval(() => {
-          // A stale timer must never dereference a DatabaseStorage handle
-          // after its owning server has crossed the close boundary.
-          if (this.storage?.db === null) {
-            stopElapsedPulse();
-            return;
-          }
-          const current = this.storage.getConversationTurn?.(turnId);
-          if (!current || !['pending', 'running'].includes(current.status)) {
-            stopElapsedPulse();
-            if (current) {
-              // The turn record itself disappeared; there can be no canonical
-              // terminal event to deliver for this emitter.
-              this.turnEventEmitters.delete(turnId);
-            }
-            return;
-          }
-          void emitRuntimeEvent('turn.progress', { timer_tick: true }).catch(error => {
-            console.warn(`[House turn timer] Could not publish elapsed update for ${turnId}:`, error.message);
-          });
-        }, 1000);
-        elapsedPulse.unref?.();
-      }
-      return event;
-    };
-    // The server invokes this only after accepted turn handlers have drained.
-    emit.stopElapsedPulse = stopElapsedPulse;
-    return emit;  }
+    const emit = async (type, data = {}, eventOptions = {}) =>
+      emitRuntimeEvent(type, data, eventOptions);
+
+    // Preserve the shutdown-facing method shape for compatibility. Elapsed
+    // time is interpolated by clients instead of emitted as durable heartbeats.
+    emit.stopElapsedPulse = () => false;
+    return emit;
+  }
 
   async #ensureResidentRuntime(resident, runtime) {
     if (!runtime) throw new Error('Runtime not attached');
