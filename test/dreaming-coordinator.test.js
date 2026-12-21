@@ -313,6 +313,79 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
   }
 });
 
+
+test('scheduled Dreaming obtains a fresh admission permit instead of reusing the consumed lease on retry', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `scheduled-structured-recovery-${index}`,
+    content: `Recorded experience ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({ events });
+  const requests = [];
+  const reflectionAdmissionLeases = [];
+  let reflectionAttempts = 0;
+  const broker = {
+    async execute(request, options = {}) {
+      requests.push(request);
+      const payload = JSON.parse(request.messages[1].content);
+      reflectionAdmissionLeases.push(
+        payload.purpose === 'reflect_batch' ? options.admissionLease || null : undefined,
+      );
+      const releaseAdmission = options.admissionLease?.claim?.() || null;
+      try {
+        let response;
+        let finishReason = 'stop';
+        if (payload.purpose === 'reflect_batch') {
+          reflectionAttempts += 1;
+          response = reflectionAttempts === 1
+            ? '{"items":['
+            : JSON.stringify({
+                items: [{
+                  type: 'lesson',
+                  content: 'A durable lesson supported by the recorded experience.',
+                  source_ids: payload.experiences.map(event => event.id),
+                }],
+              });
+          if (reflectionAttempts === 1) finishReason = 'length';
+        } else if (payload.purpose === 'consolidate_reflections') {
+          response = JSON.stringify({ items: payload.proposals || [] });
+        } else {
+          response = '{"items":[]}';
+        }
+        await options.onEvent({ type: 'content.delta', data: { text: response } });
+        return {
+          status: 'completed',
+          terminal: { type: 'completed', data: { finish_reason: finishReason } },
+          events: [],
+        };
+      } finally {
+        releaseAdmission?.();
+      }
+    },
+  };
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'ornith-1.5:9b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runIfDue('resident-a');
+
+  assert.equal(result.status, 'completed');
+  const reflectionRequests = requests.filter(request =>
+    JSON.parse(request.messages[1].content).purpose === 'reflect_batch'
+  );
+  assert.equal(reflectionRequests.length, 2);
+  assert.ok(reflectionAdmissionLeases[0], 'the first scheduled stage consumes the House admission lease');
+  assert.equal(reflectionAdmissionLeases[1], null,
+    'the retry must acquire through the scheduler instead of reusing the one-shot lease');
+});
+
+
+
 test('Dreaming stops after two malformed structured-output attempts and keeps the cursor unconsumed', async () => {
   const events = Array.from({ length: 5 }, (_, index) => ({
     id: `structured-failure-${index}`,
