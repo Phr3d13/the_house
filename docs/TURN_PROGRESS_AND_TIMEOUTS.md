@@ -55,4 +55,6 @@ Scheduled resident autonomy continues to use bounded inference slices, a maximum
 
 ## Progress events
 
-Native turns publish normalized `turn.progress` events for runtime preparation, resident and model slot waits, provider dispatch, model thinking activity, tool approval/execution, and continuations. Progress events are observational only; a disconnected SSE consumer must not cancel inference or tool execution.
+Native turns publish normalized `turn.progress` events for meaningful phase changes: runtime preparation, resident and model slot waits, provider dispatch, model thinking activity, tool approval/execution, and continuations. House does not emit a durable one-second timer heartbeat. The client interpolates elapsed time locally from House's latest timing projection, while terminal events and conversation-state reads remain authoritative for the recorded duration. Progress events are observational only; a disconnected SSE consumer must not cancel inference or tool execution.
+
+Partial assistant output remains crash-recoverable at every accepted content delta. House stores each delta as an ordered append-only chunk and reconstructs the same stream_content projection for active and partial-turn APIs. Completion moves final text into the canonical assistant message before temporary chunks are removed.

@@ -400,7 +400,8 @@ test('turn duration is owned by House and pinned beneath the final assistant mes
   assert.match(source, /live-message-elapsed/);
   assert.doesNotMatch(source, /promptElapsedTimers|activePromptByResident|registerPromptElapsedTicker|finishPromptElapsedTicker|registerPromptElapsedForMessage|setInterval\(tickPromptElapsedTimers/);
   assert.match(apiSource, /projectHouseTurnTiming/);
-  assert.match(apiSource, /setInterval\(\(\) => \{[\s\S]*?emitRuntimeEvent\('turn\.progress', \{ timer_tick: true \}\)/);
+  assert.doesNotMatch(apiSource, /setInterval\(\(\) => \{[\s\S]*?timer_tick: true/);
+  assert.match(apiSource, /emit\.stopElapsedPulse = \(\) => false/);
   assert.match(apiSource, /turn_timings: turnTimings/);
 });
 

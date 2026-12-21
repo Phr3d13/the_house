@@ -585,7 +585,9 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
 
   assert.equal(result.success, true);
   assert.equal(result.data.status, 'completed');
-  const lifecycleEvents = events.filter(event => event.data?.timer_tick !== true);
+  const lifecycleEvents = events;
+  assert.equal(events.some(event => event.data?.timer_tick === true), false,
+    'elapsed display updates must not create durable House heartbeat events');
   assert.deepEqual(lifecycleEvents.map(event => event.type), [
     'turn.started',
     'turn.progress',
@@ -594,7 +596,7 @@ test('House API owns canonical turn lifecycle events around adapter execution', 
     'turn.completed',
   ]);
   assert.ok(events.every((event, index) => event.sequence === index + 1),
-    'House timer heartbeats must remain inside the ordered turn event sequence');
+    'House lifecycle events must remain in the ordered turn event sequence');
   assert.equal(events[0].type, 'turn.started');
   assert.equal(events[0].data.user_message.id, result.data.user_message.id);
   assert.equal(events[0].data.user_message.content, 'Hello');
@@ -700,7 +702,7 @@ test('owner conversation preserves follow-through when it interrupts a claimed w
   assert.equal(continuation.payload.reason, 'owner_turn_completed');
 });
 
-test('House owns the elapsed turn clock and publishes authoritative timer heartbeats', async (t) => {
+test('House publishes authoritative terminal elapsed time without durable timer heartbeats', async (t) => {
   const storage = await createFixture(t);
   const events = [];
   const api = new HouseAPI(storage, {
@@ -721,10 +723,8 @@ test('House owns the elapsed turn clock and publishes authoritative timer heartb
   }, { idempotency_key: 'house-turn-timer-heartbeat' });
 
   assert.equal(result.data.status, 'completed');
-  const pulse = events.find(event => event.type === 'turn.progress' && event.data?.timer_tick === true);
-  assert.ok(pulse, 'House should publish a timer heartbeat while the turn is running');
-  assert.equal(pulse.source.kind, 'house');
-  assert.ok(pulse.data.elapsed_ms >= 900);
+  assert.equal(events.some(event => event.data?.timer_tick === true), false,
+    'elapsed display updates must not create durable heartbeat events');
   const terminal = events.find(event => event.type === 'turn.completed');
   assert.equal(terminal.data.status, 'completed');
   assert.ok(terminal.data.finished_at);
@@ -929,6 +929,18 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
   assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 3, 'second'), false);
   assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 1, 'out of order'), false);
 
+  const rawTurn = storage.getDatabase().prepare(
+    'SELECT stream_content, stream_sequence FROM conversation_turns WHERE id = ?'
+  ).get(created.turn.id);
+  assert.equal(rawTurn.stream_content, '',
+    'new output is not concatenated into the growing legacy TEXT field');
+  assert.equal(rawTurn.stream_sequence, 0,
+    'per-delta persistence does not rewrite the parent turn row');
+  assert.equal(storage.getDatabase().prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+  ).get(created.turn.id).count, 2,
+  'each accepted delta is independently durable');
+
   const active = storage.listActiveConversationTurns('conversation-turn-test')[0];
   assert.equal(active.stream_content, 'First second');
   assert.equal(active.stream_sequence, 3);
@@ -945,6 +957,78 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
   assert.equal(recoveredSnapshot.partial_turns[0].status, 'interrupted');
   assert.equal(recoveredSnapshot.partial_turns[0].stream_content, 'First second');
   assert.equal(recoveredSnapshot.partial_turns[0].stream_sequence, 3);
+});
+
+
+test('schema 1.48 migrates legacy partial stream content without losing it', async t => {
+  const storage = await createFixture(t);
+  const databasePath = storage.databasePath;
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'legacy-stream-migration',
+    user_message: { id: 'legacy-stream-user', content: 'Preserve pre-migration output' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.getDatabase().prepare(
+    'UPDATE conversation_turns SET stream_content = ?, stream_sequence = ? WHERE id = ?'
+  ).run('Previously persisted partial output', 4, created.turn.id);
+
+  // Recreate the pre-1.48 layout: the migration has not yet been recorded and
+  // the append-only chunk table does not exist.
+  storage.getDatabase().exec('DROP TABLE conversation_turn_stream_chunks');
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.48.0');
+  await storage.close();
+
+  const migrated = new DatabaseStorage(databasePath);
+  await migrated.initialize();
+  try {
+    const restored = migrated.getConversationTurn(created.turn.id);
+    assert.equal(restored.stream_content, 'Previously persisted partial output');
+    assert.equal(restored.stream_sequence, 4);
+    assert.equal(migrated.getDatabase().prepare(
+      'SELECT stream_content FROM conversation_turns WHERE id = ?'
+    ).get(created.turn.id).stream_content, '',
+    'migration moves legacy content into its first durable chunk');
+    assert.equal(migrated.getDatabase().prepare(
+      'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+    ).get(created.turn.id).count, 1);
+
+    assert.equal(migrated.appendConversationTurnStreamDelta(
+      created.turn.id, 5, ' plus new output',
+    ), true);
+    const continued = migrated.getConversationTurn(created.turn.id);
+    assert.equal(continued.stream_content,
+      'Previously persisted partial output plus new output');
+    assert.equal(continued.stream_sequence, 5);
+  } finally {
+    await migrated.close();
+  }
+});
+
+
+test('completed turns transfer streamed output to the canonical message before releasing chunks', async (t) => {
+  const storage = await createFixture(t);
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'completed-stream-chunk-cleanup',
+    user_message: { id: 'completed-stream-user', content: 'Finish the streamed response' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  assert.equal(storage.appendConversationTurnStreamDelta(created.turn.id, 2, 'Streamed draft'), true);
+
+  const completed = storage.completeConversationTurn(created.turn.id, {
+    id: 'completed-stream-assistant',
+    content: 'The complete canonical answer.',
+  });
+
+  assert.equal(completed.assistant_message.content, 'The complete canonical answer.');
+  assert.equal(completed.turn.stream_content, '');
+  assert.equal(storage.getDatabase().prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+  ).get(created.turn.id).count, 0,
+  'temporary chunks are deleted only after the canonical assistant message is committed');
 });
 
 
@@ -1416,7 +1500,7 @@ test('an autonomy slice yields before inference if a human lease appears during 
 });
 
 
-test('turn.uncertain stops its elapsed pulse before the database can close', async t => {
+test('turn.uncertain does not create an elapsed heartbeat timer', async t => {
   const storage = await createFixture(t);
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
@@ -1451,7 +1535,7 @@ test('turn.uncertain stops its elapsed pulse before the database can close', asy
     assert.equal(result.data.status, 'interrupted');
     assert.ok(events.some(event => event.type === 'turn.uncertain'));
     assert.equal(activeIntervals.size, 0,
-      'turn.uncertain must stop the interval synchronously, not wait for its next tick');
+      'House must not create a periodic timer interval for elapsed-time display');
     assert.equal(api.turnEventEmitters.size, 0,
       'the terminal uncertainty event must release its registered emitter');
   } finally {
@@ -1460,7 +1544,7 @@ test('turn.uncertain stops its elapsed pulse before the database can close', asy
   }
 });
 
-test('House can stop residual turn timers without dropping terminal events', async t => {
+test('House creates no elapsed timer and preserves terminal events during shutdown sweep', async t => {
   const storage = await createFixture(t);
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
@@ -1491,27 +1575,22 @@ test('House can stop residual turn timers without dropping terminal events', asy
       content: 'Exercise the shutdown timer sweep.',
     }, { idempotency_key: 'shutdown-stops-turn-timer' });
 
-    for (let attempt = 0; attempt < 100 &&
-         (activeIntervals.size === 0 || typeof finishRuntime !== 'function'); attempt += 1) {
+    for (let attempt = 0; attempt < 100 && typeof finishRuntime !== 'function'; attempt += 1) {
       await new Promise(resolve => setImmediate(resolve));
     }
-    assert.equal(activeIntervals.size, 1, 'turn.started should establish one elapsed pulse');
     assert.equal(typeof finishRuntime, 'function', 'the admitted runtime turn should reach its controlled wait');
-    const scheduledTick = [...activeIntervals][0];
-    assert.equal(api.stopTurnEventTimers(), 1);
-    assert.equal(activeIntervals.size, 0);
+    assert.equal(activeIntervals.size, 0, 'turn.started must not establish a durable elapsed-time pulse');
+    assert.equal(api.stopTurnEventTimers(), 0, 'there are no per-turn server timers to stop');
     assert.equal(api.turnEventEmitters.size, 1,
-      'the timer sweep must not remove the emitter needed for the terminal event');
+      'the shutdown sweep must not remove the emitter needed for the terminal event');
 
     finishRuntime();
     const result = await pending;
     assert.equal(result.data.status, 'completed');
     assert.ok(events.some(event => event.type === 'turn.completed'));
     assert.equal(api.turnEventEmitters.size, 0);
-
+    assert.equal(activeIntervals.size, 0);
     await storage.close();
-    assert.doesNotThrow(() => scheduledTick.callback(),
-      'even a stale callback must not query SQLite after its connection closes');
   } finally {
     globalThis.setInterval = originalSetInterval;
     globalThis.clearInterval = originalClearInterval;
