@@ -45,6 +45,7 @@ function createStagingDatabase(filePath, manifest, assets) {
         const columns = Object.keys(rows[0]).filter(column =>
           !(table === 'conversation_message_attachments' && column === 'sha256'),
         );
+        if (table === 'conversation_message_attachments' && !columns.includes('data')) columns.push('data');
         if (rows.some(row => Object.keys(row).some(key =>
           key !== 'sha256' || table !== 'conversation_message_attachments'
             ? !columns.includes(key)
