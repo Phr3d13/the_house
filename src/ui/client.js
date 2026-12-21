@@ -4083,7 +4083,7 @@ async function updateResidentAutonomyTimeout() {
         return;
     }
     if (!orderedValues) {
-        editAutonomyTimeoutStatus.textContent = "Keep the soft cap at or below the extended checkpoint, and the hard ceiling at or above both.";
+        editAutonomyTimeoutStatus.textContent = "Keep the soft cap at or below the extended-work check-in, and the hard ceiling at or above both.";
         restoreValues();
         return;
     }
