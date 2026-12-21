@@ -5846,11 +5846,6 @@ export class HouseAPI {
       ? dispatchRuntimeOptions.timeout_source.trim().slice(0, 80)
       : validSuppliedTimeout ? 'caller_supplied_timeout' : 'conversation_default';
     dispatchRuntimeOptions.timeout_source = timeoutSource;
-    const turnDeadlineContext = Object.freeze({
-      timeout_ms: timeoutBudget,
-      timeout_source: timeoutSource,
-      deadline_at: dispatchRuntimeOptions.deadline_at || null,
-    });
     if (dispatchRuntimeOptions.deadline_at == null) {
       dispatchRuntimeOptions.deadline_at = timeoutBudget > 0
         ? new Date(deadlineStartedAt + timeoutBudget).toISOString()
@@ -5861,6 +5856,11 @@ export class HouseAPI {
         deadlineStartedAt + suppliedTimeout,
       )).toISOString();
     }
+    const turnDeadlineContext = Object.freeze({
+      timeout_ms: timeoutBudget,
+      timeout_source: timeoutSource,
+      deadline_at: dispatchRuntimeOptions.deadline_at || null,
+    });
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
@@ -6487,9 +6487,10 @@ export class HouseAPI {
         error_code: runtimeError.code || 'runtime_failure',
         retryable: runtimeError.retryable === true,
         safe_to_retry: runtimeError.retryable === true &&
-          runtimeError.cancellationConfirmed === true &&
           runtimeError.houseRuntimeSideEffects !== true &&
-          runtimeError.houseRuntimeOutcomeUncertain !== true,
+          runtimeError.houseRuntimeOutcomeUncertain !== true &&
+          (runtimeError.houseRuntimeDeadlineExceeded !== true ||
+            runtimeError.cancellationConfirmed === true),
         side_effects_possible: runtimeError.houseRuntimeSideEffects === true,
         ...(runtimeError.houseRuntimeTimeout ? { timeout: runtimeError.houseRuntimeTimeout } : {}),
         dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched'
@@ -6507,9 +6508,10 @@ export class HouseAPI {
           inference_diagnostics: runtimeError.diagnostics || null,
           retryable: runtimeError.retryable === true,
           safe_to_retry: runtimeError.retryable === true &&
-            runtimeError.cancellationConfirmed === true &&
             runtimeError.houseRuntimeSideEffects !== true &&
-            runtimeError.houseRuntimeOutcomeUncertain !== true,
+            runtimeError.houseRuntimeOutcomeUncertain !== true &&
+            (runtimeError.houseRuntimeDeadlineExceeded !== true ||
+              runtimeError.cancellationConfirmed === true),
           ...(runtimeError.houseRuntimeTimeout ? { timeout: runtimeError.houseRuntimeTimeout } : {}),
           dispatch_state: runtimeDispatchState === 'not_reported' ? 'not_dispatched' : runtimeDispatchState === 'dispatching' ? 'uncertain' : runtimeDispatchState,
         },
