@@ -16,6 +16,7 @@ import { resolveHouseTimeZone } from '../context/temporal-context.js';
 import {
   canonicalResidentSnapshotJson,
   normalizeResidentSnapshotInput,
+  normalizeResidentSnapshotSourceRefs,
 } from '../continuity/resident-snapshot-contract.js';
 
 // Helper function to create UUIDs
@@ -31,6 +32,20 @@ function mapWorkRun(row) {
   } : null;
 }
 
+function mapResidentSnapshotRequest(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    source_event_cursor: Number(row.source_event_cursor),
+    source_event_ids: JSON.parse(row.source_event_ids),
+    source_refs: JSON.parse(row.source_refs),
+    trigger_source_refs: row.trigger_source_refs
+      ? JSON.parse(row.trigger_source_refs) : JSON.parse(row.source_refs),
+    generation: Number(row.generation),
+    attempt_count: Number(row.attempt_count),
+  };
+}
+
 function mapResidentSnapshot(row) {
   if (!row) return null;
   return {
@@ -40,38 +55,48 @@ function mapResidentSnapshot(row) {
     source_event_ids: JSON.parse(row.source_event_ids),
     source_refs: JSON.parse(row.source_refs),
     payload: JSON.parse(row.snapshot_payload),
+    pinned: Boolean(row.pinned_at),
+    pinned_at: row.pinned_at || null,
   };
 }
 
-function validateResidentSnapshotReferenceOwnership(db, residentId, sourceRefs) {
-  const lookups = {
+function snapshotReferenceLookups() {
+  return {
     memory_ids: 'SELECT id FROM memories WHERE resident_id = ? AND id IN (__IDS__)',
     conversation_ids: 'SELECT id FROM conversations WHERE resident_id = ? AND id IN (__IDS__)',
-    message_ids: `SELECT message.id FROM conversation_messages message
-      JOIN conversations conversation ON conversation.id = message.conversation_id
-      WHERE conversation.resident_id = ? AND message.id IN (__IDS__)`,
+    message_ids: 'SELECT message.id FROM conversation_messages message JOIN conversations conversation ON conversation.id = message.conversation_id WHERE conversation.resident_id = ? AND message.id IN (__IDS__)',
     turn_ids: 'SELECT id FROM conversation_turns WHERE resident_id = ? AND id IN (__IDS__)',
     work_run_ids: 'SELECT id FROM house_work_runs WHERE resident_id = ? AND id IN (__IDS__)',
     checkpoint_ids: 'SELECT id FROM house_work_checkpoints WHERE resident_id = ? AND id IN (__IDS__)',
     goal_ids: 'SELECT id FROM house_goals WHERE resident_id = ? AND id IN (__IDS__)',
     task_ids: 'SELECT id FROM house_tasks WHERE resident_id = ? AND id IN (__IDS__)',
-    project_ids: `SELECT project.id FROM house_projects project
-      WHERE project.id IN (__IDS__)
-        AND (project.owner_resident_id = ? OR EXISTS (
-          SELECT 1 FROM house_project_members member
-          WHERE member.project_id = project.id AND member.resident_id = ?
-        ))`,
+    project_ids: 'SELECT project.id FROM house_projects project WHERE project.id IN (__IDS__) AND (project.owner_resident_id = ? OR EXISTS (SELECT 1 FROM house_project_members member WHERE member.project_id = project.id AND member.resident_id = ?))',
   };
+}
 
+function filterResidentSnapshotReferenceOwnership(db, residentId, sourceRefs) {
+  const valid = {};
+  const lookups = snapshotReferenceLookups();
   for (const [field, ids] of Object.entries(sourceRefs)) {
-    if (!ids.length) continue;
+    if (!ids.length) {
+      valid[field] = [];
+      continue;
+    }
     const placeholders = ids.map(() => '?').join(', ');
     const sql = lookups[field].replace('__IDS__', placeholders);
     const parameters = field === 'project_ids'
       ? [...ids, residentId, residentId]
       : [residentId, ...ids];
-    const found = db.prepare(sql).all(...parameters);
-    if (found.length !== ids.length) {
+    const found = new Set(db.prepare(sql).all(...parameters).map(row => row.id));
+    valid[field] = ids.filter(id => found.has(id));
+  }
+  return valid;
+}
+
+function validateResidentSnapshotReferenceOwnership(db, residentId, sourceRefs) {
+  const valid = filterResidentSnapshotReferenceOwnership(db, residentId, sourceRefs);
+  for (const [field, ids] of Object.entries(sourceRefs)) {
+    if (valid[field].length !== ids.length) {
       throw new Error('Snapshot source reference ' + field + ' contains a missing record or a record not owned by this resident');
     }
   }
@@ -1865,7 +1890,10 @@ export class DatabaseStorage {
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const lifecycleClause = options.excludeDreamingLifecycle === true
-      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      ? " AND NOT (CASE WHEN json_valid(metadata) THEN " +
+        "(COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) = 1 OR " +
+        "(json_extract(metadata, '$.source') = 'house-snapshot' AND " +
+        "COALESCE(json_extract(metadata, '$.snapshot_lifecycle'), 0) = 1)) ELSE 0 END)"
       : '';
     const order = orderByRowid
       ? ' ORDER BY rowid ASC'
@@ -1904,7 +1932,10 @@ export class DatabaseStorage {
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
     const lifecycleClause = options.excludeDreamingLifecycle === true
-      ? " AND CASE WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) ELSE 0 END != 1"
+      ? " AND NOT (CASE WHEN json_valid(metadata) THEN " +
+        "(COALESCE(json_extract(metadata, '$.dreaming_lifecycle'), 0) = 1 OR " +
+        "(json_extract(metadata, '$.source') = 'house-snapshot' AND " +
+        "COALESCE(json_extract(metadata, '$.snapshot_lifecycle'), 0) = 1)) ELSE 0 END)"
       : '';
     const row = this.db.prepare(
       'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = :conversation_id' + cursorClause + lifecycleClause
@@ -2668,6 +2699,323 @@ export class DatabaseStorage {
       latest_cursor: row.latest_cursor === null ? 0 : Number(row.latest_cursor) };
   }
 
+  listResidentSnapshotEventsNeedingReview(limit = 5000) {
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 5000)) : 5000;
+    return this.db.prepare(`
+      WITH latest_terminal_events AS (
+        SELECT event.cursor, event.payload, event.resident_id,
+          ROW_NUMBER() OVER (PARTITION BY event.resident_id ORDER BY event.cursor DESC) AS resident_event_rank
+        FROM house_runtime_events event
+        LEFT JOIN house_resident_snapshot_state state ON state.resident_id = event.resident_id
+        WHERE event.event_scope = 'runtime'
+          AND event.event_type IN ('turn.completed','turn.failed','turn.cancelled','turn.uncertain')
+          AND event.cursor > COALESCE(state.last_evaluated_event_cursor, 0)
+      )
+      SELECT cursor, payload FROM latest_terminal_events
+      WHERE resident_event_rank = 1
+      ORDER BY cursor ASC
+      LIMIT ?
+    `).all(boundedLimit).map(row => ({
+      ...JSON.parse(row.payload),
+      stream_cursor: Number(row.cursor),
+    }));
+  }
+
+  getHouseRuntimeEventsByIds(eventIds, residentId) {
+    if (!Array.isArray(eventIds) || !eventIds.length ||
+        typeof residentId !== 'string' || !residentId.trim()) return [];
+    const ids = [...new Set(eventIds.filter(id => typeof id === 'string' && id.trim()))].slice(-256);
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(', ');
+    return this.db.prepare(
+      'SELECT cursor, payload FROM house_runtime_events WHERE resident_id = ? AND event_id IN (' + placeholders + ') ORDER BY cursor ASC',
+    ).all(residentId, ...ids).map(row => ({
+      ...JSON.parse(row.payload),
+      stream_cursor: Number(row.cursor),
+    }));
+  }
+
+  getResidentSnapshotState(residentId) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT * FROM house_resident_snapshot_state WHERE resident_id = ?',
+    ).get(residentId);
+    return row ? { ...row, last_evaluated_event_cursor: Number(row.last_evaluated_event_cursor) } : null;
+  }
+
+  advanceResidentSnapshotEvaluationCursor(residentId, cursor) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        !Number.isSafeInteger(cursor) || cursor < 0) return false;
+    this.db.prepare(`
+      INSERT INTO house_resident_snapshot_state
+        (resident_id, last_evaluated_event_cursor, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(resident_id) DO UPDATE SET
+        last_evaluated_event_cursor = MAX(last_evaluated_event_cursor, excluded.last_evaluated_event_cursor),
+        updated_at = CURRENT_TIMESTAMP
+    `).run(residentId, cursor);
+    return true;
+  }
+
+  getWorkRunForTurn(residentId, turnId) {
+    if (typeof residentId !== 'string' || !residentId ||
+        typeof turnId !== 'string' || !turnId) return null;
+    return mapWorkRun(this.db.prepare(
+      'SELECT * FROM house_work_runs WHERE resident_id = ? AND last_turn_id = ? ORDER BY updated_at DESC LIMIT 1',
+    ).get(residentId, turnId));
+  }
+
+  queueResidentSnapshotRequest(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        typeof input.resident_id !== 'string' || !input.resident_id.trim() ||
+        !['decision','discovery','phase_complete','objective_change','blocker','work_slice_complete','interruption','yield','manual','recovery'].includes(input.trigger_type) ||
+        typeof input.trigger_event_id !== 'string' || !input.trigger_event_id.trim() ||
+        !Number.isSafeInteger(input.source_event_cursor) || input.source_event_cursor < 0) {
+      throw new TypeError('A resident-scoped semantic snapshot request with a valid trigger event is required');
+    }
+    const residentId = input.resident_id.trim();
+    const event = this.db.prepare(
+      'SELECT cursor, resident_id FROM house_runtime_events WHERE event_id = ?',
+    ).get(input.trigger_event_id);
+    if (!event || event.resident_id !== residentId ||
+        Number(event.cursor) > input.source_event_cursor) {
+      throw new Error('A snapshot request must reference an existing resident-owned runtime event at or before its cursor');
+    }
+    const eventIds = [...new Set([
+      ...(Array.isArray(input.source_event_ids) ? input.source_event_ids : []),
+      input.trigger_event_id,
+    ].filter(id => typeof id === 'string' && id.trim()))].slice(-256);
+    const refs = normalizeResidentSnapshotSourceRefs(input.source_refs || {});
+    validateResidentSnapshotReferenceOwnership(this.db, residentId, refs);
+    const now = new Date().toISOString();
+    const availableAt = typeof input.available_at === 'string' && Number.isFinite(Date.parse(input.available_at))
+      ? input.available_at : now;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const state = this.getResidentSnapshotState(residentId);
+      const existing = this.db.prepare(
+        'SELECT * FROM house_resident_snapshot_requests WHERE resident_id = ?',
+      ).get(residentId);
+      if (!existing && state && input.source_event_cursor <= Number(state.last_evaluated_event_cursor)) {
+        this.db.exec('COMMIT');
+        return { queued: false, reason: 'already_evaluated', request: null };
+      }
+      const previousIds = existing ? JSON.parse(existing.source_event_ids) : [];
+      if (existing && previousIds.includes(input.trigger_event_id)) {
+        this.db.exec('COMMIT');
+        return { queued: false, reason: 'duplicate_event', request: mapResidentSnapshotRequest(existing) };
+      }
+      const previousRefs = existing
+        ? filterResidentSnapshotReferenceOwnership(this.db, residentId, JSON.parse(existing.source_refs))
+        : {};
+      const mergedRefs = {};
+      for (const field of ['memory_ids','conversation_ids','message_ids','turn_ids','work_run_ids','checkpoint_ids','goal_ids','task_ids','project_ids']) {
+        mergedRefs[field] = [...new Set([...(previousRefs[field] || []), ...(refs[field] || [])])].slice(-256);
+      }
+      const normalizedRefs = normalizeResidentSnapshotSourceRefs(mergedRefs);
+      validateResidentSnapshotReferenceOwnership(this.db, residentId, normalizedRefs);
+      const mergedIds = [...new Set([...previousIds, ...eventIds])].slice(-256);
+      if (existing) {
+        const status = existing.status === 'running' ? 'running' : 'pending';
+        const rowUpdate = this.db.prepare(`
+          UPDATE house_resident_snapshot_requests
+          SET trigger_type = :trigger_type,
+              trigger_event_id = :trigger_event_id,
+              source_event_cursor = MAX(source_event_cursor, :cursor),
+              source_event_ids = :event_ids,
+              source_refs = :source_refs,
+              trigger_source_refs = :trigger_source_refs,
+              generation = generation + 1,
+              status = :status,
+              attempt_count = CASE WHEN :status = 'pending' THEN 0 ELSE attempt_count END,
+              available_at = :available_at,
+              last_error = NULL,
+              updated_at = :updated_at
+          WHERE resident_id = :resident_id
+        `).run({
+          ':trigger_type': input.trigger_type,
+          ':trigger_event_id': input.trigger_event_id,
+          ':cursor': input.source_event_cursor,
+          ':event_ids': JSON.stringify(mergedIds),
+          ':source_refs': JSON.stringify(normalizedRefs),
+          ':trigger_source_refs': JSON.stringify(refs),
+          ':status': status,
+          ':available_at': availableAt,
+          ':updated_at': now,
+          ':resident_id': residentId,
+        });
+        const row = this.db.prepare(
+          'SELECT * FROM house_resident_snapshot_requests WHERE resident_id = ?',
+        ).get(residentId);
+        this.db.exec('COMMIT');
+        return { queued: Number(rowUpdate.changes) === 1, reason: 'coalesced', request: mapResidentSnapshotRequest(row) };
+      }
+      const id = randomUUID();
+      this.db.prepare(`
+        INSERT INTO house_resident_snapshot_requests (
+          id, resident_id, trigger_type, trigger_event_id, source_event_cursor,
+          source_event_ids, source_refs, trigger_source_refs, status, generation, attempt_count,
+          available_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 0, ?, ?, ?)
+      `).run(
+        id, residentId, input.trigger_type, input.trigger_event_id,
+        input.source_event_cursor, JSON.stringify(eventIds), JSON.stringify(normalizedRefs),
+        JSON.stringify(refs), availableAt, now, now,
+      );
+      const row = this.db.prepare(
+        'SELECT * FROM house_resident_snapshot_requests WHERE resident_id = ?',
+      ).get(residentId);
+      this.db.exec('COMMIT');
+      return { queued: true, reason: 'created', request: mapResidentSnapshotRequest(row) };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  listResidentSnapshotRequests({ limit = 100, status = 'pending' } = {}) {
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 1000)) : 100;
+    const statuses = ['pending','running','failed'];
+    const selectedStatus = statuses.includes(status) ? status : 'pending';
+    return this.db.prepare(
+      'SELECT * FROM house_resident_snapshot_requests WHERE status = ? ORDER BY available_at ASC, created_at ASC LIMIT ?',
+    ).all(selectedStatus, boundedLimit).map(mapResidentSnapshotRequest);
+  }
+
+  getResidentSnapshotRequest(requestId) {
+    if (typeof requestId !== 'string' || !requestId.trim()) return null;
+    return mapResidentSnapshotRequest(this.db.prepare(
+      'SELECT * FROM house_resident_snapshot_requests WHERE id = ?',
+    ).get(requestId));
+  }
+
+  getNextResidentSnapshotRequest() {
+    const row = this.db.prepare(
+      'SELECT * FROM house_resident_snapshot_requests WHERE status = ? ORDER BY available_at ASC, created_at ASC LIMIT 1',
+    ).get('pending');
+    return mapResidentSnapshotRequest(row);
+  }
+
+  claimNextResidentSnapshotRequest(now = new Date().toISOString()) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare(
+        "SELECT * FROM house_resident_snapshot_requests WHERE status = 'pending' AND available_at <= ? ORDER BY available_at ASC, created_at ASC LIMIT 1",
+      ).get(now);
+      if (!row) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const leaseToken = randomUUID();
+      this.db.prepare(`
+        UPDATE house_resident_snapshot_requests
+        SET status = 'running', lease_token = ?, attempt_count = attempt_count + 1,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+      `).run(leaseToken, row.id);
+      const claimed = this.db.prepare(
+        'SELECT * FROM house_resident_snapshot_requests WHERE id = ?',
+      ).get(row.id);
+      this.db.exec('COMMIT');
+      return mapResidentSnapshotRequest(claimed);
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  recoverRunningResidentSnapshotRequests(now = new Date().toISOString()) {
+    const result = this.db.prepare(`
+      UPDATE house_resident_snapshot_requests
+      SET status = 'pending', lease_token = NULL, available_at = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE status = 'running'
+    `).run(now);
+    return Number(result.changes);
+  }
+
+  wakeResidentSnapshotRequest(residentId, now = new Date().toISOString()) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return false;
+    const result = this.db.prepare(`
+      UPDATE house_resident_snapshot_requests
+      SET status = 'pending', attempt_count = 0, available_at = ?,
+          lease_token = NULL, last_error = NULL, updated_at = CURRENT_TIMESTAMP
+      WHERE resident_id = ? AND status IN ('pending','failed')
+    `).run(now, residentId);
+    return Number(result.changes) === 1;
+  }
+
+  settleResidentSnapshotRequest({
+    request_id, lease_token, generation, outcome = 'completed',
+    retry_at = null, error = null, snapshot_id = null,
+  } = {}) {
+    if (typeof request_id !== 'string' || typeof lease_token !== 'string' ||
+        !Number.isSafeInteger(generation) || generation < 1) return false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.db.prepare(
+        'SELECT * FROM house_resident_snapshot_requests WHERE id = ? AND lease_token = ? AND status = ?',
+      ).get(request_id, lease_token, 'running');
+      if (!current) {
+        this.db.exec('COMMIT');
+        return false;
+      }
+      const now = new Date().toISOString();
+      if (Number(current.generation) !== generation) {
+        this.db.prepare(`
+          UPDATE house_resident_snapshot_requests
+          SET status = 'pending', lease_token = NULL, attempt_count = 0,
+              available_at = ?, updated_at = ?, last_error = NULL
+          WHERE id = ?
+        `).run(retry_at || now, now, request_id);
+        this.db.exec('COMMIT');
+        return true;
+      }
+      const completed = ['completed','skipped'].includes(outcome);
+      if (completed) {
+        this.db.prepare(`
+          INSERT INTO house_resident_snapshot_state
+            (resident_id, last_evaluated_event_cursor, last_snapshot_id, updated_at)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(resident_id) DO UPDATE SET
+            last_evaluated_event_cursor = MAX(last_evaluated_event_cursor, excluded.last_evaluated_event_cursor),
+            last_snapshot_id = COALESCE(excluded.last_snapshot_id, last_snapshot_id),
+            updated_at = excluded.updated_at
+        `).run(current.resident_id, current.source_event_cursor, snapshot_id, now);
+        this.db.prepare('DELETE FROM house_resident_snapshot_requests WHERE id = ? AND lease_token = ?')
+          .run(request_id, lease_token);
+        this.db.exec('COMMIT');
+        return true;
+      }
+      if (outcome === 'yielded' || outcome === 'uncertain') {
+        this.db.prepare(`
+          UPDATE house_resident_snapshot_requests
+          SET status = 'pending', lease_token = NULL, attempt_count = 0,
+              available_at = ?, last_error = ?, updated_at = ?
+          WHERE id = ?
+        `).run(retry_at || now, typeof error === 'string' ? error.slice(0, 2000) : null, now, request_id);
+        this.db.exec('COMMIT');
+        return true;
+      }
+      const exhausted = Number(current.attempt_count) >= 5 || outcome === 'failed';
+      this.db.prepare(`
+        UPDATE house_resident_snapshot_requests
+        SET status = ?, lease_token = NULL,
+            available_at = ?, last_error = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        exhausted ? 'failed' : 'pending',
+        retry_at || now,
+        typeof error === 'string' ? error.slice(0, 2000) : 'Snapshot generation did not complete',
+        now, request_id,
+      );
+      this.db.exec('COMMIT');
+      return true;
+    } catch (cause) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw cause;
+    }
+  }
+
   /**
    * Persist one semantic continuity snapshot.
    *
@@ -2749,15 +3097,16 @@ export class DatabaseStorage {
       }
 
       const id = randomUUID();
+      const pinnedAt = snapshot.trigger_type === 'manual' ? createdAt : null;
       this.db.prepare(`
         INSERT INTO house_resident_snapshots (
           id, resident_id, snapshot_version, trigger_type, trigger_event_id,
           source_event_cursor, source_event_ids, source_refs, snapshot_payload,
-          content_hash, created_at
+          content_hash, created_at, pinned_at
         ) VALUES (
           :id, :resident_id, :snapshot_version, :trigger_type, :trigger_event_id,
           :source_event_cursor, :source_event_ids, :source_refs, :snapshot_payload,
-          :content_hash, :created_at
+          :content_hash, :created_at, :pinned_at
         )
       `).run({
         ':id': id,
@@ -2771,7 +3120,20 @@ export class DatabaseStorage {
         ':snapshot_payload': JSON.stringify(snapshot.payload),
         ':content_hash': contentHash,
         ':created_at': createdAt,
+        ':pinned_at': pinnedAt,
       });
+      // Keep a bounded automatic history while preserving every manually
+      // created/pinned snapshot. Explicitly pinned records are outside the cap.
+      this.db.prepare(`
+        DELETE FROM house_resident_snapshots
+        WHERE resident_id = ? AND pinned_at IS NULL
+          AND id NOT IN (
+            SELECT id FROM house_resident_snapshots
+            WHERE resident_id = ? AND pinned_at IS NULL
+            ORDER BY source_event_cursor DESC, created_at DESC, id DESC
+            LIMIT 20
+          )
+      `).run(snapshot.resident_id, snapshot.resident_id);
       const row = this.db.prepare(
         'SELECT * FROM house_resident_snapshots WHERE id = ?',
       ).get(id);
@@ -2806,6 +3168,80 @@ export class DatabaseStorage {
       'SELECT * FROM house_resident_snapshots WHERE resident_id = ? ' +
       'ORDER BY source_event_cursor DESC, created_at DESC, id DESC LIMIT ?',
     ).all(residentId, boundedLimit).map(mapResidentSnapshot);
+  }
+
+  setResidentSnapshotPinned(snapshotId, pinned = true) {
+    if (typeof snapshotId !== 'string' || !snapshotId.trim() || typeof pinned !== 'boolean') {
+      throw new TypeError('A snapshot ID and boolean pinned state are required');
+    }
+    const result = this.db.prepare(
+      'UPDATE house_resident_snapshots SET pinned_at = ? WHERE id = ?',
+    ).run(pinned ? new Date().toISOString() : null, snapshotId);
+    if (Number(result.changes) !== 1) return null;
+    const snapshot = this.getResidentSnapshot(snapshotId);
+    this.pruneResidentSnapshots(snapshot.resident_id);
+    return this.getResidentSnapshot(snapshotId);
+  }
+
+  pruneResidentSnapshots(residentId, keepAutomatic = 20) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        !Number.isInteger(keepAutomatic) || keepAutomatic < 1 || keepAutomatic > 100) {
+      throw new TypeError('Snapshot retention requires a resident ID and a limit from 1 to 100');
+    }
+    return this.db.prepare(`
+      DELETE FROM house_resident_snapshots
+      WHERE resident_id = ? AND pinned_at IS NULL
+        AND id NOT IN (
+          SELECT id FROM house_resident_snapshots
+          WHERE resident_id = ? AND pinned_at IS NULL
+          ORDER BY source_event_cursor DESC, created_at DESC, id DESC
+          LIMIT ?
+        )
+    `).run(residentId, residentId, keepAutomatic).changes;
+  }
+
+  filterResidentSnapshotReferences(residentId, sourceRefs = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim()) return {};
+    const normalized = normalizeResidentSnapshotSourceRefs(sourceRefs);
+    return filterResidentSnapshotReferenceOwnership(this.db, residentId, normalized);
+  }
+
+  getApplicableResidentSnapshot(residentId, scope = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        !scope || typeof scope !== 'object' || Array.isArray(scope)) return null;
+    const candidates = [
+      ['work_run_id', 'work_run_ids'],
+      ['conversation_id', 'conversation_ids'],
+      ['checkpoint_id', 'checkpoint_ids'],
+      ['task_id', 'task_ids'],
+      ['goal_id', 'goal_ids'],
+    ].filter(([field]) => typeof scope[field] === 'string' && scope[field].trim());
+    if (!candidates.length) return null;
+    for (const snapshot of this.listResidentSnapshots(residentId, { limit: 100 })) {
+      // References are point-in-time pointers: re-check current ownership and
+      // existence before a snapshot is allowed into a runtime context.
+      const validRefs = filterResidentSnapshotReferenceOwnership(
+        this.db, residentId, snapshot.source_refs,
+      );
+      // A snapshot may contain a summary of several supporting records. If
+      // any source was deleted or no longer belongs to this resident, reject
+      // the whole snapshot rather than retaining content derived from it.
+      const allSourceRefsStillValid = Object.entries(snapshot.source_refs).every(([field, ids]) =>
+        Array.isArray(ids) && ids.length === (validRefs[field] || []).length,
+      );
+      if (!allSourceRefsStillValid) continue;
+      const matchedScope = candidates.find(([scopeField, refField]) =>
+        validRefs[refField]?.includes(scope[scopeField]),
+      );
+      if (!matchedScope) continue;
+      return {
+        ...snapshot,
+        source_refs: validRefs,
+        matched_scope: matchedScope[0],
+        matched_scope_id: scope[matchedScope[0]],
+      };
+    }
+    return null;
   }
 
 

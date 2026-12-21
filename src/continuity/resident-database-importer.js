@@ -6,7 +6,7 @@ import {
 } from './resident-state-contract.js';
 import { withStagedReadOnlyHouseDatabase } from './resident-database-scanner.js';
 
-export const SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0']);
+export const SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0', '1.47.0']);
 
 const SAFE_RESIDENT_STATE_KEYS = new Set([
   'personality', 'background', 'interests', 'preferences',
@@ -245,7 +245,7 @@ export async function importResidentsFromHouseDatabaseFile(sourcePath, destinati
   return withStagedReadOnlyHouseDatabase(sourcePath, async source => {
     if (!source.integrity?.ok) fail('SOURCE_INTEGRITY_FAILED', 'SQLite integrity checks must pass before residents can be imported.');
     if (!SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.includes(source.schemaVersion)) {
-      fail('UNSUPPORTED_SOURCE_SCHEMA', 'This importer supports House schema 1.44.0, 1.45.0, and 1.46.0 sources only. No data was imported.', {
+      fail('UNSUPPORTED_SOURCE_SCHEMA', 'This importer supports House schemas ' + SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS.join(', ') + ' only. No data was imported.', {
         source_schema_version: source.schemaVersion || null,
         supported_versions: SUPPORTED_RESIDENT_IMPORT_SCHEMA_VERSIONS,
       });

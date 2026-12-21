@@ -982,3 +982,66 @@ test('resident context keeps the human speaker clock separate from the authorita
   assert.equal(context.human_temporal_context.timestamp_utc, context.temporal_context.timestamp_utc);
   assert.equal(context.measurement.components.human_temporal_context > 0, true);
 });
+
+
+test('resident context injects only a snapshot matched to the exact active work run', () => {
+  const scopes = [];
+  const storage = makeStorage({
+    getResidentAutonomySettings: () => ({ lifecycle: { intentions: [] } }),
+    getWorkRun: id => id === 'run-current' || id === 'run-other'
+      ? {
+          id, resident_id: 'resident-a', title: 'A bounded work run',
+          objective: 'Finish the exact objective.', status: 'running',
+        }
+      : null,
+    getApplicableResidentSnapshot: (residentId, scope) => {
+      scopes.push(scope);
+      if (residentId === 'resident-a' && scope.work_run_id === 'run-current') {
+        return {
+          id: 'snapshot-current',
+          trigger_type: 'work_slice_complete',
+          created_at: '2026-12-20T20:00:00.000Z',
+          matched_scope: 'work_run_id',
+          payload: {
+            objective: 'Finish the exact objective.',
+            progress: 'The first implementation slice is complete.',
+            milestones: ['Storage is durable.'],
+            findings: ['Context must remain scoped.'],
+            decisions: ['Use the exact work-run reference.'],
+            approach: 'Continue with integration tests.',
+            unresolved_questions: ['Confirm restart recovery.'],
+            blockers: [],
+            next_action: 'Finish the test suite.',
+          },
+        };
+      }
+      return null;
+    },
+  });
+  const current = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'work-item-current', type: 'work_run',
+      payload: { work_run_id: 'run-current' },
+    },
+  });
+  assert.equal(current.continuity_snapshot.snapshot_id, 'snapshot-current');
+  assert.equal(current.continuity_snapshot.scope, 'work_run_id');
+  assert.equal(current.continuity_snapshot.next_action, 'Finish the test suite.');
+  assert.equal(current.included.continuity_snapshot, true);
+  assert.ok(current.measurement.components.continuity_snapshot > 0);
+
+  const unrelated = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'work-item-other', type: 'work_run',
+      payload: { work_run_id: 'run-other' },
+    },
+  });
+  assert.equal(unrelated.continuity_snapshot, null);
+  assert.equal(unrelated.included.continuity_snapshot, false);
+  assert.equal(scopes[0].work_run_id, 'run-current');
+  assert.equal(scopes[1].work_run_id, 'run-other');
+});

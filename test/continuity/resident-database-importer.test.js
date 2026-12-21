@@ -171,12 +171,23 @@ async function createSourceHouse(t, {
       DROP TABLE IF EXISTS house_resident_snapshots;
       DROP TABLE IF EXISTS house_resident_import_id_mappings;
       DROP TABLE IF EXISTS house_resident_import_receipts;
-      DELETE FROM schema_version WHERE version IN ('1.45.0', '1.46.0');
+      DROP TABLE IF EXISTS house_resident_snapshot_requests;
+      DROP TABLE IF EXISTS house_resident_snapshot_state;
+      DELETE FROM schema_version WHERE version IN ('1.45.0', '1.46.0', '1.47.0');
+    `);
+  } else if (schemaVersion === '1.46.0') {
+    versionDb.exec(`
+      DROP TABLE IF EXISTS house_resident_snapshot_requests;
+      DROP TABLE IF EXISTS house_resident_snapshot_state;
+      ALTER TABLE house_resident_snapshots DROP COLUMN pinned_at;
+      DELETE FROM schema_version WHERE version = '1.47.0';
     `);
   } else if (schemaVersion === '1.45.0') {
     versionDb.exec(`
+      DROP TABLE IF EXISTS house_resident_snapshot_requests;
+      DROP TABLE IF EXISTS house_resident_snapshot_state;
       DROP TABLE IF EXISTS house_resident_snapshots;
-      DELETE FROM schema_version WHERE version = '1.46.0';
+      DELETE FROM schema_version WHERE version IN ('1.46.0', '1.47.0');
     `);
   }
   versionDb.close();
@@ -422,6 +433,80 @@ test('schema 1.46 sources remain import-compatible without transferring snapshot
   assert.equal(Number(server.storage.getDatabase().prepare(
     'SELECT COUNT(*) AS total FROM house_resident_snapshots',
   ).get().total), 0);
+});
+
+test('schema 1.47 sources keep all snapshot lifecycle tables source-local during import', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const source = await createSourceHouse(t, {
+    residents: [{
+      id: 'source-schema-147',
+      name: 'Schema 1.47 Resident',
+      status: 'active',
+      state: { personality: 'curious' },
+    }],
+    withMemory: false,
+    withConversation: false,
+    schemaVersion: '1.47.0',
+  });
+  const sourceDb = new sqlite.Database(source.databasePath);
+  sourceDb.prepare(
+    'INSERT INTO house_resident_snapshots ' +
+    '(id, resident_id, snapshot_version, trigger_type, source_event_cursor, source_event_ids, ' +
+    'source_refs, snapshot_payload, content_hash, created_at, pinned_at) ' +
+    'VALUES (?, ?, 1, ?, 0, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    'source-147-snapshot', 'source-schema-147', 'manual', '[]', '{}',
+    JSON.stringify({ objective: 'This remains local to the source House.' }),
+    'b'.repeat(64), '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z',
+  );
+  sourceDb.prepare(
+    'INSERT INTO house_resident_snapshot_state ' +
+    '(resident_id, last_evaluated_event_cursor, last_snapshot_id) VALUES (?, 0, ?)',
+  ).run('source-schema-147', 'source-147-snapshot');
+  sourceDb.prepare(
+    'INSERT INTO house_resident_snapshot_requests ' +
+    '(id, resident_id, trigger_type, trigger_event_id, source_event_cursor, source_event_ids, ' +
+    'source_refs, status, generation, attempt_count, available_at, created_at, updated_at) ' +
+    'VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1, 0, ?, ?, ?)',
+  ).run(
+    'source-147-request', 'source-schema-147', 'discovery', 'source-runtime-event',
+    '[]', '{}', 'pending', '2026-12-20T00:00:00.000Z',
+    '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z',
+  );
+  sourceDb.close();
+
+  const scanResponse = await fetch(baseUrl + '/api/v1/resident-import/scan', {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/octet-stream',
+      'X-House-Upload-Name': 'source-house-147.db',
+    },
+    body: await readFile(source.databasePath),
+  });
+  assert.equal(scanResponse.status, 200);
+  const scanResult = await scanResponse.json();
+  assert.equal(scanResult.data.import_compatibility.supported, true);
+  assert.equal(scanResult.data.import_compatibility.source_schema_version, '1.47.0');
+
+  const response = await importFile(baseUrl, source, {
+    selected_residents: [
+      { source_resident_id: 'source-schema-147', action: 'import', name: 'Schema 1.47 Resident' },
+    ],
+  });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const result = await response.json();
+  assert.equal(result.data.source_schema_version, '1.47.0');
+  const importedId = result.data.identity_map['source-schema-147'];
+  assert.equal(server.storage.getResident(importedId).status, 'deactivated');
+  const db = server.storage.getDatabase();
+  for (const table of [
+    'house_resident_snapshots',
+    'house_resident_snapshot_state',
+    'house_resident_snapshot_requests',
+  ]) {
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS total FROM ' + table).get().total), 0, table);
+  }
 });
 
 test('repeat import is idempotent and reports existing imported identities', async t => {

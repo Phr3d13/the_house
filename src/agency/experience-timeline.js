@@ -22,12 +22,13 @@ function timestampMs(value) {
   return Date.parse(normalizeHouseTimestamp(trimmed));
 }
 
-function isDreamingLifecycleMessage(message) {
+function isInternalLifecycleMessage(message) {
   let metadata = message?.metadata;
   if (typeof metadata === 'string') {
     try { metadata = JSON.parse(metadata); } catch { metadata = null; }
   }
-  return metadata?.source === 'house-dreaming' && metadata?.dreaming_lifecycle === true;
+  return (metadata?.source === 'house-dreaming' && metadata?.dreaming_lifecycle === true) ||
+    (metadata?.source === 'house-snapshot' && metadata?.snapshot_lifecycle === true);
 }
 
 function event({ id, resident_id, kind, source, source_id, occurred_at, content, metadata = {}, conversation_id = null }) {
@@ -61,12 +62,19 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const cursorOptions = Number.isFinite(afterAt)
     ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
     : {};
-  const allConversations = storage.listConversations(residentId, {
-    includeAutonomy: true,
-    limit: conversationLimit,
-    offset: 0,
-    ...cursorOptions,
-  });
+  const requestedConversationId = typeof options.conversation_id === 'string' && options.conversation_id.trim()
+    ? options.conversation_id.trim() : null;
+  const allConversations = requestedConversationId
+    ? [storage.getConversation(requestedConversationId)]
+        .filter(conversation => conversation?.resident_id === residentId)
+    : storage.listConversations(residentId, {
+        includeAutonomy: true,
+        limit: conversationLimit,
+        offset: 0,
+        ...cursorOptions,
+      });
+  const conversationsTruncated = !requestedConversationId &&
+    allConversations.length >= conversationLimit;
   const isDoctorResident = hasDoctorConfidentiality(storage, residentId);
   const conversations = isDoctorResident
     ? allConversations.filter(conversation => {
@@ -111,7 +119,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     for (const message of messages) {
       // Internal Dreaming turn prompts/results are lifecycle bookkeeping, not
       // experiences to feed back into the next reflection pass.
-      if (isDreamingLifecycleMessage(message)) continue;
+      if (isInternalLifecycleMessage(message)) continue;
       candidates.push(event({
         id: `message:${message.id}`,
         resident_id: residentId,
@@ -130,8 +138,22 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const allActivities = storage.listAgencyActivity(residentId, {
     limit: activityLimit, offset: 0, ...cursorOptions, excludeDreamingLifecycle: true,
   });
-  const activities = allActivities.filter(activity =>
-    !isDoctorPrivateActivity(activity) && activity?.details?.source !== 'house-dreaming');
+  const requestedWorkRunId = typeof options.work_run_id === 'string' ? options.work_run_id : null;
+  const requestedCheckpointIds = new Set(Array.isArray(options.checkpoint_ids)
+    ? options.checkpoint_ids.filter(id => typeof id === 'string') : []);
+  const requestedTaskId = typeof options.task_id === 'string' ? options.task_id : null;
+  const requestedGoalId = typeof options.goal_id === 'string' ? options.goal_id : null;
+  const hasWorkScope = Boolean(
+    requestedWorkRunId || requestedCheckpointIds.size || requestedTaskId || requestedGoalId,
+  );
+  const activities = allActivities.filter(activity => {
+    if (isDoctorPrivateActivity(activity) || activity?.details?.source === 'house-dreaming') return false;
+    if (!requestedConversationId && !hasWorkScope) return true;
+    return Boolean(
+      (requestedTaskId && activity.task_id === requestedTaskId) ||
+      (requestedGoalId && activity.goal_id === requestedGoalId)
+    );
+  });
   for (const activity of activities) {
     candidates.push(event({
       id: `activity:${activity.id}`,
@@ -154,6 +176,14 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
 
   const checkpoints = storage.listWorkCheckpoints(residentId, {
     limit: checkpointLimit, offset: 0, ...cursorOptions,
+  }).filter(checkpoint => {
+    if (!requestedConversationId && !hasWorkScope) return true;
+    if (requestedWorkRunId && checkpoint.work_run_id === requestedWorkRunId) return true;
+    if (requestedCheckpointIds.has(checkpoint.id)) return true;
+    if (requestedTaskId && checkpoint.task_id === requestedTaskId) return true;
+    if (requestedGoalId && checkpoint.goal_id === requestedGoalId) return true;
+    return !hasWorkScope && Boolean(requestedConversationId) &&
+      checkpoint.conversation_id === requestedConversationId;
   });
   for (const checkpoint of checkpoints) {
     candidates.push(event({
@@ -167,6 +197,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       content: checkpoint.intent,
       metadata: {
         status: checkpoint.status,
+        work_run_id: checkpoint.work_run_id || null,
         goal_id: checkpoint.goal_id,
         task_id: checkpoint.task_id,
         completed_steps: checkpoint.completed_steps,
@@ -202,7 +233,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     limit,
     offset,
     source_counts: sourceCounts,
-    truncated_sources: messagesTruncated || allConversations.length >= conversationLimit ||
+    truncated_sources: messagesTruncated || conversationsTruncated ||
       allActivities.length >= activityLimit || checkpoints.length >= checkpointLimit,
     retrieval_bounds: { conversations: conversationLimit, messages_per_conversation: messagesPerConversation, agency_activity: activityLimit, checkpoints: checkpointLimit },
   };

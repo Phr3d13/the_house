@@ -40,6 +40,7 @@ import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
 import { AutonomyScheduler } from './agency/autonomy-scheduler.js';
 import { DreamingCoordinator } from './agency/dreaming-coordinator.js';
+import { ResidentSnapshotCoordinator } from './continuity/resident-snapshot-coordinator.js';
 import { InferenceScheduler } from './inference/inference-scheduler.js';
 import { resolveResidentModelSelection } from './inference/resident-model-selection.js';
 import { HouseTurnCoordinator } from './turn/turn-coordinator.js';
@@ -474,6 +475,7 @@ export class HouseServer {
     // Autonomy is a separate House-owned wake loop. All residents remain
     // opted out until the owner explicitly enables it per resident.
     this.dreamingCoordinator = null;
+    this.snapshotCoordinator = null;
     this.autonomyScheduler = new AutonomyScheduler({
       storage: this.storage,
       api: this.api,
@@ -736,6 +738,28 @@ export class HouseServer {
           })
         : null;
       this.autonomyScheduler.setDreamingCoordinator(this.dreamingCoordinator);
+      this.snapshotCoordinator = this.runtime?.broker && this.runtime?.model
+        ? new ResidentSnapshotCoordinator({
+            storage: this.storage,
+            eventBus: this.eventBus,
+            broker: this.runtime.broker,
+            model: this.runtime.model,
+            turnCoordinator: this.turnCoordinator,
+            resourceGovernor: this.resourceGovernor,
+            humanInteractionRegistry: this.humanInteractionRegistry,
+            getTemporalContext: () => this.api.getHouseTemporalContext(),
+          })
+        : null;
+      if (this.snapshotCoordinator) {
+        try {
+          await this.snapshotCoordinator.start();
+          houseDebug.log('snapshot', 'coordinator_started', this.snapshotCoordinator.getStats());
+        } catch (error) {
+          this.snapshotCoordinator = null;
+          houseDebug.error('snapshot', 'coordinator_start_failed', error);
+          console.warn('[House snapshots] Automatic semantic continuity is unavailable:', error.message);
+        }
+      }
       const residencyBroker = this.runtime?.broker &&
         typeof this.runtime.broker.setResidentAwake === 'function' &&
         typeof this.runtime.broker.setResidentAsleep === 'function'
@@ -1860,13 +1884,16 @@ export class HouseServer {
 
     // Stop future scheduled triggers and drain already accepted scheduler
     // work before allowing runtime or storage resources to close.
+    const snapshotCoordinatorStopped = this.snapshotCoordinator
+      ? await attempt('Resident snapshot coordinator shutdown', () => this.snapshotCoordinator.stop())
+      : true;
     const autonomySchedulerStopped = this.autonomyScheduler
       ? await attempt('Autonomy scheduler shutdown', () => this.autonomyScheduler.stop())
       : true;
     const actionSchedulerStopped = this.actionScheduler
       ? await attempt('Action scheduler shutdown', () => this.actionScheduler.stop())
       : true;
-    const schedulerStopped = autonomySchedulerStopped && actionSchedulerStopped;
+    const schedulerStopped = snapshotCoordinatorStopped && autonomySchedulerStopped && actionSchedulerStopped;
     if (!schedulerStopped) {
       this.shuttingDown = false;
       throw new AggregateError(
