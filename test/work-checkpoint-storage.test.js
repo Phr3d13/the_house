@@ -723,7 +723,6 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
     DROP TABLE IF EXISTS house_resident_snapshot_requests;
     DROP TABLE IF EXISTS house_resident_snapshot_state;
     DROP TABLE IF EXISTS conversation_turn_stream_chunks;
-    DROP TABLE IF EXISTS conversation_turn_stream_chunks;
     DROP TABLE IF EXISTS house_resident_snapshots;
     DROP TABLE IF EXISTS house_resident_import_id_mappings;
     DROP TABLE IF EXISTS house_resident_import_receipts;
@@ -1254,6 +1253,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     CREATE INDEX idx_conversations_resident_kind_created ON conversations(resident_id,kind,created_at);
     DROP TABLE IF EXISTS house_resident_snapshot_requests;
     DROP TABLE IF EXISTS house_resident_snapshot_state;
+    DROP TABLE IF EXISTS conversation_turn_stream_chunks;
     DROP TABLE IF EXISTS house_resident_snapshots;
     DROP TABLE IF EXISTS house_resident_import_id_mappings;
     DROP TABLE IF EXISTS house_resident_import_receipts;
