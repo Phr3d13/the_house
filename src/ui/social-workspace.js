@@ -162,7 +162,7 @@ export class HouseSocialWorkspace {
           ((messageDeliveryEvent || type === "social.message_request.accepted") && this.section === "inbox") ||
           ((type === "social.contact_request.accepted" || contactRelationshipEvent) && this.section === "contacts") ||
           (contactRelationshipEvent && this.section === "safety")) {
-        void this.open(this.section);
+        this.queueBackgroundRefresh();
       }
     });
   }
@@ -170,7 +170,7 @@ export class HouseSocialWorkspace {
   handleReplayReset() {
     if (this.role !== "user") return;
     void this.refreshNotificationSummary().then(() => {
-      if (this.visible) void this.open(this.section);
+      if (this.visible) this.queueBackgroundRefresh();
     });
   }
 
