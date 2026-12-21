@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.47.0';
+export const SCHEMA_VERSION = '1.48.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -1980,13 +1980,42 @@ export const DATABASE_MIGRATIONS = [
         ON house_resident_snapshots(resident_id, source_event_cursor DESC, created_at DESC, id DESC);
     `,
   },
+
+  {
+    version: '1.48.0',
+    up: `
+      -- Persist provider output as immutable fragments. The legacy TEXT column
+      -- remains as a compatibility projection, but is no longer rewritten on
+      -- every token/delta.
+      CREATE TABLE conversation_turn_stream_chunks (
+        turn_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL CHECK(sequence > 0),
+        content TEXT NOT NULL CHECK(length(content) > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (turn_id, sequence),
+        FOREIGN KEY (turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE
+      ) WITHOUT ROWID;
+
+      INSERT INTO conversation_turn_stream_chunks (turn_id, sequence, content, created_at)
+      SELECT id, MAX(stream_sequence, 1), stream_content, COALESCE(updated_at, CURRENT_TIMESTAMP)
+      FROM conversation_turns
+      WHERE length(stream_content) > 0;
+
+      UPDATE conversation_turns
+      SET stream_content = '', stream_sequence = MAX(stream_sequence, 1)
+      WHERE length(stream_content) > 0;
+    `,
+    down: `
+      DROP TABLE IF EXISTS conversation_turn_stream_chunks;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.47.0',
+      version: '1.48.0',
     },
   },
 ];
