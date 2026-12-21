@@ -132,7 +132,6 @@ async function createFixture(t, {
     broker,
     model: 'ollama/test-model',
     turnCoordinator,
-    debounceMs: 0,
     retryMs: 60_000,
     getTemporalContext: () => ({ timestamp_utc: '2026-12-20T20:00:00.000Z' }),
   });
