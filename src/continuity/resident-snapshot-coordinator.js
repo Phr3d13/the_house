@@ -377,7 +377,9 @@ export class ResidentSnapshotCoordinator {
   async start() {
     if (this.started) return this.getStats();
     this.stopping = false;
-    this.storage.recoverRunningResidentSnapshotRequests?.(this.now().toISOString());
+    const restartAt = this.now().toISOString();
+    this.storage.recoverRunningResidentSnapshotRequests?.(restartAt);
+    this.storage.wakePendingResidentSnapshotRequests?.(restartAt);
     this.started = true;
     // Semantic snapshots bridge House restarts. Only inspect the durable
     // journal accumulated since the previous restart snapshot; never subscribe
