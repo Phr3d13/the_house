@@ -311,6 +311,8 @@ test('Dreaming recovers empty and truncated structured output with one direct-JS
       'each provider retry must have a fresh request ID');
     assert.equal(desireRequests[0].turn_id, desireRequests[1].turn_id,
       'both attempts must remain attached to the same running House turn');
+    assert.equal(desireRequests[0].deadline_at, desireRequests[1].deadline_at,
+      'the retry must share the original stage deadline instead of extending the stage');
     assert.equal(desireRequests[0].options.max_output_tokens, 4096);
     assert.equal(desireRequests[0].thinking, undefined,
       'the first attempt preserves the selected model default reasoning mode');
