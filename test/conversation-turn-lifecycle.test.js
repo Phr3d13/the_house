@@ -700,7 +700,7 @@ test('owner conversation preserves follow-through when it interrupts a claimed w
   assert.equal(continuation.payload.reason, 'owner_turn_completed');
 });
 
-test('House owns the elapsed turn clock and publishes authoritative timer heartbeats', async (t) => {
+test('House reports final elapsed duration without durable timer heartbeat events', async (t) => {
   const storage = await createFixture(t);
   const events = [];
   const api = new HouseAPI(storage, {
@@ -721,10 +721,11 @@ test('House owns the elapsed turn clock and publishes authoritative timer heartb
   }, { idempotency_key: 'house-turn-timer-heartbeat' });
 
   assert.equal(result.data.status, 'completed');
-  const pulse = events.find(event => event.type === 'turn.progress' && event.data?.timer_tick === true);
-  assert.ok(pulse, 'House should publish a timer heartbeat while the turn is running');
-  assert.equal(pulse.source.kind, 'house');
-  assert.ok(pulse.data.elapsed_ms >= 900);
+  assert.equal(
+    events.some(event => event.type === 'turn.progress' && event.data?.timer_tick === true),
+    false,
+    'elapsed display updates must not create durable per-second House events',
+  );
   const terminal = events.find(event => event.type === 'turn.completed');
   assert.equal(terminal.data.status, 'completed');
   assert.ok(terminal.data.finished_at);
@@ -1416,7 +1417,7 @@ test('an autonomy slice yields before inference if a human lease appears during 
 });
 
 
-test('turn.uncertain stops its elapsed pulse before the database can close', async t => {
+test('turn.uncertain releases its event emitter without an elapsed heartbeat timer', async t => {
   const storage = await createFixture(t);
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
@@ -1451,7 +1452,7 @@ test('turn.uncertain stops its elapsed pulse before the database can close', asy
     assert.equal(result.data.status, 'interrupted');
     assert.ok(events.some(event => event.type === 'turn.uncertain'));
     assert.equal(activeIntervals.size, 0,
-      'turn.uncertain must stop the interval synchronously, not wait for its next tick');
+      'House must not install an elapsed heartbeat interval');
     assert.equal(api.turnEventEmitters.size, 0,
       'the terminal uncertainty event must release its registered emitter');
   } finally {
@@ -1460,7 +1461,7 @@ test('turn.uncertain stops its elapsed pulse before the database can close', asy
   }
 });
 
-test('House can stop residual turn timers without dropping terminal events', async t => {
+test('House turn emitters install no persistence timer and still deliver terminal events', async t => {
   const storage = await createFixture(t);
   const originalSetInterval = globalThis.setInterval;
   const originalClearInterval = globalThis.clearInterval;
@@ -1491,17 +1492,14 @@ test('House can stop residual turn timers without dropping terminal events', asy
       content: 'Exercise the shutdown timer sweep.',
     }, { idempotency_key: 'shutdown-stops-turn-timer' });
 
-    for (let attempt = 0; attempt < 100 &&
-         (activeIntervals.size === 0 || typeof finishRuntime !== 'function'); attempt += 1) {
+    for (let attempt = 0; attempt < 100 && typeof finishRuntime !== 'function'; attempt += 1) {
       await new Promise(resolve => setImmediate(resolve));
     }
-    assert.equal(activeIntervals.size, 1, 'turn.started should establish one elapsed pulse');
     assert.equal(typeof finishRuntime, 'function', 'the admitted runtime turn should reach its controlled wait');
-    const scheduledTick = [...activeIntervals][0];
-    assert.equal(api.stopTurnEventTimers(), 1);
-    assert.equal(activeIntervals.size, 0);
+    assert.equal(activeIntervals.size, 0, 'turn.started must not establish a durable timer pulse');
+    assert.equal(api.stopTurnEventTimers(), 0);
     assert.equal(api.turnEventEmitters.size, 1,
-      'the timer sweep must not remove the emitter needed for the terminal event');
+      'the registered emitter remains available for its terminal event');
 
     finishRuntime();
     const result = await pending;
@@ -1510,8 +1508,7 @@ test('House can stop residual turn timers without dropping terminal events', asy
     assert.equal(api.turnEventEmitters.size, 0);
 
     await storage.close();
-    assert.doesNotThrow(() => scheduledTick.callback(),
-      'even a stale callback must not query SQLite after its connection closes');
+    assert.equal(activeIntervals.size, 0);
   } finally {
     globalThis.setInterval = originalSetInterval;
     globalThis.clearInterval = originalClearInterval;
