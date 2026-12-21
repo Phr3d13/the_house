@@ -51,7 +51,19 @@ The run budget and inference-slice timeout are independent of scheduled autonomy
 
 ## Autonomy is a separate policy
 
-Scheduled resident autonomy continues to use bounded inference slices, a maximum awake-session duration, a slice count, and rest periods. Those limits govern resident-chosen background activity. They do not impose a wall-clock limit on an ordinary owner-initiated conversation turn when the overall deadline is disabled.
+Ordinary scheduled-autonomy work uses three resident-scoped wall-clock milestones:
+
+- **Soft cap: 30 minutes by default.** At the next safe inference boundary, House adds a one-time instruction asking the resident to finish a near-complete operation or reassess whether continuing is worthwhile. It is not a cancellation.
+- **Extended-work checkpoint: 60 minutes by default.** At the next safe inference boundary, House asks the resident to reassess progress and whether the next step remains justified. The resident may continue when useful.
+- **Hard ceiling: 2 hours by default.** House aborts the turn at this absolute deadline and applies the existing provider-cancellation confirmation, side-effect journal, uncertainty, and recovery rules.
+
+The existing `timeout_ms` autonomy setting remains the soft cap for API compatibility. `extended_timeout_ms` and `hard_timeout_ms` configure the later milestones. All three values are stored per resident, validated in ascending order, and currently accept values up to 12 hours. Their wall-clock clock starts before resident preparation and FIFO admission, so queue time is included. The soft and extended instructions are delivered only after the current provider invocation and any emitted tool batch have settled; there is no countdown, forced yield, or special capability call. Completed tool calls remain in the authoritative House journal.
+
+The hard ceiling remains distinct from provider transport and inactivity safeguards. The Ollama response-header timeout and per-invocation inference inactivity timeout still apply independently; a provider that makes no meaningful progress can still be cancelled before the autonomy soft or extended milestone. The existing cancellation-confirmation and outcome-uncertainty protections are unchanged.
+
+Owner-approved Work Runs are deliberately excluded. They keep their own per-slice timeout and total run deadline, with durable checkpoints between separate House turns.
+
+Scheduled resident autonomy also retains the separate awake-session duration, slice-count, and rest policy. Those limits govern resident-chosen background activity. They do not impose a wall-clock limit on ordinary owner-initiated conversation turns when the overall deadline is disabled.
 
 ## Progress events
 
