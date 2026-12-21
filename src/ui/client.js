@@ -4206,7 +4206,10 @@ function renderResidentList() {
         return;
     }
 
-    const visibleIds = new Set();
+    const visibleIds = new Set(visibleResidents.map(resident => resident.id));
+    for (const child of [...residentList.children]) {
+        if (!child.dataset?.residentId || !visibleIds.has(child.dataset.residentId)) child.remove();
+    }
     visibleResidents.forEach((resident, index) => {
         visibleIds.add(resident.id);
         const entry = updateResidentListItem(resident);
