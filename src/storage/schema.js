@@ -2006,6 +2006,14 @@ export const DATABASE_MIGRATIONS = [
       WHERE length(stream_content) > 0;
     `,
     down: `
+      UPDATE conversation_turns
+      SET stream_content = COALESCE((
+        SELECT group_concat(content, '') FROM (
+          SELECT content FROM conversation_turn_stream_chunks
+          WHERE turn_id = conversation_turns.id
+          ORDER BY sequence ASC
+        )
+      ), '');
       DROP TABLE IF EXISTS conversation_turn_stream_chunks;
     `,
   },
