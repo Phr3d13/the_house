@@ -375,7 +375,7 @@ test('a resident with historical Doctor confidentiality can read their own auton
   const harness = createHarness();
   // The Doctor role is no longer enabled; historical Doctor records retain
   // confidentiality classification without taking away self-observation.
-  harness.storage.isResidentCapabilityEnabled = () => false;
+  harness.storage.isResidentCapabilityEnabled = (_residentId, capability) => capability !== 'house_doctor';
   harness.storage.listAgencyActivity = () => [{
     id: 'old-doctor-report',
     resident_id: 'doctor-a',
