@@ -3842,6 +3842,10 @@ export class HouseAPI {
     const timeout = body.timeout === undefined
       ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 1800000)
       : Number(body.timeout);
+    const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'owner_requested']
+      .includes(options.timeout_source)
+      ? options.timeout_source
+      : workItem ? 'resident_work_cycle' : 'owner_requested';
     const maxTimeout = 12 * 60 * 60 * 1000;
     if (!Number.isInteger(timeout) || timeout < 1000 || timeout > maxTimeout) {
       return {
@@ -3981,6 +3985,8 @@ export class HouseAPI {
     const metadata = {
       source: cycleSource,
       owner_triggered: ownerTriggered,
+      timeout_ms: timeout,
+      timeout_source: timeoutSource,
       ...(workItem ? {
         work_item_id: workItem.id || null,
         work_item_type: workItem.type || null,
@@ -4136,6 +4142,7 @@ export class HouseAPI {
               ? { work_run_id: workItem.payload.work_run_id } : {}),
             isolatedConversation: true,
             timeout,
+            timeout_source: timeoutSource,
           },
         },
       );
@@ -4214,6 +4221,11 @@ export class HouseAPI {
           status: result.data?.status || 'failed',
           error: result.data?.error || turn?.error || result.error || null,
           dispatch_state: result.data?.dispatch_state || 'not_reported',
+          timeout_ms: timeout,
+          timeout_source: timeoutSource,
+          error_code: result.data?.error_code || null,
+          retryable: result.data?.retryable === true,
+          safe_to_retry: result.data?.safe_to_retry === true,
         },
       });
       return {
