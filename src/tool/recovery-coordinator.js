@@ -245,6 +245,14 @@ export function classifyCapabilityRecoveryAttempt(call, latestOwnerReview = null
       (typeof invocationArgs.conversation_id !== 'string' || !invocationArgs.conversation_id.trim())) {
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
   }
+  // sendMessageRequest is one SQLite transaction: this policy rejection occurs
+  // before INSERT and the transaction rolls back. Resolve old journal entries
+  // written before Social mutation failures were explicitly marked not-executed.
+  if (call.capability === 'house_social_messages' &&
+      invocationArgs.action === 'send_request' &&
+      call.error === 'This message request is not available') {
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+  }
   // Tool-catalog actions are idempotent House configuration updates. A retry
   // may safely reapply pickup/put-down even if the journal write was interrupted.
   if (getCapabilityExecutionPolicy(call.capability)?.repeatability === 'idempotent_configuration') {
