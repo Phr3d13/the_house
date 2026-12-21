@@ -820,7 +820,18 @@ export class HouseAPI {
               }
             }
           }
-          await this.eventBus.publish(event);
+          try {
+            await this.eventBus.publish(event);
+          } catch (error) {
+            if (event.type === 'assistant.content.delta' &&
+                this.eventBus.persistsAssistantStreamDeltas === true) {
+              console.error(`[House live stream] Could not durably checkpoint turn ${turnId}: ${error.message}`);
+              throw new Error(`House could not durably checkpoint assistant output: ${error.message}`, {
+                cause: error,
+              });
+            }
+            throw error;
+          }
         }
       },
     });
