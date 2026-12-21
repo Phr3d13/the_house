@@ -4252,13 +4252,25 @@ function createResidentListItem(resident) {
         workRunControls,
         workRecoveryControls,
         lifecycleSignature: null,
-        workRunData: undefined,
-        workRunBusy: undefined,
-        workRunPauseSignature: undefined,
-        workRecoveryData: undefined,
-        workRecoveryBusy: undefined,
-        workRecoveryPauseSignature: undefined,
+        workRunSignature: undefined,
+        workRecoverySignature: undefined,
     };
+}
+
+function updateResidentWorkRunButtonState(entry, resident) {
+    if (!entry?.workRunControls) return;
+    const busy = workRunControlInFlight.has(resident.id);
+    const state = residentLifecycleStates.get(resident.id) || {};
+    const residentPaused = state.owner_paused === true || state.system_paused === true;
+    for (const button of entry.workRunControls.querySelectorAll("button[data-resident-pause-required='true']")) {
+        button.disabled = busy || !residentPaused;
+        button.title = residentPaused
+            ? (button.dataset.residentPauseTitle || "")
+            : "Pause the resident or wait for a House safety hold before reviewing this structural recovery hold.";
+    }
+    for (const button of entry.workRunControls.querySelectorAll("button[data-resident-work-run-action='true']:not([data-resident-pause-required='true'])")) {
+        button.disabled = busy;
+    }
 }
 
 function updateResidentListItemNow(resident) {
@@ -4307,39 +4319,32 @@ function updateResidentListItemNow(resident) {
         }
 
         const workRunData = residentWorkRunStates.get(resident.id) || null;
-        const workRunBusy = workRunControlInFlight.has(resident.id);
-        const workRunPauseSignature = String(lifecycleState?.owner_paused === true) + ":" +
-            String(lifecycleState?.system_paused === true);
-        if (entry.workRunData !== workRunData ||
-            entry.workRunBusy !== workRunBusy ||
-            entry.workRunPauseSignature !== workRunPauseSignature) {
+        const workRunSignature = JSON.stringify(workRunData);
+        if (entry.workRunSignature !== workRunSignature) {
             entry.workRunControls.replaceChildren();
             appendResidentWorkRunControls(entry.workRunControls, resident);
-            entry.workRunData = workRunData;
-            entry.workRunBusy = workRunBusy;
-            entry.workRunPauseSignature = workRunPauseSignature;
+            entry.workRunSignature = workRunSignature;
         }
+        updateResidentWorkRunButtonState(entry, resident);
 
         const workRecoveryData = residentWorkRecoveryStates.get(resident.id) || null;
-        const workRecoveryBusy = recoveryActionInFlight.has(resident.id);
-        const workRecoveryPauseSignature = String(lifecycleState?.owner_paused === true) + ":" +
-            String(lifecycleState?.system_paused === true);
-        if (entry.workRecoveryData !== workRecoveryData ||
-            entry.workRecoveryBusy !== workRecoveryBusy ||
-            entry.workRecoveryPauseSignature !== workRecoveryPauseSignature) {
+        const workRecoverySignature = JSON.stringify(workRecoveryData);
+        if (entry.workRecoverySignature !== workRecoverySignature) {
             entry.workRecoveryControls.replaceChildren();
             appendResidentWorkRecoveryControls(entry.workRecoveryControls, resident);
-            entry.workRecoveryData = workRecoveryData;
-            entry.workRecoveryBusy = workRecoveryBusy;
-            entry.workRecoveryPauseSignature = workRecoveryPauseSignature;
+            entry.workRecoverySignature = workRecoverySignature;
         }
+        entry.workRecoveryControls.setAttribute(
+            "aria-busy",
+            String(recoveryActionInFlight.has(resident.id)),
+        );
     } else {
         entry.lifecycleControls.replaceChildren();
         entry.workRunControls.replaceChildren();
         entry.workRecoveryControls.replaceChildren();
         entry.lifecycleSignature = null;
-        entry.workRunData = null;
-        entry.workRecoveryData = null;
+        entry.workRunSignature = null;
+        entry.workRecoverySignature = null;
     }
 
     return entry;
@@ -4664,6 +4669,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
         const addAction = (action, label, title) => {
             const button = document.createElement("button");
             button.type = "button";
+            button.dataset.residentWorkRunAction = "true";
             button.textContent = label;
             button.title = title;
             button.disabled = busy;
@@ -4676,6 +4682,7 @@ function appendResidentWorkRunControls(residentItem, resident) {
         if (["queued", "running", "paused"].includes(run.status)) {
             const interject = document.createElement("button");
             interject.type = "button";
+            interject.dataset.residentWorkRunAction = "true";
             interject.textContent = "Interject";
             interject.title = run.status === "paused"
                 ? "Queue guidance for the next slice after this work run is resumed."
@@ -4706,6 +4713,9 @@ function appendResidentWorkRunControls(residentItem, resident) {
                 const addRecoveryDecision = (decision, label, title) => {
                     const button = document.createElement("button");
                     button.type = "button";
+                    button.dataset.residentWorkRunAction = "true";
+                    button.dataset.residentPauseRequired = "true";
+                    button.dataset.residentPauseTitle = title;
                     button.textContent = label;
                     button.title = residentPaused ? title : "Pause the resident or wait for a House safety hold before reviewing this structural recovery hold.";
                     button.disabled = busy || !residentPaused;
@@ -5624,8 +5634,6 @@ async function loadInferenceUsage(residentId = selectedResidentId) {
         if (revision !== inferenceUsageRevision || residentId !== selectedResidentId) return;
         updateHouseUiSurface(inferenceUsagePanel, () => {
             setHouseUiText(inferenceUsageSummary, "Usage unavailable: " + error.message);
-            inferenceUsageMetrics.replaceChildren();
-            inferenceUsageHistory.replaceChildren();
             inferenceUsageSnapshotSignatures.delete(residentId);
         });
     }

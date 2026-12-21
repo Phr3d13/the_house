@@ -191,3 +191,14 @@ test('approval queue and inference history reconcile keyed rows instead of repla
   assert.doesNotMatch(client.slice(historyStart, historyEnd), /inferenceUsageHistory\.replaceChildren/);
 });
 
+
+test('resident recovery panels compare durable content signatures, not fresh response object identity', () => {
+  assert.match(client, /const workRunSignature = JSON\.stringify\(workRunData\)/);
+  assert.match(client, /const workRecoverySignature = JSON\.stringify\(workRecoveryData\)/);
+  assert.doesNotMatch(client, /entry\.workRecoveryData !== workRecoveryData/);
+  assert.doesNotMatch(client, /entry\.workRunData !== workRunData/);
+  assert.match(client, /function updateResidentWorkRunButtonState\(entry, resident\)/);
+  assert.match(client, /data-resident-pause-required/);
+  assert.match(client, /entry\.workRecoveryControls\.setAttribute\(\s*"aria-busy"/);
+});
+
