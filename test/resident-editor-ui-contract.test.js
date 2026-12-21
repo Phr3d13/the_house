@@ -34,7 +34,7 @@ test('resident editor groups settings and distinguishes immediate-save controls'
   assert.match(html, /Profile changes save together\. Autonomy and capability permissions save immediately\./);
 });
 
-test('resident editor exposes the soft cap, extended checkpoint, and hard ceiling', () => {
+test('resident editor exposes the soft cap, extended-work check-in, and hard ceiling', () => {
   for (const id of [
     'editResidentAutonomyTimeoutMinutes',
     'editResidentAutonomyExtendedTimeoutMinutes',
