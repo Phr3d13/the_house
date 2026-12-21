@@ -146,7 +146,7 @@ export async function exportResidentsFromHouseDatabaseFile(databasePath, selecte
     for (const table of residentOwned) {
       const col = columnsFor(source.db, table);
       const owner = col.has('resident_id') ? 'resident_id' : null;
-      if (owner) result[table] = rows(source.db, table, quote(owner) + ' IN (' + [...residentIds].map(() => '?').join(',') + ')', [...residentIds]);
+      if (owner) result[table] = rows(source.db, table, quote(owner) + ' IN (' + [...residentIds].map(() => '?').join(',') + ')' + (table === 'house_work_run_interjections' ? ' AND status = ?' : ''), table === 'house_work_run_interjections' ? [...residentIds, 'delivered'] : [...residentIds]);
     }
 
     // Projects travel only when their owner is selected; membership is restricted
