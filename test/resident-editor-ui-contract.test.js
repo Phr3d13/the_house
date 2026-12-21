@@ -215,3 +215,12 @@ test('keyboard-focused controls and export multi-select rows retain stable DOM d
   assert.match(client, /if \(!inferenceUsageSnapshotSignatures\.has\(residentId\)\)/);
 });
 
+
+test('resident sidebar card reconciliation keeps all authorized residents visible to human users', () => {
+  const updateStart = client.indexOf('function updateResidentListItemNow(resident)');
+  const updateEnd = client.indexOf('\\nfunction updateResidentLiveActivity', updateStart);
+  const updater = client.slice(updateStart, updateEnd);
+  assert.doesNotMatch(updater, /currentAccessRole === "user" && resident\\.sidebar_visible === false/);
+  assert.match(client, /currentAccessRole === "user" \\|\\| resident\\.sidebar_visible !== false/);
+});
+

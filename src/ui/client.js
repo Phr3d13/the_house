@@ -4299,7 +4299,6 @@ function updateResidentWorkRunButtonState(entry, resident) {
 
 function updateResidentListItemNow(resident) {
     if (!resident || !resident.id) return;
-    if (currentAccessRole === "user" && resident.sidebar_visible === false) return;
 
     let entry = residentListItemCache.get(resident.id);
     if (!entry) {
