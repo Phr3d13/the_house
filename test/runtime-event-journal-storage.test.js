@@ -154,7 +154,8 @@ test('event batches commit ordered replay records and append-only stream chunks 
   assert.equal(storage.getConversationTurn(created.turn.id).stream_content, 'first second');
 
   const duplicate = storage.appendHouseEventsBatch([events[2]]);
-  assert.deepEqual(duplicate, [{ persisted: true, stream_cursor: 3 }]);
+  assert.deepEqual(duplicate, [{ persisted: false, stream_cursor: 3 }],
+    'an already-journaled assistant delta is not broadcast a second time');
   assert.equal(storage.listActiveConversationTurns(conversation.id)[0].stream_content, 'first second');
 
   storage.failConversationTurn(created.turn.id, 'Provider disconnected');
