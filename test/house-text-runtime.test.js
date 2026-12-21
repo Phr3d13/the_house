@@ -410,10 +410,10 @@ test('native runtime announces autonomy milestones at the next inference boundar
 
   const systemMessages = broker.calls[0].messages.filter(message => message.role === 'system');
   assert.ok(systemMessages.some(message => message.content.includes('HOUSE AUTONOMY SOFT CAP REACHED')));
-  assert.ok(systemMessages.some(message => message.content.includes('HOUSE EXTENDED-WORK CHECKPOINT REACHED')));
+  assert.ok(systemMessages.some(message => message.content.includes('HOUSE EXTENDED-WORK CHECK-IN')));
   assert.deepEqual(progress, [
     'autonomy_soft_cap_reached',
-    'autonomy_extended_checkpoint_reached',
+    'autonomy_extended_checkin_reached',
   ]);
   await runtime.stop();
 });
