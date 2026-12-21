@@ -2767,12 +2767,22 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                         <input type="checkbox" id="editResidentAutonomy">
                         <span>Enable scheduled autonomy</span>
                     </label>
-                    <div class="form-group">
-                        <label class="form-label" for="editResidentAutonomyTimeoutMinutes">Autonomous turn budget (minutes)</label>
-                        <input class="form-input" type="number" id="editResidentAutonomyTimeoutMinutes" min="1" max="720" step="1" value="30" disabled>
-                        <p class="resident-editor-section-description">Maximum time for one autonomous turn. Set up to 720 minutes (12 hours) for extended work. House still requires exact backend-idle confirmation before reusing an interrupted provider lane.</p>
-                        <div class="capability-status" id="editResidentAutonomyTimeoutStatus" role="status" aria-live="polite"></div>
+                    <div class="resident-editor-profile-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="editResidentAutonomyTimeoutMinutes">Soft cap (minutes)</label>
+                            <input class="form-input" type="number" id="editResidentAutonomyTimeoutMinutes" min="1" max="720" step="1" value="30" disabled>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="editResidentAutonomyExtendedTimeoutMinutes">Extended checkpoint (minutes)</label>
+                            <input class="form-input" type="number" id="editResidentAutonomyExtendedTimeoutMinutes" min="1" max="720" step="1" value="60" disabled>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="editResidentAutonomyHardTimeoutMinutes">Hard ceiling (minutes)</label>
+                            <input class="form-input" type="number" id="editResidentAutonomyHardTimeoutMinutes" min="1" max="720" step="1" value="120" disabled>
+                        </div>
                     </div>
+                    <p class="resident-editor-section-description">House gives the resident one-time check-ins at the soft cap and extended checkpoint, then enforces the hard ceiling. Check-ins arrive at safe inference boundaries; they do not interrupt an operation. Provider inactivity and cancellation safety checks remain independent.</p>
+                    <div class="capability-status" id="editResidentAutonomyTimeoutStatus" role="status" aria-live="polite"></div>
                     <div class="capability-status" id="editResidentAutonomyStatus" role="status" aria-live="polite"></div>
                 </section>
                 <section class="resident-editor-section" aria-labelledby="residentToolsHeading">
