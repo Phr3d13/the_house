@@ -960,6 +960,53 @@ test('assistant stream checkpoints survive refresh and remain visible after an i
 });
 
 
+test('schema 1.48 migrates legacy partial stream content without losing it', async t => {
+  const storage = await createFixture(t);
+  const databasePath = storage.databasePath;
+  const created = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'legacy-stream-migration',
+    user_message: { id: 'legacy-stream-user', content: 'Preserve pre-migration output' },
+  });
+  storage.startConversationTurn(created.turn.id);
+  storage.getDatabase().prepare(
+    'UPDATE conversation_turns SET stream_content = ?, stream_sequence = ? WHERE id = ?'
+  ).run('Previously persisted partial output', 4, created.turn.id);
+
+  // Recreate the pre-1.48 layout: the migration has not yet been recorded and
+  // the append-only chunk table does not exist.
+  storage.getDatabase().exec('DROP TABLE conversation_turn_stream_chunks');
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.48.0');
+  await storage.close();
+
+  const migrated = new DatabaseStorage(databasePath);
+  await migrated.initialize();
+  try {
+    const restored = migrated.getConversationTurn(created.turn.id);
+    assert.equal(restored.stream_content, 'Previously persisted partial output');
+    assert.equal(restored.stream_sequence, 4);
+    assert.equal(migrated.getDatabase().prepare(
+      'SELECT stream_content FROM conversation_turns WHERE id = ?'
+    ).get(created.turn.id).stream_content, '',
+    'migration moves legacy content into its first durable chunk');
+    assert.equal(migrated.getDatabase().prepare(
+      'SELECT COUNT(*) AS count FROM conversation_turn_stream_chunks WHERE turn_id = ?'
+    ).get(created.turn.id).count, 1);
+
+    assert.equal(migrated.appendConversationTurnStreamDelta(
+      created.turn.id, 5, ' plus new output',
+    ), true);
+    const continued = migrated.getConversationTurn(created.turn.id);
+    assert.equal(continued.stream_content,
+      'Previously persisted partial output plus new output');
+    assert.equal(continued.stream_sequence, 5);
+  } finally {
+    await migrated.close();
+  }
+});
+
+
 test('completed turns transfer streamed output to the canonical message before releasing chunks', async (t) => {
   const storage = await createFixture(t);
   const created = storage.createConversationTurn({
