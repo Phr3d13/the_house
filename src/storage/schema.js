@@ -2009,11 +2009,9 @@ export const DATABASE_MIGRATIONS = [
     down: `
       UPDATE conversation_turns
       SET stream_content = COALESCE((
-        SELECT group_concat(content, '') FROM (
-          SELECT content FROM conversation_turn_stream_chunks
-          WHERE turn_id = conversation_turns.id
-          ORDER BY sequence ASC
-        )
+        SELECT group_concat(content, '' ORDER BY sequence)
+        FROM conversation_turn_stream_chunks
+        WHERE turn_id = conversation_turns.id
       ), '');
       DROP TABLE IF EXISTS conversation_turn_stream_chunks;
     `,
