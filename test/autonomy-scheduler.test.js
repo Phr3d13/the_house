@@ -39,21 +39,31 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   assert.equal(listedDefaults.data.data[0].autonomy.enabled, false);
   assert.equal(defaults.data.interval_minutes, 360);
   assert.equal(defaults.data.timeout_ms, 1800000);
-  assert.equal(defaults.data.timeout_policy_version, 4);
+  assert.equal(defaults.data.extended_timeout_ms, 3600000);
+  assert.equal(defaults.data.hard_timeout_ms, 7200000);
+  assert.equal(defaults.data.timeout_policy_version, 5);
   assert.equal(defaults.data.next_wake_at, null);
 
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { interval_minutes: 30 }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { enabled: 'yes' }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { arbitrary: true }).success, false);
   assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 43200001 }).success, false);
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { timeout_ms: 3600001 }).success, false,
+    'the soft cap cannot exceed the configured extended checkpoint');
+  assert.equal(api.updateResidentAutonomy('resident-autonomy', { hard_timeout_ms: 1800000 }).success, false,
+    'the hard ceiling cannot be below the extended checkpoint');
 
   const enabled = api.updateResidentAutonomy('resident-autonomy', {
     enabled: true, interval_minutes: 120, timeout_ms: 1800000,
+    extended_timeout_ms: 3600000, hard_timeout_ms: 7200000,
   });
   assert.equal(enabled.success, true);
   assert.equal(enabled.data.enabled, true);
   assert.equal(enabled.data.interval_minutes, 120);
   assert.equal(enabled.data.timeout_ms, 1800000);
+  assert.equal(enabled.data.extended_timeout_ms, 3600000);
+  assert.equal(enabled.data.hard_timeout_ms, 7200000);
+  assert.equal(enabled.data.timeout_policy_version, 5);
   assert.ok(Math.abs(Date.parse(enabled.data.next_wake_at) - Date.now()) < 1000, 'enabling autonomy wakes the resident immediately');
   const listedEnabled = api.listResidents();
   assert.equal(listedEnabled.data.data[0].autonomy.enabled, true);
@@ -75,6 +85,35 @@ test('resident autonomy settings are owner-controlled, durable, bounded, and OFF
   assert.equal(disabled.data.enabled, false);
   assert.equal(disabled.data.next_wake_at, null);
   await reopened.close();
+});
+
+
+test('legacy autonomy timeout settings receive soft, extended, and hard defaults without a schema migration', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-autonomy-timeout-migration-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  storage.createResident({ id: 'resident-legacy-timeouts', name: 'Legacy', system_prompt: 'Test', state: {} });
+  storage.db.prepare('INSERT INTO house_settings (key, value, updated_at) VALUES (:key, :value, CURRENT_TIMESTAMP)')
+    .run({
+      ':key': 'resident_autonomy:resident-legacy-timeouts',
+      ':value': JSON.stringify({ enabled: true, timeout_ms: 1800000, timeout_policy_version: 4 }),
+    });
+
+  const settings = storage.getResidentAutonomySettings('resident-legacy-timeouts');
+  assert.equal(settings.timeout_ms, 1800000);
+  assert.equal(settings.extended_timeout_ms, 3600000);
+  assert.equal(settings.hard_timeout_ms, 7200000);
+  assert.equal(settings.timeout_policy_version, 5);
+  const persisted = JSON.parse(storage.db.prepare(
+    'SELECT value FROM house_settings WHERE key = :key',
+  ).get({ ':key': 'resident_autonomy:resident-legacy-timeouts' }).value);
+  assert.equal(persisted.extended_timeout_ms, 3600000);
+  assert.equal(persisted.hard_timeout_ms, 7200000);
+  assert.equal(persisted.timeout_policy_version, 5);
 });
 
 function waitForSignal(promise, description, timeoutMs = 5000) {
@@ -207,7 +246,7 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
     { id: 'inactive', status: 'deactivated' },
   ];
   const settings = new Map([
-    ['due', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:59:00.000Z' }],
+    ['due', { enabled: true, interval_minutes: 60, timeout_ms: 60000, extended_timeout_ms: 120000, hard_timeout_ms: 180000, next_wake_at: '2026-12-09T11:59:00.000Z' }],
     ['future', { enabled: true, interval_minutes: 60, timeout_ms: 60000, last_wake_at: '2026-12-09T10:00:00.000Z', next_wake_at: '2026-12-09T12:01:00.000Z' }],
     ['disabled', { enabled: false, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
     ['inactive', { enabled: true, interval_minutes: 60, timeout_ms: 60000, next_wake_at: '2026-12-09T11:00:00.000Z' }],
@@ -231,7 +270,9 @@ test('autonomy scheduler dispatches only enabled, active residents whose durable
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].id, 'due');
-  assert.equal(calls[0].body.timeout, 60000);
+  assert.equal(calls[0].body.timeout, 180000, 'the actual turn deadline is the hard ceiling');
+  assert.equal(calls[0].options.soft_timeout_ms, 60000);
+  assert.equal(calls[0].options.extended_timeout_ms, 120000);
   assert.equal(calls[0].options.source, 'autonomy');
   assert.equal(calls[0].options.wake_reason, 'scheduled');
   assert.equal(calls[0].options.work_item.type, 'self_directed');
@@ -3644,16 +3685,23 @@ test('autonomy timeout policy migrates old defaults but preserves custom values'
   assert.equal(custom.timeout_ms, 300000);
   assert.equal(explicitThreeMinute.timeout_ms, 180000,
     'an explicitly selected value under the previous policy is not mistaken for the old default');
-  assert.equal(legacy.timeout_policy_version, 4);
-  assert.equal(previousDefault.timeout_policy_version, 4);
-  assert.equal(custom.timeout_policy_version, 4);
-  assert.equal(explicitThreeMinute.timeout_policy_version, 4);
+  assert.equal(legacy.timeout_policy_version, 5);
+  assert.equal(previousDefault.timeout_policy_version, 5);
+  assert.equal(custom.timeout_policy_version, 5);
+  assert.equal(explicitThreeMinute.timeout_policy_version, 5);
+  for (const settings of [legacy, previousDefault, custom, explicitThreeMinute]) {
+    assert.equal(settings.extended_timeout_ms, 3600000);
+    assert.equal(settings.hard_timeout_ms, 7200000);
+  }
 
   const persisted = JSON.parse(storage.db.prepare(
     'SELECT value FROM house_settings WHERE key = :key',
   ).get({ ':key': 'resident_autonomy:previous-default' }).value);
   assert.equal(persisted.timeout_ms, 1800000,
     'the upgraded policy is persisted instead of being recomputed on every read');
+  assert.equal(persisted.extended_timeout_ms, 3600000);
+  assert.equal(persisted.hard_timeout_ms, 7200000);
+  assert.equal(persisted.timeout_policy_version, 5);
 });
 
 

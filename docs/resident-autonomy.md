@@ -41,7 +41,9 @@ Content-Type: application/json
 {
   "enabled": true,
   "interval_minutes": 120,
-  "timeout_ms": 600000
+  "timeout_ms": 1800000,
+  "extended_timeout_ms": 3600000,
+  "hard_timeout_ms": 7200000
 }
 ```
 
@@ -56,9 +58,11 @@ Content-Type: application/json
 }
 ```
 
-Enabling autonomy schedules an initial opportunity immediately for an otherwise idle resident. It does not override resident-chosen rest, a bounded session rest, or an owner pause. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, timeout, last wake/status/error, and next wake where available.
+Enabling autonomy schedules an initial opportunity immediately for an otherwise idle resident. It does not override resident-chosen rest, a bounded session rest, or an owner pause. Settings and wake metadata are persisted by House. The response exposes the enabled state, interval, all three time limits, last wake/status/error, and next wake where available.
 
-The default inference timeout is 600000 ms (10 minutes). Owners may configure a value from 1000 to 1800000 ms (30 minutes). This is the deadline for the whole bounded House turn, including any segmented inference requests; it is not reset for each segment. The default autonomy session allows up to three slices or sixty minutes, whichever is reached first, followed by a five-minute rest. A configured thirty-minute slice therefore has session headroom rather than being rejected by an equally long session budget.
+The default autonomous-turn policy is a **30-minute soft cap**, a **60-minute extended-work check-in**, and a **2-hour hard ceiling**. The legacy `timeout_ms` field remains the soft-cap setting; `extended_timeout_ms` and `hard_timeout_ms` configure the later milestones. Each is resident-scoped and may be configured from 1000 ms to 12 hours, provided the values remain ordered. The soft and extended milestones are one-time instructions delivered at the next safe inference boundary. They do not abort a provider request, cancel a tool already executing, or force the resident to yield. The hard ceiling remains a House-enforced absolute wall-clock deadline that includes preparation, queue admission, provider startup, tool execution, and all inference continuations. It is not reset between segments.
+
+The scheduler reserves enough remaining awake-session time for the configured hard ceiling before admitting an ordinary autonomy turn. Owner-approved Work Runs retain their own per-slice timeout and overall run deadline and do not use these autonomy milestones.
 
 ## Separate conversations, shared continuity
 

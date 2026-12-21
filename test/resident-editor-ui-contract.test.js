@@ -34,6 +34,24 @@ test('resident editor groups settings and distinguishes immediate-save controls'
   assert.match(html, /Profile changes save together\. Autonomy and capability permissions save immediately\./);
 });
 
+test('resident editor exposes the soft cap, extended-work check-in, and hard ceiling', () => {
+  for (const id of [
+    'editResidentAutonomyTimeoutMinutes',
+    'editResidentAutonomyExtendedTimeoutMinutes',
+    'editResidentAutonomyHardTimeoutMinutes',
+  ]) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+    assert.match(client, new RegExp('getElementById\\("' + id + '"\\)'));
+  }
+  assert.match(html, /Soft cap \(minutes\)/);
+  assert.match(html, /Extended-work check-in \(minutes\)/);
+  assert.match(html, /Hard ceiling \(minutes\)/);
+  assert.match(client, /soft_timeout_ms|timeout_ms: softMinutes/);
+  assert.match(client, /extended_timeout_ms: extendedMinutes/);
+  assert.match(client, /hard_timeout_ms: hardMinutes/);
+  assert.match(client, /softMinutes <= extendedMinutes && extendedMinutes <= hardMinutes/);
+});
+
 test('resident rest remains visible when scheduled autonomy is disabled', () => {
   assert.match(client, /if \(state\.rest_kind === "resident_choice"\) return "Resident resting"/);
   assert.ok(

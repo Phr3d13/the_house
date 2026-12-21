@@ -1337,6 +1337,24 @@ export class HouseTextResidentRuntime {
       ? Math.max(0, deadlineMs - timeoutStartedAt) : null;
     const deadlineAt = Number.isFinite(deadlineMs)
       ? new Date(deadlineMs).toISOString() : null;
+    const hasAutonomySoftDeadline = options.autonomy_soft_deadline_at !== undefined &&
+      options.autonomy_soft_deadline_at !== null;
+    const hasAutonomyExtendedDeadline = options.autonomy_extended_deadline_at !== undefined &&
+      options.autonomy_extended_deadline_at !== null;
+    let autonomySoftDeadlineMs = null;
+    let autonomyExtendedDeadlineMs = null;
+    if (hasAutonomySoftDeadline || hasAutonomyExtendedDeadline) {
+      autonomySoftDeadlineMs = Date.parse(options.autonomy_soft_deadline_at || '');
+      autonomyExtendedDeadlineMs = Date.parse(options.autonomy_extended_deadline_at || '');
+      if (!hasAutonomySoftDeadline || !hasAutonomyExtendedDeadline ||
+          !Number.isFinite(autonomySoftDeadlineMs) ||
+          !Number.isFinite(autonomyExtendedDeadlineMs) ||
+          autonomySoftDeadlineMs > autonomyExtendedDeadlineMs ||
+          !Number.isFinite(deadlineMs) ||
+          autonomyExtendedDeadlineMs > deadlineMs) {
+        throw new TypeError('House autonomy milestone deadlines must be ordered within the hard turn deadline');
+      }
+    }
     // Match Letta's headless runner: a logical task has no hidden step limit
     // by default. Operators may still set explicit per-turn budgets; House's
     // cancellation, deadline, provider-idle, and side-effect recovery gates
@@ -1402,6 +1420,50 @@ export class HouseTextResidentRuntime {
         await request.event_reporter(type, payload);
       } catch (error) {
         console.warn('[House runtime] Could not publish turn event:', error.message);
+      }
+    };
+    let autonomySoftMilestoneAnnounced = false;
+    let autonomyExtendedMilestoneAnnounced = false;
+    const announceAutonomyMilestonesAtBoundary = async () => {
+      const now = Date.now();
+      if (autonomySoftDeadlineMs !== null &&
+          !autonomySoftMilestoneAnnounced && now >= autonomySoftDeadlineMs) {
+        autonomySoftMilestoneAnnounced = true;
+        messages.push({
+          role: 'system',
+          content: [
+            'HOUSE AUTONOMY SOFT CAP REACHED:',
+            `Your normal ${Math.max(1, Math.round((autonomySoftDeadlineMs - timeoutStartedAt) / 60000))}-minute work budget has elapsed. This is a check-in, not a cancellation or a command to stop immediately.`,
+            'At this safe boundary, decide whether the objective is still worthwhile and whether meaningful progress justifies continuing.',
+            'Finish a near-complete operation when practical. If you yield, preserve a concise next action and do not repeat completed capabilities or claim an unverified outcome.',
+            'You may continue working when there is a good reason; House will enforce the separate hard ceiling.',
+          ].join(' '),
+        });
+        await reportEvent('turn.progress', {
+          status: 'autonomy_soft_cap_reached',
+          phase: 'autonomy_time_budget',
+          elapsed_ms: Math.max(0, now - timeoutStartedAt),
+        });
+      }
+      if (autonomyExtendedDeadlineMs !== null &&
+          autonomyExtendedDeadlineMs > autonomySoftDeadlineMs &&
+          !autonomyExtendedMilestoneAnnounced && now >= autonomyExtendedDeadlineMs) {
+        autonomyExtendedMilestoneAnnounced = true;
+        messages.push({
+          role: 'system',
+          content: [
+            'HOUSE EXTENDED-WORK CHECK-IN:',
+            `You have now had about ${Math.max(1, Math.round((autonomyExtendedDeadlineMs - timeoutStartedAt) / 60000))} minutes for this autonomous turn.`,
+            'Reassess whether the objective remains useful, whether the work is making meaningful progress, and whether the next step is justified.',
+            'If so, continue deliberately. Otherwise, finish or preserve the useful progress and yield without manufacturing more work.',
+            'Never repeat completed capabilities or treat an uncertain operation as completed.',
+          ].join(' '),
+        });
+        await reportEvent('turn.progress', {
+          status: 'autonomy_extended_checkin_reached',
+          phase: 'autonomy_time_budget',
+          elapsed_ms: Math.max(0, now - timeoutStartedAt),
+        });
       }
     };
     const createCooperativeYieldError = () => {
@@ -1810,6 +1872,7 @@ export class HouseTextResidentRuntime {
         if (executionContext.shouldYield?.()) {
           throw createCooperativeYieldError();
         }
+        if (!turnSignal.aborted) await announceAutonomyMilestonesAtBoundary();
         const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
           ? { sourceRequestId: responseRecoverySourceRequestId, attempt: ++responseRecoveryAttemptCount }
           : null;

@@ -633,8 +633,25 @@ export class DatabaseStorage {
       stored = { ...stored, timeout_ms: 1800000, timeout_policy_version: 4 };
       timeoutPolicyChanged = true;
     }
-    if (row && stored.timeout_policy_version !== 4) {
-      stored.timeout_policy_version = 4;
+    if (row && stored.timeout_policy_version !== 5) {
+      const maxTimeout = 12 * 60 * 60 * 1000;
+      const softTimeout = Number.isSafeInteger(stored.timeout_ms) && stored.timeout_ms >= 1000
+        ? Math.min(maxTimeout, stored.timeout_ms) : 1800000;
+      const defaultExtendedTimeout = Math.min(maxTimeout, Math.max(60 * 60 * 1000, softTimeout + 30 * 60 * 1000));
+      const extendedTimeout = Number.isSafeInteger(stored.extended_timeout_ms)
+        ? Math.min(maxTimeout, Math.max(softTimeout, stored.extended_timeout_ms))
+        : defaultExtendedTimeout;
+      const defaultHardTimeout = Math.min(maxTimeout, Math.max(2 * 60 * 60 * 1000, extendedTimeout + 60 * 60 * 1000));
+      const hardTimeout = Number.isSafeInteger(stored.hard_timeout_ms)
+        ? Math.min(maxTimeout, Math.max(extendedTimeout, stored.hard_timeout_ms))
+        : defaultHardTimeout;
+      stored = {
+        ...stored,
+        timeout_ms: softTimeout,
+        extended_timeout_ms: extendedTimeout,
+        hard_timeout_ms: hardTimeout,
+        timeout_policy_version: 5,
+      };
       timeoutPolicyChanged = true;
     }
     if (row && timeoutPolicyChanged) {
@@ -649,7 +666,9 @@ export class DatabaseStorage {
       enabled: false,
       interval_minutes: 360,
       timeout_ms: stored.timeout_ms ?? 1800000,
-      timeout_policy_version: 4,
+      extended_timeout_ms: stored.extended_timeout_ms ?? 3600000,
+      hard_timeout_ms: stored.hard_timeout_ms ?? 7200000,
+      timeout_policy_version: 5,
       last_wake_at: null,
       next_wake_at: null,
       last_status: null,

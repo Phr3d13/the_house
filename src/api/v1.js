@@ -2250,7 +2250,8 @@ export class HouseAPI {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return { success: false, error: 'Autonomy settings must be an object', timestamp: new Date().toISOString() };
     }
-    const allowed = ['enabled', 'interval_minutes', 'timeout_ms'];
+    const timeoutFields = ['timeout_ms', 'extended_timeout_ms', 'hard_timeout_ms'];
+    const allowed = ['enabled', 'interval_minutes', ...timeoutFields];
     const unknown = Object.keys(body).filter(key => !allowed.includes(key));
     if (unknown.length) return { success: false, error: `Unsupported autonomy setting: ${unknown[0]}`, timestamp: new Date().toISOString() };
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
@@ -2260,9 +2261,15 @@ export class HouseAPI {
         (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 60 || body.interval_minutes > 1440)) {
       return { success: false, error: 'interval_minutes must be an integer between 60 and 1440', timestamp: new Date().toISOString() };
     }
-    if (body.timeout_ms !== undefined &&
-        (!Number.isInteger(body.timeout_ms) || body.timeout_ms < 1000 || body.timeout_ms > 12 * 60 * 60 * 1000)) {
-      return { success: false, error: 'timeout_ms must be an integer between 1000 and 43200000 milliseconds (12 hours)', timestamp: new Date().toISOString() };
+    for (const field of timeoutFields) {
+      if (body[field] !== undefined &&
+          (!Number.isInteger(body[field]) || body[field] < 1000 || body[field] > 12 * 60 * 60 * 1000)) {
+        return {
+          success: false,
+          error: field + ' must be an integer between 1000 and 43200000 milliseconds (12 hours)',
+          timestamp: new Date().toISOString(),
+        };
+      }
     }
 
     const current = this.storage.getResidentAutonomySettings(residentId);
@@ -2271,8 +2278,15 @@ export class HouseAPI {
     const next = {
       ...current,
       ...body,
-      ...(body.timeout_ms !== undefined ? { timeout_policy_version: 4 } : {}),
+      ...(timeoutFields.some(field => body[field] !== undefined) ? { timeout_policy_version: 5 } : {}),
     };
+    if (next.timeout_ms > next.extended_timeout_ms || next.extended_timeout_ms > next.hard_timeout_ms) {
+      return {
+        success: false,
+        error: 'Autonomy time limits must be ordered: soft cap ≤ extended checkpoint ≤ hard ceiling.',
+        timestamp: new Date().toISOString(),
+      };
+    }
     if (next.enabled && providerOutcomeUncertain) {
       // Autonomy preference and execution eligibility are separate. Keep the
       // preference the owner selected, but do not schedule or wake work through
@@ -2296,7 +2310,7 @@ export class HouseAPI {
       resident_id: residentId,
       activity_type: 'decision',
       summary: `Owner ${data.enabled ? 'enabled' : 'disabled'} resident autonomy`,
-      details: { enabled: data.enabled, interval_minutes: data.interval_minutes, timeout_ms: data.timeout_ms, actor: 'house-owner' },
+      details: { enabled: data.enabled, interval_minutes: data.interval_minutes, timeout_ms: data.timeout_ms, extended_timeout_ms: data.extended_timeout_ms, hard_timeout_ms: data.hard_timeout_ms, actor: 'house-owner' },
     });
     return { success: true, data, timestamp: new Date().toISOString() };
   }
@@ -3801,9 +3815,10 @@ export class HouseAPI {
 
     const workItem = options.work_item && typeof options.work_item === 'object'
       ? options.work_item : null;
-    const residentTimeout = this.storage.getResidentAutonomySettings?.(residentId)?.timeout_ms;
+    const autonomySettings = this.storage.getResidentAutonomySettings?.(residentId) || {};
+    const residentTimeout = autonomySettings.hard_timeout_ms ?? autonomySettings.timeout_ms;
     const timeout = body.timeout === undefined
-      ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 1800000)
+      ? (Number.isSafeInteger(residentTimeout) ? residentTimeout : 7200000)
       : Number(body.timeout);
     const timeoutSource = ['work_run_slice', 'resident_autonomy_setting', 'resident_work_cycle', 'house_default_timeout', 'owner_requested']
       .includes(options.timeout_source)
@@ -3815,6 +3830,22 @@ export class HouseAPI {
       return {
         success: false,
         error: `timeout must be an integer between 1000 and ${maxTimeout} milliseconds`,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    const workRunSlice = Boolean(workItem && (
+      workItem.type === 'work_run' || typeof workItem.payload?.work_run_id === 'string'
+    ));
+    const softTimeoutMs = options.soft_timeout_ms;
+    const extendedTimeoutMs = options.extended_timeout_ms;
+    const hasAutonomyMilestones = !workRunSlice &&
+      Number.isSafeInteger(softTimeoutMs) && Number.isSafeInteger(extendedTimeoutMs);
+    if (!workRunSlice && (softTimeoutMs !== undefined || extendedTimeoutMs !== undefined) &&
+        (!hasAutonomyMilestones || softTimeoutMs < 1000 ||
+         softTimeoutMs > extendedTimeoutMs || extendedTimeoutMs > timeout)) {
+      return {
+        success: false,
+        error: 'Autonomy soft and extended timeouts must be positive integers ordered before the hard turn timeout.',
         timestamp: new Date().toISOString(),
       };
     }
@@ -3951,6 +3982,11 @@ export class HouseAPI {
       owner_triggered: ownerTriggered,
       timeout_ms: timeout,
       timeout_source: timeoutSource,
+      ...(hasAutonomyMilestones ? {
+        soft_timeout_ms: softTimeoutMs,
+        extended_timeout_ms: extendedTimeoutMs,
+        hard_timeout_ms: timeout,
+      } : {}),
       ...(workItem ? {
         work_item_id: workItem.id || null,
         work_item_type: workItem.type || null,
@@ -4107,6 +4143,10 @@ export class HouseAPI {
             isolatedConversation: true,
             timeout,
             timeout_source: timeoutSource,
+            ...(hasAutonomyMilestones ? {
+              autonomy_soft_timeout_ms: softTimeoutMs,
+              autonomy_extended_timeout_ms: extendedTimeoutMs,
+            } : {}),
           },
         },
       );
@@ -5821,10 +5861,29 @@ export class HouseAPI {
         deadlineStartedAt + suppliedTimeout,
       )).toISOString();
     }
+    const softTimeoutMs = dispatchRuntimeOptions.autonomy_soft_timeout_ms;
+    const extendedTimeoutMs = dispatchRuntimeOptions.autonomy_extended_timeout_ms;
+    if (softTimeoutMs !== undefined || extendedTimeoutMs !== undefined) {
+      const hardDeadlineMs = Date.parse(dispatchRuntimeOptions.deadline_at || '');
+      if (!Number.isSafeInteger(softTimeoutMs) || !Number.isSafeInteger(extendedTimeoutMs) ||
+          softTimeoutMs < 1000 || softTimeoutMs > extendedTimeoutMs ||
+          !Number.isFinite(hardDeadlineMs) ||
+          deadlineStartedAt + extendedTimeoutMs > hardDeadlineMs) {
+        throw new TypeError('House autonomy milestone deadlines must be ordered within the hard turn deadline');
+      }
+      dispatchRuntimeOptions.autonomy_soft_deadline_at =
+        new Date(deadlineStartedAt + softTimeoutMs).toISOString();
+      dispatchRuntimeOptions.autonomy_extended_deadline_at =
+        new Date(deadlineStartedAt + extendedTimeoutMs).toISOString();
+    }
     const turnDeadlineContext = Object.freeze({
       timeout_ms: timeoutBudget,
       timeout_source: timeoutSource,
       deadline_at: dispatchRuntimeOptions.deadline_at || null,
+      ...(dispatchRuntimeOptions.autonomy_soft_deadline_at
+        ? { autonomy_soft_deadline_at: dispatchRuntimeOptions.autonomy_soft_deadline_at } : {}),
+      ...(dispatchRuntimeOptions.autonomy_extended_deadline_at
+        ? { autonomy_extended_deadline_at: dispatchRuntimeOptions.autonomy_extended_deadline_at } : {}),
     });
     if (!persisted.created) {
       const assistantMessage = turn.assistant_message_id
@@ -5962,7 +6021,7 @@ export class HouseAPI {
       const runtimeOptions = dispatchRuntimeOptions;
       // Inference lane is House admission metadata, not part of the
       // provider-neutral runtime adapter options contract.
-      const { inferenceLane, ...adapterRuntimeOptions } = runtimeOptions;
+      const { inferenceLane, autonomy_soft_timeout_ms, autonomy_extended_timeout_ms, ...adapterRuntimeOptions } = runtimeOptions;
       const runtimePreparationStarted = Date.now();
       await this.#ensureResidentRuntime(conversationResident, this.runtime);
       console.log(`[House conversation] Runtime session ready for resident ${residentId} after ${Date.now() - runtimePreparationStarted}ms`);

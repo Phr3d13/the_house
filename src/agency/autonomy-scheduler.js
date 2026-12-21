@@ -1455,6 +1455,9 @@ export class AutonomyScheduler {
       const sessionDuration = Number.isFinite(sessionStartedAt) ? Math.max(0, nowMs - sessionStartedAt) : 0;
       const remainingSessionMs = Number.isFinite(sessionStartedAt)
         ? Math.max(0, this.maxSessionDurationMs - sessionDuration) : this.maxSessionDurationMs;
+      const hardTurnTimeoutMs = Number.isSafeInteger(settings.hard_timeout_ms)
+        ? settings.hard_timeout_ms
+        : Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
       const hasActiveWorkRun = lifecycle.items.some(item => {
         if (!isWorkRunWorkItem(item) || !['pending', 'claimed'].includes(item.status)) return false;
         const run = this.storage.getWorkRun?.(workRunIdFor(item));
@@ -1464,7 +1467,7 @@ export class AutonomyScheduler {
         ? 'session_slice_limit'
         : Number.isFinite(sessionStartedAt) && sessionDuration >= this.maxSessionDurationMs - 1000
           ? 'session_duration_limit'
-          : Number.isFinite(sessionStartedAt) && remainingSessionMs < settings.timeout_ms
+          : Number.isFinite(sessionStartedAt) && remainingSessionMs < hardTurnTimeoutMs
             ? 'session_inference_budget_reserve' : null;
       if (lifecycle.mode === 'awake' && sessionLimitReason) {
         const restUntil = new Date(nowMs + this.sessionRestMs).toISOString();
@@ -1632,8 +1635,14 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
-      const defaultSliceTimeoutSource = Number.isSafeInteger(settings.timeout_ms)
+      const defaultSliceTimeoutMs = Number.isSafeInteger(settings.hard_timeout_ms)
+        ? settings.hard_timeout_ms
+        : Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
+      const defaultSoftTimeoutMs = Number.isSafeInteger(settings.timeout_ms) ? settings.timeout_ms : 1800000;
+      const defaultExtendedTimeoutMs = Number.isSafeInteger(settings.extended_timeout_ms)
+        ? settings.extended_timeout_ms : null;
+      const defaultSliceTimeoutSource = Number.isSafeInteger(settings.hard_timeout_ms) ||
+        Number.isSafeInteger(settings.timeout_ms)
         ? 'resident_autonomy_setting' : 'house_default_timeout';
       // Long slices renew a short lease in the background. A crash therefore
       // becomes recoverable promptly instead of leaving a many-hour stale claim.
@@ -1810,6 +1819,12 @@ export class AutonomyScheduler {
             wake_reason: isWorkRunSlice ? `work_run:${workRun.id}` :
               workItem.type === 'self_directed' ? 'scheduled' : `work:${workItem.type}`,
             work_item: workItem,
+            ...(!isWorkRunSlice && Number.isSafeInteger(defaultExtendedTimeoutMs)
+              ? {
+                  soft_timeout_ms: defaultSoftTimeoutMs,
+                  extended_timeout_ms: defaultExtendedTimeoutMs,
+                }
+              : {}),
           },
         );
         const latest = this.storage.getResidentAutonomySettings(resident.id);
