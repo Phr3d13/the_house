@@ -2914,7 +2914,11 @@ export class ToolExecutor {
         } else if (args.action === 'update') {
           const { action: _action, ...profile } = args;
           beginEffect();
-          data = this.socialService.updateOwnProfile(actor, profile);
+          try { data = this.socialService.updateOwnProfile(actor, profile); }
+          catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
         } else {
           throw markNotExecuted(new Error('Social profile action must be get, update, or discover'));
         }
@@ -2932,7 +2936,8 @@ export class ToolExecutor {
         if (!contactActions.has(args.action)) throw markNotExecuted(new Error('Unsupported House social contacts action'));
         if (['send_request', 'remove_contact', 'block', 'unblock'].includes(args.action)) target();
         if (!isReadOnlyCapabilityAction(capability, args)) beginEffect();
-        switch (args.action) {
+        try {
+          switch (args.action) {
           case 'get_overview':
             data = this.socialService.getContactOverview(actor, {
               limit: args.limit ?? 20,
@@ -2981,6 +2986,10 @@ export class ToolExecutor {
             break;
           default:
             throw markNotExecuted(new Error('Unsupported House social contacts action'));
+          }
+        } catch (error) {
+          if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+          throw error;
         }
       } else if (capability === 'house_social_messages') {
         if (!this.socialService) throw new Error('House social service is unavailable');
@@ -3003,7 +3012,8 @@ export class ToolExecutor {
           }
         }
         if (!isReadOnlyCapabilityAction(capability, args)) beginEffect();
-        switch (args.action) {
+        try {
+          switch (args.action) {
           case 'get_inbox':
             data = this.socialService.getMessageInbox(actor, {
               limit: args.limit ?? 20,
@@ -3072,13 +3082,22 @@ export class ToolExecutor {
             if (typeof houseApi?.sendSocialDirectMessage !== 'function') {
               throw markNotExecuted(new Error('House durable direct-message delivery is unavailable'));
             }
-            const result = await houseApi.sendSocialDirectMessage(actor, args.conversation_id, {
-              content: args.content,
-              id: messageId,
-            });
+            let result;
+            try {
+              result = await houseApi.sendSocialDirectMessage(actor, args.conversation_id, {
+                content: args.content,
+                id: messageId,
+              });
+            } catch (error) {
+              if (error && typeof error === 'object' && error.not_executed !== true) {
+                error.effect_outcome_uncertain = true;
+              }
+              throw error;
+            }
             if (!result?.success) {
               const error = new Error(result?.error || 'House direct-message delivery failed');
               if (result?.not_executed === true) markNotExecuted(error);
+              else error.effect_outcome_uncertain = true;
               throw error;
             }
             data = result.data;
@@ -3086,6 +3105,10 @@ export class ToolExecutor {
           }
           default:
             throw markNotExecuted(new Error('Unsupported House social messages action'));
+          }
+        } catch (error) {
+          if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+          throw error;
         }
       } else if (capability === 'house_propose_color_palette') {
         beginEffect();
