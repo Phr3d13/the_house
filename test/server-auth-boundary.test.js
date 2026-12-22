@@ -85,6 +85,61 @@ test('House refuses non-loopback HTTP binds unless the operator explicitly accep
   );
 });
 
+test('human user resident list exposes only the read-only autonomy enabled flag for granted residents', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const granted = server.storage.createResident({
+    id: 'user-autonomy-granted', name: 'Granted Resident',
+    system_prompt: 'Test resident', state: {},
+  });
+  const unshared = server.storage.createResident({
+    id: 'user-autonomy-unshared', name: 'Unshared Resident',
+    system_prompt: 'Test resident', state: {},
+  });
+  const user = server.storage.createHouseUser({
+    login_name: 'autonomy-viewer', display_name: 'Autonomy Viewer',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Autonomy visibility test',
+  });
+  server.storage.grantHouseUserResidentAccess(user.id, granted.id);
+
+  const grantedSettings = server.storage.getResidentAutonomySettings(granted.id);
+  server.storage.updateResidentAutonomySettings(granted.id, {
+    ...grantedSettings,
+    enabled: true,
+    timeout_ms: 1_800_000,
+    extended_timeout_ms: 3_600_000,
+    hard_timeout_ms: 7_200_000,
+    last_error: 'private owner-only diagnostic',
+  });
+  const unsharedSettings = server.storage.getResidentAutonomySettings(unshared.id);
+  server.storage.updateResidentAutonomySettings(unshared.id, {
+    ...unsharedSettings, enabled: false,
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/residents`, {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.data.map(row => row.id), [granted.id]);
+  assert.deepEqual(result.data.data[0].autonomy, { enabled: true });
+  assert.equal(result.data.data[0].autonomy.timeout_ms, undefined);
+  assert.equal(result.data.data[0].autonomy.last_error, undefined);
+
+  const ownerOnlySettings = await fetch(
+    `${baseUrl}/api/v1/residents/${granted.id}/autonomy`,
+    { headers: { 'X-API-Key': credential.key } },
+  );
+  assert.equal(ownerOnlySettings.status, 403,
+    'the read-only summary must not grant access to the owner-controlled settings endpoint');
+});
+
 test('House HTTP API fails closed without a valid owner credential', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
 
