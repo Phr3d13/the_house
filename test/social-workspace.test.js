@@ -140,7 +140,7 @@ test("Social unread-count and event refreshes preserve menu nodes while in use",
   const source = await read("src/ui/social-workspace.js");
   assert.match(source, /this\.navButtons = new Map\(\)/);
   assert.match(source, /renderNav\(\) \{[\s\S]*?this\.nav\.insertBefore\(item, current\)/);
-  assert.equal(source.includes('surface.matches(":hover") || surface.querySelector(":hover")'), false);
+  assert.doesNotMatch(source, /renderNav\(\) \{\s*this\.nav\.replaceChildren\(\)/);
   assert.match(source, /queueBackgroundRefresh\(\)/);
   assert.match(source, /surfaceIsInUse\(surface = this\.content\)/);
   assert.match(source, /this\.queueBackgroundRefresh\(\)/);
@@ -159,5 +159,5 @@ test('Social event refreshes do not wait for passive pointer hover', async () =>
   assert.ok(source.includes('surface.querySelector("[data-house-hover-lock]:hover")'));
   assert.ok(source.includes('active.matches('));
   assert.ok(source.includes("[contenteditable='true']"));
-  assert.doesNotMatch(source, /surface\\.matches\\(":hover"\\) \\|\\| surface\\.querySelector\\(":hover"\\)/);
+  assert.equal(source.includes('surface.matches(":hover") || surface.querySelector(":hover")'), false);
 });
