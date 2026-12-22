@@ -87,3 +87,13 @@ test('model manager reports when the last Ollama progress event arrived', () => 
   assert.match(client, /job\.last_progress_at/);
   assert.match(client, /last update/);
 });
+
+
+test('model manager renders retained pull attempts with same-tag retry actions', () => {
+  assert.match(html, /id="managedModelPullHistory"/);
+  assert.match(html, /id="managedModelPullHistoryList"/);
+  assert.match(client, /managedModelPullJobs = Array\.isArray\(status\.jobs\)/);
+  assert.match(client, /\["failed", "cancelled", "interrupted"\]\.includes\(job\.status\)/);
+  assert.match(client, /void startManagedModelPull\(latest\.model\)/);
+  assert.match(client, /slice\(0, 10\)/);
+});

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  hasExplicitProviderOutcomeUncertainty,
+  isLegacyProviderOutcomeUncertain,
+} from '../src/inference/provider-outcome-classification.js';
+import {
   classifyCapabilityRecoveryAttempt,
   classifyLegacyProviderRecoveryAttempt,
   classifyProviderRecoveryAttempt,
@@ -105,6 +109,27 @@ test('legacy provider classification requires explicit idle evidence when dispat
     dispatch_state: 'unknown',
     error: 'House restarted during inference',
   };
+  assert.equal(hasExplicitProviderOutcomeUncertainty({
+    status: 'running',
+    dispatch_state: 'unknown',
+    error: 'backend cancellation could not be confirmed',
+  }), true);
+  assert.equal(hasExplicitProviderOutcomeUncertainty({
+    status: 'running',
+    dispatch_state: 'unknown',
+    error: null,
+  }), false);
+  assert.equal(isLegacyProviderOutcomeUncertain({
+    status: 'completed',
+    dispatch_state: 'unknown',
+    error: null,
+  }), false);
+  assert.equal(isLegacyProviderOutcomeUncertain({
+    status: 'failed',
+    dispatch_state: 'unknown',
+    error: 'A non-provider House failure',
+  }), false);
+
   assert.equal(classifyLegacyProviderRecoveryAttempt(turn), CLASS.UNKNOWN);
   assert.equal(classifyLegacyProviderRecoveryAttempt(turn, {
     decision: 'confirmed_provider_idle',

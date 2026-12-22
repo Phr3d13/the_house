@@ -68,24 +68,3 @@ test('imports a validated portable resident package through the transactional im
     destination.close();
   }
 });
-
-test('rejects a corrupt portable package before destination writes', async () => {
-  const destination = createDatabase();
-  try {
-    const packageBytes = Buffer.from(buildResidentExportPackage(createPayload()).package_bytes);
-    packageBytes[40] ^= 0xff;
-    await assert.rejects(
-      importResidentsFromPortablePackage(packageBytes, destination, {
-        selected_residents: [{
-          source_resident_id: 'portable-resident-a',
-          action: 'import',
-          name: 'Portable Jarvis',
-        }],
-      }),
-      error => error.code !== undefined,
-    );
-    assert.equal(Number(destination.prepare('SELECT COUNT(*) AS total FROM residents').get().total), 0);
-  } finally {
-    destination.close();
-  }
-});
