@@ -157,5 +157,7 @@ test('Social event refreshes do not wait for passive pointer hover', async () =>
   const source = await read('src/ui/social-workspace.js');
   assert.ok(source.includes('surface.matches("[data-house-hover-lock]:hover")'));
   assert.ok(source.includes('surface.querySelector("[data-house-hover-lock]:hover")'));
+  assert.ok(source.includes('active.matches('));
+  assert.ok(source.includes("[contenteditable='true']"));
   assert.doesNotMatch(source, /surface\\.matches\\(":hover"\\) \\|\\| surface\\.querySelector\\(":hover"\\)/);
 });
