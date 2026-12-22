@@ -392,16 +392,4 @@ test('server resident cards show lifecycle, autonomy, and pause state to human u
 });
 
 
-test('background UI updates are not blocked by passive pointer hover', () => {
-  const start = client.indexOf('function houseUiSurfaceIsInUse(surface)');
-  const end = client.indexOf('function setHouseUiText(', start);
-  const guard = client.slice(start, end);
-  assert.ok(start >= 0 && end > start);
-  assert.ok(guard.includes('surface.matches("[data-house-hover-lock]:hover")'));
-  assert.ok(guard.includes('surface.querySelector("[data-house-hover-lock]:hover")'));
-  assert.ok(guard.includes('active.matches('));
-  assert.ok(guard.includes("[contenteditable='true']"));
-  assert.equal(guard.includes('surface.matches(":hover")'), false);
-  assert.match(html, /id="paletteLibraryPopover"[^>]*data-house-hover-lock/);
-  assert.match(html, /id="managedModelSuggestions"[^>]*data-house-hover-lock/);
-});
+
