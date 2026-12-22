@@ -621,8 +621,12 @@ export class ResidentSpaces {
         let raw;
         try { raw = await fs.readFile(file, 'utf8'); }
         catch (error) { throw markNotExecuted(error); }
-        const parsed = this.#readEphemeralItem(raw, safeResidentId, id);
-        if (!parsed || parsed.expiresAtMs <= this.#nowMs()) throw markNotExecuted(new Error('Space item not found'));
+        let parsed;
+        try { parsed = this.#readEphemeralItem(raw, safeResidentId, id); }
+        catch (error) { throw markNotExecuted(error); }
+        let now;
+        try { now = this.#nowMs(); } catch (error) { throw markNotExecuted(error); }
+        if (!parsed || parsed.expiresAtMs <= now) throw markNotExecuted(new Error('Space item not found'));
         let normalized;
         try { normalized = validateItem({
           title: updates.title ?? parsed.item.title,
@@ -679,7 +683,10 @@ export class ResidentSpaces {
         if (info.isSymbolicLink() || !info.isFile()) throw markNotExecuted(new Error('Disposable scratch path is not a regular file'));
         let raw;
         try { raw = await fs.readFile(file, 'utf8'); } catch (error) { throw markNotExecuted(error); }
-        if (!this.#readEphemeralItem(raw, safeResidentId, id)) return { deleted: false };
+        let parsed;
+        try { parsed = this.#readEphemeralItem(raw, safeResidentId, id); }
+        catch (error) { throw markNotExecuted(error); }
+        if (!parsed) return { deleted: false };
         await fs.unlink(file);
         return { deleted: true, git_versioned: false };
       });
