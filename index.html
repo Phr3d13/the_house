@@ -2231,7 +2231,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                             type="button" aria-haspopup="dialog" aria-expanded="false"
                             aria-controls="paletteLibraryPopover" hidden>Palettes</button>
                         <section class="palette-library-popover" id="paletteLibraryPopover"
-                            role="dialog" aria-label="Palette library" hidden></section>
+                            role="dialog" aria-label="Palette library" data-house-hover-lock hidden></section>
                     </div>
                     <div id="houseEventStreamStatus" class="house-event-stream-status" data-state="connecting"
                 role="status" aria-live="polite" title="Live message transport status">Live updates: connecting…</div>
@@ -2437,7 +2437,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                         <label class="form-label" for="managedModelName">Ollama model name</label>
                         <input class="form-input" id="managedModelName" type="text" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Start typing a model name…" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="managedModelSuggestions">
                         <small style="color:#888">Suggestions use cached popular and recently updated OllamaDB models. House checks for catalog changes whenever Model Manager opens. You can still enter an exact Ollama model name.</small>
-                        <div id="managedModelSuggestions" hidden role="listbox" aria-label="OllamaDB model suggestions" style="position:absolute;z-index:60;top:100%;left:0;right:0;max-height:300px;overflow:auto;background:var(--house-surface);border:1px solid var(--house-border);border-radius:8px;box-shadow:0 10px 30px #0008"></div>
+                        <div id="managedModelSuggestions" hidden data-house-hover-lock role="listbox" aria-label="OllamaDB model suggestions" style="position:absolute;z-index:60;top:100%;left:0;right:0;max-height:300px;overflow:auto;background:var(--house-surface);border:1px solid var(--house-border);border-radius:8px;box-shadow:0 10px 30px #0008"></div>
                         <div id="managedModelCatalogStatus" role="status" aria-live="polite" style="font-size:.78rem;color:#888;margin-top:5px">Loading cached model catalog…</div>
                         <div id="managedModelSelectionDetails" hidden style="font-size:.8rem;color:var(--house-muted);margin-top:6px;line-height:1.45"></div>
                     </div>

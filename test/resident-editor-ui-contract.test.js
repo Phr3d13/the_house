@@ -148,9 +148,15 @@ test('live resident lifecycle updates preserve stable recovery panel DOM and tex
 });
 
 
-test('background UI refreshes defer while a surface is being used and flush afterward', () => {
+test('background UI refreshes preserve edits without treating passive hover as use', () => {
   assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
-  assert.match(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /surface\.matches\("\[data-house-hover-lock\]:hover"\)/);
+  assert.match(client, /surface\.querySelector\("\[data-house-hover-lock\]:hover"\)/);
+  assert.doesNotMatch(client, /surface\.matches\(":hover"\)/);
+  assert.match(client, /const editingControl = active\.matches\(/);
+  assert.match(client, /\[contenteditable='true'\]/);
+  assert.match(html, /id="paletteLibraryPopover"[^>]*data-house-hover-lock/);
+  assert.match(html, /id="managedModelSuggestions"[^>]*data-house-hover-lock/);
   assert.match(client, /selection\.anchorNode/);
   assert.match(client, /function updateHouseUiSurface\(surface, update\)/);
   assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
@@ -173,16 +179,7 @@ test('poll-driven dynamic surfaces retain stable resident, tool, and model-histo
 });
 
 
-test('background surface updates are deferred while users hover, focus controls, or select text', () => {
-  assert.match(client, /function houseUiSurfaceIsInUse\(surface\)/);
-  assert.match(client, /surface\.matches\(":hover"\)/);
-  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
-  assert.match(client, /selection\.anchorNode/);
-  assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);
-  assert.match(client, /document\.addEventListener\("selectionchange"/);
-  assert.match(client, /function flushHouseUiPendingText\(\)/);
-  assert.match(client, /element\.dataset\.housePendingText/);
-});
+
 
 test('live chat and menu reconciliations retain stable DOM on unchanged state', () => {
   assert.match(client, /function renderResidentList\(\)\s*\{\s*return updateHouseUiSurface\(residentList, renderResidentListNow\)/);
@@ -222,7 +219,8 @@ test('resident recovery panels compare durable content signatures, not fresh res
 
 
 test('keyboard-focused controls and export multi-select rows retain stable DOM during state changes', () => {
-  assert.match(client, /if \(active && \(active === surface \|\| surface\.contains\(active\)\)\) return true/);
+  assert.match(client, /const editingControl = active\.matches\(/);
+  assert.match(client, /input, textarea, select, \[contenteditable='true'\]/);
   assert.match(client, /const residentExportChoiceRows = new Map\(\)/);
   const exportStart = client.indexOf('function renderResidentExportSelection()');
   const exportEnd = client.indexOf('async function exportSelectedResidents', exportStart);
