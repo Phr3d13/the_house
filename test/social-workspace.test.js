@@ -140,7 +140,7 @@ test("Social unread-count and event refreshes preserve menu nodes while in use",
   const source = await read("src/ui/social-workspace.js");
   assert.match(source, /this\.navButtons = new Map\(\)/);
   assert.match(source, /renderNav\(\) \{[\s\S]*?this\.nav\.insertBefore\(item, current\)/);
-  assert.doesNotMatch(source, /renderNav\(\) \{\s*this\.nav\.replaceChildren\(\)/);
+  assert.equal(source.includes('surface.matches(":hover") || surface.querySelector(":hover")'), false);
   assert.match(source, /queueBackgroundRefresh\(\)/);
   assert.match(source, /surfaceIsInUse\(surface = this\.content\)/);
   assert.match(source, /this\.queueBackgroundRefresh\(\)/);
