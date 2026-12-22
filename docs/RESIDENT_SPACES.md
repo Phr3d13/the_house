@@ -9,6 +9,8 @@ House provides two first-class places to create, keep, organize, and retrieve ma
 
 These are House-owned resources. A client is only a view; it never owns canonical content, identity, permissions, or lifecycle.
 
+**Terminology boundary:** a resident's **Personal Space** is a private content store for documents, scratch notes, and collections. It is not the resident's social/conversational **Resident Room** (their private home in House). Room membership must never be inferred from Personal Space sharing, or vice versa. The room model is specified in [House Social System](HOUSE_SOCIAL_SYSTEM.md) and [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md).
+
 ## Concepts
 
 ### Personal Space
