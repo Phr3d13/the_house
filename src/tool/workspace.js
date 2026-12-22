@@ -85,15 +85,15 @@ function isWithinRoot(root, candidate) {
 
 function validateRelativePath(value = '.') {
   if (typeof value !== 'string' || value.length > 1000 || value.includes('\0')) {
-    throw new Error('Workspace path must be a relative path no longer than 1000 characters');
+    throw markNotExecuted(new Error('Workspace path must be a relative path no longer than 1000 characters'));
   }
   if (path.isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value)) {
-    throw new Error('Absolute workspace paths are not allowed');
+    throw markNotExecuted(new Error('Absolute workspace paths are not allowed'));
   }
   const normalized = value.replaceAll('\\', '/');
   const parts = normalized.split('/').filter(part => part && part !== '.');
   if (parts.some(part => part === '..' || part.startsWith('.'))) {
-    throw new Error('Parent traversal and hidden workspace paths are not allowed');
+    throw markNotExecuted(new Error('Parent traversal and hidden workspace paths are not allowed'));
   }
   return parts;
 }
