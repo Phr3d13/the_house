@@ -5884,7 +5884,18 @@ export class HouseAPI {
           current.rest_source_turn_id === turn.id;
         const safetyBlocked = isResidentPaused(current) ||
           SYSTEM_PAUSE_REASONS.has(current.reason);
-        if (sameTurnRest || safetyBlocked) return false;
+        if (sameTurnRest) {
+          // Preserve the old same-turn completion signal so the scheduler can
+          // release model residency, while its own source-turn guard prevents
+          // this message from undoing the resident's rest decision.
+          this.autonomyScheduler?.wakeResident?.(residentId, {
+            sourceTurnId: turn.id,
+            turnCompleted: true,
+            externalEvent: true,
+          });
+          return false;
+        }
+        if (safetyBlocked) return false;
 
         const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
         let shouldNotifyScheduler = autonomy.enabled === true;
