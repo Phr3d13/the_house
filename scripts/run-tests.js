@@ -23,13 +23,19 @@ if (testFiles.length === 0) {
 
 const watch = process.argv.includes('--watch');
 const timings = process.argv.includes('--timings');
+// Test files run in isolated Node workers. Two workers reduce CI wall time
+// without saturating the runner with the resource-heavy integration fixtures.
+const testConcurrency = Number(process.env.HOUSE_TEST_CONCURRENCY || 2);
+if (!Number.isSafeInteger(testConcurrency) || testConcurrency < 1 || testConcurrency > 8) {
+  throw new TypeError('HOUSE_TEST_CONCURRENCY must be an integer between 1 and 8');
+}
 const testTimeoutMs = Number(process.env.HOUSE_TEST_CASE_TIMEOUT_MS || 60_000);
 if (!Number.isSafeInteger(testTimeoutMs) || testTimeoutMs < 1000 || testTimeoutMs > 15 * 60 * 1000) {
   throw new TypeError('HOUSE_TEST_CASE_TIMEOUT_MS must be an integer between 1000ms and 900000ms');
 }
 const args = [
   '--test',
-  '--test-concurrency=1',
+  `--test-concurrency=${testConcurrency}`,
   `--test-timeout=${testTimeoutMs}`,
   ...(timings ? ['--test-reporter=spec'] : []),
   ...(watch ? ['--watch'] : []),
