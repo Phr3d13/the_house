@@ -192,7 +192,9 @@ export function recordResidentToolLearning(storage, residentId, args = {}, prove
   if (!reason || reason.length > 2000) throw markNotExecuted(new TypeError('reason must contain 1-2000 characters'));
   if (!takeaway || takeaway.length > 2000) throw markNotExecuted(new TypeError('takeaway must contain 1-2000 characters'));
 
-  const detail = readResidentToolCall(storage, residentId, args.turn_id, args.call_id);
+  let detail;
+  try { detail = readResidentToolCall(storage, residentId, args.turn_id, args.call_id); }
+  catch (error) { throw markNotExecuted(error); }
   if (!detail) throw markNotExecuted(new Error('The exact native tool call was not found in this resident\'s own turn history'));
   if (detail.status === 'executing') throw markNotExecuted(new Error('Do not assess a tool call while it is still executing'));
   if (!['succeeded', 'failed'].includes(detail.status) && args.assessment !== 'inconclusive') {
