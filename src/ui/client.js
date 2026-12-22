@@ -4296,6 +4296,9 @@ function createResidentListItem(resident) {
     name.className = "resident-name";
     const status = document.createElement("div");
     status.className = "resident-status";
+    const pause = document.createElement("div");
+    pause.className = "resident-pause-indicator";
+    pause.hidden = true;
     const autonomy = document.createElement("div");
     autonomy.className = "resident-autonomy";
     const lifecycleControls = document.createElement("div");
@@ -4305,13 +4308,14 @@ function createResidentListItem(resident) {
     const workRecoveryControls = document.createElement("div");
     workRecoveryControls.className = "resident-work-recovery-slot";
 
-    item.append(name, status, autonomy, lifecycleControls, workRunControls, workRecoveryControls);
+    item.append(name, status, pause, autonomy, lifecycleControls, workRunControls, workRecoveryControls);
     item.addEventListener("click", () => selectResident(resident.id));
 
     return {
         item,
         name,
         status,
+        pause,
         autonomy,
         lifecycleControls,
         workRunControls,
@@ -4355,21 +4359,42 @@ function updateResidentListItemNow(resident) {
         ? "Deactivated"
         : resident.status && resident.status !== "active"
             ? String(resident.status)
-            : residentLifecycleLabel(lifecycleState);
+            : currentAccessRole === "user"
+                ? (resident.public_status?.status || "")
+                : residentLifecycleLabel(lifecycleState);
     entry.status.textContent = currentStatus;
-    entry.status.title = residentLifecycleTitle(lifecycleState);
+    entry.status.title = currentAccessRole === "user"
+        ? "Read-only resident status."
+        : residentLifecycleTitle(lifecycleState);
     entry.status.hidden = !currentStatus;
     entry.status.style.display = currentStatus ? "" : "none";
 
-    const autonomyEnabled = resident.autonomy?.enabled === true;
-    const nextWake = resident.autonomy?.next_wake_at
+    const userPaused = currentAccessRole === "user" && resident.public_status?.paused === true;
+    entry.pause.hidden = currentAccessRole !== "user" || !userPaused;
+    entry.pause.dataset.kind = "owner";
+    entry.pause.textContent = userPaused ? "Paused" : "";
+    entry.pause.title = userPaused ? "Resident is paused." : "";
+
+    const autonomyKnown = currentAccessRole === "user"
+        ? typeof resident.public_status?.autonomy_enabled === "boolean"
+        : typeof resident.autonomy?.enabled === "boolean";
+    const autonomyEnabled = currentAccessRole === "user"
+        ? resident.public_status?.autonomy_enabled === true
+        : resident.autonomy?.enabled === true;
+    const nextWake = currentAccessRole !== "user" && resident.autonomy?.next_wake_at
         ? formatHouseUiDateTime(resident.autonomy.next_wake_at)
         : null;
-    entry.autonomy.className = "resident-autonomy " + (autonomyEnabled ? "enabled" : "disabled");
-    entry.autonomy.textContent = "Autonomy: " + (autonomyEnabled ? "Enabled" : "Disabled");
-    entry.autonomy.title = autonomyEnabled
-        ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + nextWake : "")
-        : "Scheduled autonomy disabled";
+    if (autonomyKnown) {
+        entry.autonomy.className = "resident-autonomy " + (autonomyEnabled ? "enabled" : "disabled");
+        entry.autonomy.textContent = "Autonomy: " + (autonomyEnabled ? "Enabled" : "Disabled");
+        entry.autonomy.title = autonomyEnabled
+            ? "Scheduled autonomy enabled" + (nextWake ? " · Next cycle: " + nextWake : "")
+            : "Scheduled autonomy disabled";
+    } else {
+        entry.autonomy.className = "resident-autonomy unavailable";
+        entry.autonomy.textContent = "Autonomy: Unavailable";
+        entry.autonomy.title = "House did not return resident autonomy status.";
+    }
 
     if (currentAccessRole !== "user") {
         const lifecycleSignature = residentLifecycleControlsSignature(
