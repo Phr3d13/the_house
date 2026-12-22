@@ -390,3 +390,16 @@ test('server resident cards show lifecycle, autonomy, and pause state to human u
   assert.match(renderer, /if \(currentAccessRole !== "user"\)/);
   assert.match(renderer, /entry\.lifecycleControls\.replaceChildren\(\)/);
 });
+
+
+test('background UI updates are not blocked by passive pointer hover', () => {
+  const start = client.indexOf('function houseUiSurfaceIsInUse(surface)');
+  const end = client.indexOf('function setHouseUiText(', start);
+  const guard = client.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.ok(guard.includes('surface.matches("[data-house-hover-lock]:hover")'));
+  assert.ok(guard.includes('surface.querySelector("[data-house-hover-lock]:hover")'));
+  assert.doesNotMatch(guard, /surface\\.matches\\(":hover"\\)|surface\\.querySelector\\(":hover"\\)/);
+  assert.match(html, /id="paletteLibraryPopover"[^>]*data-house-hover-lock/);
+  assert.match(html, /id="managedModelSuggestions"[^>]*data-house-hover-lock/);
+});
