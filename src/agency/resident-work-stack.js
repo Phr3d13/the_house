@@ -1186,7 +1186,7 @@ export class ResidentWorkStack {
   manageDesire(residentId, input = {}) {
     const action = input.action;
     if (!['list', 'consider', 'decline', 'defer'].includes(action)) {
-      throw new TypeError('Desire action must be list, consider, decline, or defer');
+      throw notExecutedError('Desire action must be list, consider, decline, or defer');
     }
     return this.#serialize(residentId, async () => {
       const { settings, state } = this.#read(residentId);
@@ -1195,18 +1195,18 @@ export class ResidentWorkStack {
       }
       const id = typeof input.desire_id === 'string' ? input.desire_id.trim() : '';
       const desire = id ? state.desires.find(item => item.id === id) : null;
-      if (!desire) throw new Error('Desire not found for this resident');
+      if (!desire) throw notExecutedError('Desire not found for this resident');
       if (desire.status === 'declined' || desire.status === 'fulfilled') {
-        throw new Error(`A ${desire.status} desire cannot be changed by this action`);
+        throw notExecutedError(`A ${desire.status} desire cannot be changed by this action`);
       }
       const linkedIntention = desire.intention_id
         ? state.intentions.find(item => item.id === desire.intention_id && item.status === 'active') : null;
       if (linkedIntention && ['decline', 'defer'].includes(action)) {
-        throw new Error('Abandon or complete the active intention before changing its underlying desire');
+        throw notExecutedError('Abandon or complete the active intention before changing its underlying desire');
       }
       if (action === 'defer' && input.defer_until !== undefined &&
           (typeof input.defer_until !== 'string' || !Number.isFinite(Date.parse(input.defer_until)))) {
-        throw new TypeError('defer_until must be a valid ISO-8601 date/time');
+        throw notExecutedError('defer_until must be a valid ISO-8601 date/time');
       }
       const now = this.now().toISOString();
       desire.updated_at = now;
