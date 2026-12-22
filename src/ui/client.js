@@ -4640,6 +4640,8 @@ function appendResidentLifecycleControls(residentItem, resident) {
         button.disabled = lifecycleControlInFlight.has(resident.id) || !state || (action === "resume" && activeSystemHold);
         button.title = action === "resume" && activeSystemHold
             ? `House safety hold: ${describeSystemPauseReason(state.reason)}. Resolve the outcome before resuming.`
+            : action === "wake"
+            ? "Explicitly wake the resident and end their open-ended rest choice."
             : action === "stop"
             ? "Stop autonomous work at a safe boundary and apply an owner pause. This does not page the Doctor."
             : action === "pause" ? "Pause future autonomous work without cancelling the current safe slice. This is an owner pause and will not page the Doctor."
@@ -4654,7 +4656,10 @@ function appendResidentLifecycleControls(residentItem, resident) {
         controls.appendChild(button);
     };
     if (state?.owner_paused || state?.system_paused) addButton("resume", "Resume", "#285b38");
-    else addButton("pause", "Pause", "#51452a");
+    else if (state?.mode === "asleep" &&
+        (state?.rest_kind === "resident_choice" || state?.reason === "resident_rest")) {
+        addButton("wake", "Wake", "#285b38");
+    } else addButton("pause", "Pause", "#51452a");
     addButton("stop", "Stop work", "#702f2f");
     residentItem.appendChild(controls);
 }

@@ -361,6 +361,18 @@ test('progress events preserve the runtime phase and canonical turn state', () =
 
 
 
+test('owner resident cards expose a wake action for current and legacy resident-chosen rest', () => {
+  const start = client.indexOf('function appendResidentLifecycleControls(');
+  const end = client.indexOf('async function refreshResidentWorkRecovery', start);
+  const controls = client.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(controls, /state\?\.mode === "asleep"/);
+  assert.match(controls, /state\?\.rest_kind === "resident_choice" \|\| state\?\.reason === "resident_rest"/);
+  assert.match(controls, /addButton\("wake", "Wake"/);
+  assert.match(controls, /Explicitly wake the resident and end their open-ended rest choice/);
+});
+
+
 test('server resident cards show lifecycle, autonomy, and pause state to human users without owner controls', () => {
   const start = client.indexOf('function updateResidentListItemNow(resident)');
   const end = client.indexOf('function updateResidentListItem(resident)', start);
