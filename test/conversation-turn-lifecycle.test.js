@@ -850,8 +850,11 @@ test('a rest choice made during the current human turn is not undone by that sam
   assert.equal(lifecycle.rest_source_turn_id, result.data.turn.id);
   assert.equal(lifecycle.items.some(item => item.type === 'resident_message'), false,
     'the same message must not create a second wake after the resident chose rest');
+  assert.equal(wakeRequests.length, 1, 'turn completion still reaches the scheduler');
   assert.equal(wakeRequests.at(-1).options.sourceTurnId, result.data.turn.id);
-  assert.equal(wakeRequests.at(-1).options.externalEvent, true);
+  assert.equal(wakeRequests.at(-1).options.turnCompleted, true);
+  assert.equal(wakeRequests.at(-1).options.externalEvent, undefined,
+    'the completion boundary must not become an external wake that undoes this turn\'s rest choice');
 });
 
 
