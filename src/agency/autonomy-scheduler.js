@@ -1837,6 +1837,16 @@ export class AutonomyScheduler {
           result?.data?.backend_confirmed === false ||
           result?.data?.error_code === 'inference_cancellation_unconfirmed' ||
           result?.code === 'AGENCY_CYCLE_CANCELLATION_UNCONFIRMED';
+        // These exact broker errors are admission refusals: the request was
+        // rejected before provider dispatch, so this attempt has no external
+        // inference outcome to reconcile. Keep the work pending until the
+        // quarantined provider/model lane can accept it.
+        const providerLaneAdmissionDeferred =
+          result?.data?.dispatch_state === 'not_dispatched' &&
+          [
+            'inference_provider_model_quarantined',
+            'inference_provider_lane_state_unavailable',
+          ].includes(result?.data?.error_code);
         // These API responses mean this slice was refused before it could
         // start. Preserve the claimed work for the owner/system to resume; do
         // not turn a pause race or newly-created safety hold into failed work.
@@ -1854,9 +1864,10 @@ export class AutonomyScheduler {
         ].includes(result?.code);
         let cycleStatus = yieldedForHuman ? 'yielded' :
           admissionPaused ? 'paused' :
-            admissionDeferred ? 'deferred_busy' :
-              outcomeUncertain ? 'failed' :
-                result?.success ? (result.data?.status || 'completed') : 'failed';
+            providerLaneAdmissionDeferred ? 'deferred_provider_lane' :
+              admissionDeferred ? 'deferred_busy' :
+                outcomeUncertain ? 'failed' :
+                  result?.success ? (result.data?.status || 'completed') : 'failed';
         const doctorPageReportVerified = workItem.type === 'doctor_page' &&
           hasVerifiedDoctorPageReport(this.storage, resident.id, workItem);
         const doctorPageNeedsReview = workItem.type === 'doctor_page' && !doctorPageReportVerified;
@@ -1870,31 +1881,39 @@ export class AutonomyScheduler {
           // even if the conversational turn was interrupted after the commit.
           cycleStatus = 'completed';
         } else if (doctorWorkItemNeedsReview &&
-                   !['yielded', 'paused', 'deferred_busy'].includes(cycleStatus)) {
+                   !['yielded', 'paused', 'deferred_busy', 'deferred_provider_lane'].includes(cycleStatus)) {
           // Narrative-only, cancelled, or failed turns must not consume a
           // mandatory review or an owner-authorized follow-up page.
           cycleStatus = 'failed';
         }
         const cycleError = cycleStatus === 'deferred_busy' ? null
-          : doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
-            ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
-            : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
-              ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
-              : result?.data?.error || result?.error ||
-                (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
+          : providerLaneAdmissionDeferred
+            ? result?.data?.error || result?.error ||
+              'The provider/model lane is quarantined. This attempt was not dispatched and will remain queued.'
+            : doctorPageNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+              ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
+              : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
+                ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
+                : result?.data?.error || result?.error ||
+                  (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         // Doctor pages stay pending until a matching House receipt exists.
         // Follow-up pages stay pending until an exact action result or an
         // explicit owner denial/approval expiry is durably recorded.
         // Unknown provider outcomes never receive an automatic retry deadline.
         const retryScheduled = doctorWorkItemNeedsReview
           ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
-          : cycleStatus === 'deferred_busy' ||
+          : cycleStatus === 'deferred_busy' || cycleStatus === 'deferred_provider_lane' ||
             (cycleStatus === 'failed' &&
               result?.data?.safe_to_retry === true &&
               workItem.attempts < 3);
-        const retryDelayMs = doctorWorkItemNeedsReview
-          ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
-          : Math.min(60_000, 5_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 4)));
+        // A quarantined model lane can remain unavailable while its original
+        // provider request awaits exact owner/system reconciliation. Retry at
+        // a low cadence without failing the resident's wake item or generating
+        // a new interrupted checkpoint for every pre-dispatch refusal.
+        const retryDelayMs = providerLaneAdmissionDeferred ? 5 * 60_000
+          : doctorWorkItemNeedsReview
+            ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
+            : Math.min(60_000, 5_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 4)));
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
@@ -1909,6 +1928,7 @@ export class AutonomyScheduler {
             error: cycleError,
             ...(yieldedForHuman ? { checkpoint_status: 'yielded' } : {}),
             error_code: result?.data?.error_code || null,
+            dispatch_state: result?.data?.dispatch_state || null,
             ...(yieldedForHuman && result?.data?.yield_checkpoint?.next_action
               ? { next_action: result.data.yield_checkpoint.next_action } : {}),
             ...(yieldedForHuman && Array.isArray(result?.data?.yield_checkpoint?.completed_steps)
@@ -2151,7 +2171,8 @@ export class AutonomyScheduler {
           this.storage.updateResidentAutonomySettings(resident.id, {
             ...current,
             next_wake_at: nextWakeAt,
-            last_status: retryScheduled ? 'retry_scheduled' : 'work_waiting',
+            last_status: providerLaneAdmissionDeferred ? 'deferred_provider_lane'
+              : retryScheduled ? 'retry_scheduled' : 'work_waiting',
             last_error: retryScheduled ? cycleError : null,
           });
         } else if (retryScheduled && !workRunControlStopsContinuation) {

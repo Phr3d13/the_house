@@ -63,6 +63,7 @@ test('resident rest remains visible when scheduled autonomy is disabled', () => 
     client.indexOf('if (state.enabled !== true) return "Autonomy disabled"'),
   );
   assert.match(client, /if \(type === "turn.completed"\) \{[\s\S]*?void refreshResidentLifecycles\(\);/);
+  assert.match(client, /deferred_provider_lane: "Waiting for provider\/model lane recovery"/);
 });
 
 test('resident manager replaces the selected-only editor action and exposes all-resident visibility controls', () => {

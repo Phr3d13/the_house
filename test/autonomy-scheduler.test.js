@@ -618,6 +618,108 @@ test('autonomy scheduler does not replay work after a transient failure with pos
   assert.equal(settings.last_status, 'failed');
 });
 
+test('autonomy scheduler keeps pre-dispatch provider-lane quarantine pending until the lane is available', async () => {
+  const clock = fakeClock('2026-12-21T12:00:00.000Z');
+  const residentId = 'resident-lane-quarantine';
+  const workItemId = 'resume-awake:resident-lane-quarantine:2026-12-21T12:00:00.000Z';
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1,
+      mode: 'awake',
+      phase: 'considering',
+      reason: 'startup',
+      owner_paused: false,
+      system_paused: false,
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: residentId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(residentId, {
+    id: workItemId,
+    type: 'self_directed',
+    source_id: workItemId,
+    payload: { reason: 'resume_awake_lifecycle' },
+  });
+
+  let laneQuarantined = true;
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        if (laneQuarantined) {
+          return {
+            success: true,
+            data: {
+              status: 'failed',
+              error: 'This provider/model lane is isolated because a previous inference outcome is uncertain.',
+              error_code: 'inference_provider_model_quarantined',
+              dispatch_state: 'not_dispatched',
+            },
+          };
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  let item = stack.list(residentId).items.find(entry => entry.id === workItemId);
+  assert.equal(calls, 1);
+  assert.equal(item.status, 'pending');
+  assert.equal(item.attempts, 1);
+  assert.equal(item.result.error_code, 'inference_provider_model_quarantined');
+  assert.equal(item.result.dispatch_state, 'not_dispatched');
+  assert.equal(settings.last_status, 'deferred_provider_lane');
+  assert.match(settings.last_error, /provider\/model lane is isolated/);
+  assert.equal(Date.parse(item.available_at), clock.now().getTime() + 5 * 60_000);
+
+  // A known no-dispatch refusal is a durable deferral, not failed work.
+  // Repeated refusal must stay pending beyond the generic safe-retry limit.
+  for (let attempt = 2; attempt <= 5; attempt += 1) {
+    clock.advance(5 * 60_000);
+    await scheduler.tick();
+    item = stack.list(residentId).items.find(entry => entry.id === workItemId);
+    assert.equal(item.status, 'pending');
+    assert.equal(item.attempts, attempt);
+    assert.equal(settings.last_status, 'deferred_provider_lane');
+  }
+  assert.equal(stack.list(residentId).items.filter(entry => entry.id.startsWith('resume-awake:')).length, 1,
+    'a pending wake item prevents duplicate resume-awake work from being generated');
+
+  laneQuarantined = false;
+  clock.advance(5 * 60_000);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  item = stack.list(residentId).items.find(entry => entry.id === workItemId);
+  assert.equal(calls, 6);
+  assert.equal(item.status, 'completed');
+  assert.equal(item.attempts, 6);
+  assert.equal(settings.last_status, 'completed');
+});
+
+
 
 
 test('restart requeues an ordinary stale claim when its House turn was never created', async () => {
