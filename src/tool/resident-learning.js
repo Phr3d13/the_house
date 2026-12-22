@@ -11,9 +11,14 @@ const TURN_STATUSES = new Set(['pending', 'running', 'completed', 'failed', 'int
 const ASSESSMENTS = new Set(['helpful', 'partially_helpful', 'unhelpful', 'inconclusive']);
 const SECRET_FIELD = /(?:password|passwd|token|secret|api[_-]?key|access[_-]?key|authorization|cookie|credential|private[_-]?key)/i;
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
 function requireStorage(storage) {
   if (!storage?.db?.prepare || typeof storage.getConversationTurnToolCall !== 'function') {
-    throw new TypeError('Initialized House storage with the native tool journal is required');
+    throw markNotExecuted(new TypeError('Initialized House storage with the native tool journal is required'));
   }
 }
 
@@ -175,27 +180,28 @@ export function recordResidentToolLearning(storage, residentId, args = {}, prove
   requireStorage(storage);
   if (typeof args.turn_id !== 'string' || !args.turn_id.trim() ||
       typeof args.call_id !== 'string' || !args.call_id.trim()) {
-    throw new TypeError('An exact turn_id and call_id are required');
+    throw markNotExecuted(new TypeError('An exact turn_id and call_id are required'));
   }
   if (!ASSESSMENTS.has(args.assessment)) {
-    throw new TypeError('assessment must be helpful, partially_helpful, unhelpful, or inconclusive');
+    throw markNotExecuted(new TypeError('assessment must be helpful, partially_helpful, unhelpful, or inconclusive'));
   }
   const context = typeof args.context === 'string' ? args.context.trim() : '';
   const reason = typeof args.reason === 'string' ? args.reason.trim() : '';
   const takeaway = typeof args.takeaway === 'string' ? args.takeaway.trim() : '';
-  if (!context || context.length > 1000) throw new TypeError('context must contain 1-1000 characters');
-  if (!reason || reason.length > 2000) throw new TypeError('reason must contain 1-2000 characters');
-  if (!takeaway || takeaway.length > 2000) throw new TypeError('takeaway must contain 1-2000 characters');
+  if (!context || context.length > 1000) throw markNotExecuted(new TypeError('context must contain 1-1000 characters'));
+  if (!reason || reason.length > 2000) throw markNotExecuted(new TypeError('reason must contain 1-2000 characters'));
+  if (!takeaway || takeaway.length > 2000) throw markNotExecuted(new TypeError('takeaway must contain 1-2000 characters'));
 
   const detail = readResidentToolCall(storage, residentId, args.turn_id, args.call_id);
-  if (!detail) throw new Error('The exact native tool call was not found in this resident\'s own turn history');
-  if (detail.status === 'executing') throw new Error('Do not assess a tool call while it is still executing');
+  if (!detail) throw markNotExecuted(new Error('The exact native tool call was not found in this resident\'s own turn history'));
+  if (detail.status === 'executing') throw markNotExecuted(new Error('Do not assess a tool call while it is still executing'));
   if (!['succeeded', 'failed'].includes(detail.status) && args.assessment !== 'inconclusive') {
-    throw new Error('A non-terminal, not-executed, or uncertain call may only receive an inconclusive assessment');
+    throw markNotExecuted(new Error('A non-terminal, not-executed, or uncertain call may only receive an inconclusive assessment'));
   }
   const evidenceId = detail.evidence_id;
   const db = storage.db;
-  db.exec('BEGIN IMMEDIATE');
+  try { db.exec('BEGIN IMMEDIATE'); }
+  catch (error) { throw markNotExecuted(error); }
   try {
     const existing = db.prepare(
       `SELECT id, type, content, metadata, status, revision,
@@ -254,7 +260,9 @@ export function recordResidentToolLearning(storage, residentId, args = {}, prove
       note: 'This is a resident-authored assessment linked to a House journal record, not a House-verified judgment of task quality.',
     };
   } catch (error) {
-    try { db.exec('ROLLBACK'); } catch {}
+    let rollbackConfirmed = false;
+    try { db.exec('ROLLBACK'); rollbackConfirmed = true; } catch {}
+    if (rollbackConfirmed) markNotExecuted(error);
     throw error;
   }
 }
