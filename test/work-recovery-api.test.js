@@ -2777,14 +2777,61 @@ test('orphaned resume-awake checkpoints remain reviewable when their exact turn 
     associated_attempt_key: ambiguousAttemptKey,
     source_event_ids: [ambiguousItem.id, 'conversation:unverified-source'],
   });
+  const quarantinedAttemptKey = 'lifecycle:recovery-resident:resume-awake:attempt:lane-quarantined';
+  const quarantinedItem = {
+    id: 'resume-awake:recovery-resident:2026-12-15T23:27:00.000Z',
+    type: 'self_directed',
+    source_id: 'resume-awake:recovery-resident:2026-12-15T23:27:00.000Z',
+    status: 'failed',
+    active_attempt_key: quarantinedAttemptKey,
+    last_attempt_key: quarantinedAttemptKey,
+    payload: { reason: 'resume_awake_lifecycle' },
+  };
+  const quarantinedTurnResult = storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    idempotency_key: quarantinedAttemptKey,
+    user_message: { id: 'resume-awake-lane-user-message', content: 'The provider lane was quarantined before dispatch.' },
+  });
+  const quarantinedTurn = storage.failConversationTurn(
+    quarantinedTurnResult.turn.id,
+    'This provider/model lane is isolated because a previous inference outcome is uncertain.',
+  );
+  quarantinedItem.result = {
+    turn_id: quarantinedTurn.id,
+    status: 'failed',
+    error_code: 'inference_provider_model_quarantined',
+    dispatch_state: 'not_dispatched',
+  };
+  const quarantinedCheckpoint = storage.createWorkCheckpoint({
+    resident_id: resident.id,
+    conversation_id: conversation.id,
+    intent: 'Resume the resident after its provider lane becomes available',
+    next_action: 'Retry the resident wake when the provider/model lane is available.',
+    status: 'interrupted',
+    work_item_id: quarantinedItem.id,
+    active_attempt_key: quarantinedAttemptKey,
+    associated_attempt_key: quarantinedAttemptKey,
+    source_turn_id: quarantinedTurn.id,
+    source_event_ids: [quarantinedItem.id, quarantinedTurn.id],
+  });
+
   const lifecycle = {
     mode: 'awake',
-    items: [workItem, ambiguousItem],
+    items: [workItem, ambiguousItem, quarantinedItem],
     recovered_checkpoint_ids: [],
   };
 
-  assert.deepEqual(reconcileOrphanedAutoResumeCheckpoints(storage, resident.id, lifecycle), []);
+  assert.deepEqual(
+    reconcileOrphanedAutoResumeCheckpoints(storage, resident.id, lifecycle),
+    [quarantinedCheckpoint.id],
+  );
   assert.equal(storage.getWorkCheckpoint(checkpoint.id).status, 'interrupted');
   assert.equal(storage.getConversationTurn(turn.turn.id).status, 'pending');
+  assert.equal(storage.getWorkCheckpoint(quarantinedCheckpoint.id).status, 'abandoned');
+  assert.match(storage.getWorkCheckpoint(quarantinedCheckpoint.id).completed_steps.join(' '), /quarantined provider\/model lane before dispatch/);
+  assert.equal(storage.getConversationTurn(quarantinedTurn.id).status, 'failed',
+    'checkpoint cleanup never changes the original turn or clears its global provider-lane quarantine');
+  assert.deepEqual(storage.listProviderAttempts({ turn_id: quarantinedTurn.id }), []);
   assert.equal(storage.getWorkCheckpoint(ambiguousCheckpoint.id).status, 'interrupted');
 });

@@ -40,12 +40,17 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
   }
 
   const reconciled = [];
-  const auditLine = 'House automatically closed this resume-awake checkpoint because its exact work attempt never created a House turn.';
+  const noTurnAuditLine = 'House automatically closed this resume-awake checkpoint because its exact work attempt never created a House turn.';
+  const laneBlockedAuditLine = 'House automatically closed this resume-awake checkpoint because its exact attempt was rejected by a quarantined provider/model lane before dispatch; no resident work or provider operation was executed.';
+  const laneAdmissionErrors = new Set([
+    'inference_provider_model_quarantined',
+    'inference_provider_lane_state_unavailable',
+  ]);
+
   for (const checkpoint of candidates) {
     if (!checkpoint || checkpoint.resident_id !== residentId ||
         checkpoint.status !== 'interrupted' ||
-        checkpoint.work_run_id || checkpoint.recovery_continuation_id ||
-        checkpoint.source_turn_id) {
+        checkpoint.work_run_id || checkpoint.recovery_continuation_id) {
       continue;
     }
 
@@ -57,17 +62,6 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
         !['failed', 'cancelled'].includes(item.status)) {
       continue;
     }
-    // #syncWorkCheckpoint always stores item.source_id as a source event. For
-    // this scheduler item that is its own resume-awake ID, not a conversation
-    // turn. Any additional source event could be real provenance and blocks
-    // automatic closure.
-    const expectedSourceIds = new Set([item.id, item.source_id].filter(
-      value => typeof value === 'string' && value,
-    ));
-    const sourceEventIds = Array.isArray(checkpoint.source_event_ids)
-      ? checkpoint.source_event_ids.filter(value => typeof value === 'string' && value)
-      : [];
-    if (sourceEventIds.some(value => !expectedSourceIds.has(value))) continue;
 
     const checkpointAttemptKey = checkpoint.associated_attempt_key ||
       checkpoint.active_attempt_key || null;
@@ -84,13 +78,58 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
     } catch {
       continue;
     }
-    const classification = classifyWorkAttemptTurnLookup({
-      attemptKey: checkpointAttemptKey,
-      lookupAvailable: true,
-      turn,
-    });
-    if (classification !== RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) continue;
 
+    let laneAdmissionOnly = false;
+    if (turn && checkpoint.source_turn_id === turn.id &&
+        item.result?.turn_id === turn.id &&
+        turn.resident_id === residentId &&
+        turn.idempotency_key === checkpointAttemptKey &&
+        turn.status === 'failed' &&
+        item.status === 'failed' &&
+        item.result?.status === 'failed' &&
+        laneAdmissionErrors.has(item.result?.error_code) &&
+        (item.result?.dispatch_state === undefined ||
+          item.result.dispatch_state === 'not_dispatched') &&
+        (!checkpoint.conversation_id || turn.conversation_id === checkpoint.conversation_id) &&
+        typeof storage.listProviderAttempts === 'function' &&
+        typeof storage.listConversationTurnToolCalls === 'function') {
+      try {
+        // This special case is narrower than generic turn recovery: the exact
+        // broker error is only emitted before provider dispatch, and House
+        // independently verifies that the turn has neither a provider attempt
+        // nor a capability execution record before closing its synthetic wake.
+        const providerAttempts = storage.listProviderAttempts({ turn_id: turn.id, limit: 1 });
+        const toolCalls = storage.listConversationTurnToolCalls(turn.id);
+        laneAdmissionOnly = Array.isArray(providerAttempts) && providerAttempts.length === 0 &&
+          Array.isArray(toolCalls) && toolCalls.length === 0;
+      } catch {
+        laneAdmissionOnly = false;
+      }
+    }
+
+    const sourceEventIds = Array.isArray(checkpoint.source_event_ids)
+      ? checkpoint.source_event_ids.filter(value => typeof value === 'string' && value)
+      : [];
+    const expectedSourceIds = new Set([item.id, item.source_id].filter(
+      value => typeof value === 'string' && value,
+    ));
+    if (laneAdmissionOnly) expectedSourceIds.add(turn.id);
+    if (sourceEventIds.some(value => !expectedSourceIds.has(value))) continue;
+
+    if (checkpoint.source_turn_id) {
+      // A real turn is never automatically closed except for this exact,
+      // verifiably pre-dispatch lane-admission refusal.
+      if (!laneAdmissionOnly) continue;
+    } else {
+      const classification = classifyWorkAttemptTurnLookup({
+        attemptKey: checkpointAttemptKey,
+        lookupAvailable: true,
+        turn,
+      });
+      if (classification !== RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED) continue;
+    }
+
+    const auditLine = laneAdmissionOnly ? laneBlockedAuditLine : noTurnAuditLine;
     const completedSteps = Array.isArray(checkpoint.completed_steps)
       ? checkpoint.completed_steps.slice() : [];
     if (!completedSteps.includes(auditLine)) completedSteps.push(auditLine);

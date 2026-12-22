@@ -4583,6 +4583,7 @@ function describeResidentLifecycleStatus(status) {
         yielded_for_human_interaction: "Yielded safely while you were here",
         deferred_human_interaction: "Waiting while you are here",
         deferred_busy: "Waiting for the resident's turn queue",
+        deferred_provider_lane: "Waiting for provider/model lane recovery",
         blocked_uncertain: "House safety hold · outcome review required",
     };
     return labels[status] || String(status).replaceAll("_", " ");
