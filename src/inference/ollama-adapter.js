@@ -540,7 +540,7 @@ export class OllamaInferenceAdapter {
     const events = (async function* () {
       streamStarted = true;
       let sequence = 1;
-      const advertisedToolNames = new Set(request.tools
+      const advertisedToolNames = new Set((Array.isArray(request.tools) ? request.tools : [])
         .map(tool => tool?.function?.name)
         .filter(name => typeof name === 'string'));
       let sawThinking = false;
