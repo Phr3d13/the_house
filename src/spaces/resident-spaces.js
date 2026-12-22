@@ -38,25 +38,30 @@ function gitEnvironment(actorId = null) {
   return env;
 }
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
 function validateId(value, label) {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) {
-    throw new Error(`Invalid ${label}`);
+    throw markNotExecuted(new Error(`Invalid ${label}`));
   }
   return value;
 }
 
 function validateItem(input) {
-  if (!input || typeof input !== 'object') throw new Error('Item input is required');
+  if (!input || typeof input !== 'object') throw markNotExecuted(new Error('Item input is required'));
   if (typeof input.title !== 'string' || !input.title.trim() || input.title.length > MAX_TITLE) {
-    throw new Error(`Title is required and must be at most ${MAX_TITLE} characters`);
+    throw markNotExecuted(new Error(`Title is required and must be at most ${MAX_TITLE} characters`));
   }
   if (typeof input.content !== 'string' || !input.content.trim() || input.content.length > MAX_CONTENT) {
-    throw new Error(`Content is required and must be at most ${MAX_CONTENT} characters`);
+    throw markNotExecuted(new Error(`Content is required and must be at most ${MAX_CONTENT} characters`));
   }
   const tags = input.tags ?? [];
   if (!Array.isArray(tags) || tags.length > MAX_TAGS ||
       tags.some(tag => typeof tag !== 'string' || !tag.trim() || tag.length > 80)) {
-    throw new Error('Tags must be an array of at most 30 non-empty strings (80 characters each)');
+    throw markNotExecuted(new Error('Tags must be an array of at most 30 non-empty strings (80 characters each)'));
   }
   return { title: input.title.trim(), content: input.content, tags: [...new Set(tags.map(tag => tag.trim()))] };
 }
@@ -82,7 +87,7 @@ export class ResidentSpaces {
 
   #repoPath(scope, residentId) {
     if (scope === 'house') return path.join(this.gitRoot, 'house');
-    if (scope !== 'personal') throw new Error('Space must be personal or house');
+    if (scope !== 'personal') throw markNotExecuted(new Error('Space must be personal or house'));
     return path.join(this.gitRoot, 'personal', validateId(residentId, 'resident ID'));
   }
 
@@ -119,7 +124,7 @@ export class ResidentSpaces {
   #nowMs() {
     const value = this.now();
     const timestamp = value instanceof Date ? value.getTime() : Number(value);
-    if (!Number.isFinite(timestamp)) throw new TypeError('ResidentSpaces clock returned an invalid time');
+    if (!Number.isFinite(timestamp)) throw markNotExecuted(new TypeError('ResidentSpaces clock returned an invalid time'));
     return timestamp;
   }
 
@@ -195,9 +200,9 @@ export class ResidentSpaces {
 
   async create({ scope = 'personal', residentId, kind = 'document', ...input }) {
     const normalized = validateItem(input);
-    if (!['document', 'scratch'].includes(kind)) throw new Error('Item kind must be document or scratch');
+    if (!['document', 'scratch'].includes(kind)) throw markNotExecuted(new Error('Item kind must be document or scratch'));
     if (input.disposable === true && (scope !== 'personal' || kind !== 'scratch')) {
-      throw new Error('Only private Personal Space scratch notes can be disposable');
+      throw markNotExecuted(new Error('Only private Personal Space scratch notes can be disposable'));
     }
     const id = randomUUID();
     const now = new Date(this.#nowMs()).toISOString();
@@ -603,9 +608,9 @@ export class ResidentSpaces {
   async update({ scope = 'personal', residentId, item_id, ...updates }) {
     const id = validateId(item_id, 'item ID');
     const existing = await this.read({ scope, residentId, item_id: id });
-    if (!existing) throw new Error('Space item not found');
+    if (!existing) throw markNotExecuted(new Error('Space item not found'));
     if (scope === 'house' && existing.created_by_resident_id !== residentId) {
-      throw new Error('Only the House Space item creator may modify this item');
+      throw markNotExecuted(new Error('Only the House Space item creator may modify this item'));
     }
     if (!existing.git_versioned) {
       const safeResidentId = validateId(residentId, 'resident ID');
@@ -654,7 +659,7 @@ export class ResidentSpaces {
     const existing = await this.read({ scope, residentId, item_id: id });
     if (!existing) return { deleted: false };
     if (scope === 'house' && existing.created_by_resident_id !== residentId) {
-      throw new Error('Only the House Space item creator may delete this item');
+      throw markNotExecuted(new Error('Only the House Space item creator may delete this item'));
     }
     if (!existing.git_versioned) {
       const safeResidentId = validateId(residentId, 'resident ID');
@@ -723,7 +728,7 @@ export class ResidentSpaces {
 
   async publish({ residentId, item_id }) {
     const source = await this.read({ scope: 'personal', residentId, item_id });
-    if (!source) throw new Error('Personal Space item not found');
+    if (!source) throw markNotExecuted(new Error('Personal Space item not found'));
     return this.create({
       scope: 'house', residentId, kind: source.kind, title: source.title, description: source.description,
       content: source.content, tags: source.tags,
