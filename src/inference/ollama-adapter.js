@@ -97,7 +97,7 @@ function mapOptions(options = {}) {
  * only explicit House-native Qwen calls here; House still checks the exact
  * invocation's exposed tool set and current resident grants before execution.
  */
-function parseUnadvertisedQwenHouseToolCalls(value) {
+function parseUnadvertisedQwenHouseToolCalls(value, advertisedToolNames = new Set()) {
   if (typeof value !== 'string' || !value.includes('<tool_call>')) return null;
   const toolCalls = [];
   let content = '';
@@ -116,6 +116,7 @@ function parseUnadvertisedQwenHouseToolCalls(value) {
     const name = typeof payload.name === 'string' ? payload.name.trim() : '';
     const args = payload.arguments ?? {};
     if (!/^house_[a-z0-9_]{1,120}$/i.test(name) ||
+        advertisedToolNames.has(name) ||
         !args || typeof args !== 'object' || Array.isArray(args) ||
         JSON.stringify(args).length > 16000) {
       return null;
@@ -596,8 +597,11 @@ export class OllamaInferenceAdapter {
             yield emit('activity', { kind: 'thinking' });
           }
           const text = chunk.message?.content;
+          const advertisedToolNames = new Set(request.tools
+            .map(tool => tool?.function?.name)
+            .filter(name => typeof name === 'string'));
           const recoveredQwenCalls = typeof text === 'string'
-            ? parseUnadvertisedQwenHouseToolCalls(text) : null;
+            ? parseUnadvertisedQwenHouseToolCalls(text, advertisedToolNames) : null;
           const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : text;
           if (typeof contentText === 'string' && contentText.length) {
             if (!sawContent) {
