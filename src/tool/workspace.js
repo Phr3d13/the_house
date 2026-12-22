@@ -24,6 +24,11 @@ const MAX_SEARCH_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 8192;
 const MAX_IMAGE_PIXELS = 40_000_000;
+
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
 function imageDimensions(buffer) {
   const pngSignature = Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
   if (buffer.length >= 24 && buffer.subarray(0,8).equals(pngSignature) && buffer.toString('ascii',12,16)==='IHDR')
@@ -204,7 +209,7 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
     const actual = await fs.realpath(candidate);
     if (!isWithinRoot(root, actual)) throw new Error('Workspace path resolves outside the configured root');
     if (isExcludedAbsolutePath(actual)) {
-      throw new Error('This workspace path is inside a House-private directory excluded from resident access');
+      throw markNotExecuted(new Error('This workspace path is inside a House-private directory excluded from resident access'));
     }
     const stat = await fs.stat(actual);
     if (expectedType === 'file' && !stat.isFile()) throw new Error('Workspace path is not a regular file');
@@ -564,51 +569,55 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
 
   async function write({ operation, path: relativePath, content } = {}) {
     if (!['create', 'update', 'delete'].includes(operation)) {
-      throw new Error('operation must be create, update, or delete');
+      throw markNotExecuted(new Error('operation must be create, update, or delete'));
     }
-    if (typeof relativePath !== 'string' || !relativePath) throw new Error('A workspace file path is required');
+    if (typeof relativePath !== 'string' || !relativePath) throw markNotExecuted(new Error('A workspace file path is required'));
     const parts = validateRelativePath(relativePath);
-    if (!parts.length) throw new Error('A workspace file path is required');
+    if (!parts.length) throw markNotExecuted(new Error('A workspace file path is required'));
     const fileName = parts.at(-1);
-    if (isIgnoredFile(fileName)) throw new Error('This workspace path is excluded from resident access');
+    if (isIgnoredFile(fileName)) throw markNotExecuted(new Error('This workspace path is excluded from resident access'));
     const parentPath = parts.slice(0, -1).join('/') || '.';
-    const parent = await resolveEntry(parentPath, { expectedType: 'directory' });
+    let parent;
+    try { parent = await resolveEntry(parentPath, { expectedType: 'directory' }); }
+    catch (error) { throw markNotExecuted(error); }
     const target = path.join(parent.absolutePath, fileName);
     if (isExcludedAbsolutePath(target)) {
-      throw new Error('This workspace path is inside a House-private directory excluded from resident access');
+      throw markNotExecuted(new Error('This workspace path is inside a House-private directory excluded from resident access'));
     }
     let existing = null;
     try {
       existing = await fs.lstat(target);
-      if (existing.isSymbolicLink()) throw new Error('Symbolic links are not accessible through workspace tools');
-      if (!existing.isFile()) throw new Error('Workspace writes are limited to regular files; directories cannot be replaced or deleted');
-      if (isSensitiveFile(fileName)) throw new Error('This workspace path is excluded from resident access');
+      if (existing.isSymbolicLink()) throw markNotExecuted(new Error('Symbolic links are not accessible through workspace tools'));
+      if (!existing.isFile()) throw markNotExecuted(new Error('Workspace writes are limited to regular files; directories cannot be replaced or deleted'));
+      if (isSensitiveFile(fileName)) throw markNotExecuted(new Error('This workspace path is excluded from resident access'));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') throw markNotExecuted(error);
     }
 
     if (operation === 'create') {
-      if (existing) throw new Error('File already exists; use update after reviewing its current contents');
+      if (existing) throw markNotExecuted(new Error('File already exists; use update after reviewing its current contents'));
       if (typeof content !== 'string' || content.includes('\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
-        throw new Error('New file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
+        throw markNotExecuted(new Error('New file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes'));
       }
       await fs.writeFile(target, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
       const stat = await fs.stat(target);
       return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
         size_bytes: stat.size, modified_at: stat.mtime.toISOString(), read_only: false };
     }
-    if (!existing) throw new Error('Workspace file does not exist');
-    if (existing.size > MAX_READ_BYTES) throw new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes');
-    const existingBuffer = await fs.readFile(target);
-    if (existingBuffer.length > MAX_READ_BYTES) throw new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes');
-    decodeText(existingBuffer);
+    if (!existing) throw markNotExecuted(new Error('Workspace file does not exist'));
+    if (existing.size > MAX_READ_BYTES) throw markNotExecuted(new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes'));
+    let existingBuffer;
+    try { existingBuffer = await fs.readFile(target); }
+    catch (error) { throw markNotExecuted(error); }
+    if (existingBuffer.length > MAX_READ_BYTES) throw markNotExecuted(new Error('Workspace writes are limited to existing text files no larger than ' + MAX_READ_BYTES + ' bytes'));
+    try { decodeText(existingBuffer); } catch (error) { throw markNotExecuted(error); }
     if (operation === 'delete') {
       await fs.unlink(target);
       return { operation, path: parent.relativePath === '.' ? fileName : parent.relativePath + '/' + fileName,
         deleted: true, read_only: false };
     }
     if (typeof content !== 'string' || content.includes('\0') || Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {
-      throw new Error('Updated file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes');
+      throw markNotExecuted(new Error('Updated file content must be UTF-8 text no larger than ' + MAX_READ_BYTES + ' bytes'));
     }
     const temporary = path.join(parent.absolutePath, '.house-write-' + randomWriteId() + '.tmp');
     try {
@@ -624,9 +633,9 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
   }
 
   async function writeMarkdown({ operation, path: relativePath, content } = {}) {
-    if (!['create', 'update'].includes(operation)) throw new Error('operation must be create or update');
+    if (!['create', 'update'].includes(operation)) throw markNotExecuted(new Error('operation must be create or update'));
     if (typeof relativePath !== 'string' || !relativePath || path.extname(relativePath).toLowerCase() !== '.md') {
-      throw new Error('Markdown workspace writes are limited to .md files');
+      throw markNotExecuted(new Error('Markdown workspace writes are limited to .md files'));
     }
     // Reuse the existing path, symlink, sensitivity, UTF-8, and size checks.
     return write({ operation, path: relativePath, content });
