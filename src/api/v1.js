@@ -2196,13 +2196,17 @@ export class HouseAPI {
     const paused = action === 'pause' || action === 'stop';
     const reason = typeof body.reason === 'string' && body.reason.trim()
       ? body.reason.trim().slice(0, 500) : `owner_${action}`;
-    await this.workStack.setOwnerPaused(residentId, paused, reason);
-    if (!paused && this.workStack?.setSystemPaused) {
-      const systemPauseClear = await this.workStack.setSystemPaused(residentId, false);
-      if (!systemPauseClear?.success) {
-        return { success: false, code: systemPauseClear?.code || 'SYSTEM_PAUSE_CLEAR_FAILED',
-          error: 'The House safety hold could not be cleared; the resident remains paused.',
-          data: { lifecycle: this.workStack.list(residentId) }, timestamp: new Date().toISOString() };
+    // Wake is not an administrative resume: it must never clear an owner pause
+    // or a House safety hold, including one that appears after preflight.
+    if (action !== 'wake') {
+      await this.workStack.setOwnerPaused(residentId, paused, reason);
+      if (!paused && this.workStack?.setSystemPaused) {
+        const systemPauseClear = await this.workStack.setSystemPaused(residentId, false);
+        if (!systemPauseClear?.success) {
+          return { success: false, code: systemPauseClear?.code || 'SYSTEM_PAUSE_CLEAR_FAILED',
+            error: 'The House safety hold could not be cleared; the resident remains paused.',
+            data: { lifecycle: this.workStack.list(residentId) }, timestamp: new Date().toISOString() };
+        }
       }
     }
     const doctorPagesQueued = 0;
@@ -5880,8 +5884,9 @@ export class HouseAPI {
           SYSTEM_PAUSE_REASONS.has(current.reason);
         if (sameTurnRest || safetyBlocked) return false;
 
+        const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
+        let shouldNotifyScheduler = autonomy.enabled === true;
         if (current.mode === 'asleep') {
-          const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
           if (autonomy.enabled === true) {
             await this.workStack.enqueue(residentId, {
               id: `resident-message-wake:${turn.id}`,
@@ -5903,17 +5908,22 @@ export class HouseAPI {
           } else {
             const awake = await this.workStack.setMode(residentId, 'awake', 'human_message_wake');
             if (!awake?.success) return false;
+            shouldNotifyScheduler = false;
           }
         }
 
         // The wake intent is either durably queued above or the resident is
         // already awake. Scheduler notification may be deferred by an active
         // human-attention lease; the durable awake/work state survives that gap.
-        this.autonomyScheduler?.wakeResident?.(residentId, {
-          sourceTurnId: turn.id,
-          turnCompleted: true,
-          externalEvent: true,
-        });
+        // Disabled autonomy only clears the resting mode; it does not warm or
+        // schedule background inference.
+        if (shouldNotifyScheduler) {
+          this.autonomyScheduler?.wakeResident?.(residentId, {
+            sourceTurnId: turn.id,
+            turnCompleted: true,
+            externalEvent: true,
+          });
+        }
         return true;
       } catch (error) {
         console.warn(`[House lifecycle] Could not wake resting resident after human turn ${turn.id}: ${error.message}`);
