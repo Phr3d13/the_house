@@ -389,6 +389,10 @@ test('uncertain provider outcome detail stays inside the originating live turn b
 test('turn duration is owned by House and pinned beneath the final assistant message', () => {
   assert.match(source, /const turnTimingsByUserMessage = new Map\(\)/);
   assert.match(source, /function applyHouseTurnTiming\(timing\)/);
+  assert.match(source, /elapsed_observed_at_ms: Date\.now\(\)/);
+  assert.match(source, /const baseElapsed = Math\.max\(0, Number\(timing\.elapsed_ms\) \|\| 0\)/);
+  assert.match(source, /baseElapsed \+ Math\.max\(0, Date\.now\(\) - observedAt\)/);
+  assert.match(source, /window\.setInterval\(\(\) => \{[\s\S]*?for \(const userMessageId of new Set\(activeTurnMessageByResident\.values\(\)\)\) \{[\s\S]*?updateTurnElapsedDisplay\(userMessageId\);[\s\S]*?\}, 1000\)/);
   assert.match(source, /state\.turn_timings \|\| \[\]/);
   assert.match(source, /payload\.data\?\.timer_tick/);
   assert.match(source, /getHouseTurnTimingForAssistantMessage/);
