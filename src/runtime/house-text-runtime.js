@@ -189,7 +189,7 @@ export function buildHouseTurnClosureGuidance(availableCapabilities = []) {
 
   if (available.has('house_model_inventory')) {
     guidance.push(
-      'MODEL QUESTIONS: House supplies the exact model selected for the next inference invocation in a separate authoritative system message. Use that identifier when asked what model is running; do not guess or scan source files. For installed/loaded local models and provider-declared capabilities or context lengths, use house_model_inventory. If its full function definition is not already supplied, discover that exact capability through house_tool_catalog. Workspace source reads are for questions about implementation, not a substitute for model inventory.'
+      'MODEL QUESTIONS: House supplies the exact model selected for the next inference invocation in the authoritative system prompt. Use that identifier when asked what model is running; do not guess or scan source files. For installed/loaded local models and provider-declared capabilities or context lengths, use house_model_inventory. If its full function definition is not already supplied, discover that exact capability through house_tool_catalog. Workspace source reads are for questions about implementation, not a substitute for model inventory.'
     );
   }
 
