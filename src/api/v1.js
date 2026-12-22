@@ -5901,23 +5901,34 @@ export class HouseAPI {
         let shouldNotifyScheduler = autonomy.enabled === true;
         if (current.mode === 'asleep') {
           if (autonomy.enabled === true) {
-            await this.workStack.enqueue(residentId, {
-              id: `resident-message-wake:${turn.id}`,
-              type: 'resident_message',
-              source_id: turn.id,
-              payload: {
-                reason: 'human_message_woke_resting_resident',
-                response_status: responseStatus,
-                conversation_id,
-                turn_id: turn.id,
-                message_id: userMessage.id,
-                content: String(content || '').slice(0, 8000),
-                has_images: Boolean(images?.length),
-                assistant_message_id: assistantMessageId,
-                assistant_response: String(assistantResponse || '').slice(0, 6000),
-                retry_may_have_side_effects: retryMayHaveSideEffects === true,
-              },
-            });
+            try {
+              await this.workStack.enqueue(residentId, {
+                id: `resident-message-wake:${turn.id}`,
+                type: 'resident_message',
+                source_id: turn.id,
+                payload: {
+                  reason: 'human_message_woke_resting_resident',
+                  response_status: responseStatus,
+                  conversation_id,
+                  turn_id: turn.id,
+                  message_id: userMessage.id,
+                  content: String(content || '').slice(0, 8000),
+                  has_images: Boolean(images?.length),
+                  assistant_message_id: assistantMessageId,
+                  assistant_response: String(assistantResponse || '').slice(0, 6000),
+                  retry_may_have_side_effects: retryMayHaveSideEffects === true,
+                },
+              });
+            } catch (error) {
+              console.warn(`[House lifecycle] Could not queue resident wake work for ${turn.id}: ${error.message}`);
+            }
+            // Enqueue normally performs the durable wake atomically. If queue
+            // admission failed or found stale duplicate work, still clear the
+            // rest state when no pause/safety gate has become active.
+            if (this.workStack.list(residentId).mode === 'asleep') {
+              const awake = await this.workStack.setMode(residentId, 'awake', 'human_message_wake');
+              if (!awake?.success) return false;
+            }
           } else {
             const awake = await this.workStack.setMode(residentId, 'awake', 'human_message_wake');
             if (!awake?.success) return false;
