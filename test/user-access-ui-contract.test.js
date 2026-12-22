@@ -399,6 +399,8 @@ test('background UI updates are not blocked by passive pointer hover', () => {
   assert.ok(start >= 0 && end > start);
   assert.ok(guard.includes('surface.matches("[data-house-hover-lock]:hover")'));
   assert.ok(guard.includes('surface.querySelector("[data-house-hover-lock]:hover")'));
+  assert.ok(guard.includes('active.matches('));
+  assert.ok(guard.includes("[contenteditable='true']"));
   assert.equal(guard.includes('surface.matches(":hover")'), false);
   assert.match(html, /id="paletteLibraryPopover"[^>]*data-house-hover-lock/);
   assert.match(html, /id="managedModelSuggestions"[^>]*data-house-hover-lock/);
