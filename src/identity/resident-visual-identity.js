@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
 /**
  * Resident visual identity palettes.
  *
@@ -59,8 +64,10 @@ export function validateResidentPalette(input) {
 
 export function proposeResidentPalette(storage, residentId, input) {
   const resident = storage.getResident(residentId);
-  if (!resident) throw new Error('Resident not found');
-  const palette = validateResidentPalette(input);
+  if (!resident) throw markNotExecuted(new Error('Resident not found'));
+  let palette;
+  try { palette = validateResidentPalette(input); }
+  catch (error) { throw markNotExecuted(error); }
   const state = resident.state && typeof resident.state === 'object' && !Array.isArray(resident.state)
     ? { ...resident.state } : {};
   const identity = state.visual_identity && typeof state.visual_identity === 'object'
