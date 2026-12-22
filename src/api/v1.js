@@ -622,14 +622,20 @@ export class HouseAPI {
 
       const { recipient, sender, content, message_id: messageId } = plan;
       if (recipient?.kind !== 'resident' || typeof recipient.id !== 'string' || !recipient.id) {
-        throw new Error('A resident recipient is required for House turn delivery');
+        const error = new Error('A resident recipient is required for House turn delivery');
+        error.not_executed = true;
+        throw error;
       }
       const principal = actor?.kind === 'resident'
         ? createResidentPrincipal(actor.id)
         : actor?.kind === 'user'
           ? createUserPrincipal(actor.id)
           : null;
-      if (!principal) throw new Error('Direct messages can only be sent by an accepted human or resident participant');
+      if (!principal) {
+        const error = new Error('Direct messages can only be sent by an accepted human or resident participant');
+        error.not_executed = true;
+        throw error;
+      }
 
       // addConversationMessage persists its user message and durable House turn
       // synchronously before its first runtime await. This lets a resident
@@ -704,6 +710,7 @@ export class HouseAPI {
       return {
         success: false,
         error: error?.message || 'House direct-message delivery failed',
+        ...(error?.not_executed === true ? { not_executed: true } : {}),
         timestamp: new Date().toISOString(),
       };
     }
