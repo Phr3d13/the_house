@@ -55,6 +55,77 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   assert.equal(result.events[2].data.duration_ms, undefined);
 });
 
+test('Ollama recovers an unadvertised Qwen House tool call for House authorization', async () => {
+  const rawToolCall = '<tool_call>{"name":"house_list_memories","arguments":{"limit":5}}</tool_call>';
+  let requestBody;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      requestBody = JSON.parse(options.body);
+      return ndjsonResponse([{
+        message: { role: 'assistant', content: rawToolCall },
+        done: true,
+        done_reason: 'stop',
+        prompt_eval_count: 4513,
+        eval_count: 22,
+      }]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    model: { provider_id: 'ollama', model_id: 'qwen3:0.6b' },
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_tool_catalog',
+        description: 'Acquire enabled House tools.',
+        parameters: { type: 'object', properties: { action: { type: 'string' } } },
+      },
+    }],
+  }));
+
+  assert.deepEqual(requestBody.tools.map(tool => tool.function.name), ['house_tool_catalog']);
+  assert.deepEqual(result.events.map(item => item.type), ['tool.call', 'usage', 'completed']);
+  assert.equal(result.events[0].data.name, 'house_list_memories');
+  assert.deepEqual(result.events[0].data.arguments, { limit: 5 });
+  assert.equal(result.events.some(item => item.type === 'content.delta'), false,
+    'a recovered tool call must not leak as raw XML assistant text');
+});
+
+test('Ollama leaves raw Qwen tagged output for advertised House tools as content', async () => {
+  const rawToolCall = '<tool_call>{"name":"house_search_memories","arguments":{"query":"sleep"}}</tool_call>';
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      message: { role: 'assistant', content: rawToolCall },
+      done: true,
+      done_reason: 'stop',
+      prompt_eval_count: 100,
+      eval_count: 18,
+    }]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    model: { provider_id: 'ollama', model_id: 'qwen3:0.6b' },
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_search_memories',
+        description: 'Search resident memories.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } } },
+      },
+    }],
+  }));
+
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'usage', 'completed']);
+  assert.equal(result.events[0].data.text, rawToolCall);
+  assert.equal(result.events.some(item => item.type === 'tool.call'), false);
+});
+
 test('Ollama starts the HTTP request at startInference, before stream consumption', async () => {
   let fetchStarted = false;
   const adapter = new OllamaInferenceAdapter({

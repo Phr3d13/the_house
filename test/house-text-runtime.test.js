@@ -2961,6 +2961,59 @@ test('native runtime forwards durable lifecycle context and active intentions to
   await runtime.stop();
 });
 
+test('native catalog mode tells the resident how to pick up an enabled but unadvertised capability', async () => {
+  const requests = [];
+  let capabilityExecutions = 0;
+  const expectedError = 'House did not execute house_search_memories because it is enabled but not picked up. Call house_tool_catalog with action="pick_up_category" and category="memory_learning", then retry the tool on the next inference step.';
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length === 1) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: 'unpicked-memory-tool', name: 'house_search_memories', arguments: { query: 'sleep' } },
+        });
+      } else {
+        const toolResult = request.messages.at(-1);
+        assert.equal(toolResult.role, 'tool');
+        assert.equal(toolResult.name, 'house_search_memories');
+        assert.deepEqual(JSON.parse(toolResult.content), { success: false, error: expectedError });
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I need to acquire the memory tools first.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/qwen3:0.6b' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-unpicked-memory-tool' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-unpicked-memory-tool',
+    resident_id: 'resident-unpicked-memory-tool',
+    conversation_id: 'conversation-unpicked-memory-tool',
+    house_context: houseContext('resident-unpicked-memory-tool', 'conversation-unpicked-memory-tool'),
+    input: { role: 'user', content: 'Pick up memory tools.' },
+    available_capabilities: ['house_search_memories'],
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    capability_catalog: async () => [],
+    capability_executor: async () => {
+      capabilityExecutions += 1;
+      return { success: true };
+    },
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(requests.length, 2, 'House gives the resident a recovery opportunity');
+  assert.equal(capabilityExecutions, 0, 'an unpicked tool is never executed');
+  assert.equal(result.content, 'I need to acquire the memory tools first.');
+  await runtime.stop();
+});
+
 test('native runtime returns an unsupported model tool call as a recoverable tool result', async () => {
   const requests = [];
   const reported = [];

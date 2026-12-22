@@ -90,6 +90,45 @@ function mapOptions(options = {}) {
   return mapped;
 }
 
+/**
+ * Ollama's legacy tagged-tool parser can silently discard a Qwen call when the
+ * function name was not included in the request's tool list. The patched
+ * bundled daemon preserves that tagged output as assistant content. Recover
+ * only explicit House-native Qwen calls here; House still checks the exact
+ * invocation's exposed tool set and current resident grants before execution.
+ */
+function parseUnadvertisedQwenHouseToolCalls(value, advertisedToolNames = new Set()) {
+  if (typeof value !== 'string' || !value.includes('<tool_call>')) return null;
+  const toolCalls = [];
+  let content = '';
+  let offset = 0;
+  const expression = /<tool_call>([\s\S]*?)<\/tool_call>/g;
+  let match;
+  while ((match = expression.exec(value)) !== null) {
+    content += value.slice(offset, match.index);
+    let payload;
+    try {
+      payload = JSON.parse(match[1].trim());
+    } catch {
+      return null;
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+    const args = payload.arguments ?? {};
+    if (!/^house_[a-z0-9_]{1,120}$/i.test(name) ||
+        advertisedToolNames.has(name) ||
+        !args || typeof args !== 'object' || Array.isArray(args) ||
+        JSON.stringify(args).length > 16000) {
+      return null;
+    }
+    toolCalls.push({ name, arguments: args });
+    offset = expression.lastIndex;
+  }
+  if (!toolCalls.length) return null;
+  content += value.slice(offset);
+  return { content, toolCalls };
+}
+
 async function* readNdjson(response, signal, onChunk = null) {
   if (!response.body) throw new Error('Ollama response did not include a streaming body');
   const reader = response.body.getReader();
@@ -501,6 +540,9 @@ export class OllamaInferenceAdapter {
     const events = (async function* () {
       streamStarted = true;
       let sequence = 1;
+      const advertisedToolNames = new Set((Array.isArray(request.tools) ? request.tools : [])
+        .map(tool => tool?.function?.name)
+        .filter(name => typeof name === 'string'));
       let sawThinking = false;
       let sawContent = false;
       let firstContentAt = null;
@@ -558,7 +600,10 @@ export class OllamaInferenceAdapter {
             yield emit('activity', { kind: 'thinking' });
           }
           const text = chunk.message?.content;
-          if (typeof text === 'string' && text.length) {
+          const recoveredQwenCalls = typeof text === 'string'
+            ? parseUnadvertisedQwenHouseToolCalls(text, advertisedToolNames) : null;
+          const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : text;
+          if (typeof contentText === 'string' && contentText.length) {
             if (!sawContent) {
               firstContentAt = Date.now();
               reportLifecycle('first_content', {
@@ -567,10 +612,15 @@ export class OllamaInferenceAdapter {
               });
             }
             sawContent = true;
-            yield emit('content.delta', { text });
+            yield emit('content.delta', { text: contentText });
           }
-          const toolCalls = chunk.message?.tool_calls;
-          if (Array.isArray(toolCalls)) {
+          const toolCalls = [
+            ...(Array.isArray(chunk.message?.tool_calls) ? chunk.message.tool_calls : []),
+            ...(recoveredQwenCalls?.toolCalls || []).map(call => ({
+              function: { name: call.name, arguments: call.arguments },
+            })),
+          ];
+          if (toolCalls.length > 0) {
             for (const call of toolCalls) {
               const name = call?.function?.name;
               const args = call?.function?.arguments ?? {};
