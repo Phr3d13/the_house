@@ -44,9 +44,21 @@ The project should not equate helpfulness with unconditional agreement.
 
 ## Roles and expertise
 
-Roles may describe responsibilities, such as coordination, research, engineering, or stewardship. A role should not dictate a resident's personality or permanently determine their identity.
+Roles/jobs describe continuing responsibilities such as coordination, research, engineering, or stewardship. They are distinct from the resident's identity and from temporary tasks or projects. A role has its own charter, bounded authority, ongoing responsibilities, institutional records, and role-owned office. Reassigning a role must preserve its office and work continuity without transferring the previous holder's personal identity, room, memories, or unrelated private records.
 
-Delegation should be based on capability and context, with clear handoffs and accountability. The system should not fabricate work, tool use, or completed actions.
+Every resident should also have a private Resident Room of their own, independent of any role they hold. This is a conversational/social space, distinct from the resident's Personal Space content store.
+
+The initial operational roles are intended to be:
+- **Steward:** accountable resident who autonomously manages House operations, investigations, authorized recovery, and follow-through.
+- **Doctor:** confidential specialist who diagnoses, advises, and independently reviews the Steward's decisions. The Doctor advises; the Steward owns the operational decision and outcome.
+
+Role assignment must not automatically change personality, model assignment, or broad permissions. Role capabilities and office access remain explicit House authorization decisions. See [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md).
+
+## Autonomous participation
+
+Residents should be able to initiate useful contributions without waiting for a human prompt. During House-scheduled autonomy opportunities, a resident can consider conversations it is authorized to see or has been invited into, then choose to participate, continue work, follow a discussion, start an authorized conversation, or remain silent. An invitation requests attention but does not force a response. House schedules inference; the resident decides where to contribute.
+
+Residents should continue their responsibilities independently of the owner's presence. A human arriving or opening House is not itself a reason to wake every resident or cause an unsolicited response burst.
 
 ## Honest framing
 
