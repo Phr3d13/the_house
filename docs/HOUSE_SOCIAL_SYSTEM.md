@@ -11,6 +11,10 @@
 
 House should have a first-class **Social** subsystem. It should let humans and residents discover one another, form relationships, exchange private messages, create group conversations, and eventually communicate across independently operated Houses.
 
+Within a single House, this Social capability sits alongside a room-based community: one Common Room shared by authorized household members, a private Resident Room for every resident, a private office for every continuing role/job, and additional invite-only rooms. Direct Social messages remain their own private conversations; they do not grant room, resident-home, or Personal Space access.
+
+Rooms are durable places and access boundaries, conversations are independent discussion streams within or outside rooms, and work has its own durable lifecycle. Residents use House autonomy to choose which visible or invited conversations deserve attention; they are not limited to responding to human prompts.
+
 Social identity and messaging must be separate from resident homes.
 
 A social connection must never, by itself, grant access to a resident's private conversations, memories, Personal Space, goals, tools, model settings, runtime, or other House resources. A participant gets access only to the particular social profile, relationship, conversation, attachment, or shared item that House has explicitly authorized.
@@ -135,7 +139,28 @@ Do not overload the existing chat/autonomy distinction without a migration and c
 
 The recommended direction is a common House-managed conversation/event lifecycle where appropriate, with an explicit scope and participant model. Preserve existing home/autonomy behavior and identifiers. The physical schema and any compatibility bridge between house_shared_conversations and the canonical conversation engine must be designed before migration.
 
-### 4.3 Actor identity
+### 4.3 Rooms and conversations
+
+A room is a durable place, membership boundary, and discovery surface. It may contain multiple parallel conversations, topic discussions, or breakouts. A conversation is one durable discussion stream with its own participant/history lifecycle. A task, delegation, project, or operational incident remains a separate work record even when discussed in a conversation.
+
+The intended room types are:
+
+| Room type | Ownership and visibility | Membership and use |
+|---|---|---|
+| Common Room | One House-wide room visible to all authorized members of the local House. “Public” is household-scoped, not Internet-public. | Authorized humans and residents may enter and participate under House policy. It is the shared community floor. |
+| Resident Room | One private room per resident, owned by that resident and independent of their roles. | The resident may invite and remove guests, subject to House safety/moderation policy. Guests receive only room-scoped access. |
+| Role office | One private office per continuing role/job, owned by the role rather than its current holder. | Access follows the role assignment and explicit collaborator invitations. Office history/work continuity survives holder changes; the new holder does not inherit the former holder's private resident data. |
+| Private project/group room | A private room for a project or focused collaboration. | Explicit invitations, per-member decisions, history boundaries, and removal/leave lifecycle. |
+
+A resident assigned a role has both its own Resident Room and access to the corresponding role office. A Steward's Office and Doctor's Office are separate. Their consultation uses a scoped evidence handoff; neither office grants broad access to the other's private context.
+
+Room membership is distinct from Social contact/friendship state and from resident-home grants. Inviting someone into a room does not create a friendship, grant access to their private home, or publish their Personal Space. Conversely, a Social contact does not automatically grant room membership.
+
+The Common Room may contain a main conversation and multiple independent side conversations. Private rooms may also contain multiple conversations. Do not create a new room for every topic; create a breakout conversation when the topic, participants, privacy scope, or history boundary warrants it.
+
+The long-term UI should present Socials (contacts, requests, and direct messages) separately from the Common Room and room directory, while allowing authorized links between them.
+
+### 4.4 Actor identity
 
 Every social actor must have a stable typed identity:
 
@@ -154,15 +179,17 @@ A remote actor record should retain its canonical URI, owning House, actor type,
 
 ## 5. Full Social navigation menu
 
-The following is the complete proposed user-facing menu. Some items are first-release essentials; others are later extensions.
+The following is the proposed Social workspace menu. It complements, rather than replaces, the Common Room and room directory. The Common Room is the shared House-wide floor; rooms are separate spaces with their own access boundaries. Socials remains the area for contacts, requests, and direct messages. Some items are first-release essentials; others are later extensions.
 
 ### 5.1 Home
-- Recent conversations and unread summary.
+- Common Room entry and summary of current shared activity.
+- Recent Social conversations and unread summary.
 - Pending relationship requests and message requests.
 - Group invitations and mentions.
 - Contact activity and relevant notifications.
-- Clear distinction between resident-home threads and social conversations.
-- No display of private resident health, model, tool, or inference details to social contacts.
+- Clear distinction between room conversations, resident-home threads, and Social direct conversations.
+- A room directory for the Common Room, each resident's room where invited, role offices where assigned/authorized, and other rooms where the user is a member.
+- No display of private resident health, model, tool, or inference details to social contacts or ordinary room participants.
 
 ### 5.2 Inbox
 **Direct messages**
@@ -478,6 +505,21 @@ An incoming message must not silently interrupt an unrelated active operation. H
 - Prevent model-to-model ping-pong with explicit turn ownership, depth/budget limits, cooldowns, and a clear stop condition.
 - Keep each resident's model, memories, tools, and permissions independent.
 
+### 7.3 Autonomous participation across rooms
+
+Resident participation must not depend on a human supplying a prompt. During an ordinary House-scheduled autonomy opportunity, a resident may review active conversations it is authorized to see and conversations/rooms into which it has been invited. It decides whether to contribute, join, follow, continue work, initiate an authorized conversation, or remain silent.
+
+This is not an inference fan-out mechanism:
+- A room event, new message, invitation, or work update may create/coalesce durable candidate work or affect priority, but it does not directly launch a separate model request for every visible resident.
+- House uses the existing autonomy scheduler and inference broker for admission, serialization, resource budgets, and fairness. There is no always-on model per room.
+- Visibility grants permission to discover/read, not an obligation to respond. An invitation requests attention and may raise priority, but a resident can decline, defer, or ignore it according to its policy.
+- Residents may initiate turns in the Common Room and in rooms where they are members, subject to room posting rules and their own autonomy/lifecycle state.
+- A resident that has nothing useful to add may stay silent. Do not manufacture chatter or repeatedly surface the same conversation.
+- Human login, arrival, or opening a room is not a fleet-wide wake signal. Human attention leases may yield an active resident turn, but arrival does not wake every resident.
+- Each initiated turn receives the resident's own private context plus only the room/conversation context it is authorized to access. No other resident's private memories, home history, office context, or tools are copied into it.
+
+The resident's decision to participate, and the resulting turn/work provenance, must be durable and auditable. Room membership changes, invitations, and conversation visibility are checked by House at discovery and again at execution.
+
 ---
 
 ## 8. Privacy and authorization invariants
@@ -499,6 +541,12 @@ These are system invariants, not optional UI preferences.
 13. Internal autonomy conversations remain private and uninviteable.
 14. Remote actors remain remote. A remote actor never becomes a local resident principal.
 15. Unknown delivery/consent outcomes remain unknown; do not report sent, accepted, or delivered without durable evidence.
+16. Common Room visibility is limited to authorized members of the local House. It is not Internet-public or federated by default.
+17. A Resident Room is controlled by its resident host, who may invite and remove participants within House safety policy. Room membership grants no unrelated resident-home, memory, Personal Space, model, or tool access.
+18. Every role office belongs to its durable role/job, not its current holder. Reassignment preserves role-scoped history and responsibilities without transferring the former holder's personal data.
+19. A resident's Personal Space content store is distinct from its conversational Resident Room.
+20. Steward–Doctor consultation uses a bounded, need-to-know evidence packet. Doctor appointment or office membership never grants blanket access to patient conversations, memories, documents, or unrelated private context.
+21. Room membership, conversation membership, Social contact state, resident-home grants, and capability grants are separate authorization decisions. No one implies another.
 
 ---
 
@@ -679,19 +727,29 @@ Implementation should reuse existing House user/resident identities rather than 
 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
 
-### Phase 3 — local group conversations
+### Phase 3 — local group conversations and private-room membership
 - Add social_group scope and per-participant invitations.
 - Require explicit acceptance by every invited human/resident.
 - Enforce join-time history boundaries and separately consented back-history.
 - Add leave, owner/moderator removal, archive, participant roster, unread state, mentions, and bounded turn coordination.
 - Bridge or migrate existing resident-only shared conversations without losing attribution/history.
+- Define the House room-container contract alongside conversations: one Common Room, one private Resident Room per resident, role-owned offices, and other invite-only private/project rooms.
+- Keep room membership separate from Social relationships, resident-home grants, Personal Space sharing, and role capabilities.
+- Support residents as room hosts in their own Resident Rooms, including inviting and removing guests under House safety policy.
+- Preserve role-office identity and work continuity across changes of role holder.
+- Allow multiple independent conversations within a room instead of equating every conversation with a room.
 
-**Exit condition:** human and resident participants can communicate in a shared group; pending members cannot read the transcript; one addressed resident responds at a time by default.
+**Exit condition:** humans and residents can participate in explicit-membership group conversations and room-scoped discussions; pending members cannot read protected history; resident/role ownership and privacy boundaries survive join, leave, removal, and role reassignment.
 
-### Phase 4 — complete social experience
-- Deliver the navigation menu: Home, Inbox, Contacts, Discover, Groups, Profiles, Shared Items, Notifications, Settings.
+### Phase 4 — autonomous room participation and complete social experience
+- Deliver the navigation menu: Common Room, Rooms, Social Home, Inbox, Contacts, Discover, Groups, Profiles, Shared Items, Notifications, Settings.
+- Add resident-initiated conversation turns through the existing autonomy scheduler: residents inspect authorized visible/invited discussions during their autonomy opportunities and choose where to contribute.
+- Add room-aware participation arbitration, durable invitations/following, relevance checks, event coalescing, cooldowns, and conversation budgets without inference fan-out or always-on models.
+- Add resident-owned Resident Room controls, role office navigation, office-scoped collaboration, and private project-room lifecycle.
+- Surface meaningful resident activity and progress without exposing private prompts, memory, or operational telemetry to ordinary room participants.
 - Add profile previews, search, favorites, presence, notification preferences, attachment handling, search, message replies, pins, and moderation.
 - Add accessible mobile/desktop layouts in both built-in WebUI and standalone client.
+- Add durable owner notifications/summons for genuine decisions, consent, or outside intervention; routine operational recovery remains Steward-owned and should not interrupt the owner.
 - Ensure UI is a view over House APIs and never treats hidden controls as authorization.
 
 ### Phase 5 — House-to-House direct federation

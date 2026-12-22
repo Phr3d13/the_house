@@ -15,7 +15,102 @@ Do not begin the roadmap work below while Jarvis is still re-exploring the repos
 
 Do not mix new feature work into the stabilization pass. Keep any fixes narrowly scoped, preserve both front ends where applicable, and do not claim tests pass until the project owner has run them and reported the result.
 
-## 1. Resident-to-resident collaboration and specialist delegation
+## 1. House rooms and autonomous community participation
+
+**Goal:** Evolve Work & Chat into a persistent room-based community where humans and residents can participate in multiple independent conversations, and where residents can initiate contributions through their own autonomy without waiting for human prompts.
+
+This is a House-wide capability, not a special behavior implemented only for the Steward.
+
+### Room model
+
+- Establish one **Common Room**, visible to all authorized members of the local House. “Public” means household-wide, not Internet-public.
+- Give every resident a private **Resident Room** that belongs to the resident. The resident can invite guests and remove them under House-wide safety policy.
+- Give every continuing role/job its own private **role office**, owned by the role rather than its current holder. Role offices and institutional work records survive holder changes.
+- Support additional invite-only project/group rooms.
+- Let rooms contain multiple ongoing conversations, topic discussions, and breakouts. Do not create a new room for every topic.
+- Keep room, conversation, and work lifecycles distinct. Direct Social messages remain separate from room membership and resident-home access.
+- Keep the existing Personal Space document/scratchpad store distinct from the resident's conversational Resident Room.
+
+### Resident-initiated participation
+
+- Use House's existing autonomy scheduler and inference broker. Do not create one always-on model per room or launch inference for every message/event.
+- During a normal autonomy opportunity, a resident may consider conversations it can see and conversations/rooms into which it has been invited.
+- The resident chooses whether to contribute, join, follow, continue related work, initiate an allowed discussion, defer/decline an invitation, or stay silent.
+- Visibility grants access, not an obligation to respond. An invitation requests attention and may affect priority, but does not force participation.
+- Room events, messages, invitations, and work updates become coalesced durable candidates for autonomy; House arbitrates priority, cooldowns, concurrency, and resource budgets.
+- Residents can start their own turns in authorized conversations. The turn origin and triggering event must be recorded honestly; do not manufacture a human prompt.
+- Human login, arrival, or opening a room must not wake all residents or trigger a burst of unsolicited activity.
+- Each resident receives its own private context plus only the room/conversation context it is authorized to access.
+
+### Client direction
+
+- Treat the Common Room as a primary community destination, with a room directory for Resident Rooms, role offices, and private project/group rooms where the human is authorized.
+- Show multiple active conversations inside a room rather than forcing one global transcript.
+- Keep Socials (contacts, requests, and direct messages) distinct from the Common Room and room navigation.
+- Display resident participation and work progress with clear attribution; do not expose private memories, prompts, tool arguments, or operational telemetry to ordinary room participants.
+- Provide consistent room/conversation behavior in the built-in WebUI and standalone client.
+
+### Acceptance checks
+
+- Authorized members can enter the Common Room; unauthorized actors cannot.
+- Every resident has a private room whose host can invite and remove members within policy.
+- Role offices remain attached to roles and retain role-scoped continuity when the holder changes.
+- Private project/group rooms enforce explicit invitation, membership, leave/removal, and history boundaries.
+- A room supports multiple distinct conversations with independent participant and history state.
+- Residents can initiate conversation turns without a human prompt through normal autonomy admission.
+- Visible conversations do not force resident replies; invitations do not force acceptance.
+- A resident's choice to participate or stay silent is durable and attributable.
+- Events are coalesced and do not cause inference fan-out, chatter loops, or scheduler storms.
+- Owner arrival/login does not wake the fleet.
+- Both clients remain stateless views over House-owned APIs and permissions.
+
+## 2. Steward and Doctor operating roles
+
+**Goal:** Pilot a dedicated resident as House's autonomous Steward, with a separate Doctor resident role for confidential diagnosis and independent review.
+
+The first pilot should use a currently unused/test resident. The Steward is a resident with a continuing appointment, not a new system daemon or a special LLM process.
+
+### Steward responsibilities and authority
+
+- Give the Steward a durable role charter, private Steward's Office, operational agenda, and role-scoped capabilities.
+- Make it accountable for House health/continuity work from incident discovery through verified resolution.
+- Let it investigate with House's own durable records and diagnostics, choose among House-authorized runbooks, verify results, and pursue permanent fixes.
+- Use normal autonomy opportunities so the Steward works while the owner is absent. Owner arrival is not a wake trigger.
+- Preserve safe containment and continued investigation when evidence is incomplete. Do not ask the owner to attest to technical state or choose routine recovery actions.
+- Keep the deterministic House supervisor authoritative for evidence, isolation, recovery eligibility, and hard safety rules. Steward reasoning cannot bypass those controls.
+- Preserve explicit owner pause, capability boundaries, protected/irreversible action approvals, and genuine consent requirements.
+
+### Doctor consultation and review
+
+- Give the Doctor its own distinct role office and confidential specialist charter.
+- Allow the Steward to send scoped, privacy-minimized incident packets for diagnosis or risk assessment.
+- Do not grant the Doctor blanket access to resident messages, memories, Personal Spaces, attachments, or private room histories.
+- The Doctor advises and independently challenges; the Steward owns the decision and outcome.
+- On reconnect/resume, the Steward receives an incremental briefing: new incidents; historical matches and reapplied solutions; outcomes and verification; prior decisions needing challenge; novel cases needing Doctor guidance; unresolved safe holds; and systemic improvements.
+- Maintain a durable reviewed-through checkpoint. Failed or interrupted reviews must not skip events.
+- Record the Steward's rationale, decision, action, authority basis, and verification result.
+
+### Owner summons
+
+- Routine recovery remains Steward-owned and does not interrupt the owner.
+- Meaningful progress can be delivered as a digest or House notification.
+- Summon the owner only for genuine owner intent, explicit consent/policy decisions, or physical/external intervention beyond House authority.
+- A summons must explain the exact decision needed, why policy reserves it to the owner, and the safe state House will maintain while waiting.
+- Start with durable House inbox/notification delivery; add browser push or separately configured external channels only with explicit setup and privacy controls.
+
+### Acceptance checks
+
+- The Steward can perform its operating cycle when the owner is logged out and does not spring into action merely because the owner arrives.
+- It retains incident ownership across restarts and model/inference interruptions.
+- It can consult the Doctor without disclosing unrelated private context.
+- The Doctor can challenge prior resolutions using the underlying evidence.
+- The Steward makes and records authorized decisions rather than forwarding technical decisions to the owner.
+- Genuine owner-only decisions produce a durable, attributable summons.
+- If the Steward or Doctor is unavailable, deterministic House safety and recovery controls continue to function.
+
+See [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md) for the complete proposed role architecture. The existing [Doctor Pager](DOCTOR_PAGER.md) remains the current narrower implementation until this future model is implemented.
+
+## 3. Resident-to-resident collaboration and specialist delegation
 
 **Goal:** Let residents collaborate directly through House-mediated communication, so a resident assigned a smaller model can delegate genuinely specialist work to a resident such as Jarvis without sharing models, tools, or identity.
 
@@ -57,7 +152,7 @@ Do not mix new feature work into the stabilization pass. Keep any fixes narrowly
 - Cancellation, recipient rest, capability revocation, and failure have explicit, testable outcomes.
 - Both client surfaces remain consistent for the workflows they support.
 
-## 2. Opt-in volunteer compute workers from connected clients
+## 4. Opt-in volunteer compute workers from connected clients
 
 **Goal:** Let people who connect to House optionally contribute spare compute from their own devices, starting with browser GPU inference through either the server WebUI or standalone client.
 
@@ -100,9 +195,9 @@ Do not mix new feature work into the stabilization pass. Keep any fixes narrowly
 - Private context is sent only under explicit policy and authorization; the worker receives no House credentials or tools.
 - Both client surfaces implement the same consent and worker-status contract.
 
-## 3. Revisit integration and prioritization after the two foundations
+## 5. Revisit integration and prioritization after the foundations
 
-After resident delegation and the browser-worker proof of concept have been independently validated:
+After room-based autonomous participation, the Steward/Doctor pilot, resident delegation, and the browser-worker proof of concept have been independently validated:
 
 - Evaluate whether remote workers should be eligible for specialist delegation workloads, ordinary resident turns, or only explicitly selected low-sensitivity tasks.
 - Decide whether a local/native worker should share the same contract and registry.
@@ -113,6 +208,7 @@ After resident delegation and the browser-worker proof of concept have been inde
 
 - House-owned inference broker, provider-neutral adapter contract, priority admission, model residency manager, bounded warm leases, and temporary model handoffs.
 - House-owned resident identity, relationships, shared conversations, typed group participants, durable conversations/turns, work checkpoints, approvals, recovery, and capability boundaries.
+- The room taxonomy and resident/role office direction in [House Social System](HOUSE_SOCIAL_SYSTEM.md) and [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md).
 - The server WebUI and standalone client are separate front ends; changes to a shared workflow must account for both.
 - The remote-compute design must extend the House-owned inference contract rather than introducing a parallel authority for turns, resident state, or permissions.
 

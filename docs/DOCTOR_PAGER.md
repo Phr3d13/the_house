@@ -87,3 +87,20 @@ This is an in-House access and handling policy, **not legal doctor-patient privi
 ## Persistence
 
 The pager uses the existing resident work stack, agency activity records, and House event journal. This feature does not require a database schema migration. As usual, keep a normal House database backup before any future database migration.
+
+
+## Future role model: Doctor as the Steward's confidential specialist
+
+**Planned direction; not implemented by the current Doctor Pager.** The current pager is a bounded, owner-reporting safety review. It is not yet the full Doctor role, a Steward consultation system, or a role-office implementation.
+
+In the intended role model, the Doctor is a continuing resident appointment with its own private Doctor's Office. The Steward is a separate resident appointment with its own Steward's Office. The offices belong to their roles and are not merged. Residents holding either role keep their own personal Resident Rooms as well.
+
+The Steward owns operational incidents and makes authorized decisions. It may ask the Doctor for an independent diagnosis, risk assessment, or retrospective review. The Doctor advises and challenges; the Steward remains accountable for the chosen action and verified outcome.
+
+Consultation must use a scoped, privacy-preserving evidence packet. The Doctor receives only the operational facts needed for the question, such as incident identifiers, subsystem state, sanitized diagnostics, exact work/attempt references, prior recovery actions, and verification results. The Doctor does not receive the affected resident's private conversations, memories, Personal Space, attachments, or unrelated activity by default. A Doctor appointment or office membership is not blanket patient-data access.
+
+The Steward should periodically give the Doctor a retrospective review set: prior cases that matched historical incidents, solutions reapplied, evidence of outcomes, and any decisions whose assumptions may now be wrong. New/unmatched incidents are sent for diagnosis. Unresolved cases remain with the Steward under a safe House hold while investigation continues.
+
+The current owner report inbox and owner approval path remain the behavior of the implemented pager until an explicitly designed and verified Steward workflow replaces or supplements them. The target model is not permission to remove genuine owner-consent requirements; it is intended to eliminate owner intervention for routine technical diagnosis and recovery.
+
+See [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md) for the canonical role and consultation design.
