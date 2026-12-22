@@ -29,8 +29,18 @@ jobs:
           node-version: "26"
           cache: npm
 
+      - name: Set up Go for vendored Ollama tests
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: inference/daemon/go.mod
+          cache-dependency-path: inference/daemon/go.sum
+
       - name: Install locked dependencies
         run: npm ci
 
       - name: Run the full test suite
         run: npm test
+
+      - name: Test vendored Ollama tool parser
+        working-directory: inference/daemon
+        run: go test ./tools
