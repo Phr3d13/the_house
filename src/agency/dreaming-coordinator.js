@@ -426,7 +426,10 @@ export class DreamingCoordinator {
 
     try {
       for (let attemptIndex = 0; attemptIndex < DREAMING_OUTPUT_TOKEN_BUDGETS.length; attemptIndex += 1) {
-        const requestId = `dreaming:${residentId}:${sessionId}:${purpose}:${randomUUID()}`;
+        // Ollama's exact-slot status endpoint accepts at most 128 characters. Keep
+        // the resident/session correlation and let the stage remain in its own
+        // diagnostics instead of duplicating it into the provider request ID.
+        const requestId = `dreaming:${residentId}:${sessionId}:${randomUUID()}`;
         activeRequestId = requestId;
         requestIds.push(requestId);
         const maxOutputTokens = DREAMING_OUTPUT_TOKEN_BUDGETS[attemptIndex];
