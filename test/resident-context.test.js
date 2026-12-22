@@ -155,9 +155,18 @@ test('resident context excludes messages submitted after the exact current turn'
   assert.equal(JSON.stringify(firstTurn).includes('Second request'), false);
 });
 
-test('ordinary House conversations do not inherit work intentions or historical checkpoints', () => {
+test('ordinary House conversations do not inherit unrelated work context or semantic snapshots', () => {
   let checkpointReads = 0;
+  let snapshotReads = 0;
   const storage = makeStorage({
+    getApplicableResidentSnapshot: () => {
+      snapshotReads += 1;
+      return {
+        id: 'stale-work-snapshot',
+        matched_scope: 'conversation_id',
+        payload: { objective: 'Investigate the provider uncertainty ledger and watchdog.' },
+      };
+    },
     getResidentAutonomySettings: () => ({
       lifecycle: {
         intentions: [{
@@ -183,9 +192,12 @@ test('ordinary House conversations do not inherit work intentions or historical 
 
   assert.deepEqual(context.active_intentions, []);
   assert.deepEqual(context.recent_checkpoints, []);
+  assert.equal(context.continuity_snapshot, null);
+  assert.equal(snapshotReads, 0, 'ordinary chat must not request a conversation-scoped snapshot');
   assert.equal(checkpointReads, 0);
   assert.equal(JSON.stringify(context).includes('unrelated active intention'), false);
   assert.equal(JSON.stringify(context).includes('completed work run'), false);
+  assert.equal(JSON.stringify(context).includes('provider uncertainty ledger'), false);
 });
 
 test('lifecycle continuation receives only its explicitly linked checkpoint and intention', () => {
