@@ -2101,6 +2101,34 @@ export class HouseAPI {
     };
   }
 
+  getResidentPublicStatus(residentId) {
+    const lifecycle = this.getResidentLifecycle(residentId);
+    if (!lifecycle.success) return lifecycle;
+    const state = lifecycle.data || {};
+
+    // Human users receive a coarse status label only. Never include pause
+    // reasons, action summaries, autonomy settings, timing, errors, or work.
+    let status = 'Unknown';
+    if (state.resident_paused) status = 'Paused';
+    else if ((state.scheduler?.inference_active || 0) > 0) status = 'Working';
+    else if ((state.scheduler?.inference_queued || 0) > 0) status = 'Queued for inference';
+    else if (state.current_action) {
+      status = state.phase === 'reviewing' ? 'Reviewing'
+        : state.phase === 'saving_memory' ? 'Saving memory'
+          : state.phase === 'dreaming' ? 'Dreaming' : 'Working';
+    } else if (state.phase === 'dreaming') status = 'Dreaming';
+    else if (state.phase === 'considering' && state.mode === 'awake') status = 'Considering';
+    else if ((state.pending_work_count || 0) > 0 && state.mode === 'awake') status = 'Work queued';
+    else if (state.mode === 'awake') status = 'Awake';
+    else if (state.mode === 'asleep') status = 'Resting';
+
+    return {
+      success: true,
+      data: { status },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   async controlResidentLifecycle(residentId, body = {}) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
