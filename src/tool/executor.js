@@ -1873,10 +1873,11 @@ export class ToolExecutor {
           throw markNotExecuted(new Error('Interrupted-work action must be list or resume'));
         }
         const lifecycle = this.workStack.list(residentId);
-        // This read path also performs narrowly proven orphan-checkpoint closure.
-        // Treat that maintenance write as an effect before entering the helper.
-        beginEffect();
-        reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle);
+        // This read path may also close a narrowly proven orphan checkpoint.
+        // The helper marks the boundary only when it is about to write one.
+        reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle, {
+          onEffect: beginEffect,
+        });
         const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
         const inspectCheckpoint = checkpoint => {
           const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
