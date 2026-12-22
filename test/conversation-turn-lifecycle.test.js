@@ -713,8 +713,12 @@ test('a new owner message wakes a resident who was already in legacy resident re
       activeSessions: new Map([['resident-turn-test', {}]]),
       async executeTurn() { return { content: 'I have heard you and answered.' }; },
     },
+    humanInteractionRegistry: {
+      hasActiveForResident: () => true,
+    },
     autonomyScheduler: {
-      wakeResident(residentId, options) { wakeRequests.push({ residentId, options }); return true; },
+      // Model the scheduler deferring while a human chat lease is active.
+      wakeResident(residentId, options) { wakeRequests.push({ residentId, options }); return false; },
     },
   });
 
