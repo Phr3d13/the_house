@@ -12,7 +12,9 @@ Run `npm run test:timings` to execute the same default suite with Node's spec re
 
 ## Manual UI and platform acceptance
 
-`MANUAL_ACCEPTANCE_CHECKLIST.md` records visual and platform checks that are intentionally not run on every CI change. Use it for browser-level presentation checks, resident import/export flows, and a real HTTPS listener smoke test.\n\n## Manual integration scripts
+`MANUAL_ACCEPTANCE_CHECKLIST.md` records visual and platform checks that are intentionally not run on every CI change. Use it for browser-level presentation checks, resident import/export flows, and a real HTTPS listener smoke test.
+
+## Manual integration scripts
 
 Files ending in `.manual.js` are opt-in utilities and are not part of `npm test` or Node's automatic `node --test` filename discovery. Each retained script imports `manual-opt-in.js` and refuses to run unless `HOUSE_RUN_MANUAL_TESTS=1` is set.
 

@@ -8,6 +8,7 @@ import {
 
 test('memory checkpoints retain only grounded, useful takeaways', () => {
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /MEMORY CHECKPOINT/);
+  assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /house_save_memory/);
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /search existing memories/);
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /source_experience_ids/);
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /If nothing merits retention, skip the save/);
@@ -38,6 +39,7 @@ test('record retrieval guidance uses the authoritative source for each kind of h
   assert.match(guidance, /An empty document result says nothing about saved memories/);
   assert.match(guidance, /succeeded means the executor returned success, not that the call was useful/);
   assert.match(guidance, /resident assessment is interpretation, not independent proof/);
+  assert.match(guidance, /matching tool_strategy lessons/);
 });
 
 test('catalog-mode closure guidance preserves retrieval, memory, and completion boundaries', () => {
@@ -59,6 +61,7 @@ test('catalog-mode closure guidance preserves retrieval, memory, and completion 
   assert.match(guidance, /Distinguish completion of the current request or work slice/);
   assert.match(guidance, /unfinished larger objective complete/);
   assert.match(guidance, /house_rest is a terminal lifecycle choice/);
+  assert.match(guidance, /before invoking it/);
 });
 
 test('retrieval guidance never promises companion capabilities the resident does not have', () => {
@@ -104,5 +107,20 @@ test('retrieval guidance never promises companion capabilities the resident does
   const closure = buildHouseTurnClosureGuidance([]);
   assert.match(closure, /Only after discovery returns no matching enabled function may you say you could not search/);
   assert.match(closure, /no memory-save capability is enabled/);
+  assert.doesNotMatch(closure, /Use house_save_memory only when something merits retention/);
+  assert.doesNotMatch(closure, /Before saving, search existing memories/);
+
+  const memoryOnly = buildHouseTurnClosureGuidance(['house_search_memories']);
+  assert.match(memoryOnly, /query="house_search_memories"/);
+  assert.doesNotMatch(memoryOnly, /query="house_search_experiences"/);
+  assert.doesNotMatch(memoryOnly, /query="house_list_memories"/);
+
+  const experienceOnly = buildHouseTurnClosureGuidance(['house_search_experiences']);
+  assert.match(experienceOnly, /query="house_search_experiences"/);
+  assert.doesNotMatch(experienceOnly, /query="house_search_memories"/);
+
+  const saveOnly = buildHouseTurnClosureGuidance(['house_save_memory']);
+  assert.doesNotMatch(saveOnly, /query="house_search_memories"/);
+  assert.doesNotMatch(saveOnly, /query="house_search_experiences"/);
   assert.equal(buildHouseRecordRetrievalGuidance([]), '');
 });
