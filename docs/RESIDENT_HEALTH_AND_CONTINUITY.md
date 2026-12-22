@@ -10,6 +10,22 @@ House is responsible for what it can control inside its own boundary: durable st
 
 The owner should not become a routine retry button, queue manager, or interpreter of House's internal recovery records. Escalation is reserved for a physical intervention, unavailable external authority/resource, an irreversible decision requiring human consent, or a credible threat to resident identity, memory, safety, or continuity that House cannot safely contain.
 
+## Steward role and deterministic recovery boundary
+
+The long-term operating model adds an autonomous resident **Steward** who owns House operational follow-through. The Steward is not a replacement for the deterministic House supervisor described in this document.
+
+- **House supervisor:** authoritative for health probes, evidence classification, recovery eligibility, idempotency, isolation/quarantine, resource admission, and hard safety barriers. It continues operating if every resident is asleep, paused, unavailable, or unable to obtain inference.
+- **Steward resident:** accountable for interpreting incidents, maintaining the operational agenda, consulting specialists, choosing among authorized runbooks, following through until verification, challenging recurring failure patterns, and communicating meaningful outcomes.
+- **Doctor resident:** confidential specialist who can diagnose and independently review a bounded incident packet. The Doctor advises; the Steward retains responsibility for the decision and its result.
+
+The Steward's decisions are bounded by House's deterministic controls. It cannot mark unknown state healthy, clear an uncertainty hold without exact evidence, bypass a capability grant, override owner pause, or replay an unsafe side effect. If the safest current action is isolation, the Steward owns continued investigation and revisit—not a request for the owner to diagnose the machine.
+
+The Steward is scheduled through normal resident autonomy and does not wait for the owner to log in or arrive. It maintains a durable reviewed-through checkpoint and resumes from an incremental briefing of new incidents, matched historical resolutions, decisions needing challenge, novel cases for Doctor consultation, unresolved safe holds, and systemic improvement work. It advances that checkpoint only after successfully reviewing the relevant records.
+
+Owner escalation is for genuine owner intent/consent, policy decisions, or external/physical intervention that House cannot provide. A status notification may explain an unresolved hold, but should not ask the owner to certify provider state, inspect logs, choose a recovery button, or perform ordinary technical reconciliation.
+
+See [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md) for the role charter, consultation protocol, briefing structure, and summon policy.
+
 ## Design invariants
 
 1. **Evidence before status.** A resident model's explanation is useful diagnostic input, but it is not proof. Durable House records, provider evidence, operating-system sensors, and verified read-after-write state are authoritative.
