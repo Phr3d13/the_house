@@ -14,6 +14,11 @@ const __dirname = path.dirname(__filename);
 
 import { builtinTools, RESIDENT_BUILTIN_CAPABILITIES } from './executor.js';
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
 /**
  * Tool Registry
  * Manages tool definitions for House residents
@@ -115,14 +120,20 @@ export class ToolRegistry {
    * Submit a resident-authored proposal. Proposals contain no executable code.
    */
   async createToolProposal(residentId, proposalData) {
-    if (!this.isInitialized) throw new Error('Tool registry not initialized');
-    if (typeof residentId !== 'string' || !residentId.trim()) throw new Error('A House resident ID is required');
-    const input = CreateToolProposalInputSchema.parse(proposalData);
-    if (JSON.stringify(input.parameters || { type: 'object', properties: {} }).length > 32000) {
-      throw new Error('Tool proposal parameter schema exceeds 32 KB');
+    if (!this.isInitialized) throw markNotExecuted(new Error('Tool registry not initialized'));
+    if (typeof residentId !== 'string' || !residentId.trim()) throw markNotExecuted(new Error('A House resident ID is required'));
+    let input;
+    try {
+      input = CreateToolProposalInputSchema.parse(proposalData);
+      if (JSON.stringify(input.parameters || { type: 'object', properties: {} }).length > 32000) {
+        throw new Error('Tool proposal parameter schema exceeds 32 KB');
+      }
+    } catch (error) {
+      throw markNotExecuted(error);
     }
     const now = new Date().toISOString();
-    const proposal = validateToolProposal({
+    let proposal;
+    try { proposal = validateToolProposal({
       ...input,
       parameters: input.parameters || { type: 'object', properties: {} },
       id: `proposal-${crypto.randomUUID()}`,
@@ -133,7 +144,7 @@ export class ToolRegistry {
       reviewedAt: null,
       reviewedByOwnerId: null,
       reviewNote: null,
-    });
+    }); } catch (error) { throw markNotExecuted(error); }
     await this.#saveProposal(proposal);
     this.proposals.set(proposal.id, proposal);
     return proposal;

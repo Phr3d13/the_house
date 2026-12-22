@@ -622,14 +622,20 @@ export class HouseAPI {
 
       const { recipient, sender, content, message_id: messageId } = plan;
       if (recipient?.kind !== 'resident' || typeof recipient.id !== 'string' || !recipient.id) {
-        throw new Error('A resident recipient is required for House turn delivery');
+        const error = new Error('A resident recipient is required for House turn delivery');
+        error.not_executed = true;
+        throw error;
       }
       const principal = actor?.kind === 'resident'
         ? createResidentPrincipal(actor.id)
         : actor?.kind === 'user'
           ? createUserPrincipal(actor.id)
           : null;
-      if (!principal) throw new Error('Direct messages can only be sent by an accepted human or resident participant');
+      if (!principal) {
+        const error = new Error('Direct messages can only be sent by an accepted human or resident participant');
+        error.not_executed = true;
+        throw error;
+      }
 
       // addConversationMessage persists its user message and durable House turn
       // synchronously before its first runtime await. This lets a resident
@@ -704,6 +710,7 @@ export class HouseAPI {
       return {
         success: false,
         error: error?.message || 'House direct-message delivery failed',
+        ...(error?.not_executed === true ? { not_executed: true } : {}),
         timestamp: new Date().toISOString(),
       };
     }
@@ -3215,14 +3222,14 @@ export class HouseAPI {
 
   clearResidentWorkRun(residentId, runId, actor = 'owner') {
     if (!this.storage.getResident(residentId)) {
-      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
     }
     if (!['owner', 'resident'].includes(actor)) {
-      return { success: false, code: 'INVALID_WORK_RUN_ACTOR', error: 'Work-run actor must be owner or resident.', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'INVALID_WORK_RUN_ACTOR', error: 'Work-run actor must be owner or resident.', timestamp: new Date().toISOString() };
     }
     const run = this.storage.getWorkRun?.(runId);
     if (!run || run.resident_id !== residentId) {
-      return { success: false, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'WORK_RUN_NOT_FOUND', error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
     }
     if (run.archived_at) {
       return {
@@ -3235,7 +3242,7 @@ export class HouseAPI {
       const error = run.status === 'blocked_uncertain'
         ? 'This run has unresolved provider/tool outcomes and cannot be cleared. Reconcile the safety hold first.'
         : `A work run in ${run.status} state cannot be cleared. Pause or cancel it first, then clear it after the run is terminal.`;
-      return { success: false, code: 'WORK_RUN_NOT_CLEARABLE', error, data: { run }, timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'WORK_RUN_NOT_CLEARABLE', error, data: { run }, timestamp: new Date().toISOString() };
     }
 
     // Terminal status is necessary but not sufficient. In particular, the
@@ -3243,7 +3250,7 @@ export class HouseAPI {
     // disappear merely by setting the run status to "expired".
     const lifecycle = this.workStack?.list?.(residentId);
     if (!lifecycle || !Array.isArray(lifecycle.items)) {
-      return { success: false, code: 'WORK_RUN_NOT_CLEARABLE', error: 'House cannot verify the run-linked work queue, so this run cannot be cleared safely.', data: { run }, timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'WORK_RUN_NOT_CLEARABLE', error: 'House cannot verify the run-linked work queue, so this run cannot be cleared safely.', data: { run }, timestamp: new Date().toISOString() };
     }
     const runItems = lifecycle.items.filter(item =>
       item?.payload?.work_run_id === run.id ||
@@ -3251,7 +3258,7 @@ export class HouseAPI {
     const unsettledItems = runItems.filter(item => ['pending', 'claimed'].includes(item.status));
     if (unsettledItems.length) {
       return {
-        success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+        success: false, not_executed: true, code: 'WORK_RUN_NOT_CLEARABLE',
         error: 'This run still has pending or claimed work items. Settle the exact work items before clearing it.',
         data: { run, unsettled_work_item_ids: unsettledItems.map(item => item.id) },
         timestamp: new Date().toISOString(),
@@ -3262,7 +3269,7 @@ export class HouseAPI {
       if (!lastTurn || lastTurn.resident_id !== residentId ||
           !['completed', 'failed', 'cancelled'].includes(lastTurn.status)) {
         return {
-          success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+          success: false, not_executed: true, code: 'WORK_RUN_NOT_CLEARABLE',
           error: 'House cannot prove the run’s last turn is settled. Inspect and reconcile that turn before clearing the run.',
           data: { run, last_turn: lastTurn || null },
           timestamp: new Date().toISOString(),
@@ -3275,7 +3282,7 @@ export class HouseAPI {
         ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason) ||
         run.recovery_requires_owner_attestation === true) {
       return {
-        success: false, code: 'WORK_RUN_NOT_CLEARABLE',
+        success: false, not_executed: true, code: 'WORK_RUN_NOT_CLEARABLE',
         error: 'A provider/tool outcome or structural recovery hold remains unresolved. Reconcile it before clearing any run.',
         data: { run, provider_outcomes: providerOutcomes, capability_outcomes: capabilityOutcomes },
         timestamp: new Date().toISOString(),
@@ -3301,16 +3308,16 @@ export class HouseAPI {
 
   async interjectResidentWorkRun(residentId, runId, body = {}, actor = 'owner') {
     const resident = this.storage.getResident(residentId);
-    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (!resident) return { success: false, not_executed: true, error: 'Resident not found', timestamp: new Date().toISOString() };
     const run = this.storage.getWorkRun?.(runId);
     if (!run || run.resident_id !== residentId) {
-      return { success: false, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
     }
     if (!['queued', 'running', 'paused'].includes(run.status)) {
-      return { success: false, code: 'WORK_RUN_NOT_INTERJECTABLE', error: `A work run in ${run.status} state cannot receive an interjection.`, timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'WORK_RUN_NOT_INTERJECTABLE', error: `A work run in ${run.status} state cannot receive an interjection.`, timestamp: new Date().toISOString() };
     }
     if (typeof body.content !== 'string' || !body.content.trim() || body.content.length > 2000) {
-      return { success: false, error: 'Interjection must contain 1 to 2000 characters', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, error: 'Interjection must contain 1 to 2000 characters', timestamp: new Date().toISOString() };
     }
     const interjection = this.storage.createWorkRunInterjection({
       run_id: run.id, resident_id: residentId, content: body.content,
@@ -3331,20 +3338,20 @@ export class HouseAPI {
 
   async controlResidentWorkRun(residentId, runId, body = {}, actor = 'owner') {
     const resident = this.storage.getResident(residentId);
-    if (!resident) return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    if (!resident) return { success: false, not_executed: true, error: 'Resident not found', timestamp: new Date().toISOString() };
     const run = this.storage.getWorkRun?.(runId);
     if (!run || run.resident_id !== residentId) {
-      return { success: false, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, error: 'Work run not found for this resident', timestamp: new Date().toISOString() };
     }
     const actorLabel = actor === 'resident' ? 'Resident' : 'Owner';
     const action = body.action;
     if (!['pause', 'resume', 'cancel'].includes(action)) {
-      return { success: false, error: 'Work run action must be pause, resume, or cancel', timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, error: 'Work run action must be pause, resume, or cancel', timestamp: new Date().toISOString() };
     }
     const terminal = new Set(['completed', 'failed', 'cancelled', 'expired']);
     if (action === 'pause') {
       if (terminal.has(run.status) || run.status === 'blocked_uncertain') {
-        return { success: false, code: 'WORK_RUN_NOT_PAUSABLE', error: `A work run in ${run.status} state cannot be paused.`, timestamp: new Date().toISOString() };
+        return { success: false, not_executed: true, code: 'WORK_RUN_NOT_PAUSABLE', error: `A work run in ${run.status} state cannot be paused.`, timestamp: new Date().toISOString() };
       }
       const updated = this.storage.updateWorkRun(run.id, { status: 'paused', error: null });
       this.storage.addAgencyActivity?.({
@@ -3358,14 +3365,14 @@ export class HouseAPI {
     if (action === 'resume') {
       if (run.status === 'blocked_uncertain') {
         return {
-          success: false,
+          success: false, not_executed: true,
           code: 'WORK_RUN_BLOCKED_UNCERTAIN',
           error: 'This run has unresolved tool/provider outcomes. Review the interrupted work and reconcile side effects before continuing.',
           timestamp: new Date().toISOString(),
         };
       }
       if (run.status !== 'paused') {
-        return { success: false, code: 'WORK_RUN_NOT_PAUSED', error: `A work run in ${run.status} state cannot be resumed.`, timestamp: new Date().toISOString() };
+        return { success: false, not_executed: true, code: 'WORK_RUN_NOT_PAUSED', error: `A work run in ${run.status} state cannot be resumed.`, timestamp: new Date().toISOString() };
       }
       if (Date.parse(run.deadline_at) <= Date.now()) {
         const expired = this.storage.updateWorkRun(run.id, { status: 'expired', error: 'The approved work run reached its total time budget.' });
@@ -3384,14 +3391,14 @@ export class HouseAPI {
 
     if (run.status === 'blocked_uncertain') {
       return {
-        success: false,
+        success: false, not_executed: true,
         code: 'WORK_RUN_BLOCKED_UNCERTAIN',
         error: 'This run has an unresolved provider/tool outcome. Reconcile the interrupted work before cancelling or starting another run.',
         timestamp: new Date().toISOString(),
       };
     }
     if (terminal.has(run.status)) {
-      return { success: false, code: 'WORK_RUN_TERMINAL', error: `A work run in ${run.status} state cannot be cancelled again.`, timestamp: new Date().toISOString() };
+      return { success: false, not_executed: true, code: 'WORK_RUN_TERMINAL', error: `A work run in ${run.status} state cannot be cancelled again.`, timestamp: new Date().toISOString() };
     }
     // Pause admission before attempting transport cancellation. A paused
     // run still reserves the resident's one active-work slot until House has

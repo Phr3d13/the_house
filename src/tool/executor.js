@@ -721,7 +721,8 @@ export class ToolExecutor {
     const capabilityDebugStartedAt = Date.now();
     const capabilityDebugCategory = /memory|experience/i.test(capability) ? 'memory' : /dream/i.test(capability) ? 'dreaming' : 'tools';
     houseDebug.log(capabilityDebugCategory, 'capability_started', { capability, resident_id: residentId });
-    let executionStarted = false;
+    let effectStarted = false;
+    const beginEffect = () => { effectStarted = true; };
     let providerRecoveryPreflight = null;
     let workspaceAccess = null;
     const workspaceCapabilities = new Set([
@@ -868,10 +869,8 @@ export class ToolExecutor {
           throw markNotExecuted(new Error(workspaceAccess.message));
         }
       }
-      // From this point the operation is admitted and may have side effects.
-      // A later revocation blocks subsequent calls but does not tear down work
-      // that has already crossed this boundary.
-      executionStarted = true;
+      // Individual handlers call beginEffect() only after their local preflight
+      // succeeds and immediately before the first operation that may mutate House.
       let data;
       let ephemeralImages = [];
       const workspaceTools = workspaceAccess?.tools || this.workspace;
@@ -888,6 +887,7 @@ export class ToolExecutor {
         if (args.disposable !== undefined && typeof args.disposable !== 'boolean') throw new Error('disposable must be a boolean');
         if (args.ttl_hours !== undefined && (!Number.isInteger(args.ttl_hours) || args.ttl_hours < 1 || args.ttl_hours > 720)) throw new Error('ttl_hours must be an integer from 1 to 720');
         if (args.tags !== undefined) validateStringArray(args, 'tags');
+        beginEffect();
         data = await this.spaces.create({
           scope: 'personal', residentId, kind: 'scratch', title: args.title,
           content: args.content, description: args.description, tags: args.tags,
@@ -908,12 +908,14 @@ export class ToolExecutor {
         if (!existing || existing.kind !== 'scratch') throw new Error('Scratch note not found in this resident Personal Space');
         optionalText(args, 'description', 2000);
         if (args.tags !== undefined) validateStringArray(args, 'tags');
+        beginEffect();
         data = await this.spaces.update({ scope: 'personal', residentId, item_id: args.item_id,
           title: args.title, content: args.content, description: args.description, tags: args.tags });
       } else if (capability === 'house_delete_scratch') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const item = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
         if (!item || item.kind !== 'scratch') throw new Error('Scratch note not found in this resident Personal Space');
+        beginEffect();
         data = await this.spaces.delete({ scope: 'personal', residentId, item_id: args.item_id });
       } else if (capability === 'house_create_document') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
@@ -921,6 +923,7 @@ export class ToolExecutor {
         if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
         optionalText(args, 'description', 2000);
         if (args.tags !== undefined) validateStringArray(args, 'tags');
+        beginEffect();
         data = await this.spaces.create({
           scope, residentId, kind: 'document', title: args.title, content: args.content,
           description: args.description, tags: args.tags,
@@ -950,6 +953,7 @@ export class ToolExecutor {
         if (!existing || existing.kind !== 'document') throw new Error('Document not found in the requested space');
         optionalText(args, 'description', 2000);
         if (args.tags !== undefined) validateStringArray(args, 'tags');
+        beginEffect();
         data = await this.spaces.update({
           scope, residentId, item_id: args.item_id,
           title: args.title, content: args.content, description: args.description, tags: args.tags,
@@ -960,6 +964,7 @@ export class ToolExecutor {
         if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
         const existing = await this.spaces.read({ scope, residentId, item_id: args.item_id });
         if (!existing || existing.kind !== 'document') throw new Error('Document not found in the requested space');
+        beginEffect();
         data = await this.spaces.delete({ scope, residentId, item_id: args.item_id });
       } else if (capability === 'house_item_history') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
@@ -970,6 +975,7 @@ export class ToolExecutor {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
         if (!existing || !['document', 'scratch'].includes(existing.kind)) throw new Error('Only a Personal Space document or scratch note can be published');
+        beginEffect();
         data = await this.spaces.publish({ residentId, item_id: args.item_id });
       } else if (capability === 'house_datetime') {
         data = this.getTemporalContext();
@@ -1140,6 +1146,7 @@ export class ToolExecutor {
         data = readResidentToolCall(this.storage, residentId, args.turn_id, args.call_id);
         if (!data) throw markNotExecuted(new Error('The requested native tool call was not found in this resident\'s own turn history'));
       } else if (capability === 'house_record_tool_learning') {
+        beginEffect();
         data = recordResidentToolLearning(this.storage, residentId, args, provenance);
         recordActivity('note', 'succeeded', 'Resident recorded a sourced tool-learning assessment', {
           memory_id: data.memory?.id || null,
@@ -1315,6 +1322,7 @@ export class ToolExecutor {
               throw markNotExecuted(new Error('Doctor inspection receipt identity conflicts with prior evidence'));
             }
             if (!existingInspection) {
+              beginEffect();
               const savedInspection = this.storage.addAgencyActivity?.({
                 id: inspectionId,
                 resident_id: residentId,
@@ -1367,6 +1375,7 @@ export class ToolExecutor {
               throw markNotExecuted(new Error('Owner-guided Doctor inspection receipt identity conflicts with prior evidence'));
             }
             if (!existingInspection) {
+              beginEffect();
               const savedInspection = this.storage.addAgencyActivity?.({
                 id: inspectionId,
                 resident_id: residentId,
@@ -1515,6 +1524,7 @@ export class ToolExecutor {
             work_item_id: args.approval_required ? args.work_item_id : null,
             created_at: createdAt,
           };
+          beginEffect();
           if (!existing) {
             const savedReport = this.storage.addAgencyActivity({
               id: reportId,
@@ -1695,6 +1705,7 @@ export class ToolExecutor {
           if (expiresAt > Date.now()) {
             throw markNotExecuted(new Error('The selected work lease has not expired; no maintenance action was taken'));
           }
+          beginEffect();
           const recovery = await recoverClaimedWorkItemAttempt({
             storage: this.storage,
             workStack: this.workStack,
@@ -1797,6 +1808,7 @@ export class ToolExecutor {
 
         // This formal review write is reachable only after the owner has
         // approved this exact invocation in the existing per-call approval wall.
+        beginEffect();
         const review = this.storage.recordConversationTurnToolCallReview({
           turn_id: turn.id,
           call_id: call.call_id,
@@ -1833,6 +1845,7 @@ export class ToolExecutor {
         if (typeof this.providerRecoveryResolver !== 'function') {
           throw markNotExecuted(new Error('House provider recovery resolver is unavailable'));
         }
+        beginEffect();
         const resolution = await this.providerRecoveryResolver(residentId, {
           ...args,
           request_id: target.request_id,
@@ -1860,7 +1873,11 @@ export class ToolExecutor {
           throw markNotExecuted(new Error('Interrupted-work action must be list or resume'));
         }
         const lifecycle = this.workStack.list(residentId);
-        reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle);
+        // This read path may also close a narrowly proven orphan checkpoint.
+        // The helper marks the boundary only when it is about to write one.
+        reconcileOrphanedAutoResumeCheckpoints(this.storage, residentId, lifecycle, {
+          onEffect: beginEffect,
+        });
         const residentCapabilityOutcomes = listResidentUnresolvedCapabilityOutcomes(this.storage, residentId);
         const inspectCheckpoint = checkpoint => {
           const item = lifecycle.items.find(entry => entry.id === checkpoint.work_item_id) || null;
@@ -2010,6 +2027,7 @@ export class ToolExecutor {
               lifecycle.recovered_checkpoint_ids?.includes(checkpoint.id) || existingContinuation) {
             const previousContinuationId = existingContinuation?.id || checkpoint.recovery_continuation_id;
             if (previousContinuationId) {
+              beginEffect();
               this.storage.markWorkCheckpointRecovered?.(
                 residentId, checkpoint.id, previousContinuationId,
               );
@@ -2034,6 +2052,7 @@ export class ToolExecutor {
                 external_reference: call.latest_owner_review.external_reference,
               } : null,
             }));
+            beginEffect();
             const enqueued = await this.workStack.enqueueResidentRecovery(residentId, {
               checkpointId: checkpoint.id,
               originalWorkItemId: assessment.work_item.id,
@@ -2085,6 +2104,7 @@ export class ToolExecutor {
         if (!['list', 'consider', 'decline', 'defer'].includes(args.action)) {
           throw new Error('Desire action must be list, consider, decline, or defer');
         }
+        if (args.action !== 'list') beginEffect();
         data = await this.workStack.manageDesire(residentId, {
           ...args,
           decision_turn_id: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
@@ -2100,11 +2120,12 @@ export class ToolExecutor {
         }
         const reason = typeof args.reason === 'string' && args.reason.trim()
           ? args.reason.trim().slice(0, 500) : 'Resident chose to rest';
+        beginEffect();
         data = await this.workStack.setMode(residentId, 'asleep', 'resident_rest', {
           allowPending: true, residentChoice: true,
           restSourceTurnId: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
         });
-        if (!data?.success) throw new Error('House could not record the resident rest decision');
+        if (!data?.success) throw markNotExecuted(new Error('House could not record the resident rest decision'));
         recordActivity('decision', 'succeeded', 'Resident chose to rest', { reason });
       } else if (capability === 'house_list_work_runs') {
         if (typeof this.storage?.listWorkRuns !== 'function') {
@@ -2130,6 +2151,9 @@ export class ToolExecutor {
         data = result.data;
       } else if (capability === 'house_manage_work_run') {
         if (!this.api) throw new Error('House long-running work controls are unavailable');
+        const supportedActions = new Set(['pause', 'resume', 'cancel', 'interject', 'clear']);
+        if (!supportedActions.has(args.action)) throw markNotExecuted(new Error('Unsupported work-run action'));
+        beginEffect();
         let result;
         if (args.action === 'interject') {
           result = await this.api.interjectResidentWorkRun(
@@ -2145,6 +2169,7 @@ export class ToolExecutor {
         if (!result?.success) {
           const error = new Error(result?.error || 'House could not complete the work-run action.');
           error.houseResult = result;
+          if (result?.not_executed === true) markNotExecuted(error);
           throw error;
         }
         data = result.data;
@@ -2177,6 +2202,7 @@ export class ToolExecutor {
         const objective = args.objective.trim();
         const title = args.title.trim();
         const nextAction = 'Review the objective, inspect relevant resident context, and choose the first concrete step.';
+        beginEffect();
         const run = this.storage.createWorkRun({
           id: runId,
           resident_id: residentId,
@@ -2258,6 +2284,7 @@ export class ToolExecutor {
               conversation_id: provenance.conversation_id || null,
               message_id: provenance.source_message_id || null,
             } : null);
+        if (args.action !== 'list') beginEffect();
         data = await this.workStack.manageIntention(residentId, {
           ...args,
           decision_turn_id: typeof provenance.turn_id === 'string' ? provenance.turn_id : null,
@@ -2382,6 +2409,7 @@ export class ToolExecutor {
         if (!this.dreamingCoordinator || typeof this.dreamingCoordinator.runManual !== 'function') {
           throw new Error('House dreaming is unavailable for the active runtime');
         }
+        beginEffect();
         data = await this.dreamingCoordinator.runManual(residentId, {
           signal,
           conversation_id: provenance.conversation_id || null,
@@ -2401,6 +2429,7 @@ export class ToolExecutor {
           if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
           if (args.source_experience_ids !== undefined) validateResidentExperienceIds(this.storage, residentId, args.source_experience_ids);
         });
+        beginEffect();
         data = reviseResidentMemory(this.storage, residentId, args.memory_id, {
           ...(args.content === undefined ? {} : { content: args.content }),
           ...(args.type === undefined ? {} : { type: args.type }),
@@ -2419,6 +2448,7 @@ export class ToolExecutor {
         const status = capability === 'house_dispute_memory' ? 'disputed'
           : capability === 'house_archive_memory' ? 'archived'
           : capability === 'house_delete_memory' ? 'deleted' : 'active';
+        beginEffect();
         data = setResidentMemoryStatus(this.storage, residentId, args.memory_id, status, args.reason, { createdBy: 'resident' });
       } else if (capability === 'house_read_memory_history') {
         if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
@@ -2434,6 +2464,7 @@ export class ToolExecutor {
             'House cannot safely link memories without a durable native-call effect receipt',
           ));
         }
+        beginEffect();
         data = createResidentMemoryLink(this.storage, residentId, args, {
           createdBy: 'resident',
           ...(hasNativeReceiptContext
@@ -2446,6 +2477,7 @@ export class ToolExecutor {
           optionalText(args, 'reason', 2000);
           if (!args.reason?.trim()) throw new Error('A reason is required when retracting a memory relationship');
         });
+        beginEffect();
         data = retractResidentMemoryLink(this.storage, residentId, args.link_id, args.reason, { createdBy: 'resident' });
       } else if (capability === 'house_list_memory_links') {
         if (args.memory_id !== undefined && (typeof args.memory_id !== 'string' || !args.memory_id.trim())) throw new Error('memory_id must be a non-empty string');
@@ -2455,6 +2487,7 @@ export class ToolExecutor {
           if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
         });
         const action = args.action || 'list';
+        if (!isReadOnlyCapabilityAction(capability, { action })) beginEffect();
         data = manageResidentMemoryTags(this.storage, residentId, args.memory_id, action, args.tags || []);
       } else if (capability === 'house_save_memory') {
         const memoryType = args.type ?? 'working_note';
@@ -2477,6 +2510,7 @@ export class ToolExecutor {
         });
         const trackMemoryPhase = provenance.agency_cycle === true &&
           typeof this.workStack?.setPhase === 'function';
+        beginEffect();
         if (trackMemoryPhase) {
           try {
             await this.workStack.setPhase(residentId, 'saving_memory', {
@@ -2527,6 +2561,7 @@ export class ToolExecutor {
         if (typeof assignedModel !== 'string' || !assignedModel.includes('/')) {
           throw new Error('Resident has no resolvable provider/model assignment; cannot request a residency lease');
         }
+        beginEffect();
         const result = await this.residencyBroker.requestResidencyLease({
           modelKey: assignedModel,
           residentId,
@@ -2565,6 +2600,7 @@ export class ToolExecutor {
         // occur and must not be journaled as a possible House mutation.
         let result;
         try {
+          beginEffect();
           result = await this.residencyBroker.prepareResidentModelHandoff({
             residentId, fromModel: assignedModel, model: args.model || null,
             requiredCapabilities: args.required_capabilities || [],
@@ -2627,9 +2663,11 @@ export class ToolExecutor {
         data = attachSharedDirectory(await workspaceTools.listRecentChanges(args));
       } else if (capability === 'house_workspace_write') {
         if (!workspaceTools?.write) throw new Error('Workspace write access is not configured');
+        beginEffect();
         data = attachSharedDirectory(await workspaceTools.write(args));
       } else if (capability === 'house_workspace_write_markdown') {
         if (!workspaceTools?.writeMarkdown) throw new Error('Markdown workspace write access is not configured');
+        beginEffect();
         data = attachSharedDirectory(await workspaceTools.writeMarkdown(args));
       } else if (capability === 'house_list_capabilities') {
         // Distinguish tools the resident can invoke from services House
@@ -2726,6 +2764,7 @@ export class ToolExecutor {
         optionalText(args, 'description');
         optionalText(args, 'rationale');
         validatePriority(args);
+        beginEffect();
         data = this.storage.createGoal({
           resident_id: residentId, title: args.title.trim(),
           description: args.description || '', rationale: args.rationale || null,
@@ -2745,6 +2784,7 @@ export class ToolExecutor {
           const goal = this.storage.getGoal(args.goal_id);
           if (!goal || goal.resident_id !== residentId) throw new Error('Goal not found for this resident');
         }
+        beginEffect();
         data = this.storage.createTask({
           resident_id: residentId, goal_id: args.goal_id || null,
           title: args.title.trim(), description: args.description || '',
@@ -2763,6 +2803,7 @@ export class ToolExecutor {
         for (const key of ['status', 'next_action', 'priority', 'description']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
+        beginEffect();
         data = this.storage.updateTask(args.task_id, updates);
       } else if (capability === 'house_list_checkpoints') {
         data = this.storage.listWorkCheckpoints(residentId, { status: args.status, limit: 50 });
@@ -2806,6 +2847,7 @@ export class ToolExecutor {
           }
         }
         const sourceTurnId = typeof provenance.turn_id === 'string' ? provenance.turn_id : null;
+        beginEffect();
         data = this.storage.createWorkCheckpoint({
           ...args,
           resident_id: residentId,
@@ -2831,6 +2873,7 @@ export class ToolExecutor {
         for (const key of ['intent', 'completed_steps', 'findings', 'unresolved_questions', 'next_action', 'status']) {
           if (args[key] !== undefined) updates[key] = args[key];
         }
+        beginEffect();
         if (provenance.house_native_runtime === true) {
           if (typeof provenance.turn_id !== 'string' || !provenance.turn_id ||
               typeof provenance.call_id !== 'string' || !provenance.call_id ||
@@ -2874,9 +2917,14 @@ export class ToolExecutor {
           });
         } else if (args.action === 'update') {
           const { action: _action, ...profile } = args;
-          data = this.socialService.updateOwnProfile(actor, profile);
+          beginEffect();
+          try { data = this.socialService.updateOwnProfile(actor, profile); }
+          catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
         } else {
-          throw new Error('Social profile action must be get, update, or discover');
+          throw markNotExecuted(new Error('Social profile action must be get, update, or discover'));
         }
       } else if (capability === 'house_social_contacts') {
         if (!this.socialService) throw new Error('House social service is unavailable');
@@ -2884,11 +2932,16 @@ export class ToolExecutor {
         const target = () => {
           if (!['user', 'resident'].includes(args.other_actor_kind) ||
               typeof args.other_actor_id !== 'string' || !args.other_actor_id.trim()) {
-            throw new Error('A target actor kind and ID are required');
+            throw markNotExecuted(new Error('A target actor kind and ID are required'));
           }
           return { kind: args.other_actor_kind, id: args.other_actor_id };
         };
-        switch (args.action) {
+        const contactActions = new Set(['get_overview', 'list_contacts', 'list_requests', 'list_blocks', 'send_request', 'accept_request', 'decline_request', 'withdraw_request', 'remove_contact', 'block', 'unblock', 'set_preferences']);
+        if (!contactActions.has(args.action)) throw markNotExecuted(new Error('Unsupported House social contacts action'));
+        if (['send_request', 'remove_contact', 'block', 'unblock'].includes(args.action)) target();
+        if (!isReadOnlyCapabilityAction(capability, args)) beginEffect();
+        try {
+          switch (args.action) {
           case 'get_overview':
             data = this.socialService.getContactOverview(actor, {
               limit: args.limit ?? 20,
@@ -2936,7 +2989,11 @@ export class ToolExecutor {
             });
             break;
           default:
-            throw new Error('Unsupported House social contacts action');
+            throw markNotExecuted(new Error('Unsupported House social contacts action'));
+          }
+        } catch (error) {
+          if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+          throw error;
         }
       } else if (capability === 'house_social_messages') {
         if (!this.socialService) throw new Error('House social service is unavailable');
@@ -2944,11 +3001,23 @@ export class ToolExecutor {
         const target = () => {
           if (!['user', 'resident'].includes(args.other_actor_kind) ||
               typeof args.other_actor_id !== 'string' || !args.other_actor_id.trim()) {
-            throw new Error('A target actor kind and ID are required');
+            throw markNotExecuted(new Error('A target actor kind and ID are required'));
           }
           return { kind: args.other_actor_kind, id: args.other_actor_id };
         };
-        switch (args.action) {
+        const messageActions = new Set(['get_inbox', 'get_preferences', 'set_preferences', 'list_mutes', 'mute_actor', 'unmute_actor', 'mute_conversation', 'unmute_conversation', 'list_requests', 'send_request', 'accept_request', 'decline_request', 'withdraw_request', 'list_conversations', 'list_messages', 'send_message']);
+        if (!messageActions.has(args.action)) throw markNotExecuted(new Error('Unsupported House social messages action'));
+        if (['mute_actor', 'unmute_actor', 'send_request'].includes(args.action)) target();
+        if (args.action === 'send_message') {
+          const messageId = typeof args.message_id === 'string' && args.message_id.trim() ? args.message_id : provenance.call_id;
+          if (typeof messageId !== 'string' || !messageId.trim()) throw markNotExecuted(new Error('A stable message ID is required for retry-safe direct messaging'));
+          if (typeof this.storage.getServerInstance?.()?.api?.sendSocialDirectMessage !== 'function') {
+            throw markNotExecuted(new Error('House durable direct-message delivery is unavailable'));
+          }
+        }
+        if (!isReadOnlyCapabilityAction(capability, args)) beginEffect();
+        try {
+          switch (args.action) {
           case 'get_inbox':
             data = this.socialService.getMessageInbox(actor, {
               limit: args.limit ?? 20,
@@ -3011,36 +3080,55 @@ export class ToolExecutor {
             const messageId = typeof args.message_id === 'string' && args.message_id.trim()
               ? args.message_id : provenance.call_id;
             if (typeof messageId !== 'string' || !messageId.trim()) {
-              throw new Error('A stable message ID is required for retry-safe direct messaging');
+              throw markNotExecuted(new Error('A stable message ID is required for retry-safe direct messaging'));
             }
             const houseApi = this.storage.getServerInstance?.()?.api;
             if (typeof houseApi?.sendSocialDirectMessage !== 'function') {
-              throw new Error('House durable direct-message delivery is unavailable');
+              throw markNotExecuted(new Error('House durable direct-message delivery is unavailable'));
             }
-            const result = await houseApi.sendSocialDirectMessage(actor, args.conversation_id, {
-              content: args.content,
-              id: messageId,
-            });
-            if (!result?.success) throw new Error(result?.error || 'House direct-message delivery failed');
+            let result;
+            try {
+              result = await houseApi.sendSocialDirectMessage(actor, args.conversation_id, {
+                content: args.content,
+                id: messageId,
+              });
+            } catch (error) {
+              if (error && typeof error === 'object' && error.not_executed !== true) {
+                error.effect_outcome_uncertain = true;
+              }
+              throw error;
+            }
+            if (!result?.success) {
+              const error = new Error(result?.error || 'House direct-message delivery failed');
+              if (result?.not_executed === true) markNotExecuted(error);
+              else error.effect_outcome_uncertain = true;
+              throw error;
+            }
             data = result.data;
             break;
           }
           default:
-            throw new Error('Unsupported House social messages action');
+            throw markNotExecuted(new Error('Unsupported House social messages action'));
+          }
+        } catch (error) {
+          if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+          throw error;
         }
       } else if (capability === 'house_propose_color_palette') {
+        beginEffect();
         data = proposeResidentPalette(this.storage, residentId, args);
       } else if (capability === 'house_propose_tool') {
         if (!this.toolRegistry || typeof this.toolRegistry.createToolProposal !== 'function') {
           throw new Error('House tool proposal service is unavailable');
         }
+        beginEffect();
         data = await this.toolRegistry.createToolProposal(residentId, args);
       } else {
         throw new Error(`Unsupported resident capability: ${capability}`);
       }
 
       recordActivity('tool_result', 'succeeded', `Resident capability ${capability} completed`);
-      houseDebug.log(capabilityDebugCategory, 'capability_finished', { capability, resident_id: residentId, success: true, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
+      houseDebug.log(capabilityDebugCategory, 'capability_finished', { capability, resident_id: residentId, success: true, effect_started: effectStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       const runtimeControl = capability === 'house_rest' ? Object.freeze({
         action: 'terminal',
         response: 'I have recorded my decision to rest. I will remain inactive until a new House event wakes me.',
@@ -3094,13 +3182,13 @@ export class ToolExecutor {
           });
         }
       }
-      houseDebug.error(capabilityDebugCategory, 'capability_failed', error, { capability, resident_id: residentId, executed: executionStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
+      houseDebug.error(capabilityDebugCategory, 'capability_failed', error, { capability, resident_id: residentId, effect_started: effectStarted, elapsed_ms: Date.now() - capabilityDebugStartedAt });
       recordActivity('tool_result', 'failed', `Resident capability ${capability} failed`, { error: error.message });
       return {
         success: false,
         error: error.message,
         ...(error?.houseResult ? { data: error.houseResult } : {}),
-        ...(!executionStarted || error?.not_executed === true ? { not_executed: true } : {}),
+        ...(!effectStarted || error?.not_executed === true ? { not_executed: true } : {}),
       };
     }
   }

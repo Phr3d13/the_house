@@ -6,6 +6,11 @@ const REQUEST_POLICIES = new Set(['open', 'contacts_only', 'closed']);
 const REQUEST_STATUSES = new Set(['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired']);
 const DEFAULT_REQUEST_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 
+function markNotExecuted(error) {
+  if (error && typeof error === 'object') error.not_executed = true;
+  return error;
+}
+
 function socialDeliveryStatus(status, dispatchState, error) {
   if (!status) return null;
   if (status === 'pending') return 'queued';
@@ -93,7 +98,8 @@ export class HouseSocialService {
       this.#createNotificationForEvent(event);
       events.push(event);
     };
-    db.exec('BEGIN IMMEDIATE');
+    try { db.exec('BEGIN IMMEDIATE'); }
+    catch (error) { throw markNotExecuted(error); }
     try {
       const result = operation(recordEvent);
       db.exec('COMMIT');
@@ -111,7 +117,10 @@ export class HouseSocialService {
       }
       return result;
     } catch (error) {
-      try { db.exec('ROLLBACK'); } catch { /* transaction may already be closed */ }
+      let rollbackConfirmed = false;
+      try { db.exec('ROLLBACK'); rollbackConfirmed = true; } catch { /* transaction may already be closed */ }
+      if (rollbackConfirmed) markNotExecuted(error);
+      else if (error && typeof error === 'object') error.effect_outcome_uncertain = true;
       throw error;
     }
   }
@@ -1547,18 +1556,26 @@ export class HouseSocialService {
   }
 
   sendDirectMessage(actorInput, conversationId, content, messageId = null) {
-    const actor = this.#normalizeMessageActor(actorInput);
-    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
-    if (typeof content !== 'string' || !content.trim() || content.length > 8000) throw new TypeError('Direct message content must contain 1-8000 characters');
-    if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) throw new TypeError('A stable direct message ID is required');
-    const recipient = this.getDirectCounterpart(actor, conversationId);
-    const existing = this.storage.getConversationMessage(messageId);
-    if (existing) {
-      if (existing.conversation_id === conversationId && existing.content === content.trim() &&
-          existing.metadata?.sender?.kind === actor.kind && existing.metadata?.sender?.id === actor.id) {
-        return { duplicate: true, message: existing, recipient, conversation_id: conversationId };
+    let actor;
+    let recipient;
+    let existing;
+    try {
+      actor = this.#normalizeMessageActor(actorInput);
+      if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
+      if (typeof content !== 'string' || !content.trim() || content.length > 8000) throw new TypeError('Direct message content must contain 1-8000 characters');
+      if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) throw new TypeError('A stable direct message ID is required');
+      recipient = this.getDirectCounterpart(actor, conversationId);
+      existing = this.storage.getConversationMessage(messageId);
+      if (existing) {
+        if (existing.conversation_id === conversationId && existing.content === content.trim() &&
+            existing.metadata?.sender?.kind === actor.kind && existing.metadata?.sender?.id === actor.id) {
+          return { duplicate: true, message: existing, recipient, conversation_id: conversationId };
+        }
+        throw new Error('Direct message ID was already used for different content');
       }
-      throw new Error('Direct message ID was already used for different content');
+    } catch (error) {
+      if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+      throw error;
     }
     if (recipient.kind === 'resident') {
       return {

@@ -8,7 +8,7 @@ import {
  * is proven never to have created a House turn. This is an audited no-op
  * reconciliation, not a general-purpose checkpoint cleanup rule.
  */
-export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, lifecycle) {
+export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, lifecycle, { onEffect = null } = {}) {
   if (!storage || typeof residentId !== 'string' || !residentId ||
       typeof storage.listWorkCheckpoints !== 'function' ||
       typeof storage.getConversationTurnByIdempotencyKey !== 'function' ||
@@ -134,6 +134,7 @@ export function reconcileOrphanedAutoResumeCheckpoints(storage, residentId, life
       ? checkpoint.completed_steps.slice() : [];
     if (!completedSteps.includes(auditLine)) completedSteps.push(auditLine);
     try {
+      onEffect?.();
       const updated = storage.updateWorkCheckpoint(checkpoint.id, {
         status: 'abandoned',
         next_action: null,
