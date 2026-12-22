@@ -6055,13 +6055,6 @@ export class HouseAPI {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
         : null;
-      if (['completed', 'failed'].includes(turn.status)) {
-        await wakeRestingResidentAfterHumanTurn({
-          responseStatus: turn.status,
-          assistantMessageId: assistantMessage?.id || null,
-          assistantResponse: assistantMessage?.content || '',
-        });
-      }
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -6090,15 +6083,6 @@ export class HouseAPI {
       }
     }
     if (!started.started) {
-      if (['completed', 'failed'].includes(started.turn?.status)) {
-        const assistantMessage = started.turn?.assistant_message_id
-          ? this.storage.getConversationMessage(started.turn.assistant_message_id) : null;
-        await wakeRestingResidentAfterHumanTurn({
-          responseStatus: started.turn.status,
-          assistantMessageId: assistantMessage?.id || null,
-          assistantResponse: assistantMessage?.content || '',
-        });
-      }
       return ApiResponseSchema.parse({
         success: true,
         data: {
