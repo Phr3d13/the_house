@@ -806,6 +806,7 @@ test('scheduled dreaming reflects accumulated resident experiences and records i
   assert.equal(storage.activities[0].details.source, 'house-dreaming');
   assert.ok(result.session_id);
   assert.ok(broker.requests.every(request => request.request_id.startsWith(`dreaming:resident-a:${result.session_id}:`)), 'each inference request is correlated to its dreaming session');
+  assert.ok(broker.requests.every(request => request.request_id.length <= 128), 'each inference request fits Ollama’s exact-slot status ID limit');
   const houseTurnIds = new Set(broker.requests.map(request => request.turn_id));
   assert.equal(houseTurnIds.size, 1, 'all stages share one durable House turn');
   assert.equal(storage.turnAdmissions.length, 1);
