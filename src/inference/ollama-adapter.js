@@ -540,6 +540,9 @@ export class OllamaInferenceAdapter {
     const events = (async function* () {
       streamStarted = true;
       let sequence = 1;
+      const advertisedToolNames = new Set(request.tools
+        .map(tool => tool?.function?.name)
+        .filter(name => typeof name === 'string'));
       let sawThinking = false;
       let sawContent = false;
       let firstContentAt = null;
@@ -597,9 +600,6 @@ export class OllamaInferenceAdapter {
             yield emit('activity', { kind: 'thinking' });
           }
           const text = chunk.message?.content;
-          const advertisedToolNames = new Set(request.tools
-            .map(tool => tool?.function?.name)
-            .filter(name => typeof name === 'string'));
           const recoveredQwenCalls = typeof text === 'string'
             ? parseUnadvertisedQwenHouseToolCalls(text, advertisedToolNames) : null;
           const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : text;
