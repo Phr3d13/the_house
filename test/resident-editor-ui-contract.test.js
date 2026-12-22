@@ -155,6 +155,8 @@ test('background UI refreshes preserve edits without treating passive hover as u
   assert.doesNotMatch(client, /surface\.matches\(":hover"\)/);
   assert.match(client, /const editingControl = active\.matches\(/);
   assert.match(client, /\[contenteditable='true'\]/);
+  assert.match(html, /id="paletteLibraryPopover"[^>]*data-house-hover-lock/);
+  assert.match(html, /id="managedModelSuggestions"[^>]*data-house-hover-lock/);
   assert.match(client, /selection\.anchorNode/);
   assert.match(client, /function updateHouseUiSurface\(surface, update\)/);
   assert.match(client, /deferredHouseUiUpdates\.set\(surface, update\)/);

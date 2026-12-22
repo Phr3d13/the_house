@@ -390,6 +390,3 @@ test('server resident cards show lifecycle, autonomy, and pause state to human u
   assert.match(renderer, /if \(currentAccessRole !== "user"\)/);
   assert.match(renderer, /entry\.lifecycleControls\.replaceChildren\(\)/);
 });
-
-
-
