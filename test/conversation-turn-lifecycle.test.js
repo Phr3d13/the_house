@@ -702,6 +702,120 @@ test('owner conversation preserves follow-through when it interrupts a claimed w
   assert.equal(continuation.payload.reason, 'owner_turn_completed');
 });
 
+test('a new owner message wakes a resident who was already in legacy resident rest', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', { ...current, enabled: true, next_wake_at: null });
+  const wakeRequests = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() { return { content: 'I have heard you and answered.' }; },
+    },
+    autonomyScheduler: {
+      wakeResident(residentId, options) { wakeRequests.push({ residentId, options }); return true; },
+    },
+  });
+
+  // Simulate a resident already persisted in the old open-ended rest shape:
+  // asleep + resident_rest, without depending on a post-fix rest write.
+  await api.workStack.setMode('resident-turn-test', 'asleep', 'resident_rest', { allowPending: true });
+  assert.equal(api.workStack.list('resident-turn-test').mode, 'asleep');
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please reconsider staying asleep all the time.',
+  }, { idempotency_key: 'wake-legacy-rest-owner-message', actor: { kind: 'owner' } });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.mode, 'awake', 'the new human message clears the pre-existing rest state');
+  assert.equal(lifecycle.rest_kind, null);
+  const wakeItem = lifecycle.items.find(item => item.id === `resident-message-wake:${result.data.turn.id}`);
+  assert.ok(wakeItem, 'the wake survives after the direct conversation has completed');
+  assert.equal(wakeItem.type, 'resident_message');
+  assert.equal(wakeItem.status, 'pending');
+  assert.equal(wakeItem.payload.turn_id, result.data.turn.id);
+  assert.equal(wakeRequests.at(-1).options.externalEvent, true);
+});
+
+test('a human-user message also wakes a previously resting shared resident', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', { ...current, enabled: true });
+  storage.isHouseUserAuthorizedForConversation = () => true;
+  storage.isHouseUserGrantedResident = () => true;
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() { return { content: 'I have replied to the shared user.' }; },
+    },
+  });
+  await api.workStack.setMode('resident-turn-test', 'asleep', 'resident_rest', { allowPending: true });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Could you stay available after this conversation?',
+  }, {
+    idempotency_key: 'wake-legacy-rest-shared-user',
+    actor: { kind: 'user', subjectId: 'shared-user-1' },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.mode, 'awake');
+  assert.ok(lifecycle.items.some(item =>
+    item.id === `resident-message-wake:${result.data.turn.id}` &&
+    item.type === 'resident_message' && item.status === 'pending'));
+});
+
+test('a rest choice made during the current human turn is not undone by that same message', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', { ...current, enabled: true });
+  const wakeRequests = [];
+  let api;
+  api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn(request) {
+        await api.workStack.setMode('resident-turn-test', 'asleep', 'resident_rest', {
+          allowPending: true,
+          residentChoice: true,
+          restSourceTurnId: request.turn_id,
+        });
+        return { content: 'I have answered, and I am choosing to rest now.' };
+      },
+    },
+    autonomyScheduler: {
+      wakeResident(residentId, options) { wakeRequests.push({ residentId, options }); return false; },
+    },
+  });
+  await api.workStack.setMode('resident-turn-test', 'awake', 'test_awake');
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please take a look at this.',
+  }, { idempotency_key: 'same-turn-rest-does-not-echo-wake', actor: { kind: 'owner' } });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.rest_source_turn_id, result.data.turn.id);
+  assert.equal(lifecycle.items.some(item => item.type === 'resident_message'), false,
+    'the same message must not create a second wake after the resident chose rest');
+  assert.equal(wakeRequests.at(-1).options.sourceTurnId, result.data.turn.id);
+  assert.equal(wakeRequests.at(-1).options.externalEvent, true);
+});
+
+
 test('House publishes authoritative terminal elapsed time without durable timer heartbeats', async (t) => {
   const storage = await createFixture(t);
   const events = [];
