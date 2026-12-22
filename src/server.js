@@ -4220,11 +4220,14 @@ export class HouseServer {
         if (method === 'POST') return { statusCode: 201, body: await this.api.createResident(body) };
         if (method === 'GET' && principal?.kind === 'user') {
           const rows = this.storage.listResidentsForHouseUser(principal.subjectId).map(resident => {
-            // Human users may see the scheduled-autonomy on/off state for
-            // residents explicitly shared with them. Do not expose owner-only
-            // timing, error, lifecycle, or configuration details.
-            const autonomy = this.storage.getResidentAutonomySettings?.(resident.id) || {};
-            return { ...resident, autonomy: { enabled: autonomy.enabled === true } };
+            // Only residents explicitly shared with this user reach this
+            // projection. Return coarse lifecycle, autonomy on/off, and
+            // paused/unpaused state; keep diagnostic and control details private.
+            const publicStatus = this.api.getResidentPublicStatus(resident.id);
+            return {
+              ...resident,
+              public_status: publicStatus.success ? publicStatus.data : null,
+            };
           });
           return {
             statusCode: 200,
