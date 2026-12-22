@@ -5893,7 +5893,7 @@ export class HouseAPI {
             turnCompleted: true,
             externalEvent: true,
           });
-          return false;
+          return true;
         }
         if (safetyBlocked) return false;
 
@@ -5953,6 +5953,22 @@ export class HouseAPI {
         console.warn(`[House lifecycle] Could not wake resting resident after human turn ${turn.id}: ${error.message}`);
         return false;
       }
+    };
+    // Keep the scheduler's normal terminal-turn signal separate from an
+    // external wake. It remains necessary for awake-at-arrival turns because
+    // it is also the scheduler's completion/model-release boundary.
+    const completeHumanTurnLifecycle = async (options = {}) => {
+      const restingWakeHandled = await wakeRestingResidentAfterHumanTurn(options);
+      if (!restingWakeHandled && isDirectHumanTurn) {
+        const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
+        if (autonomy.enabled === true) {
+          this.autonomyScheduler?.wakeResident?.(residentId, {
+            sourceTurnId: turn.id,
+            turnCompleted: true,
+          });
+        }
+      }
+      return restingWakeHandled;
     };
     const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
     // Preserve an already-tracked checkpoint target when a follow-through
@@ -6143,7 +6159,7 @@ export class HouseAPI {
       this.turnEventEmitters.set(turn.id, emit);
       await emit('turn.started', { user_message: userMessage });
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
-      await wakeRestingResidentAfterHumanTurn({ responseStatus: 'failed' });
+      await completeHumanTurnLifecycle({ responseStatus: 'failed' });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
         error_code: 'runtime_unavailable',
@@ -6520,7 +6536,7 @@ export class HouseAPI {
           console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
         }
       }
-      await wakeRestingResidentAfterHumanTurn({
+      await completeHumanTurnLifecycle({
         responseStatus: 'completed',
         assistantMessageId: completed.assistant_message?.id || null,
         assistantResponse: completed.assistant_message?.content || '',
@@ -6672,7 +6688,7 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
-      await wakeRestingResidentAfterHumanTurn({
+      await completeHumanTurnLifecycle({
         responseStatus: 'failed',
         retryMayHaveSideEffects: runtimeError.houseRuntimeSideEffects === true,
       });
