@@ -2105,12 +2105,14 @@ export class HouseAPI {
     const lifecycle = this.getResidentLifecycle(residentId);
     if (!lifecycle.success) return lifecycle;
     const state = lifecycle.data || {};
+    const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
 
-    // Human users receive a coarse status label only. Never include pause
-    // reasons, action summaries, autonomy settings, timing, errors, or work.
+    // Human users receive only three safe, read-only facts: the coarse
+    // lifecycle label, whether scheduled autonomy is enabled, and whether
+    // the resident is paused. Pause reasons, action summaries, schedules,
+    // diagnostics, and work records remain owner-only.
     let status = 'Unknown';
-    if (state.resident_paused) status = 'Paused';
-    else if ((state.scheduler?.inference_active || 0) > 0) status = 'Working';
+    if ((state.scheduler?.inference_active || 0) > 0) status = 'Working';
     else if ((state.scheduler?.inference_queued || 0) > 0) status = 'Queued for inference';
     else if (state.current_action) {
       status = state.phase === 'reviewing' ? 'Reviewing'
@@ -2124,7 +2126,12 @@ export class HouseAPI {
 
     return {
       success: true,
-      data: { status },
+      data: {
+        status,
+        autonomy_enabled: autonomy.enabled === true,
+        paused: state.resident_paused === true ||
+          state.owner_paused === true || state.system_paused === true,
+      },
       timestamp: new Date().toISOString(),
     };
   }
