@@ -607,7 +607,9 @@ export class ResidentSpaces {
 
   async update({ scope = 'personal', residentId, item_id, ...updates }) {
     const id = validateId(item_id, 'item ID');
-    const existing = await this.read({ scope, residentId, item_id: id });
+    let existing;
+    try { existing = await this.read({ scope, residentId, item_id: id }); }
+    catch (error) { throw markNotExecuted(error); }
     if (!existing) throw markNotExecuted(new Error('Space item not found'));
     if (scope === 'house' && existing.created_by_resident_id !== residentId) {
       throw markNotExecuted(new Error('Only the House Space item creator may modify this item'));
@@ -616,14 +618,17 @@ export class ResidentSpaces {
       const safeResidentId = validateId(residentId, 'resident ID');
       return this.#withEphemeralLock(safeResidentId, async () => {
         const file = path.join(this.ephemeralRoot, safeResidentId, `${id}.json`);
-        const raw = await fs.readFile(file, 'utf8');
+        let raw;
+        try { raw = await fs.readFile(file, 'utf8'); }
+        catch (error) { throw markNotExecuted(error); }
         const parsed = this.#readEphemeralItem(raw, safeResidentId, id);
-        if (!parsed || parsed.expiresAtMs <= this.#nowMs()) throw new Error('Space item not found');
-        const normalized = validateItem({
+        if (!parsed || parsed.expiresAtMs <= this.#nowMs()) throw markNotExecuted(new Error('Space item not found'));
+        let normalized;
+        try { normalized = validateItem({
           title: updates.title ?? parsed.item.title,
           content: updates.content ?? parsed.item.content,
           tags: updates.tags ?? parsed.item.tags,
-        });
+        }); } catch (error) { throw markNotExecuted(error); }
         const item = {
           ...parsed.item, title: normalized.title, content: normalized.content, tags: normalized.tags,
           description: updates.description === undefined ? parsed.item.description : String(updates.description).slice(0, 2000),
@@ -633,11 +638,12 @@ export class ResidentSpaces {
         return { ...item, git_versioned: false };
       });
     }
-    const normalized = validateItem({
+    let normalized;
+    try { normalized = validateItem({
       title: updates.title ?? existing.title,
       content: updates.content ?? existing.content,
       tags: updates.tags ?? existing.tags,
-    });
+    }); } catch (error) { throw markNotExecuted(error); }
     const item = {
       ...existing, title: normalized.title, content: normalized.content, tags: normalized.tags,
       description: updates.description === undefined ? existing.description : String(updates.description).slice(0, 2000),
@@ -656,7 +662,9 @@ export class ResidentSpaces {
 
   async delete({ scope = 'personal', residentId, item_id }) {
     const id = validateId(item_id, 'item ID');
-    const existing = await this.read({ scope, residentId, item_id: id });
+    let existing;
+    try { existing = await this.read({ scope, residentId, item_id: id }); }
+    catch (error) { throw markNotExecuted(error); }
     if (!existing) return { deleted: false };
     if (scope === 'house' && existing.created_by_resident_id !== residentId) {
       throw markNotExecuted(new Error('Only the House Space item creator may delete this item'));
@@ -667,9 +675,10 @@ export class ResidentSpaces {
         const file = path.join(this.ephemeralRoot, safeResidentId, `${id}.json`);
         let info;
         try { info = await fs.lstat(file); }
-        catch (error) { if (error.code === 'ENOENT') return { deleted: false }; throw error; }
-        if (info.isSymbolicLink() || !info.isFile()) throw new Error('Disposable scratch path is not a regular file');
-        const raw = await fs.readFile(file, 'utf8');
+        catch (error) { if (error.code === 'ENOENT') return { deleted: false }; throw markNotExecuted(error); }
+        if (info.isSymbolicLink() || !info.isFile()) throw markNotExecuted(new Error('Disposable scratch path is not a regular file'));
+        let raw;
+        try { raw = await fs.readFile(file, 'utf8'); } catch (error) { throw markNotExecuted(error); }
         if (!this.#readEphemeralItem(raw, safeResidentId, id)) return { deleted: false };
         await fs.unlink(file);
         return { deleted: true, git_versioned: false };
@@ -727,7 +736,9 @@ export class ResidentSpaces {
   }
 
   async publish({ residentId, item_id }) {
-    const source = await this.read({ scope: 'personal', residentId, item_id });
+    let source;
+    try { source = await this.read({ scope: 'personal', residentId, item_id }); }
+    catch (error) { throw markNotExecuted(error); }
     if (!source) throw markNotExecuted(new Error('Personal Space item not found'));
     return this.create({
       scope: 'house', residentId, kind: source.kind, title: source.title, description: source.description,
