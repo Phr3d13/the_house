@@ -4,6 +4,7 @@ import { normalizeInferenceRequest } from '../src/inference/contract.js';
 import { OllamaInferenceAdapter } from '../src/inference/ollama-adapter.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { ModelResidencyManager } from '../src/inference/model-residency-manager.js';
+import { ModelSpaceInferenceAdapter } from '../src/model-space/inference-adapter.js';
 
 const image = 'data:image/png;base64,aGVsbG8=';
 
@@ -174,4 +175,21 @@ test('House broker refuses a vision handoff when warm residency capacity is exha
     model: { provider_id: 'ollama', model_id: 'qwen3-coder-next:latest' },
     requiresTools: true,
   }), /denied by House residency policy: warm_lease_capacity_reached/);
+});
+
+
+test('Model Space vision discovery includes only models that declare vision', async () => {
+  const registry = {
+    findSessionForModel: () => null,
+    listAvailableRemoteModels: async () => [
+      { provider_id: 'model-space', model_id: 'text-model', capabilities: ['completion', 'tools'] },
+      { provider_id: 'model-space', model_id: 'vision-model', capabilities: ['completion', 'vision'] },
+      { provider_id: 'model-space', model_id: 'unknown-model', capabilities: [] },
+    ],
+  };
+  const adapter = new ModelSpaceInferenceAdapter({ registry });
+  assert.deepEqual(
+    (await adapter.listModelsWithCapabilities()).map(model => model.model_id),
+    ['vision-model'],
+  );
 });

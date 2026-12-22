@@ -2,13 +2,17 @@
 
 ## Default test suite
 
-Run `npm test` to execute every maintained `*.test.js` file found recursively under `test/`. `scripts/run-tests.js` discovers these files automatically and runs them serially. The reported test count is the number of individual test cases, not the number of test files.
+Run `npm test` to execute every maintained `*.test.js` file found recursively under `test/`. `scripts/run-tests.js` discovers these files automatically and runs them with two concurrent Node test workers by default (`HOUSE_TEST_CONCURRENCY` can adjust this). The reported test count is the number of individual test cases, not the number of test files.
 
 The runner sets `HOUSE_INFERENCE_MODE=external` and `HOUSE_TEST_RUN=1`. This keeps the test suite from starting or stopping a developer's live inference daemon. Tests should use isolated temporary data and injected/fake adapters; they should not depend on the user's running House instance or a live Ollama model.
 
 ## Finding slow tests
 
-Run `npm run test:timings` to execute the same default suite, in the same serial order, with Node's spec reporter. It adds elapsed times to individual test results so slow cases are visible. It does not run a second suite or change test concurrency. The ordinary `npm test` output and behavior remain unchanged.
+Run `npm run test:timings` to execute the same default suite with Node's spec reporter. It adds elapsed times to individual test results so slow cases are visible. It does not run a second suite or change the configured test concurrency. The ordinary `npm test` output and behavior remain unchanged.
+
+## Manual UI and platform acceptance
+
+`MANUAL_ACCEPTANCE_CHECKLIST.md` records visual and platform checks that are intentionally not run on every CI change. Use it for browser-level presentation checks, resident import/export flows, and a real HTTPS listener smoke test.
 
 ## Manual integration scripts
 
