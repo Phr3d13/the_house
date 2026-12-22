@@ -524,7 +524,14 @@ function houseUiSurfaceIsInUse(surface) {
         surface.querySelector("[data-house-hover-lock]:hover")) return true;
 
     const active = document.activeElement;
-    if (active && (active === surface || surface.contains(active))) return true;
+    if (active && (active === surface || surface.contains(active))) {
+        const editingControl = active.matches(
+            "input, textarea, select, [contenteditable='true'], [role='combobox'], [role='listbox']",
+        );
+        const focusedPopover = active.closest?.("[data-house-hover-lock]");
+        if (editingControl || (focusedPopover &&
+            (focusedPopover === surface || surface.contains(focusedPopover)))) return true;
+    }
 
     const selection = window.getSelection?.();
     if (selection && !selection.isCollapsed) {
