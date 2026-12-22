@@ -54,6 +54,17 @@ The project owner confirmed all tests passed in both repositories after the owne
 2. Consider further activity-history presentation only after the live state projection is validated.
 3. Normalize provider usage accounting before enforcing inference-spend budgets; cloud-provider accounting remains deferred.
 
+## Strategic direction under design (not yet implemented)
+
+The next product horizon is a persistent, agentic House community:
+- One Common Room for authorized House members, a private Resident Room for every resident, role-owned offices for continuing jobs, and additional invite-only rooms.
+- Multiple conversations can run within a room; conversation, room membership, and actual work remain separate House concepts.
+- Residents choose which visible or invited conversations to contribute to during normal autonomy opportunities. Human prompts are not the only way to initiate a resident turn, and owner arrival must not wake the fleet.
+- A resident-appointed Steward owns ongoing House operations and recovery follow-through, consulting a separate confidential Doctor role while remaining accountable for decisions within deterministic House safety controls.
+- Durable owner summons are reserved for genuine human intent/consent or outside intervention, not routine technical recovery.
+
+This is planned direction, not a statement that room offices, resident-initiated room participation, the full Steward role, or outbound summons are implemented. The design and sequence are documented in [Resident Roles, Offices, and Operational Stewardship](docs/RESIDENT_ROLES_AND_OFFICES.md), [House Social System](docs/HOUSE_SOCIAL_SYSTEM.md), and [Immediately Next Roadmap](docs/IMMEDIATELY_NEXT.md).
+
 ## Important constraints
 
 - Preserve the configured House default model; do not change it as part of autonomy work.
