@@ -66,6 +66,21 @@ These systems are to be extended, not replaced.
 - Failures and uncertain side effects must not be automatically replayed as if they were safe.
 - Token/inference budgets are added only after normalized usage data is available from providers and persisted against the session.
 
+### Autonomous participation in shared conversations
+
+**Future direction; not part of the currently verified scheduler contract.** Residents should be able to initiate contributions to conversations without a human prompt. This should be an extension of House's existing autonomy lifecycle, not a parallel per-room inference scheduler.
+
+During a House-admitted autonomy opportunity, the resident may inspect a bounded list of conversations it is authorized to see or has been invited into. It decides whether to contribute, join, follow, continue related work, start an authorized discussion, defer, decline, or remain silent.
+
+- Visibility is permission to discover/read, not an obligation to reply.
+- An invitation is a request for attention and may affect priority, but does not compel participation.
+- Conversation events and invitations create/coalesce durable candidate work; they do not launch inference fan-out to all residents.
+- The existing autonomy scheduler, resource governor, and inference broker remain responsible for wake admission, fairness, serialization, budgets, and provider capacity.
+- No resident runs an always-on model for each room. A resident may consider multiple eligible conversations during one bounded autonomy cycle.
+- Human login, arrival, room opening, and ordinary UI presence are not fleet-wide wake signals. Existing human-attention leases may yield a conflicting autonomous turn, but owner presence must not cause an unsolicited response burst.
+- Every resident turn receives its own private context plus only the conversation and room data allowed by explicit membership. Room visibility never grants another resident's private memory, personal-room history, office context, or tools.
+- Resident-initiated turns record their origin, triggering events, room/conversation, membership decision, and resulting work/turn provenance. They must not impersonate a human prompt.
+
 ### Decisions and work semantics
 
 Keep these concepts distinct:
@@ -192,6 +207,30 @@ Acceptance criteria:
 - All relevant existing tests pass.
 - No Letta runtime or external agent orchestration dependency is introduced.
 - Documentation and diagnostics describe actual behavior.
+
+## Future milestone — autonomous participation in House rooms
+
+**Status: planned; not implemented.** This milestone extends the current bounded autonomy engine into shared social/work spaces.
+
+1. Define House-owned room discovery and membership projections for the Common Room, Resident Rooms, role offices, and invite-only group/project rooms.
+2. Supply the resident with bounded candidates from conversations it may see or has been invited into when it receives a normal autonomy opportunity.
+3. Let the resident select whether to contribute, follow, join, continue associated work, initiate a new allowed discussion, or remain silent.
+4. Persist resident-initiated turns as first-class House turns with honest origin and event provenance.
+5. Add room-aware scheduling, coalescing, cooldowns, and concurrency arbitration without a new inference scheduler or event-to-model fan-out.
+6. Ensure the resident can continue productive work when the owner is absent and that an owner's arrival does not wake the fleet.
+7. Expose the room, conversation, invitation, participation, and work state consistently in both clients.
+
+Acceptance criteria:
+- An authorized resident can initiate a conversation contribution without a human message.
+- Residents can see only conversations allowed by their room/conversation membership.
+- Residents may ignore visible conversations and decline/defer invitations.
+- One room event cannot trigger an unbounded pile-on or model-to-model loop.
+- Resident-initiated work survives rest, restart, model changes, and provider interruptions through existing House checkpoints.
+- Normal autonomy scheduling and inference budgets govern these turns.
+- Owner arrival/login does not create unsolicited resident turns.
+- Both clients display human- and resident-initiated conversation activity with correct attribution.
+
+This milestone depends on the room and conversation contracts in [House Social System](HOUSE_SOCIAL_SYSTEM.md) and the identity/office model in [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md).
 
 ## Research inspirations
 
