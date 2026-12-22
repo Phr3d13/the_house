@@ -444,14 +444,17 @@ export function buildHouseResidentContext({
   const snapshotGoalId = typeof workPayload.goal_id === 'string' &&
       storage.getGoal?.(workPayload.goal_id)?.resident_id === residentId
     ? workPayload.goal_id : null;
+  // Semantic snapshots bridge an explicitly scoped work continuation. A
+  // conversation ID alone is too broad: one chat can contain several unrelated
+  // subjects, and a work-run snapshot must not become ambient chat context.
   const snapshotScope = workRunId
     ? { work_run_id: workRunId }
     : recoveryCheckpointId && storage.getWorkCheckpoint?.(recoveryCheckpointId)?.resident_id === residentId
       ? { checkpoint_id: recoveryCheckpointId }
       : snapshotTaskId ? { task_id: snapshotTaskId }
         : snapshotGoalId ? { goal_id: snapshotGoalId }
-          : { conversation_id: conversation.id };
-  const storedContinuitySnapshot = typeof storage.getApplicableResidentSnapshot === 'function'
+          : null;
+  const storedContinuitySnapshot = snapshotScope && typeof storage.getApplicableResidentSnapshot === 'function'
     ? storage.getApplicableResidentSnapshot(residentId, snapshotScope)
     : null;
   const continuitySnapshot = storedContinuitySnapshot ? Object.freeze({
