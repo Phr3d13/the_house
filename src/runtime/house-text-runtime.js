@@ -1512,7 +1512,16 @@ export class HouseTextResidentRuntime {
         // Never accept a capability that was not included in the exact
         // inference invocation which emitted the call. Newly discovered tools
         // become callable only on a subsequent inference invocation.
-        const error = `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
+        const unpickedCategory = catalogMode &&
+          availableCapabilities.includes(call.name) &&
+          !getLoadedCapabilityNames().includes(call.name)
+          ? Object.entries(HOUSE_TOOL_CATEGORIES).find(([, category]) =>
+              category.tools.includes(call.name)
+            )?.[0] || null
+          : null;
+        const error = unpickedCategory
+          ? `House did not execute ${call.name} because it is enabled but not picked up. Call house_tool_catalog with action="pick_up_category" and category="${unpickedCategory}", then retry the tool on the next inference step.`
+          : `Unsupported House capability: ${call.name}. Use only the exact capability names exposed in this turn.`;
         await reportEvent('tool.call.status', {
           call_id: call.id, capability: call.name, status: 'not_executed', error,
         });
