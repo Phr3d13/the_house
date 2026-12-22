@@ -773,6 +773,41 @@ test('a human-user message also wakes a previously resting shared resident', asy
     item.type === 'resident_message' && item.status === 'pending'));
 });
 
+
+test('a failed human reply still wakes a previously resting resident without overriding safety holds', async t => {
+  const storage = await createFixture(t);
+  const current = storage.getResidentAutonomySettings('resident-turn-test');
+  storage.updateResidentAutonomySettings('resident-turn-test', { ...current, enabled: true });
+  const wakeRequests = [];
+  const api = new HouseAPI(storage, {
+    runtime: {
+      adapterId: 'test-adapter',
+      activeSessions: new Map([['resident-turn-test', {}]]),
+      async executeTurn() { throw new Error('Transient response failure'); },
+    },
+    autonomyScheduler: {
+      wakeResident(residentId, options) { wakeRequests.push({ residentId, options }); return true; },
+    },
+  });
+  await api.workStack.setMode('resident-turn-test', 'asleep', 'resident_rest', { allowPending: true });
+
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    role: 'user',
+    content: 'Please come back and continue participating.',
+  }, { idempotency_key: 'wake-after-failed-owner-reply', actor: { kind: 'owner' } });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'failed');
+  const lifecycle = api.workStack.list('resident-turn-test');
+  assert.equal(lifecycle.mode, 'awake');
+  assert.ok(lifecycle.items.some(item =>
+    item.id === `resident-message-wake:${result.data.turn.id}` &&
+    item.type === 'resident_message' && item.status === 'pending' &&
+    item.payload.response_status === 'failed'));
+  assert.equal(wakeRequests.at(-1).options.externalEvent, true);
+});
+
+
 test('a rest choice made during the current human turn is not undone by that same message', async t => {
   const storage = await createFixture(t);
   const current = storage.getResidentAutonomySettings('resident-turn-test');
