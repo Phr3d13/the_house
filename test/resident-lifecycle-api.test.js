@@ -126,6 +126,26 @@ test('owner can explicitly wake a resident from a pre-existing open-ended rest s
 });
 
 
+
+test('owner wake does not bypass an owner pause or House safety hold', async () => {
+  const fixture = makeDoctorPagerFixture();
+  const api = new HouseAPI(fixture.storage);
+  await api.workStack.setOwnerPaused('doctor-a', true, 'owner maintenance');
+
+  const ownerPaused = await api.controlResidentLifecycle('doctor-a', { action: 'wake' });
+  assert.equal(ownerPaused.success, false);
+  assert.equal(ownerPaused.code, 'RESIDENT_PAUSED');
+  assert.equal(api.workStack.list('doctor-a').owner_paused, true);
+
+  await api.workStack.setOwnerPaused('doctor-a', false, 'owner maintenance complete');
+  await api.workStack.setMode('doctor-a', 'asleep', 'provider_outcome_uncertain', { allowPending: true });
+  const safetyHeld = await api.controlResidentLifecycle('doctor-a', { action: 'wake' });
+  assert.equal(safetyHeld.success, false);
+  assert.equal(safetyHeld.code, 'PROVIDER_OUTCOME_UNCERTAIN');
+  assert.equal(api.workStack.list('doctor-a').system_paused, true);
+});
+
+
 test('owner pause and stop do not page the Doctor or create system incidents', async () => {
   const fixture = makeDoctorPagerFixture({ appointedDoctors: ['doctor-a'] });
   const api = new HouseAPI(fixture.storage);
