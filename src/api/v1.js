@@ -5552,6 +5552,9 @@ export class HouseAPI {
     }
 
     const actor = options.actor || null;
+    const isDirectHumanTurn = role === 'user' &&
+      (!actor || ['owner', 'user'].includes(actor.kind)) &&
+      options.runtime_options?.agencyCycle !== true;
     const isSocialDirect = conversation.kind === 'social_direct';
     let socialSender = null;
     if (isSocialDirect) {
@@ -5857,6 +5860,64 @@ export class HouseAPI {
     // message arrived. A safely-yielding slice remains the original queued work
     // item, so do not manufacture a second follow-through item for it.
     const lifecycleAtOwnerMessage = this.workStack?.list?.(residentId) || null;
+    const wakeRestingResidentAfterHumanTurn = async ({
+      responseStatus = 'completed',
+      assistantMessageId = null,
+      assistantResponse = '',
+      retryMayHaveSideEffects = false,
+    } = {}) => {
+      if (!isDirectHumanTurn || lifecycleAtOwnerMessage?.mode !== 'asleep' || !this.workStack) {
+        return false;
+      }
+      try {
+        const current = this.workStack.list(residentId);
+        const sameTurnRest = current.mode === 'asleep' &&
+          (current.rest_kind === 'resident_choice' || current.reason === 'resident_rest') &&
+          current.rest_source_turn_id === turn.id;
+        const safetyBlocked = isResidentPaused(current) ||
+          SYSTEM_PAUSE_REASONS.has(current.reason);
+        if (sameTurnRest || safetyBlocked) return false;
+
+        if (current.mode === 'asleep') {
+          const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
+          if (autonomy.enabled === true) {
+            await this.workStack.enqueue(residentId, {
+              id: `resident-message-wake:${turn.id}`,
+              type: 'resident_message',
+              source_id: turn.id,
+              payload: {
+                reason: 'human_message_woke_resting_resident',
+                response_status: responseStatus,
+                conversation_id,
+                turn_id: turn.id,
+                message_id: userMessage.id,
+                content: String(content || '').slice(0, 8000),
+                has_images: Boolean(images?.length),
+                assistant_message_id: assistantMessageId,
+                assistant_response: String(assistantResponse || '').slice(0, 6000),
+                retry_may_have_side_effects: retryMayHaveSideEffects === true,
+              },
+            });
+          } else {
+            const awake = await this.workStack.setMode(residentId, 'awake', 'human_message_wake');
+            if (!awake?.success) return false;
+          }
+        }
+
+        // The wake intent is either durably queued above or the resident is
+        // already awake. Scheduler notification may be deferred by an active
+        // human-attention lease; the durable awake/work state survives that gap.
+        this.autonomyScheduler?.wakeResident?.(residentId, {
+          sourceTurnId: turn.id,
+          turnCompleted: true,
+          externalEvent: true,
+        });
+        return true;
+      } catch (error) {
+        console.warn(`[House lifecycle] Could not wake resting resident after human turn ${turn.id}: ${error.message}`);
+        return false;
+      }
+    };
     const interruptedWorkItem = lifecycleAtOwnerMessage?.items?.find(entry => entry?.status === 'claimed') || null;
     // Preserve an already-tracked checkpoint target when a follow-through
     // slice itself is interrupted by another owner message.
@@ -5969,6 +6030,13 @@ export class HouseAPI {
       const assistantMessage = turn.assistant_message_id
         ? this.storage.getConversationMessage(turn.assistant_message_id)
         : null;
+      if (['completed', 'failed'].includes(turn.status)) {
+        await wakeRestingResidentAfterHumanTurn({
+          responseStatus: turn.status,
+          assistantMessageId: assistantMessage?.id || null,
+          assistantResponse: assistantMessage?.content || '',
+        });
+      }
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -5997,10 +6065,15 @@ export class HouseAPI {
       }
     }
     if (!started.started) {
-      this.autonomyScheduler?.wakeResident?.(residentId, {
-        sourceTurnId: turn.id,
-        turnCompleted: ['completed', 'failed', 'cancelled', 'interrupted'].includes(started.turn?.status),
-      });
+      if (['completed', 'failed'].includes(started.turn?.status)) {
+        const assistantMessage = started.turn?.assistant_message_id
+          ? this.storage.getConversationMessage(started.turn.assistant_message_id) : null;
+        await wakeRestingResidentAfterHumanTurn({
+          responseStatus: started.turn.status,
+          assistantMessageId: assistantMessage?.id || null,
+          assistantResponse: assistantMessage?.content || '',
+        });
+      }
       return ApiResponseSchema.parse({
         success: true,
         data: {
@@ -6050,7 +6123,7 @@ export class HouseAPI {
       this.turnEventEmitters.set(turn.id, emit);
       await emit('turn.started', { user_message: userMessage });
       const failedTurn = this.storage.failConversationTurn(turn.id, 'No runtime is currently attached');
-      this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
+      await wakeRestingResidentAfterHumanTurn({ responseStatus: 'failed' });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         error: failedTurn?.error || 'No runtime is currently attached',
         error_code: 'runtime_unavailable',
@@ -6389,9 +6462,6 @@ export class HouseAPI {
       });
 
       const autonomy = this.storage.getResidentAutonomySettings?.(residentId) || {};
-      const isDirectHumanTurn = role === 'user' &&
-        (!actor || ['owner', 'user'].includes(actor.kind)) &&
-        options.runtime_options?.agencyCycle !== true;
       if (ownerWorkItem && this.workStack) {
         // Queue the continuation first. If the process stops between these
         // writes, the pending owner event lets startup reconciliation recreate
@@ -6430,49 +6500,11 @@ export class HouseAPI {
           console.warn(`[House lifecycle] Could not settle owner message ${turn.id}: ${error.message}`);
         }
       }
-      // A new human message is an external wake event for a resident who was
-      // already asleep when it arrived. Record the wake as durable work only
-      // after the direct reply settles, so the same turn can still deliberately
-      // choose house_rest without its own message echo undoing that choice.
-      if (isDirectHumanTurn && lifecycleAtOwnerMessage?.mode === 'asleep' && this.workStack) {
-        const lifecycleAfterTurn = this.workStack.list(residentId);
-        const restedDuringThisTurn = lifecycleAfterTurn.mode === 'asleep' &&
-          lifecycleAfterTurn.rest_kind === 'resident_choice' &&
-          lifecycleAfterTurn.rest_source_turn_id === turn.id;
-        const wakeBlocked = lifecycleAfterTurn.owner_paused === true ||
-          lifecycleAfterTurn.system_paused === true ||
-          SYSTEM_PAUSE_REASONS.has(lifecycleAfterTurn.reason);
-        if (!restedDuringThisTurn && !wakeBlocked && lifecycleAfterTurn.mode === 'asleep') {
-          try {
-            if (autonomy.enabled === true) {
-              await this.workStack.enqueue(residentId, {
-                id: `resident-message-wake:${turn.id}`,
-                type: 'resident_message',
-                source_id: turn.id,
-                payload: {
-                  reason: 'human_message_woke_resting_resident',
-                  conversation_id,
-                  turn_id: turn.id,
-                  message_id: userMessage.id,
-                  content: String(content || '').slice(0, 8000),
-                  has_images: Boolean(images?.length),
-                  assistant_message_id: completed.assistant_message?.id || null,
-                  assistant_response: String(completed.assistant_message?.content || '').slice(0, 6000),
-                },
-              });
-            } else {
-              await this.workStack.setMode(residentId, 'awake', 'human_message_wake');
-            }
-          } catch (error) {
-            console.warn(`[House lifecycle] Could not wake resting resident after human turn ${turn.id}: ${error.message}`);
-          }
-        }
-      }
-      if (isDirectHumanTurn) {
-        this.autonomyScheduler?.wakeResident?.(residentId, {
-          sourceTurnId: turn.id, turnCompleted: true, externalEvent: true,
-        });
-      }
+      await wakeRestingResidentAfterHumanTurn({
+        responseStatus: 'completed',
+        assistantMessageId: completed.assistant_message?.id || null,
+        assistantResponse: completed.assistant_message?.content || '',
+      });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.completed');
       return ApiResponseSchema.parse({
         success: true,
@@ -6620,7 +6652,10 @@ export class HouseAPI {
         });
       }
       const failedTurn = this.storage.failConversationTurn(turn.id, runtimeError.message || 'Resident runtime failed');
-      this.autonomyScheduler?.wakeResident?.(residentId, { sourceTurnId: turn.id, turnCompleted: true });
+      await wakeRestingResidentAfterHumanTurn({
+        responseStatus: 'failed',
+        retryMayHaveSideEffects: runtimeError.houseRuntimeSideEffects === true,
+      });
       await this.#emitRegisteredTurnEvent(turn.id, 'turn.failed', {
         turn_id: turn.id,
         resident_id: residentId,
