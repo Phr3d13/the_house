@@ -4007,7 +4007,9 @@ export class HouseAPI {
         : workItem.type === 'resident_message'
           ? workItem.payload?.response_status === 'completed'
             ? 'A human has just interacted with you in a direct conversation, and the immediate reply was already delivered. Treat this work item as the wake signal, not as a request to repeat your reply. Recheck your active intentions and pending House work, then resume one useful next step if appropriate. The message may inform your priorities, but do not turn every message into a new task.'
-            : 'A human message woke you, but its immediate response did not complete. Do not claim that you replied or replay the original turn. Recheck the stored conversation and current House state, then choose one safe next step. Avoid repeating any capability whose prior outcome may have side effects or remain uncertain.'
+            : workItem.payload?.retry_may_have_side_effects === true
+              ? 'A human message woke you, but the immediate response failed after House capabilities may have produced side effects. Do not retry or repeat any mutating operation from that turn. Inspect current House state and the durable tool/recovery records first; only take a separate safe, read-only next step. Do not claim that you replied.'
+              : 'A human message woke you, but its immediate response did not complete. Do not claim that you replied or replay the original turn. Recheck the stored conversation and current House state, then choose one safe next step. Avoid repeating any capability whose prior outcome may have side effects or remain uncertain.'
         : workItem.type === 'tool_result'
           ? 'Ingest this completed tool result as a new experience. Check whether it changes your understanding, answers an open question, creates a useful next step, or reveals an error worth investigating. Do not repeat the tool call without a reason.'
           : workItem.type === 'memory_review'
