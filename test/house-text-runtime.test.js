@@ -158,6 +158,7 @@ test('native text runtime sends system prompt and current user input through bro
   assert.equal(dispatchedMessages[0].role, 'system');
   assert.match(dispatchedMessages[0].content, /You are the House resident named Test Resident/);
   assert.match(dispatchedMessages[0].content, /AUTHORITATIVE HOUSE PRESENT/);
+  assert.match(dispatchedMessages[0].content, /HOUSE ACTIVE INFERENCE MODEL \(AUTHORITATIVE\):[\s\S]*ollama\/qwen3:4b/);
   assert.match(dispatchedMessages[0].content, /human_temporal_context is present.*authenticated current human speaker/i);
   assert.match(dispatchedMessages[0].content, /current calendar month, December 2026, is still in progress/);
   assert.match(dispatchedMessages[0].content, /“Owner” describes an administrative role/);
@@ -2998,7 +2999,7 @@ test('native catalog mode tells the resident how to pick up an enabled but unadv
     conversation_id: 'conversation-unpicked-memory-tool',
     house_context: houseContext('resident-unpicked-memory-tool', 'conversation-unpicked-memory-tool'),
     input: { role: 'user', content: 'Pick up memory tools.' },
-    available_capabilities: ['house_search_memories'],
+    available_capabilities: ['house_search_memories', 'house_model_inventory'],
     capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
     capability_catalog: async () => [],
     capability_executor: async () => {
@@ -3008,6 +3009,7 @@ test('native catalog mode tells the resident how to pick up an enabled but unadv
     execution_context: executionContext().context,
   });
 
+  assert.match(requests[0].messages[0].content, /For installed\/loaded local models.*use house_model_inventory/i);
   assert.equal(requests.length, 2, 'House gives the resident a recovery opportunity');
   assert.equal(capabilityExecutions, 0, 'an unpicked tool is never executed');
   assert.equal(result.content, 'I need to acquire the memory tools first.');
