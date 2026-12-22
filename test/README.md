@@ -10,7 +10,9 @@ The runner sets `HOUSE_INFERENCE_MODE=external` and `HOUSE_TEST_RUN=1`. This kee
 
 Run `npm run test:timings` to execute the same default suite with Node's spec reporter. It adds elapsed times to individual test results so slow cases are visible. It does not run a second suite or change the configured test concurrency. The ordinary `npm test` output and behavior remain unchanged.
 
-## Manual UI and platform acceptance\n\n`MANUAL_ACCEPTANCE_CHECKLIST.md` records visual and platform checks that are intentionally not run on every CI change. Use it for browser-level presentation checks, resident import/export flows, and a real HTTPS listener smoke test.\n\n## Manual integration scripts
+## Manual UI and platform acceptance
+
+`MANUAL_ACCEPTANCE_CHECKLIST.md` records visual and platform checks that are intentionally not run on every CI change. Use it for browser-level presentation checks, resident import/export flows, and a real HTTPS listener smoke test.\n\n## Manual integration scripts
 
 Files ending in `.manual.js` are opt-in utilities and are not part of `npm test` or Node's automatic `node --test` filename discovery. Each retained script imports `manual-opt-in.js` and refuses to run unless `HOUSE_RUN_MANUAL_TESTS=1` is set.
 

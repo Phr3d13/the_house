@@ -31,7 +31,9 @@ test('record retrieval guidance uses the authoritative source for each kind of h
   assert.match(guidance, /authoritative read-only view of actionable interrupted work/);
   assert.match(guidance, /house_list_work_runs/);
   assert.match(guidance, /house_list_recovery_operations only for unresolved capability-call and inference-provider outcomes/);
-  assert.match(guidance, /memories/);
+  assert.match(guidance, /Do not describe yourself as stateless/);
+  assert.match(guidance, /use house_search_memories/);
+  assert.match(guidance, /house_list_memories/);
   assert.match(guidance, /house_search_experiences for actual prior conversations/);
   assert.match(guidance, /An empty document result says nothing about saved memories/);
   assert.match(guidance, /succeeded means the executor returned success, not that the call was useful/);
@@ -61,19 +63,42 @@ test('catalog-mode closure guidance preserves retrieval, memory, and completion 
 
 test('retrieval guidance never promises companion capabilities the resident does not have', () => {
   const cases = [
-    { tools: ['house_search_documents'], absent: ['house_search_memories', 'house_search_experiences'] },
-    { tools: ['house_list_memories'], absent: ['house_search_memories', 'house_search_experiences'] },
-    { tools: ['house_list_tool_history'], absent: ['house_read_tool_call'] },
-    { tools: ['house_read_tool_call'], absent: ['house_list_tool_history'] },
-    { tools: ['house_record_tool_learning'], absent: ['house_list_tool_history'] },
-    { tools: [], absent: ['house_search_memories', 'house_search_experiences', 'tool-call journal'] },
+    {
+      tools: ['house_search_documents'],
+      present: ['house_search_documents to search for documents'],
+      absent: ['Do not describe yourself as stateless', 'house_search_memories'],
+    },
+    {
+      tools: ['house_list_memories'],
+      present: ['Use house_list_memories'],
+      absent: ['use house_search_memories'],
+    },
+    {
+      tools: ['house_list_tool_history'],
+      present: ['Use house_list_tool_history', 'does not include house_read_tool_call'],
+      absent: ['then house_read_tool_call'],
+    },
+    {
+      tools: ['house_read_tool_call'],
+      present: ['already have both its turn_id and call_id', 'does not include house_list_tool_history'],
+      absent: ['Use house_list_tool_history'],
+    },
+    {
+      tools: ['house_record_tool_learning'],
+      present: ['When house_read_tool_call is available'],
+      absent: [],
+    },
+    {
+      tools: [],
+      present: [],
+      absent: ['house_search_memories', 'house_search_experiences', 'tool-call journal'],
+    },
   ];
 
-  for (const { tools, absent } of cases) {
+  for (const { tools, present, absent } of cases) {
     const guidance = buildHouseRecordRetrievalGuidance(tools);
-    for (const capability of absent) {
-      assert.doesNotMatch(guidance, new RegExp(capability.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    }
+    for (const phrase of present) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
+    for (const phrase of absent) assert.ok(!guidance.includes(phrase), 'unexpected guidance: ' + phrase);
   }
 
   const closure = buildHouseTurnClosureGuidance([]);
