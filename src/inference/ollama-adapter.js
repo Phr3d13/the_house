@@ -102,7 +102,7 @@ function parseUnadvertisedQwenHouseToolCalls(value) {
   const toolCalls = [];
   let content = '';
   let offset = 0;
-  const expression = /<tool_call>([\\s\\S]*?)<\\/tool_call>/g;
+  const expression = /<tool_call>([\s\S]*?)<\/tool_call>/g;
   let match;
   while ((match = expression.exec(value)) !== null) {
     content += value.slice(offset, match.index);
