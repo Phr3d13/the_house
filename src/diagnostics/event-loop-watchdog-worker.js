@@ -3,6 +3,11 @@ import { dirname } from 'node:path';
 import os from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
+import {
+  calculateLinuxStallResourceDelta,
+  parseLinuxMainThreadStat,
+  parseLinuxProcessIo,
+} from './event-loop-watchdog-linux-metrics.js';
 
 const intervalMs = workerData.intervalMs;
 const stallThresholdMs = workerData.stallThresholdMs;
@@ -85,22 +90,29 @@ async function collectHostSnapshot() {
       load_average: os.loadavg(),
       total_memory_bytes: os.totalmem(),
       free_memory_bytes: os.freemem(),
+      main_thread_cpu_ticks: null,
+      process_io_counters: null,
     };
   }
 
-  const [cpuPressure, memoryPressure, ioPressure, memoryInfo, processStatus] = await Promise.all([
-    readOptional('/proc/pressure/cpu'),
-    readOptional('/proc/pressure/memory'),
-    readOptional('/proc/pressure/io'),
-    readOptional('/proc/meminfo'),
-    readOptional('/proc/' + parentPid + '/status'),
-  ]);
+  const [cpuPressure, memoryPressure, ioPressure, memoryInfo, processStatus, mainThreadStat, processIo] =
+    await Promise.all([
+      readOptional('/proc/pressure/cpu'),
+      readOptional('/proc/pressure/memory'),
+      readOptional('/proc/pressure/io'),
+      readOptional('/proc/meminfo'),
+      readOptional('/proc/' + parentPid + '/status'),
+      readOptional('/proc/' + parentPid + '/task/' + parentPid + '/stat'),
+      readOptional('/proc/' + parentPid + '/io'),
+    ]);
   return {
     platform: process.platform,
     load_average: os.loadavg(),
     total_memory_bytes: os.totalmem(),
     memory: parseMemory(memoryInfo),
     process: parseProcessStatus(processStatus),
+    main_thread_cpu_ticks: parseLinuxMainThreadStat(mainThreadStat),
+    process_io_counters: parseLinuxProcessIo(processIo),
     pressure: {
       cpu: parsePressure(cpuPressure),
       memory: parsePressure(memoryPressure),
@@ -109,10 +121,13 @@ async function collectHostSnapshot() {
   };
 }
 
-function persistRecord(record) {
-  const snapshot = collectHostSnapshot();
+function persistRecord(
+  record,
+  hostSnapshot = collectHostSnapshot(),
+  additionalFields = Promise.resolve({}),
+) {
   writeTail = writeTail.then(async () => {
-    const host = await snapshot;
+    const [host, fields] = await Promise.all([hostSnapshot, additionalFields]);
     await ensureLogFile();
     const line = JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -120,6 +135,7 @@ function persistRecord(record) {
       interval_ms: intervalMs,
       stall_threshold_ms: stallThresholdMs,
       ...record,
+      ...fields,
       host,
     }) + '\n';
     await appendFile(logPath, line, { encoding: 'utf8', mode: 0o600 });
@@ -146,6 +162,7 @@ function onTick() {
       sentAt: now,
       stallDetected: false,
       maxSchedulerDelayMs: schedulerDelayMs,
+      stallStartSnapshot: null,
     };
     parentPort.postMessage({ type: 'heartbeat', sequence });
     return;
@@ -155,11 +172,12 @@ function onTick() {
   const elapsedMs = now - outstanding.sentAt;
   if (!outstanding.stallDetected && elapsedMs >= stallThresholdMs) {
     outstanding.stallDetected = true;
+    outstanding.stallStartSnapshot = collectHostSnapshot();
     persistRecord({
       event: 'core_event_loop_stall_detected',
       main_thread_unresponsive_ms: Math.round(elapsedMs),
       watchdog_scheduler_delay_ms: Math.round(outstanding.maxSchedulerDelayMs),
-    });
+    }, outstanding.stallStartSnapshot);
   }
 }
 
@@ -170,11 +188,18 @@ parentPort.on('message', async message => {
   if (message?.type === 'heartbeat_ack' && outstanding?.sequence === message.sequence) {
     const elapsedMs = performance.now() - outstanding.sentAt;
     if (outstanding.stallDetected || elapsedMs >= stallThresholdMs) {
+      const recoverySnapshot = collectHostSnapshot();
+      const deltaFields = Promise.all([
+        outstanding.stallStartSnapshot ?? Promise.resolve(null),
+        recoverySnapshot,
+      ]).then(([startSnapshot, endSnapshot]) => ({
+        stall_resource_delta: calculateLinuxStallResourceDelta(startSnapshot, endSnapshot),
+      }));
       persistRecord({
         event: 'core_event_loop_stall_recovered',
         main_thread_unresponsive_ms: Math.round(elapsedMs),
         watchdog_scheduler_delay_ms: Math.round(outstanding.maxSchedulerDelayMs),
-      });
+      }, recoverySnapshot, deltaFields);
     }
     outstanding = null;
     return;
