@@ -1556,18 +1556,26 @@ export class HouseSocialService {
   }
 
   sendDirectMessage(actorInput, conversationId, content, messageId = null) {
-    const actor = this.#normalizeMessageActor(actorInput);
-    if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
-    if (typeof content !== 'string' || !content.trim() || content.length > 8000) throw new TypeError('Direct message content must contain 1-8000 characters');
-    if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) throw new TypeError('A stable direct message ID is required');
-    const recipient = this.getDirectCounterpart(actor, conversationId);
-    const existing = this.storage.getConversationMessage(messageId);
-    if (existing) {
-      if (existing.conversation_id === conversationId && existing.content === content.trim() &&
-          existing.metadata?.sender?.kind === actor.kind && existing.metadata?.sender?.id === actor.id) {
-        return { duplicate: true, message: existing, recipient, conversation_id: conversationId };
+    let actor;
+    let recipient;
+    let existing;
+    try {
+      actor = this.#normalizeMessageActor(actorInput);
+      if (typeof conversationId !== 'string' || !conversationId.trim()) throw new TypeError('A direct conversation ID is required');
+      if (typeof content !== 'string' || !content.trim() || content.length > 8000) throw new TypeError('Direct message content must contain 1-8000 characters');
+      if (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200) throw new TypeError('A stable direct message ID is required');
+      recipient = this.getDirectCounterpart(actor, conversationId);
+      existing = this.storage.getConversationMessage(messageId);
+      if (existing) {
+        if (existing.conversation_id === conversationId && existing.content === content.trim() &&
+            existing.metadata?.sender?.kind === actor.kind && existing.metadata?.sender?.id === actor.id) {
+          return { duplicate: true, message: existing, recipient, conversation_id: conversationId };
+        }
+        throw new Error('Direct message ID was already used for different content');
       }
-      throw new Error('Direct message ID was already used for different content');
+    } catch (error) {
+      if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+      throw error;
     }
     if (recipient.kind === 'resident') {
       return {
