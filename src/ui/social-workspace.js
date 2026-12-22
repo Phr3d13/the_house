@@ -111,7 +111,10 @@ export class HouseSocialWorkspace {
 
   surfaceIsInUse(surface = this.content) {
     if (!surface?.isConnected) return false;
-    if (surface.matches(":hover") || surface.querySelector(":hover")) return true;
+    // Do not delay Social event refreshes just because the pointer rests over
+    // the content panel. Only an explicitly marked floating menu may lock it.
+    if (surface.matches("[data-house-hover-lock]:hover") ||
+        surface.querySelector("[data-house-hover-lock]:hover")) return true;
     const active = document.activeElement;
     if (active && (active === surface || surface.contains(active))) return true;
     const selection = window.getSelection?.();
