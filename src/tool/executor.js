@@ -1524,8 +1524,8 @@ export class ToolExecutor {
             work_item_id: args.approval_required ? args.work_item_id : null,
             created_at: createdAt,
           };
+          beginEffect();
           if (!existing) {
-            beginEffect();
             const savedReport = this.storage.addAgencyActivity({
               id: reportId,
               resident_id: residentId,
