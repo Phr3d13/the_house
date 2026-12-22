@@ -358,3 +358,23 @@ test('progress events preserve the runtime phase and canonical turn state', () =
   assert.ok(handler.includes("resident_model_handoff: `${residentName} is consulting a specialist…`"));
   assert.ok(handler.includes("resident_model_returned: `Specialist work complete · ${residentName} is continuing…`"));
 });
+
+
+
+test('server resident cards show lifecycle, autonomy, and pause state to human users without owner controls', () => {
+  const start = client.indexOf('function updateResidentListItemNow(resident)');
+  const end = client.indexOf('function updateResidentListItem(resident)', start);
+  const renderer = client.slice(start, end);
+  const createStart = client.indexOf('function createResidentListItem(resident)');
+  const createEnd = client.indexOf('function updateResidentWorkRunButtonState', createStart);
+  const creator = client.slice(createStart, createEnd);
+  assert.ok(start >= 0 && end > start);
+  assert.match(renderer, /resident\.public_status\?\.status/);
+  assert.match(renderer, /resident\.public_status\?\.paused === true/);
+  assert.match(renderer, /resident\.public_status\?\.autonomy_enabled/);
+  assert.match(renderer, /entry\.pause\.textContent = userPaused \? "Paused" : ""/);
+  assert.match(renderer, /entry\.autonomy\.textContent = "Autonomy: " \+ \(autonomyEnabled \? "Enabled" : "Disabled"\)/);
+  assert.match(creator, /item\.append\(name, status, pause, autonomy,/);
+  assert.match(renderer, /if \(currentAccessRole !== "user"\)/);
+  assert.match(renderer, /entry\.lifecycleControls\.replaceChildren\(\)/);
+});

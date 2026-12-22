@@ -4219,7 +4219,16 @@ export class HouseServer {
       if (path === 'residents') {
         if (method === 'POST') return { statusCode: 201, body: await this.api.createResident(body) };
         if (method === 'GET' && principal?.kind === 'user') {
-          const rows = this.storage.listResidentsForHouseUser(principal.subjectId);
+          const rows = this.storage.listResidentsForHouseUser(principal.subjectId).map(resident => {
+            // Only residents explicitly shared with this user reach this
+            // projection. Return coarse lifecycle, autonomy on/off, and
+            // paused/unpaused state; keep diagnostic and control details private.
+            const publicStatus = this.api.getResidentPublicStatus(resident.id);
+            return {
+              ...resident,
+              public_status: publicStatus.success ? publicStatus.data : null,
+            };
+          });
           return {
             statusCode: 200,
             body: {
