@@ -85,7 +85,7 @@ test('House refuses non-loopback HTTP binds unless the operator explicitly accep
   );
 });
 
-test('human user resident list exposes only a coarse lifecycle status for granted residents', async (t) => {
+test('human users receive lifecycle, autonomy, and pause summaries only for granted residents', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const awake = server.storage.createResident({
     id: 'user-status-awake', name: 'Awake Resident',
@@ -93,6 +93,10 @@ test('human user resident list exposes only a coarse lifecycle status for grante
   });
   const resting = server.storage.createResident({
     id: 'user-status-resting', name: 'Resting Resident',
+    system_prompt: 'Test resident', state: {},
+  });
+  const paused = server.storage.createResident({
+    id: 'user-status-paused', name: 'Paused Resident',
     system_prompt: 'Test resident', state: {},
   });
   const unshared = server.storage.createResident({
@@ -109,15 +113,29 @@ test('human user resident list exposes only a coarse lifecycle status for grante
     key_prefix: credential.key_prefix,
     label: 'Resident status test',
   });
-  server.storage.grantHouseUserResidentAccess(user.id, awake.id);
-  server.storage.grantHouseUserResidentAccess(user.id, resting.id);
+  for (const resident of [awake, resting, paused]) {
+    server.storage.grantHouseUserResidentAccess(user.id, resident.id);
+  }
+
+  const awakeSettings = server.storage.getResidentAutonomySettings(awake.id);
+  server.storage.updateResidentAutonomySettings(awake.id, { ...awakeSettings, enabled: true });
+  const pausedSettings = server.storage.getResidentAutonomySettings(paused.id);
+  server.storage.updateResidentAutonomySettings(paused.id, { ...pausedSettings, enabled: true });
+  const unsharedSettings = server.storage.getResidentAutonomySettings(unshared.id);
+  server.storage.updateResidentAutonomySettings(unshared.id, { ...unsharedSettings, enabled: true });
 
   server.api.workStack = {
     list: residentId => residentId === awake.id
       ? { mode: 'awake', phase: 'considering', items: [], intentions: [], desires: [] }
       : residentId === resting.id
         ? { mode: 'asleep', phase: 'asleep', items: [], intentions: [], desires: [] }
-        : null,
+        : residentId === paused.id
+          ? {
+            mode: 'awake', phase: 'considering',
+            owner_paused: true, owner_pause_reason: 'private owner note',
+            items: [], intentions: [], desires: [],
+          }
+          : null,
   };
 
   const response = await fetch(`${baseUrl}/api/v1/residents`, {
@@ -127,29 +145,30 @@ test('human user resident list exposes only a coarse lifecycle status for grante
   const result = await response.json();
   assert.equal(result.success, true);
   assert.deepEqual(
-    result.data.data.map(row => ({ id: row.id, status: row.lifecycle_status })),
+    result.data.data.map(row => ({ id: row.id, public_status: row.public_status })),
     [
-      { id: awake.id, status: 'Considering' },
-      { id: resting.id, status: 'Resting' },
+      { id: awake.id, public_status: { status: 'Considering', autonomy_enabled: true, paused: false } },
+      { id: paused.id, public_status: { status: 'Considering', autonomy_enabled: true, paused: true } },
+      { id: resting.id, public_status: { status: 'Resting', autonomy_enabled: false, paused: false } },
     ],
   );
   assert.equal(result.data.data[0].autonomy, undefined);
   assert.equal(result.data.data[0].lifecycle, undefined);
-  assert.equal(result.data.data[0].lifecycle_status.reason, undefined);
-  assert.equal(result.data.data[0].lifecycle_status, 'Considering');
+  assert.equal(result.data.data[1].public_status.owner_pause_reason, undefined);
+  assert.equal(result.data.data.some(row => row.id === unshared.id), false);
 
   const ownerOnlyLifecycle = await fetch(
     `${baseUrl}/api/v1/residents/${awake.id}/lifecycle`,
     { headers: { 'X-API-Key': credential.key } },
   );
   assert.equal(ownerOnlyLifecycle.status, 403,
-    'the coarse status does not grant access to the full lifecycle endpoint');
+    'the public summary does not grant access to the full lifecycle endpoint');
   const ownerOnlyAutonomy = await fetch(
     `${baseUrl}/api/v1/residents/${awake.id}/autonomy`,
     { headers: { 'X-API-Key': credential.key } },
   );
   assert.equal(ownerOnlyAutonomy.status, 403,
-    'the coarse status does not grant access to owner-controlled autonomy settings');
+    'the public summary does not grant access to owner-controlled autonomy settings');
 });
 
 
