@@ -1725,7 +1725,7 @@ test('paraphrasing a declined or fulfilled interest does not resurrect it as new
   });
   const stack = new ResidentWorkStack({ storage });
   const repeated = await stack.addDesire('resident-closed-interests', {
-    content: 'Research ways that autonomous residents can preserve continuity.',
+    content: 'Investigate resident autonomy continuity and maintain context.',
     source_ids: ['new-source'],
   });
   const lifecycle = stack.list('resident-closed-interests');

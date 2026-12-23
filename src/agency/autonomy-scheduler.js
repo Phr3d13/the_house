@@ -610,6 +610,11 @@ export class AutonomyScheduler {
           console.error(`[Autonomy scheduler] Could not settle post-Dreaming lifecycle for ${residentId}: ${error.message}`);
         }
       }
+      if (lifecycle.mode === 'asleep' && lifecycle.rest_until && pendingWork.length > 0) {
+        // A Dreaming-created desire remains queued during timed session rest.
+        // Settle the visible phase without changing the durable rest boundary.
+        await this.workStack.setPhase(residentId, 'asleep');
+      }
       shouldWakeAfterDream = ['completed', 'partial'].includes(result?.status);
       return result;
     }).finally(() => {
@@ -2009,7 +2014,8 @@ export class AutonomyScheduler {
         }
 
         if (workItem.type === 'intention' && intentionBefore?.status === 'active' &&
-            cycleStatus === 'completed' && settlement?.success === true) {
+            cycleStatus === 'completed' && settlement?.success === true &&
+            !residentPausedAfterSlice && !residentChoseRestAfterSlice) {
           const progressLifecycle = this.workStack.list(resident.id);
           const intentionAfter = progressLifecycle.intentions.find(item =>
             item.id === intentionBefore.id && item.status === 'active',
