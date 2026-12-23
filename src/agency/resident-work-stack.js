@@ -1199,6 +1199,26 @@ export class ResidentWorkStack {
             ? 'closed_interest' : 'existing_interest',
         };
       }
+      const existingIntention = state.intentions.find(intention =>
+        intention.status === 'active' &&
+        [intention.title, intention.description, intention.next_action]
+          .some(value => sameUnderlyingDesire(value, text)),
+      );
+      if (existingIntention) {
+        existingIntention.related_experience_ids = [...new Set([
+          ...(Array.isArray(existingIntention.related_experience_ids)
+            ? existingIntention.related_experience_ids : []),
+          ...sourceIds,
+        ])].slice(-20);
+        existingIntention.last_interest_reviewed_at = now.toISOString();
+        this.#write(residentId, settings, state);
+        return {
+          desire: null,
+          intention: JSON.parse(JSON.stringify(existingIntention)),
+          duplicate: true,
+          duplicate_reason: 'active_intention',
+        };
+      }
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
         content: text,

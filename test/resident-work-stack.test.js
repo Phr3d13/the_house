@@ -1738,3 +1738,38 @@ test('paraphrasing a declined or fulfilled interest does not resurrect it as new
   assert.equal(lifecycle.items.length, 0);
   assert.equal(lifecycle.mode, 'asleep');
 });
+
+
+test('a desire already represented by an active intention enriches that intention instead of creating parallel work', async () => {
+  const storage = createStorage();
+  storage.updateResidentAutonomySettings('resident-active-intention', {
+    enabled: true,
+    lifecycle: {
+      version: 1,
+      mode: 'awake',
+      phase: 'acting',
+      desires: [],
+      intentions: [{
+        id: 'intention-autonomy-feedback',
+        title: 'Investigate resident autonomy feedback loops',
+        description: '',
+        next_action: 'Compare the last two verified reflection cycles.',
+        status: 'active',
+      }],
+      items: [],
+    },
+  });
+  const stack = new ResidentWorkStack({ storage });
+  const repeated = await stack.addDesire('resident-active-intention', {
+    content: 'Investigate resident autonomy feedback loops in depth',
+    source_ids: ['new-reflection-evidence'],
+  });
+  const lifecycle = stack.list('resident-active-intention');
+
+  assert.equal(repeated.duplicate, true);
+  assert.equal(repeated.duplicate_reason, 'active_intention');
+  assert.equal(repeated.intention.id, 'intention-autonomy-feedback');
+  assert.deepEqual(lifecycle.intentions[0].related_experience_ids, ['new-reflection-evidence']);
+  assert.equal(lifecycle.items.length, 0);
+  assert.equal(lifecycle.intentions[0].stagnant_slices, 0);
+});
