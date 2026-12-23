@@ -1289,17 +1289,17 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
-      // A bounded session rest is durable. Ordinary pending work stays
-      // queued until the rest timer expires; an explicitly approved work run
-      // may interrupt rest according to its work-stack admission policy.
+      // A bounded session rest is durable. Ordinary work stays queued until
+      // the rest timer expires, but the resident may receive a due Dreaming
+      // pass while asleep. An explicitly approved work run may interrupt rest
+      // according to its work-stack admission policy.
+      let sessionRestActive = false;
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
         if (Number.isFinite(restUntil) && restUntil > nowMs &&
             !hasRunnableWorkRun && !ownerApprovedRecoveryId) {
-          await this.#releaseResidentModel(resident.id);
-          continue;
-        }
-        if (!Number.isFinite(restUntil) || restUntil <= nowMs) {
+          sessionRestActive = true;
+        } else if (!Number.isFinite(restUntil) || restUntil <= nowMs) {
           await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
           lifecycle = this.workStack.list(resident.id);
         }
@@ -1400,6 +1400,12 @@ export class AutonomyScheduler {
       }
       if (dreamingDeferredByGovernor && !dreamingDeferredByHuman && !dreamingDeferredByTurn) {
         this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
+      }
+      // Timed rest blocks all ordinary queued work. A due Dreaming pass above
+      // is the only permitted background inference during this cooldown.
+      if (sessionRestActive) {
+        await this.#releaseResidentModel(resident.id);
+        continue;
       }
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
