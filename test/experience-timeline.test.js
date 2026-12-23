@@ -528,3 +528,114 @@ test('Doctor experience retrieval omits confidential reports and internal/shared
   assert.deepEqual(privatePickup.data.events, []);
 });
 
+
+
+test('Dreaming experience view excludes internal autonomy cycles and housekeeping projections', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-reflectable-experiences-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000881',
+    name: 'Reflectable Resident', system_prompt: 'Test', state: {},
+  });
+  const chat = storage.createConversation({
+    resident_id: resident.id, summary: 'A real conversation about a useful discovery.',
+  });
+  storage.createConversationMessage({
+    conversation_id: chat.id, role: 'user',
+    content: 'I found a new source that changes our understanding.',
+  });
+  const autonomy = storage.createConversation({
+    resident_id: resident.id, summary: 'Internal autonomy cycle transcript', kind: 'autonomy',
+  });
+  storage.createConversationMessage({
+    conversation_id: autonomy.id, role: 'user', content: 'House-generated autonomy prompt.',
+  });
+  storage.createConversationMessage({
+    conversation_id: autonomy.id, role: 'assistant', content: 'Generated cycle response.',
+  });
+  const cycleActivity = storage.addAgencyActivity({
+    resident_id: resident.id, activity_type: 'decision', status: 'completed',
+    summary: 'Resident autonomy cycle completed',
+    details: { source: 'autonomy', wake_reason: 'work:intention' },
+  });
+  const ownerActivity = storage.addAgencyActivity({
+    resident_id: resident.id, activity_type: 'decision', status: 'completed',
+    summary: 'Owner selected a new direction',
+    details: { actor: 'house-owner' },
+  });
+  const housekeeping = storage.createWorkCheckpoint({
+    resident_id: resident.id, intent: 'House work-stack completion projection',
+    origin: 'house_work_stack', created_by: 'house', status: 'completed',
+    completed_steps: ['House recorded work item work-1 as completed.'],
+    findings: [], unresolved_questions: [],
+  });
+  const substantive = storage.createWorkCheckpoint({
+    resident_id: resident.id, intent: 'Compare the new source against prior evidence',
+    origin: 'house_work_stack', created_by: 'house', status: 'active',
+    completed_steps: ['Compared the source against the earlier account.'],
+    findings: ['The source establishes a previously unknown date.'],
+    unresolved_questions: ['Can the date be independently corroborated?'],
+    next_action: 'Find an independent record.',
+  });
+
+  const archive = buildResidentExperienceTimeline(storage, resident.id, { limit: 200 });
+  const reflectable = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 200, sort: 'asc', reflectable_only: true,
+  });
+
+  assert.ok(archive.events.some(item => item.content.includes('House-generated autonomy prompt.')),
+    'the ordinary experience archive remains complete and searchable');
+  assert.ok(archive.events.some(item => item.source_id === cycleActivity.id));
+  assert.ok(reflectable.events.some(item => item.kind === 'conversation_message' &&
+    item.content.includes('I found a new source')));
+  assert.ok(reflectable.events.some(item => item.source_id === ownerActivity.id),
+    'owner decisions remain available to Dreaming');
+  assert.ok(reflectable.events.some(item => item.source_id === substantive.id),
+    'checkpoints with actual progress and findings remain reflectable');
+  assert.ok(!reflectable.events.some(item => item.content.includes('Internal autonomy cycle transcript')));
+  assert.ok(!reflectable.events.some(item => item.content.includes('House-generated autonomy prompt.')));
+  assert.ok(!reflectable.events.some(item => item.source_id === cycleActivity.id),
+    'per-slice autonomy bookkeeping does not count as a new experience');
+  assert.ok(!reflectable.events.some(item => item.source_id === housekeeping.id),
+    'a checkpoint containing only the House completion marker is not a learning event');
+});
+
+
+test('Dreaming ignores generic tool invocation/result bookkeeping while preserving it in history', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-reflectable-tools-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000882',
+    name: 'Tool History Resident', system_prompt: 'Test', state: {},
+  });
+  const invocation = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'tool_invocation',
+    status: 'started',
+    summary: 'Resident invoked house_workspace_read',
+    details: { tool_id: 'house_workspace_read' },
+  });
+  const result = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'tool_result',
+    status: 'succeeded',
+    summary: 'Tool house_workspace_read completed',
+    details: { tool_id: 'house_workspace_read', duration_ms: 12 },
+  });
+  const archive = buildResidentExperienceTimeline(storage, resident.id, { limit: 50 });
+  const reflectable = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 50, reflectable_only: true,
+  });
+
+  assert.ok(archive.events.some(item => item.source_id === invocation.id));
+  assert.ok(archive.events.some(item => item.source_id === result.id));
+  assert.ok(!reflectable.events.some(item =>
+    item.source_id === invocation.id || item.source_id === result.id,
+  ), 'generic tool activity summaries are operational telemetry, not independent experiences');
+});

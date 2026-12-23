@@ -49,6 +49,39 @@ function notExecutedError(message) {
 function cleanText(value, max = MAX_PAYLOAD_CHARS) {
   return String(value ?? '').slice(0, max);
 }
+
+const DESIRE_STOP_WORDS = new Set([
+  'a', 'about', 'after', 'again', 'also', 'an', 'and', 'are', 'as', 'at',
+  'be', 'because', 'been', 'being', 'but', 'by', 'for', 'from', 'had',
+  'has', 'have', 'how', 'i', 'in', 'into', 'is', 'it', 'its', 'may',
+  'more', 'of', 'on', 'or', 'our', 'should', 'so', 'that', 'the', 'their',
+  'then', 'there', 'these', 'this', 'those', 'to', 'too', 'we', 'what',
+  'when', 'where', 'which', 'who', 'why', 'will', 'with', 'would',
+]);
+
+function normalizedDesireText(value) {
+  return String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function desireTokens(value) {
+  return new Set(normalizedDesireText(value).split(/\s+/)
+    .filter(token => token.length > 1 && !DESIRE_STOP_WORDS.has(token)));
+}
+
+function sameUnderlyingDesire(left, right) {
+  const normalizedLeft = normalizedDesireText(left);
+  const normalizedRight = normalizedDesireText(right);
+  if (normalizedLeft && normalizedLeft === normalizedRight) return true;
+  const leftTokens = desireTokens(left);
+  const rightTokens = desireTokens(right);
+  if (leftTokens.size < 3 || rightTokens.size < 3) return false;
+  let overlap = 0;
+  for (const token of leftTokens) if (rightTokens.has(token)) overlap += 1;
+  const union = leftTokens.size + rightTokens.size - overlap;
+  return overlap >= 3 && union > 0 && overlap / union >= 0.72;
+}
+
 function normalizeItem(input, now) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw notExecutedError('A work item must be an object');
@@ -1146,18 +1179,46 @@ export class ResidentWorkStack {
       if (!text) throw new TypeError('A desire needs content');
       const sourceIds = [...new Set((Array.isArray(desire.source_ids) ? desire.source_ids : [])
         .filter(value => typeof value === 'string'))].slice(0, 20);
-      const existing = state.desires.find(item =>
-        ['active', 'considered', 'pursued', 'deferred'].includes(item.status) &&
-        item.content.toLowerCase() === text.toLowerCase(),
-      );
-      if (existing) return { desire: existing, duplicate: true };
+      const existing = state.desires.find(item => sameUnderlyingDesire(item.content, text));
       const now = this.now();
-      state.session_slices = 0;
-      state.session_started_at = null;
-      state.session_id = null;
-      state.rest_until = null;
-      state.rest_kind = null;
-      state.rest_source_turn_id = null;
+      if (existing) {
+        // A paraphrase of an old interest is still the same interest, even
+        // after it was declined or fulfilled. Preserve that decision while
+        // attaching the new evidence instead of silently resurrecting it.
+        existing.source_ids = [...new Set([
+          ...(Array.isArray(existing.source_ids) ? existing.source_ids : []),
+          ...sourceIds,
+        ])].slice(-20);
+        existing.last_seen_at = now.toISOString();
+        existing.seen_count = Math.max(1, Number(existing.seen_count) || 1) + 1;
+        this.#write(residentId, settings, state);
+        return {
+          desire: existing,
+          duplicate: true,
+          duplicate_reason: existing.status === 'declined' || existing.status === 'fulfilled'
+            ? 'closed_interest' : 'existing_interest',
+        };
+      }
+      const existingIntention = state.intentions.find(intention =>
+        intention.status === 'active' &&
+        [intention.title, intention.description, intention.next_action]
+          .some(value => sameUnderlyingDesire(value, text)),
+      );
+      if (existingIntention) {
+        existingIntention.related_experience_ids = [...new Set([
+          ...(Array.isArray(existingIntention.related_experience_ids)
+            ? existingIntention.related_experience_ids : []),
+          ...sourceIds,
+        ])].slice(-20);
+        existingIntention.last_interest_reviewed_at = now.toISOString();
+        this.#write(residentId, settings, state);
+        return {
+          desire: null,
+          intention: JSON.parse(JSON.stringify(existingIntention)),
+          duplicate: true,
+          duplicate_reason: 'active_intention',
+        };
+      }
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
         content: text,
@@ -1166,11 +1227,17 @@ export class ResidentWorkStack {
         created_at: now.toISOString(),
       };
       state.desires.push(item);
-      state.session_slices = 0;
-      state.mode = 'awake';
-      state.phase = 'considering';
-      state.current_action = null;
-      state.reason = 'new_desire';
+      // A new idea may wake a resident who is simply idle. It is not an
+      // external interrupt and must never erase session accounting, override
+      // a timed cooldown, or revoke a resident's explicit choice to rest.
+      if (state.mode === 'asleep' && !state.rest_until &&
+          state.rest_kind !== 'resident_choice' && state.reason !== 'resident_rest' &&
+          !isResidentPaused(state)) {
+        state.mode = 'awake';
+        state.phase = 'considering';
+        state.current_action = null;
+        state.reason = 'new_desire';
+      }
       state.items.push(normalizeItem({
         id: `desire-work:${item.id}`,
         type: 'desire',
@@ -1241,6 +1308,50 @@ export class ResidentWorkStack {
     });
   }
 
+  recordIntentionSliceOutcome(residentId, intentionId, { progressed = false, workItemId = null } = {}) {
+    return this.#serialize(residentId, async () => {
+      const { settings, state } = this.#read(residentId);
+      const intention = state.intentions.find(item =>
+        item.id === intentionId && item.status === 'active',
+      );
+      if (!intention) return { intention: null, paused: false };
+
+      const now = this.now().toISOString();
+      if (progressed === true) {
+        intention.stagnant_slices = 0;
+        intention.last_progress_at = now;
+        intention.last_progress_work_item_id = workItemId;
+        delete intention.continuation_paused_at;
+        delete intention.continuation_pause_reason;
+      } else {
+        intention.stagnant_slices = Math.min(100,
+          (Number.isSafeInteger(intention.stagnant_slices) ? intention.stagnant_slices : 0) + 1);
+        intention.last_stagnant_at = now;
+        intention.last_stagnant_work_item_id = workItemId;
+        if (intention.stagnant_slices >= 2) {
+          intention.continuation_paused_at = now;
+          intention.continuation_pause_reason = 'no_verified_progress';
+          for (const item of state.items) {
+            if (item.type === 'intention' && item.payload?.intention_id === intention.id &&
+                item.status === 'pending') {
+              item.status = 'superseded';
+              item.lease_id = null;
+              item.lease_expires_at = null;
+              item.updated_at = now;
+            }
+          }
+        }
+      }
+      intention.updated_at = now;
+      this.#write(residentId, settings, state);
+      return {
+        intention: JSON.parse(JSON.stringify(intention)),
+        paused: Boolean(intention.continuation_paused_at),
+        progressed: progressed === true,
+      };
+    });
+  }
+
   setPhase(residentId, phase, details = {}) {
     if (!['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(phase)) {
       throw new TypeError('Unsupported resident lifecycle phase');
@@ -1307,6 +1418,10 @@ export class ResidentWorkStack {
             created_at: intention.created_at,
             updated_at: intention.updated_at,
             completed_at: intention.completed_at ?? null,
+            stagnant_slices: Number.isSafeInteger(intention.stagnant_slices)
+              ? intention.stagnant_slices : 0,
+            continuation_paused: Boolean(intention.continuation_paused_at),
+            continuation_pause_reason: intention.continuation_pause_reason || null,
           };
           if (includeHistory) {
             record.source_context = intention.source_context
@@ -1363,6 +1478,7 @@ export class ResidentWorkStack {
                 work_run_id: cleanText(input.source_context.work_run_id, 200) || null,
               } : null,
           status: 'active',
+          stagnant_slices: 0,
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
           completed_at: null,
@@ -1423,12 +1539,31 @@ export class ResidentWorkStack {
           throw notExecutedError('Active intention not found for this resident');
         }
         if (action === 'update') {
-          if (input.title !== undefined) intention.title = cleanText(input.title, 240).trim();
-          if (input.description !== undefined) intention.description = cleanText(input.description, 2000).trim();
-          if (input.next_action !== undefined) intention.next_action = cleanText(input.next_action, 1000).trim();
-          if (input.title !== undefined && !intention.title) {
-            throw notExecutedError('An intention title cannot be empty');
+          const nextTitle = input.title !== undefined
+            ? cleanText(input.title, 240).trim() : intention.title;
+          const nextDescription = input.description !== undefined
+            ? cleanText(input.description, 2000).trim() : intention.description;
+          const nextAction = input.next_action !== undefined
+            ? cleanText(input.next_action, 1000).trim() : intention.next_action;
+          if (!nextTitle) throw notExecutedError('An intention title cannot be empty');
+          const directionChanged = nextTitle !== intention.title ||
+            nextDescription !== intention.description ||
+            nextAction !== intention.next_action;
+          if (!directionChanged) {
+            return {
+              intention: JSON.parse(JSON.stringify(intention)),
+              duplicate: true,
+              unchanged: true,
+            };
           }
+          intention.title = nextTitle;
+          intention.description = nextDescription;
+          intention.next_action = nextAction;
+          // Only a materially revised direction clears a House-detected
+          // stagnation hold. Repeating the same update cannot reset the guard.
+          intention.stagnant_slices = 0;
+          delete intention.continuation_paused_at;
+          delete intention.continuation_pause_reason;
           intention.updated_at = now.toISOString();
           intention.decisions = [...(Array.isArray(intention.decisions) ? intention.decisions : []), {
             action: 'update', source: 'resident', at: now.toISOString(),

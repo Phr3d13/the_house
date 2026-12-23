@@ -2009,6 +2009,12 @@ test('active durable intentions resume beyond six slices and permit rest without
           next_action: 'Check the source and confirm whether the lead is reliable.',
         });
         intentionId = created.intention.id;
+      } else if (calls.length < 8) {
+        await stack.manageIntention('resident-continuous', {
+          action: 'update',
+          intention_id: intentionId,
+          next_action: `Advance to the next verified research step (${calls.length}).`,
+        });
       } else if (calls.length === 8) {
         await stack.manageIntention('resident-continuous', {
           action: 'complete', intention_id: intentionId,
@@ -4618,4 +4624,76 @@ test('autonomy scheduler clears a stale busy deferral when the turn lane is idle
 
   assert.deepEqual(scheduler.getStats().deferred_busy_residents, [],
     'the idle resident must not retain a stale Waiting for active turn marker');
+});
+
+
+test('Dreaming-created desire remains queued and asleep during timed session rest', async () => {
+  const clock = fakeClock('2026-12-11T12:00:00.000Z');
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: {
+      version: 1,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'session_limit',
+      session_slices: 2,
+      session_started_at: '2026-12-11T11:00:00.000Z',
+      session_id: 'session-resting-dream',
+      rest_until: '2026-12-11T12:10:00.000Z',
+      rest_kind: 'session_limit',
+      rest_source_turn_id: null,
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [{ id: 'resident-resting-dream', status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+  };
+  const { ResidentWorkStack } = await import('../src/agency/resident-work-stack.js');
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  let dreams = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { assert.fail('Timed rest must block the queued desire'); } },
+    workStack: stack,
+    dreamingCoordinator: {
+      async runIfDue() {
+        dreams += 1;
+        await stack.addDesire('resident-resting-dream', {
+          content: 'Explore a genuinely new question about resident collaboration patterns.',
+          source_ids: ['new-experience-during-rest'],
+        });
+        return { status: 'completed', desire_count: 1, memory_count: 0 };
+      },
+    },
+    now: clock.now,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  for (let attempt = 0; attempt < 100 &&
+      (dreams === 0 || scheduler.dreamingRuns.size > 0); attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const lifecycle = stack.list('resident-resting-dream');
+  assert.equal(dreams, 1);
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'session_limit');
+  assert.equal(lifecycle.rest_until, '2026-12-11T12:10:00.000Z');
+  assert.equal(lifecycle.session_slices, 2);
+  assert.equal(lifecycle.session_started_at, '2026-12-11T11:00:00.000Z');
+  assert.equal(lifecycle.session_id, 'session-resting-dream');
+  assert.equal(lifecycle.items.filter(item => item.type === 'desire' && item.status === 'pending').length, 1);
 });

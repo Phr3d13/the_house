@@ -610,6 +610,11 @@ export class AutonomyScheduler {
           console.error(`[Autonomy scheduler] Could not settle post-Dreaming lifecycle for ${residentId}: ${error.message}`);
         }
       }
+      if (lifecycle.mode === 'asleep' && lifecycle.rest_until && pendingWork.length > 0) {
+        // A Dreaming-created desire remains queued during timed session rest.
+        // Settle the visible phase without changing the durable rest boundary.
+        await this.workStack.setPhase(residentId, 'asleep');
+      }
       shouldWakeAfterDream = ['completed', 'partial'].includes(result?.status);
       return result;
     }).finally(() => {
@@ -1284,17 +1289,17 @@ export class AutonomyScheduler {
         await this.#releaseResidentModel(resident.id);
         continue;
       }
-      // A bounded session rest is durable. Ordinary pending work stays
-      // queued until the rest timer expires; an explicitly approved work run
-      // may interrupt rest according to its work-stack admission policy.
+      // A bounded session rest is durable. Ordinary work stays queued until
+      // the rest timer expires, but the resident may receive a due Dreaming
+      // pass while asleep. An explicitly approved work run may interrupt rest
+      // according to its work-stack admission policy.
+      let sessionRestActive = false;
       if (lifecycle.mode === 'asleep' && lifecycle.rest_until) {
         const restUntil = Date.parse(lifecycle.rest_until);
         if (Number.isFinite(restUntil) && restUntil > nowMs &&
             !hasRunnableWorkRun && !ownerApprovedRecoveryId) {
-          await this.#releaseResidentModel(resident.id);
-          continue;
-        }
-        if (!Number.isFinite(restUntil) || restUntil <= nowMs) {
+          sessionRestActive = true;
+        } else if (!Number.isFinite(restUntil) || restUntil <= nowMs) {
           await this.workStack.setMode(resident.id, 'awake', 'session_rest_complete');
           lifecycle = this.workStack.list(resident.id);
         }
@@ -1395,6 +1400,12 @@ export class AutonomyScheduler {
       }
       if (dreamingDeferredByGovernor && !dreamingDeferredByHuman && !dreamingDeferredByTurn) {
         this.#recordResourceDeferral(resident.id, 'scheduled_dreaming');
+      }
+      // Timed rest blocks all ordinary queued work. A due Dreaming pass above
+      // is the only permitted background inference during this cooldown.
+      if (sessionRestActive) {
+        await this.#releaseResidentModel(resident.id);
+        continue;
       }
       // Reconcile a crash after the direct owner turn completed but before its
       // lifecycle event was settled. Re-enqueue is idempotent by stable ID.
@@ -1654,6 +1665,13 @@ export class AutonomyScheduler {
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      const claimedLifecycle = this.workStack.list(resident.id);
+      const intentionBefore = workItem.type === 'intention'
+        ? claimedLifecycle.intentions.find(item => item.id === workItem.payload?.intention_id) || null
+        : null;
+      const intentionCheckpointBefore = intentionBefore && workItem.checkpoint_id
+        ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
+        : null;
       if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
           (!autonomyEnabled ||
            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
@@ -2001,6 +2019,46 @@ export class AutonomyScheduler {
           }
         }
 
+        if (workItem.type === 'intention' && intentionBefore?.status === 'active' &&
+            cycleStatus === 'completed' && settlement?.success === true) {
+          const progressLifecycle = this.workStack.list(resident.id);
+          const progressResidentChoseRest = progressLifecycle.mode === 'asleep' &&
+            (progressLifecycle.rest_kind === 'resident_choice' ||
+             progressLifecycle.reason === 'resident_rest');
+          if (!isResidentPaused(progressLifecycle) && !progressResidentChoseRest) {
+            const intentionAfter = progressLifecycle.intentions.find(item =>
+              item.id === intentionBefore.id && item.status === 'active',
+            ) || null;
+            const intentionCheckpointAfter = workItem.checkpoint_id
+              ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
+              : null;
+            const intentionChanged = Boolean(intentionAfter && (
+              intentionAfter.title !== intentionBefore.title ||
+              intentionAfter.description !== intentionBefore.description ||
+              intentionAfter.next_action !== intentionBefore.next_action
+            ));
+            const isMeaningfulCheckpointValue = value =>
+              typeof value === 'string' && value.trim() &&
+              !/^House recorded work item .+ as completed\.$/i.test(value.trim());
+            const checkpointAddedEvidence = ['completed_steps', 'findings', 'unresolved_questions'].some(field => {
+              const before = Array.isArray(intentionCheckpointBefore?.[field])
+                ? intentionCheckpointBefore[field].filter(isMeaningfulCheckpointValue) : [];
+              const beforeSet = new Set(before);
+              const after = Array.isArray(intentionCheckpointAfter?.[field])
+                ? intentionCheckpointAfter[field] : [];
+              return after.some(value => isMeaningfulCheckpointValue(value) && !beforeSet.has(value));
+            });
+            const checkpointNextActionChanged = Boolean(
+              intentionCheckpointAfter?.next_action &&
+              intentionCheckpointAfter.next_action !== intentionCheckpointBefore?.next_action,
+            );
+            await this.workStack.recordIntentionSliceOutcome?.(resident.id, intentionBefore.id, {
+              progressed: intentionChanged || checkpointAddedEvidence || checkpointNextActionChanged,
+              workItemId: workItem.id,
+            });
+          }
+        }
+
         const afterDream = this.workStack.list(resident.id);
         const residentPaused = isResidentPaused(afterDream);
         const residentChoseRest = afterDream.mode === 'asleep' &&
@@ -2048,7 +2106,8 @@ export class AutonomyScheduler {
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
           const intention = afterDream.intentions.find(item =>
-            item.status === 'active' && (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
+            item.status === 'active' && !item.continuation_paused_at &&
+            (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
           if (intention) {
             // Work-run slices do not consume ordinary autonomy session counts.
             // Use the durable run slice counter so each continuation item has
