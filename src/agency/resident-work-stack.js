@@ -52,7 +52,7 @@ function cleanText(value, max = MAX_PAYLOAD_CHARS) {
 
 const DESIRE_STOP_WORDS = new Set([
   'a', 'about', 'after', 'again', 'also', 'an', 'and', 'are', 'as', 'at',
-  'be', 'because', 'been', 'being', 'but', 'by', 'for', 'from', 'had',
+  'be', 'because', 'been', 'being', 'but', 'by', 'can', 'for', 'from', 'had',
   'has', 'have', 'how', 'i', 'in', 'into', 'is', 'it', 'its', 'may',
   'more', 'of', 'on', 'or', 'our', 'should', 'so', 'that', 'the', 'their',
   'then', 'there', 'these', 'this', 'those', 'to', 'too', 'we', 'what',
@@ -1205,6 +1205,8 @@ export class ResidentWorkStack {
           .some(value => sameUnderlyingDesire(value, text)),
       );
       if (existingIntention) {
+        existingIntention.stagnant_slices = Number.isSafeInteger(existingIntention.stagnant_slices)
+          ? existingIntention.stagnant_slices : 0;
         existingIntention.related_experience_ids = [...new Set([
           ...(Array.isArray(existingIntention.related_experience_ids)
             ? existingIntention.related_experience_ids : []),
@@ -1230,12 +1232,17 @@ export class ResidentWorkStack {
       // A new idea may wake a resident who is simply idle. It is not an
       // external interrupt and must never erase session accounting, override
       // a timed cooldown, or revoke a resident's explicit choice to rest.
-      if (state.mode === 'asleep' && !state.rest_until &&
-          state.rest_kind !== 'resident_choice' && state.reason !== 'resident_rest' &&
-          !isResidentPaused(state)) {
-        state.mode = 'awake';
-        state.phase = 'considering';
-        state.current_action = null;
+      const canAdmitDesire = !isResidentPaused(state) &&
+        !state.rest_until && state.rest_kind !== 'resident_choice' &&
+        state.reason !== 'resident_rest' && !state.current_action;
+      if (canAdmitDesire) {
+        // New ideas may move an idle/initial resident into its first useful
+        // turn, or wake an otherwise sleeping resident. Do not alter an
+        // in-flight action, session counters, or an active rest boundary.
+        if (state.mode === 'asleep' || state.phase === 'asleep') {
+          state.mode = 'awake';
+          state.phase = 'considering';
+        }
         state.reason = 'new_desire';
       }
       state.items.push(normalizeItem({
