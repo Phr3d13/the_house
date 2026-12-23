@@ -1332,7 +1332,7 @@ export class ResidentWorkStack {
     });
   }
 
-  setPhase(residentId, phase, details = {})
+  setPhase(residentId, phase, details = {}) {
     if (!['asleep', 'considering', 'acting', 'reviewing', 'saving_memory', 'dreaming'].includes(phase)) {
       throw new TypeError('Unsupported resident lifecycle phase');
     }
