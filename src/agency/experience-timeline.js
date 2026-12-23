@@ -31,6 +31,17 @@ function isInternalLifecycleMessage(message) {
     (metadata?.source === 'house-snapshot' && metadata?.snapshot_lifecycle === true);
 }
 
+function hasReflectableCheckpointEvidence(checkpoint) {
+  const houseProjection = checkpoint?.created_by === 'house' ||
+    checkpoint?.origin === 'house_work_stack';
+  if (!houseProjection) return true;
+  const isMeaningful = value => typeof value === 'string' && value.trim() &&
+    !/^House recorded work item .+ as completed\.$/i.test(value.trim());
+  return ['completed_steps', 'findings', 'unresolved_questions'].some(field =>
+    Array.isArray(checkpoint?.[field]) && checkpoint[field].some(isMeaningful),
+  );
+}
+
 function event({ id, resident_id, kind, source, source_id, occurred_at, content, metadata = {}, conversation_id = null }) {
   return {
     id,
@@ -92,6 +103,10 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   let messagesTruncated = false;
 
   for (const conversation of conversations) {
+    // The autonomy conversation is an internal execution transcript. Its
+    // prompts and generated replies remain searchable in full history, but
+    // are not independent experiences for Dreaming to reflect back into itself.
+    if (options.reflectable_only === true && conversation.kind === 'autonomy') continue;
     if (conversation.summary) {
       candidates.push(event({
         id: `conversation:${conversation.id}`,
@@ -148,6 +163,8 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   );
   const activities = allActivities.filter(activity => {
     if (isDoctorPrivateActivity(activity) || activity?.details?.source === 'house-dreaming') return false;
+    if (options.reflectable_only === true &&
+        (activity?.details?.source === 'autonomy' || activity?.activity_type === 'checkpoint')) return false;
     if (!requestedConversationId && !hasWorkScope) return true;
     return Boolean(
       (requestedTaskId && activity.task_id === requestedTaskId) ||
@@ -177,6 +194,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const checkpoints = storage.listWorkCheckpoints(residentId, {
     limit: checkpointLimit, offset: 0, ...cursorOptions,
   }).filter(checkpoint => {
+    if (options.reflectable_only === true && !hasReflectableCheckpointEvidence(checkpoint)) return false;
     if (!requestedConversationId && !hasWorkScope) return true;
     if (requestedWorkRunId && checkpoint.work_run_id === requestedWorkRunId) return true;
     if (requestedCheckpointIds.has(checkpoint.id)) return true;

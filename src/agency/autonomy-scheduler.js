@@ -1654,6 +1654,13 @@ export class AutonomyScheduler {
           ? { ownerApprovedWorkItemId: ownerApprovedRecoveryId } : {}),
       });
       if (!workItem) continue;
+      const claimedLifecycle = this.workStack.list(resident.id);
+      const intentionBefore = workItem.type === 'intention'
+        ? claimedLifecycle.intentions.find(item => item.id === workItem.payload?.intention_id) || null
+        : null;
+      const intentionCheckpointBefore = intentionBefore && workItem.checkpoint_id
+        ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
+        : null;
       if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
           (!autonomyEnabled ||
            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
@@ -2001,6 +2008,41 @@ export class AutonomyScheduler {
           }
         }
 
+        if (workItem.type === 'intention' && intentionBefore?.status === 'active' &&
+            cycleStatus === 'completed' && settlement?.success === true) {
+          const progressLifecycle = this.workStack.list(resident.id);
+          const intentionAfter = progressLifecycle.intentions.find(item =>
+            item.id === intentionBefore.id && item.status === 'active',
+          ) || null;
+          const intentionCheckpointAfter = workItem.checkpoint_id
+            ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
+            : null;
+          const intentionChanged = Boolean(intentionAfter && (
+            intentionAfter.title !== intentionBefore.title ||
+            intentionAfter.description !== intentionBefore.description ||
+            intentionAfter.next_action !== intentionBefore.next_action
+          ));
+          const isMeaningfulCheckpointValue = value =>
+            typeof value === 'string' && value.trim() &&
+            !/^House recorded work item .+ as completed\.$/i.test(value.trim());
+          const checkpointAddedEvidence = ['completed_steps', 'findings', 'unresolved_questions'].some(field => {
+            const before = Array.isArray(intentionCheckpointBefore?.[field])
+              ? intentionCheckpointBefore[field].filter(isMeaningfulCheckpointValue) : [];
+            const beforeSet = new Set(before);
+            const after = Array.isArray(intentionCheckpointAfter?.[field])
+              ? intentionCheckpointAfter[field] : [];
+            return after.some(value => isMeaningfulCheckpointValue(value) && !beforeSet.has(value));
+          });
+          const checkpointNextActionChanged = Boolean(
+            intentionCheckpointAfter?.next_action &&
+            intentionCheckpointAfter.next_action !== intentionCheckpointBefore?.next_action,
+          );
+          await this.workStack.recordIntentionSliceOutcome?.(resident.id, intentionBefore.id, {
+            progressed: intentionChanged || checkpointAddedEvidence || checkpointNextActionChanged,
+            workItemId: workItem.id,
+          });
+        }
+
         const afterDream = this.workStack.list(resident.id);
         const residentPaused = isResidentPaused(afterDream);
         const residentChoseRest = afterDream.mode === 'asleep' &&
@@ -2048,7 +2090,8 @@ export class AutonomyScheduler {
           // there is still something worth pursuing. Resume it without asking
           // the model to emit a private scheduler marker.
           const intention = afterDream.intentions.find(item =>
-            item.status === 'active' && (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
+            item.status === 'active' && !item.continuation_paused_at &&
+            (!isWorkRunSlice || item.source_context?.work_run_id === workRun.id));
           if (intention) {
             // Work-run slices do not consume ordinary autonomy session counts.
             // Use the durable run slice counter so each continuation item has

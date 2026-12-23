@@ -2009,6 +2009,12 @@ test('active durable intentions resume beyond six slices and permit rest without
           next_action: 'Check the source and confirm whether the lead is reliable.',
         });
         intentionId = created.intention.id;
+      } else if (calls.length < 8) {
+        await stack.manageIntention('resident-continuous', {
+          action: 'update',
+          intention_id: intentionId,
+          next_action: `Advance to the next verified research step (${calls.length}).`,
+        });
       } else if (calls.length === 8) {
         await stack.manageIntention('resident-continuous', {
           action: 'complete', intention_id: intentionId,

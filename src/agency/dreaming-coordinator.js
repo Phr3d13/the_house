@@ -755,6 +755,7 @@ export class DreamingCoordinator {
         messages_per_conversation: 100,
         activity_limit: 2000,
         checkpoint_limit: 2000,
+        reflectable_only: true,
       });
       if (!timeline) return { status: 'skipped', reason: 'resident_not_found' };
       experiences = timeline.events.map(boundedEvent);
@@ -909,12 +910,35 @@ export class DreamingCoordinator {
       let desires = [];
       let desireError = null;
       try {
+        const workSnapshot = this.workStack.list(residentId);
+        const existingDesires = (workSnapshot.desires || []).slice(-50).map(item => ({
+          id: item.id,
+          content: item.content,
+          status: item.status,
+          intention_id: item.intention_id || null,
+          last_seen_at: item.last_seen_at || null,
+        }));
+        const activeIntentions = (workSnapshot.intentions || [])
+          .filter(item => item.status === 'active')
+          .slice(-30)
+          .map(item => ({
+            id: item.id,
+            title: item.title,
+            description: item.description,
+            next_action: item.next_action,
+            stagnant_slices: item.stagnant_slices || 0,
+            continuation_paused: Boolean(item.continuation_paused_at),
+          }));
         const proposals = await this.#infer(residentId, 'identify_desires', {
           experiences,
+          existing_desires: existingDesires,
+          active_intentions: activeIntentions,
           instruction: [
-            'Identify zero to three genuine interests, unanswered questions, useful investigations, or ideas the resident may personally want to pursue next.',
+            'Identify zero to three genuinely new interests, unanswered questions, useful investigations, or ideas the resident may personally want to pursue next.',
+            'Compare every candidate against the supplied existing desires and active intentions. Do not create a paraphrase, renamed copy, or another work item for an interest that already exists.',
+            'When an existing interest is still worthwhile, let its existing desire or intention carry it forward. Reopen a declined or fulfilled interest only when the new evidence materially changes what is known or makes a distinctly different direction worthwhile.',
             'Do not manufacture activity, repeat completed work, or turn every experience into a task. It is valid to return no desires.',
-            'Each desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
+            'Each genuinely new desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',
           ].join(' '),
         }, controller.signal, model, sessionId, stageResults, inferenceLane,

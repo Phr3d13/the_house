@@ -1346,3 +1346,56 @@ test('dreaming can create grounded desires that wake a sleeping resident', async
   assert.equal(lifecycle.items.at(-1).type, 'desire');
   assert.equal(lifecycle.items.at(-1).payload.content, result.desires[0].content);
 });
+
+
+test('Dreaming supplies existing desires and active intentions to novelty evaluation', async () => {
+  const events = Array.from({ length: 5 }, (_, index) => ({
+    id: `novelty-experience-${index}`,
+    content: `A distinct recorded discovery number ${index}`,
+    occurred_at: `2026-12-10T0${index}:00:00.000Z`,
+  }));
+  const storage = makeStorage({
+    events,
+    settings: {
+      enabled: true,
+      lifecycle: {
+        version: 1, mode: 'asleep', reason: 'no_pending_work',
+        desires: [{
+          id: 'desire-existing-interest',
+          content: 'Understand why internal autonomy repeats the same work.',
+          status: 'considered',
+          source_ids: ['older-experience'],
+        }],
+        intentions: [{
+          id: 'intention-existing-interest',
+          title: 'Improve autonomy continuity',
+          description: 'Make ongoing work build on earlier discoveries.',
+          next_action: 'Compare evidence from the last work slice.',
+          status: 'active',
+        }],
+        items: [],
+      },
+    },
+  });
+  const broker = responseBroker();
+  const coordinator = new DreamingCoordinator({
+    storage,
+    turnCoordinator: storage.turnCoordinator,
+    broker,
+    model: { provider_id: 'ollama', model_id: 'ornith-1.5:9b' },
+    now: () => new Date('2026-12-11T00:00:00.000Z'),
+    minExperiences: 5,
+  });
+
+  const result = await coordinator.runManual('resident-a', { turn_id: 'turn-manual' });
+  assert.equal(result.status, 'completed');
+  const request = broker.requests.find(item =>
+    JSON.parse(item.messages[1].content).purpose === 'identify_desires',
+  );
+  assert.ok(request);
+  const payload = JSON.parse(request.messages[1].content);
+  assert.equal(payload.existing_desires[0].id, 'desire-existing-interest');
+  assert.equal(payload.existing_desires[0].status, 'considered');
+  assert.equal(payload.active_intentions[0].id, 'intention-existing-interest');
+  assert.equal(payload.active_intentions[0].next_action, 'Compare evidence from the last work slice.');
+});
