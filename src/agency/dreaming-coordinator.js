@@ -936,7 +936,7 @@ export class DreamingCoordinator {
           instruction: [
             'Identify zero to three genuinely new interests, unanswered questions, useful investigations, or ideas the resident may personally want to pursue next.',
             'Compare every candidate against the supplied existing desires and active intentions. Do not create a paraphrase, renamed copy, or another work item for an interest that already exists.',
-            'When an existing interest is still worthwhile, let its existing desire or intention carry it forward. Reopen a declined or fulfilled interest only when the new evidence materially changes what is known or makes a distinctly different direction worthwhile.',
+            'When an existing interest is still worthwhile, let its existing desire or intention carry it forward. Do not resurrect declined or fulfilled interests through paraphrase. If genuinely new evidence supports a materially different question or direction, propose that distinct investigation and explain what changed.',
             'Do not manufacture activity, repeat completed work, or turn every experience into a task. It is valid to return no desires.',
             'Each genuinely new desire must be grounded in one or more exact supplied experience IDs and state what is interesting or unresolved, not prescribe a rigid plan.',
             'Return {items:[{type:"desire", content, source_ids}]}. Use only supplied IDs. Keep each desire concise.',

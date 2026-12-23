@@ -2020,39 +2020,43 @@ export class AutonomyScheduler {
         }
 
         if (workItem.type === 'intention' && intentionBefore?.status === 'active' &&
-            cycleStatus === 'completed' && settlement?.success === true &&
-            !residentPausedAfterSlice && !residentChoseRestAfterSlice) {
+            cycleStatus === 'completed' && settlement?.success === true) {
           const progressLifecycle = this.workStack.list(resident.id);
-          const intentionAfter = progressLifecycle.intentions.find(item =>
-            item.id === intentionBefore.id && item.status === 'active',
-          ) || null;
-          const intentionCheckpointAfter = workItem.checkpoint_id
-            ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
-            : null;
-          const intentionChanged = Boolean(intentionAfter && (
-            intentionAfter.title !== intentionBefore.title ||
-            intentionAfter.description !== intentionBefore.description ||
-            intentionAfter.next_action !== intentionBefore.next_action
-          ));
-          const isMeaningfulCheckpointValue = value =>
-            typeof value === 'string' && value.trim() &&
-            !/^House recorded work item .+ as completed\.$/i.test(value.trim());
-          const checkpointAddedEvidence = ['completed_steps', 'findings', 'unresolved_questions'].some(field => {
-            const before = Array.isArray(intentionCheckpointBefore?.[field])
-              ? intentionCheckpointBefore[field].filter(isMeaningfulCheckpointValue) : [];
-            const beforeSet = new Set(before);
-            const after = Array.isArray(intentionCheckpointAfter?.[field])
-              ? intentionCheckpointAfter[field] : [];
-            return after.some(value => isMeaningfulCheckpointValue(value) && !beforeSet.has(value));
-          });
-          const checkpointNextActionChanged = Boolean(
-            intentionCheckpointAfter?.next_action &&
-            intentionCheckpointAfter.next_action !== intentionCheckpointBefore?.next_action,
-          );
-          await this.workStack.recordIntentionSliceOutcome?.(resident.id, intentionBefore.id, {
-            progressed: intentionChanged || checkpointAddedEvidence || checkpointNextActionChanged,
-            workItemId: workItem.id,
-          });
+          const progressResidentChoseRest = progressLifecycle.mode === 'asleep' &&
+            (progressLifecycle.rest_kind === 'resident_choice' ||
+             progressLifecycle.reason === 'resident_rest');
+          if (!isResidentPaused(progressLifecycle) && !progressResidentChoseRest) {
+            const intentionAfter = progressLifecycle.intentions.find(item =>
+              item.id === intentionBefore.id && item.status === 'active',
+            ) || null;
+            const intentionCheckpointAfter = workItem.checkpoint_id
+              ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
+              : null;
+            const intentionChanged = Boolean(intentionAfter && (
+              intentionAfter.title !== intentionBefore.title ||
+              intentionAfter.description !== intentionBefore.description ||
+              intentionAfter.next_action !== intentionBefore.next_action
+            ));
+            const isMeaningfulCheckpointValue = value =>
+              typeof value === 'string' && value.trim() &&
+              !/^House recorded work item .+ as completed\.$/i.test(value.trim());
+            const checkpointAddedEvidence = ['completed_steps', 'findings', 'unresolved_questions'].some(field => {
+              const before = Array.isArray(intentionCheckpointBefore?.[field])
+                ? intentionCheckpointBefore[field].filter(isMeaningfulCheckpointValue) : [];
+              const beforeSet = new Set(before);
+              const after = Array.isArray(intentionCheckpointAfter?.[field])
+                ? intentionCheckpointAfter[field] : [];
+              return after.some(value => isMeaningfulCheckpointValue(value) && !beforeSet.has(value));
+            });
+            const checkpointNextActionChanged = Boolean(
+              intentionCheckpointAfter?.next_action &&
+              intentionCheckpointAfter.next_action !== intentionCheckpointBefore?.next_action,
+            );
+            await this.workStack.recordIntentionSliceOutcome?.(resident.id, intentionBefore.id, {
+              progressed: intentionChanged || checkpointAddedEvidence || checkpointNextActionChanged,
+              workItemId: workItem.id,
+            });
+          }
         }
 
         const afterDream = this.workStack.list(resident.id);
