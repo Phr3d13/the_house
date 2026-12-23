@@ -1179,28 +1179,25 @@ export class ResidentWorkStack {
       if (!text) throw new TypeError('A desire needs content');
       const sourceIds = [...new Set((Array.isArray(desire.source_ids) ? desire.source_ids : [])
         .filter(value => typeof value === 'string'))].slice(0, 20);
-      const activeStatuses = new Set(['active', 'considered', 'pursued', 'deferred', 'stalled']);
-      const normalizedText = normalizedDesireText(text);
-      const existing = state.desires.find(item => {
-        // Keep a closed decision closed unless the candidate is an exact
-        // repeat. Open interests also receive a conservative lexical
-        // near-duplicate check as a deterministic backstop to model judgment.
-        return activeStatuses.has(item.status)
-          ? sameUnderlyingDesire(item.content, text)
-          : normalizedDesireText(item.content) === normalizedText;
-      });
+      const existing = state.desires.find(item => sameUnderlyingDesire(item.content, text));
       const now = this.now();
       if (existing) {
-        if (activeStatuses.has(existing.status)) {
-          existing.source_ids = [...new Set([
-            ...(Array.isArray(existing.source_ids) ? existing.source_ids : []),
-            ...sourceIds,
-          ])].slice(-20);
-          existing.last_seen_at = now.toISOString();
-          existing.seen_count = Math.max(1, Number(existing.seen_count) || 1) + 1;
-          this.#write(residentId, settings, state);
-        }
-        return { desire: existing, duplicate: true, duplicate_reason: 'existing_interest' };
+        // A paraphrase of an old interest is still the same interest, even
+        // after it was declined or fulfilled. Preserve that decision while
+        // attaching the new evidence instead of silently resurrecting it.
+        existing.source_ids = [...new Set([
+          ...(Array.isArray(existing.source_ids) ? existing.source_ids : []),
+          ...sourceIds,
+        ])].slice(-20);
+        existing.last_seen_at = now.toISOString();
+        existing.seen_count = Math.max(1, Number(existing.seen_count) || 1) + 1;
+        this.#write(residentId, settings, state);
+        return {
+          desire: existing,
+          duplicate: true,
+          duplicate_reason: existing.status === 'declined' || existing.status === 'fulfilled'
+            ? 'closed_interest' : 'existing_interest',
+        };
       }
       const item = {
         id: desire.id || `desire:${randomUUID()}`,
@@ -1522,14 +1519,28 @@ export class ResidentWorkStack {
           throw notExecutedError('Active intention not found for this resident');
         }
         if (action === 'update') {
-          if (input.title !== undefined) intention.title = cleanText(input.title, 240).trim();
-          if (input.description !== undefined) intention.description = cleanText(input.description, 2000).trim();
-          if (input.next_action !== undefined) intention.next_action = cleanText(input.next_action, 1000).trim();
-          if (input.title !== undefined && !intention.title) {
-            throw notExecutedError('An intention title cannot be empty');
+          const nextTitle = input.title !== undefined
+            ? cleanText(input.title, 240).trim() : intention.title;
+          const nextDescription = input.description !== undefined
+            ? cleanText(input.description, 2000).trim() : intention.description;
+          const nextAction = input.next_action !== undefined
+            ? cleanText(input.next_action, 1000).trim() : intention.next_action;
+          if (!nextTitle) throw notExecutedError('An intention title cannot be empty');
+          const directionChanged = nextTitle !== intention.title ||
+            nextDescription !== intention.description ||
+            nextAction !== intention.next_action;
+          if (!directionChanged) {
+            return {
+              intention: JSON.parse(JSON.stringify(intention)),
+              duplicate: true,
+              unchanged: true,
+            };
           }
-          // A deliberate resident revision is a new direction, so it clears
-          // any House-detected stagnation hold and permits another attempt.
+          intention.title = nextTitle;
+          intention.description = nextDescription;
+          intention.next_action = nextAction;
+          // Only a materially revised direction clears a House-detected
+          // stagnation hold. Repeating the same update cannot reset the guard.
           intention.stagnant_slices = 0;
           delete intention.continuation_paused_at;
           delete intention.continuation_pause_reason;

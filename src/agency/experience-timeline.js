@@ -164,7 +164,8 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const activities = allActivities.filter(activity => {
     if (isDoctorPrivateActivity(activity) || activity?.details?.source === 'house-dreaming') return false;
     if (options.reflectable_only === true &&
-        (activity?.details?.source === 'autonomy' || activity?.activity_type === 'checkpoint')) return false;
+        (activity?.details?.source === 'autonomy' ||
+         ['checkpoint', 'tool_invocation', 'tool_result'].includes(activity?.activity_type))) return false;
     if (!requestedConversationId && !hasWorkScope) return true;
     return Boolean(
       (requestedTaskId && activity.task_id === requestedTaskId) ||

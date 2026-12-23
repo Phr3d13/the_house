@@ -602,3 +602,40 @@ test('Dreaming experience view excludes internal autonomy cycles and housekeepin
   assert.ok(!reflectable.events.some(item => item.source_id === housekeeping.id),
     'a checkpoint containing only the House completion marker is not a learning event');
 });
+
+
+test('Dreaming ignores generic tool invocation/result bookkeeping while preserving it in history', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-reflectable-tools-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000882',
+    name: 'Tool History Resident', system_prompt: 'Test', state: {},
+  });
+  const invocation = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'tool_invocation',
+    status: 'started',
+    summary: 'Resident invoked house_workspace_read',
+    details: { tool_id: 'house_workspace_read' },
+  });
+  const result = storage.addAgencyActivity({
+    resident_id: resident.id,
+    activity_type: 'tool_result',
+    status: 'succeeded',
+    summary: 'Tool house_workspace_read completed',
+    details: { tool_id: 'house_workspace_read', duration_ms: 12 },
+  });
+  const archive = buildResidentExperienceTimeline(storage, resident.id, { limit: 50 });
+  const reflectable = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 50, reflectable_only: true,
+  });
+
+  assert.ok(archive.events.some(item => item.source_id === invocation.id));
+  assert.ok(archive.events.some(item => item.source_id === result.id));
+  assert.ok(!reflectable.events.some(item =>
+    item.source_id === invocation.id || item.source_id === result.id,
+  ), 'generic tool activity summaries are operational telemetry, not independent experiences');
+});

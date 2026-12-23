@@ -1674,6 +1674,23 @@ test('intention continuation pauses after repeated completed slices with no veri
   assert.equal(lifecycle.intentions[0].stagnant_slices, 2);
   assert.equal(lifecycle.items.find(item => item.id === 'same-intention-next-slice').status, 'superseded');
 
+  const noOp = await stack.manageIntention('resident-stagnant', {
+    action: 'update',
+    intention_id: created.intention.id,
+    title: 'Investigate the same unresolved question',
+    description: '',
+    next_action: 'Look for an independent source.',
+  });
+  assert.equal(noOp.duplicate, true);
+  assert.equal(noOp.unchanged, true);
+  lifecycle = stack.list('resident-stagnant');
+  assert.equal(lifecycle.intentions[0].stagnant_slices, 2);
+  assert.equal(lifecycle.intentions[0].continuation_paused_at !== undefined, true);
+  assert.ok(!lifecycle.items.some(item =>
+    item.type === 'intention' && item.payload?.intention_id === created.intention.id &&
+    item.status === 'pending',
+  ), 'repeating the same update cannot manufacture new work');
+
   await stack.manageIntention('resident-stagnant', {
     action: 'update',
     intention_id: created.intention.id,
@@ -1687,4 +1704,37 @@ test('intention continuation pauses after repeated completed slices with no veri
     item.type === 'intention' && item.payload?.intention_id === created.intention.id &&
     item.status === 'pending',
   ), 'a deliberate revision permits the intention to resume');
+});
+
+
+test('paraphrasing a declined or fulfilled interest does not resurrect it as new work', async () => {
+  const storage = createStorage();
+  storage.updateResidentAutonomySettings('resident-closed-interests', {
+    enabled: true,
+    lifecycle: {
+      version: 1, mode: 'asleep', reason: 'no_pending_work',
+      desires: [{
+        id: 'fulfilled-autonomy-interest',
+        content: 'Investigate how resident autonomy can maintain continuity.',
+        status: 'fulfilled',
+        source_ids: ['older-source'],
+      }],
+      intentions: [],
+      items: [],
+    },
+  });
+  const stack = new ResidentWorkStack({ storage });
+  const repeated = await stack.addDesire('resident-closed-interests', {
+    content: 'Research ways that autonomous residents can preserve continuity.',
+    source_ids: ['new-source'],
+  });
+  const lifecycle = stack.list('resident-closed-interests');
+
+  assert.equal(repeated.duplicate, true);
+  assert.equal(repeated.duplicate_reason, 'closed_interest');
+  assert.equal(repeated.desire.id, 'fulfilled-autonomy-interest');
+  assert.equal(repeated.desire.status, 'fulfilled');
+  assert.deepEqual(repeated.desire.source_ids, ['older-source', 'new-source']);
+  assert.equal(lifecycle.items.length, 0);
+  assert.equal(lifecycle.mode, 'asleep');
 });
