@@ -39,3 +39,11 @@ test("built-in navigation declares horizontal tabs with consistent mobile touch 
     assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*44px/);
     assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*44px/);
 });
+
+test("built-in WebUI exposes a keyboard skip link to its focusable main workspace", async () => {
+    const css = await readFile(new URL("../src/ui/design-system.css", import.meta.url), "utf8");
+    assert.ok(html.includes('<a class="house-skip-link" href="#mainContent">Skip to main content</a>'));
+    assert.ok(html.includes('<main class="main" id="mainContent" tabindex="-1">'));
+    assert.match(css, /\.house-skip-link\s*\{[\s\S]*?transform:\s*translateY\(calc\(-100% - 20px\)\)/);
+    assert.match(css, /\.house-skip-link:focus,\s*\.house-skip-link:focus-visible\s*\{[^}]*transform:\s*translateY\(0\)/);
+});
