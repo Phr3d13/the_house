@@ -2010,10 +2010,17 @@ test('active durable intentions resume beyond six slices and permit rest without
         });
         intentionId = created.intention.id;
       } else if (calls.length < 8) {
+        // Rewording the next action is not progress. Attach a genuinely new
+        // source event to the active intention so this fixture exercises the
+        // supported path for continuing work across multiple slices.
         await stack.manageIntention('resident-continuous', {
           action: 'update',
           intention_id: intentionId,
           next_action: `Advance to the next verified research step (${calls.length}).`,
+        });
+        await stack.addDesire('resident-continuous', {
+          content: 'Verify the useful lead',
+          source_ids: [`research-observation-${calls.length}`],
         });
       } else if (calls.length === 8) {
         await stack.manageIntention('resident-continuous', {
