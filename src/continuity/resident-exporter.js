@@ -7,7 +7,7 @@ import {
 import { withStagedReadOnlyHouseDatabase } from './resident-database-scanner.js';
 
 export const SUPPORTED_RESIDENT_EXPORT_SCHEMA_VERSIONS = Object.freeze([
-  '1.44.0', '1.45.0', '1.46.0', '1.47.0', '1.48.0', '1.49.0', '1.50.0',
+  '1.44.0', '1.45.0', '1.46.0', '1.47.0', '1.48.0', '1.49.0', '1.50.0', '1.51.0',
 ]);
 
 const SAFE_RESIDENT_STATE_KEYS = new Set([

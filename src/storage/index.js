@@ -369,6 +369,11 @@ export class DatabaseStorage {
       const existingVersion = this.db.prepare('SELECT version FROM schema_version LIMIT 1').get();
       if (!existingVersion || !existingVersion.version) this.#insertInitialData();
 
+      // Reconcile canonical community and resident rooms under the exclusive
+      // database lease on every startup. Unresolved legacy rooms are never
+      // inferred from names, participants, or old resident membership rows.
+      this.ensureCanonicalRooms();
+
       // Safe only after exclusive process ownership has been established.
       const staleResidents = this.getStaleResidents(300);
       if (staleResidents.length > 0) {
@@ -726,6 +731,14 @@ export class DatabaseStorage {
       ':state': stateValue,
     });
 
+    try {
+      this.ensureResidentRoom(id);
+    } catch (error) {
+      // Do not leave a partially created identity without its required home.
+      this.db.prepare('DELETE FROM residents WHERE id = :id').run({ ':id': id });
+      throw error;
+    }
+
     return this.getResident(id);
   }
 
@@ -946,6 +959,107 @@ export class DatabaseStorage {
 
   // ==================== Room Operations ====================
 
+  getCanonicalRoom(purpose, ownerKind, ownerId) {
+    if (!['common', 'resident_home'].includes(purpose) ||
+        !['house', 'resident'].includes(ownerKind) ||
+        typeof ownerId !== 'string' || !ownerId) return null;
+    return this.db.prepare(
+      'SELECT rooms.id, rooms.name, rooms.description, rooms.type, rooms.owner_kind, rooms.owner_id, ' +
+      'canonical.purpose AS canonical_purpose, ' +
+      "strftime('%Y-%m-%dT%H:%M:%SZ', rooms.created_at) AS created_at, " +
+      "strftime('%Y-%m-%dT%H:%M:%SZ', rooms.updated_at) AS updated_at " +
+      'FROM house_canonical_rooms canonical JOIN rooms ON rooms.id = canonical.room_id ' +
+      'WHERE canonical.purpose = :purpose AND canonical.owner_kind = :owner_kind AND canonical.owner_id = :owner_id'
+    ).get({ ':purpose': purpose, ':owner_kind': ownerKind, ':owner_id': ownerId }) || null;
+  }
+
+  isCanonicalRoom(roomId) {
+    return Boolean(typeof roomId === 'string' && this.db.prepare(
+      'SELECT 1 FROM house_canonical_rooms WHERE room_id = :room_id'
+    ).get({ ':room_id': roomId }));
+  }
+
+  isCanonicalHouseRoom(roomId) {
+    return Boolean(typeof roomId === 'string' && this.db.prepare(
+      "SELECT 1 FROM house_canonical_rooms WHERE room_id = :room_id AND purpose = 'common' AND owner_kind = 'house' AND owner_id = 'house-owner'"
+    ).get({ ':room_id': roomId }));
+  }
+
+  #ensureCanonicalRoom(purpose, ownerKind, ownerId, { name, type, description }) {
+    const current = this.getCanonicalRoom(purpose, ownerKind, ownerId);
+    if (current) return current;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const raced = this.getCanonicalRoom(purpose, ownerKind, ownerId);
+      if (raced) {
+        this.db.exec('COMMIT');
+        return raced;
+      }
+
+      // Adoption is limited to explicit ownership metadata. Legacy records
+      // remain untouched and are never guessed to be canonical.
+      const candidate = purpose === 'common'
+        ? this.db.prepare("SELECT id FROM rooms WHERE type = 'commons' AND owner_kind = 'house' AND owner_id = 'house-owner' ORDER BY created_at ASC, rowid ASC LIMIT 1").get()
+        : this.db.prepare("SELECT id FROM rooms WHERE type = 'private' AND owner_kind = 'resident' AND owner_id = :owner_id ORDER BY created_at ASC, rowid ASC LIMIT 1").get({ ':owner_id': ownerId });
+      const roomId = candidate?.id || createId();
+      if (!candidate) {
+        this.db.prepare(
+          'INSERT INTO rooms (id, name, description, type, owner_kind, owner_id, created_at, updated_at) ' +
+          'VALUES (:id, :name, :description, :type, :owner_kind, :owner_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)'
+        ).run({
+          ':id': roomId, ':name': name, ':description': description,
+          ':type': type, ':owner_kind': ownerKind, ':owner_id': ownerId,
+        });
+      }
+
+      if (purpose === 'resident_home') {
+        this.db.prepare(
+          "INSERT INTO house_room_members (room_id, member_kind, member_id, role, history_access, joined_at) " +
+          "VALUES (:room_id, 'resident', :owner_id, 'admin', 'all_history', CURRENT_TIMESTAMP) " +
+          "ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET role = 'admin', history_access = 'all_history'"
+        ).run({ ':room_id': roomId, ':owner_id': ownerId });
+      }
+
+      this.db.prepare(
+        'INSERT INTO house_canonical_rooms (purpose, owner_kind, owner_id, room_id, created_at) ' +
+        'VALUES (:purpose, :owner_kind, :owner_id, :room_id, CURRENT_TIMESTAMP)'
+      ).run({
+        ':purpose': purpose, ':owner_kind': ownerKind, ':owner_id': ownerId, ':room_id': roomId,
+      });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getCanonicalRoom(purpose, ownerKind, ownerId);
+  }
+
+  ensureCanonicalHouseRoom() {
+    return this.#ensureCanonicalRoom('common', 'house', 'house-owner', {
+      name: 'Common Room',
+      type: 'commons',
+      description: 'The shared community room for authorized members of this House.',
+    });
+  }
+
+  ensureResidentRoom(residentId) {
+    const resident = this.getResident(residentId);
+    if (!resident) throw new Error('Cannot provision a Resident Room for an unknown resident');
+    return this.#ensureCanonicalRoom('resident_home', 'resident', residentId, {
+      name: `${resident.name}'s Room`,
+      type: 'private',
+      description: `Private conversational home for ${resident.name}.`,
+    });
+  }
+
+  ensureCanonicalRooms() {
+    const commonRoom = this.ensureCanonicalHouseRoom();
+    const residents = this.db.prepare('SELECT id FROM residents ORDER BY created_at ASC, id ASC').all();
+    const residentRooms = residents.map(resident => this.ensureResidentRoom(resident.id));
+    return { common_room: commonRoom, resident_rooms: residentRooms };
+  }
+
   createRoom(room) {
     const { id, name, type, description } = room;
     const ownerKind = room.owner_kind || 'house';
@@ -965,6 +1079,9 @@ export class DatabaseStorage {
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      if (type === 'commons' && this.db.prepare("SELECT 1 FROM house_canonical_rooms WHERE purpose = 'common' AND owner_kind = 'house' AND owner_id = 'house-owner'").get()) {
+        throw new Error('The canonical Common Room already exists; additional Commons rooms are not permitted');
+      }
       this.db.prepare(`INSERT INTO rooms
         (id, name, type, description, owner_kind, owner_id, created_at, updated_at)
         VALUES (:id, :name, :type, :description, :owner_kind, :owner_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
@@ -988,6 +1105,7 @@ export class DatabaseStorage {
 
   getRoom(id) {
     return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      (SELECT purpose FROM house_canonical_rooms canonical WHERE canonical.room_id = rooms.id) AS canonical_purpose,
       strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
       strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
       FROM rooms WHERE id = :id`).get({ ':id': id }) || null;
@@ -997,6 +1115,7 @@ export class DatabaseStorage {
     const params = type ? { ':type': type } : {};
     const whereClause = type ? 'WHERE type = :type' : '';
     return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      (SELECT purpose FROM house_canonical_rooms canonical WHERE canonical.room_id = rooms.id) AS canonical_purpose,
       strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
       strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
       FROM rooms ${whereClause} ORDER BY created_at DESC`).all(params);
@@ -1007,7 +1126,7 @@ export class DatabaseStorage {
    */
   deleteRoom(id) {
     const existing = this.getRoom(id);
-    if (!existing) return false;
+    if (!existing || this.isCanonicalRoom(id)) return false;
     this.db.prepare('DELETE FROM rooms WHERE id = :id').run({ ':id': id });
     return true;
   }
@@ -1017,11 +1136,12 @@ export class DatabaseStorage {
     const params = { ':kind': memberKind, ':member_id': memberId };
     if (type) params[':type'] = type;
     return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      (SELECT purpose FROM house_canonical_rooms canonical WHERE canonical.room_id = rooms.id) AS canonical_purpose,
       strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
       strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
       FROM rooms
       WHERE ${type ? 'type = :type AND ' : ''}
-        (type = 'commons'
+        (EXISTS (SELECT 1 FROM house_canonical_rooms canonical WHERE canonical.room_id = rooms.id AND canonical.purpose = 'common')
          OR (owner_kind = :kind AND owner_id = :member_id)
          OR EXISTS (SELECT 1 FROM house_room_members member
            WHERE member.room_id = rooms.id AND member.member_kind = :kind
@@ -1046,7 +1166,7 @@ export class DatabaseStorage {
   canActorAccessRoom(roomId, memberKind, memberId) {
     const room = this.getRoom(roomId);
     return Boolean(room && ['user', 'resident'].includes(memberKind) &&
-      (room.type === 'commons' || this.isRoomOwner(roomId, memberKind, memberId) ||
+      (this.isCanonicalHouseRoom(roomId) || this.isRoomOwner(roomId, memberKind, memberId) ||
        this.isRoomMemberForActor(roomId, memberKind, memberId)));
   }
 

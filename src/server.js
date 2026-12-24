@@ -4802,11 +4802,10 @@ export class HouseServer {
       if (path.startsWith('rooms/') && path.endsWith('/members') && method === 'GET') {
         const id = path.substring(6, path.length - 8);
         if (principal?.kind === 'user') {
-          const room = this.storage.getRoom(id);
           const decision = authorize(principal, 'room:members:read', {
             isMember: this.storage.isRoomMemberForActor(id, 'user', principal.subjectId),
             isOwner: this.storage.isRoomOwner(id, 'user', principal.subjectId),
-            isCommonRoom: room?.type === 'commons',
+            isCommonRoom: this.storage.isCanonicalHouseRoom(id),
           });
           if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
         }
@@ -4817,11 +4816,10 @@ export class HouseServer {
         const id = path.substring(6);
         if (method === 'GET') {
           if (principal?.kind === 'user') {
-            const room = this.storage.getRoom(id);
             const decision = authorize(principal, 'room:read', {
               isMember: this.storage.isRoomMemberForActor(id, 'user', principal.subjectId),
               isOwner: this.storage.isRoomOwner(id, 'user', principal.subjectId),
-              isCommonRoom: room?.type === 'commons',
+              isCommonRoom: this.storage.isCanonicalHouseRoom(id),
             });
             if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
           }
