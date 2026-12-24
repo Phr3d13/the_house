@@ -1002,6 +1002,16 @@ export class DatabaseStorage {
       FROM rooms ${whereClause} ORDER BY created_at DESC`).all(params);
   }
 
+  /**
+   * Delete a room. Foreign-key cascades remove its typed and legacy memberships.
+   */
+  deleteRoom(id) {
+    const existing = this.getRoom(id);
+    if (!existing) return false;
+    this.db.prepare('DELETE FROM rooms WHERE id = :id').run({ ':id': id });
+    return true;
+  }
+
   listRoomsForActor(memberKind, memberId, type = null) {
     if (!['user', 'resident'].includes(memberKind) || typeof memberId !== 'string' || !memberId) return [];
     const params = { ':kind': memberKind, ':member_id': memberId };
