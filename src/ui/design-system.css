@@ -37,6 +37,19 @@ button, input, textarea, select { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible,
 select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-primary, #4a90d9); outline-offset: 3px; }
+.house-skip-link {
+  position: fixed; top: 12px; left: 12px; z-index: 2000;
+  transform: translateY(calc(-100% - 20px));
+  padding: 10px 14px; border: 1px solid var(--house-primary, #4a90d9);
+  border-radius: var(--house-radius-xs, 7px);
+  background: var(--house-surface, #1a1a1a); color: var(--house-text, #e0e0e0);
+  box-shadow: var(--house-elevation-1, 0 8px 24px rgba(0,0,0,.14));
+  font-size: .86rem; font-weight: 650; text-decoration: none;
+}
+.house-skip-link:focus, .house-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--house-primary, #4a90d9); outline-offset: 3px;
+}
 .app { min-width: 0; min-height: 0; }
 .sidebar {
   flex: 0 0 292px; width: 292px; min-width: 0; position: relative; z-index: 2;

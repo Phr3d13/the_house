@@ -57,7 +57,7 @@ test('server navigation uses category tabs and a second row of destination tabs'
     'the navigation overlay must not occupy space inside the resident sidebar');
 
   const overlayStart = html.indexOf('<div class="sidebar-menu" id="sidebarMenu"');
-  const mainStart = html.indexOf('<main class="main">', overlayStart);
+  const mainStart = html.indexOf('<main class="main"', overlayStart);
   const overlay = html.slice(overlayStart, mainStart);
   assert.ok(overlayStart > sidebarEnd && mainStart > overlayStart,
     'the navigation overlay is a top-level app sibling above the main workspace');
