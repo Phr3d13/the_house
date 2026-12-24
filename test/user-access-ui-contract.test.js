@@ -149,11 +149,10 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('for (const id of SERVER_OWNER_ONLY_ELEMENT_IDS)'),
     'owner-only oversight visibility is derived from the canonical manifest');
   for (const category of SERVER_NAVIGATION_CATEGORIES) {
-    if (category.access === 'owner') {
-      assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes(category.id) === false,
-        'category tabs use their own access declaration rather than the owner element list');
-      assert.ok(category.tabId && category.panelId);
-    }
+    assert.ok(overlay.includes('id="' + category.tabId + '"'), category.tabId + ' category tab exists');
+    assert.ok(overlay.includes('id="' + category.panelId + '"'), category.panelId + ' category panel exists');
+    assert.ok(category.access === 'any' || category.access === 'owner',
+      category.id + ' declares an explicit supported access class');
   }
   for (const id of ['sidebarMenuToggle', 'socialWorkspaceTab', 'workspaceMenuCategoryTab']) {
     assert.ok(!SERVER_OWNER_ONLY_ELEMENT_IDS.includes(id),
