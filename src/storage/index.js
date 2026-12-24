@@ -1212,7 +1212,7 @@ export class DatabaseStorage {
     const roomId = createId();
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.prepare('INSERT INTO house_roles (id, slug, name, description, charter, status, created_at, updated_at) VALUES (:id, :slug, :name, :description, :charter, \\'active\\', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)')
+      this.db.prepare("INSERT INTO house_roles (id, slug, name, description, charter, status, created_at, updated_at) VALUES (:id, :slug, :name, :description, :charter, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
         .run({
           ':id': id, ':slug': slug, ':name': name,
           ':description': description || null, ':charter': charter || null,
@@ -1324,7 +1324,7 @@ export class DatabaseStorage {
       if (!office) throw Object.assign(new Error('Role office is unavailable'), { code: 'ROLE_OFFICE_UNAVAILABLE' });
       const previous = this.getRoomMemberForActor(office.room_id, 'resident', residentId);
       const assignmentId = createId();
-      this.db.prepare('INSERT INTO house_role_assignments (id, role_id, resident_id, assigned_by_kind, assigned_by_id, assigned_at, membership_was_present, previous_member_role, previous_history_access, previous_history_access_after_sequence, previous_member_joined_at) VALUES (:id, :role_id, :resident_id, \\'owner\\', :actor_id, CURRENT_TIMESTAMP, :was_present, :previous_role, :previous_history, :previous_sequence, :previous_joined)')
+      this.db.prepare("INSERT INTO house_role_assignments (id, role_id, resident_id, assigned_by_kind, assigned_by_id, assigned_at, membership_was_present, previous_member_role, previous_history_access, previous_history_access_after_sequence, previous_member_joined_at) VALUES (:id, :role_id, :resident_id, 'owner', :actor_id, CURRENT_TIMESTAMP, :was_present, :previous_role, :previous_history, :previous_sequence, :previous_joined)")
         .run({
           ':id': assignmentId, ':role_id': roleId, ':resident_id': residentId, ':actor_id': actorId,
           ':was_present': previous ? 1 : 0,
