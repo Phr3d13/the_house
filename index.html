@@ -106,36 +106,18 @@
             background: var(--house-surface, #171d26);
             box-shadow: 0 28px 90px rgba(0, 0, 0, .5);
         }
-        .sidebar-menu-header {
+        .sidebar-menu-navigation {
+            position: relative;
             display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            gap: 20px;
-            padding-bottom: 18px;
-            border-bottom: 1px solid var(--house-border, #333);
-        }
-        .sidebar-menu-kicker {
-            display: block;
-            margin-bottom: 4px;
-            color: var(--house-primary, #7eb6f0);
-            font-size: .68rem;
-            font-weight: 750;
-            letter-spacing: .12em;
-            text-transform: uppercase;
-        }
-        .sidebar-menu-heading {
-            margin: 0;
-            color: var(--house-text, #eee);
-            font-size: clamp(1.25rem, 2.4vw, 1.8rem);
-            font-weight: 720;
-            letter-spacing: -.035em;
-        }
-        .sidebar-menu-description {
-            margin: 5px 0 0;
-            color: var(--house-muted, #999);
-            font-size: .88rem;
+            flex-direction: column;
+            gap: 0;
+            min-height: 0;
         }
         .sidebar-menu-close {
+            position: absolute;
+            top: 0;
+            right: 0;
+            z-index: 2;
             display: inline-flex;
             flex: 0 0 42px;
             align-items: center;
@@ -157,18 +139,12 @@
             width: 19px;
             height: 19px;
         }
-        .sidebar-menu-navigation {
-            display: flex;
-            flex-direction: column;
-            gap: 0;
-            min-height: 0;
-        }
         .sidebar-menu-category-tabs {
             display: flex;
             align-items: stretch;
             flex-wrap: wrap;
             gap: 6px;
-            padding: 0 0 10px;
+            padding: 0 54px 10px 0;
             border-bottom: 1px solid var(--house-border, #383f49);
         }
         .sidebar-menu-category-tab {
@@ -318,6 +294,7 @@
                 display: grid;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
                 gap: 5px;
+                padding-right: 48px;
             }
             .sidebar-menu-category-tab {
                 min-width: 0;
@@ -335,10 +312,6 @@
                 min-height: 44px;
                 padding: 9px 12px;
                 font-size: .8rem;
-            }
-            .sidebar-menu-description {
-                max-width: 32ch;
-                font-size: .78rem;
             }
         }
 
@@ -1779,12 +1752,7 @@ html, body { height: 100%; min-height: 0; }
         <div class="sidebar-menu" id="sidebarMenu" role="dialog" aria-label="House navigation"
             aria-modal="true" aria-hidden="true" hidden>
             <div class="sidebar-menu-panel">
-                <div class="sidebar-menu-header">
-                    <div>
-                        <span class="sidebar-menu-kicker">The House</span>
-                        <h2 class="sidebar-menu-heading">Navigation</h2>
-                        <p class="sidebar-menu-description">Choose a workspace or an administration area.</p>
-                    </div>
+                <nav class="sidebar-menu-navigation" aria-label="House navigation">
                     <button class="sidebar-menu-close" type="button" aria-label="Close navigation menu"
                         title="Close navigation menu">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1793,8 +1761,6 @@ html, body { height: 100%; min-height: 0; }
                             <line x1="18" y1="6" x2="6" y2="18"></line>
                         </svg>
                     </button>
-                </div>
-                <nav class="sidebar-menu-navigation" aria-label="House navigation">
                     <div class="sidebar-menu-category-tabs" role="tablist" aria-label="Navigation categories" aria-orientation="horizontal">
                         <button class="sidebar-menu-category-tab" id="workspaceMenuCategoryTab" type="button"
                             role="tab" data-sidebar-menu-category="workspace" aria-selected="true"
