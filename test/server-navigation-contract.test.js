@@ -76,6 +76,12 @@ test("built-in administration menu keeps all three navigation rows sticky and st
     const subtabsEnd = html.indexOf("}", subtabsStart);
     const pageHeaderStart = html.indexOf(".sidebar-menu-view-host .modal .modal-header {");
     const pageHeaderEnd = html.indexOf("}", pageHeaderStart);
+    const navigationStart = html.indexOf(".sidebar-menu-navigation {");
+    const navigationEnd = html.indexOf("}", navigationStart);
+    const navigationCss = html.slice(navigationStart, navigationEnd);
+    assert.ok(navigationCss.includes("flex: 0 0 auto;"),
+        "the navigation wrapper retains its full content height so sticky children remain in scope");
+
     const menuCloseStart = html.indexOf(".sidebar-menu-close {");
     const menuCloseEnd = html.indexOf("}", menuCloseStart);
     const categoryTabsCss = html.slice(categoryTabsStart, categoryTabsEnd);
