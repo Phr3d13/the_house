@@ -32,7 +32,8 @@ test("Resident Manager separates import and export into their own People & Memor
     const importStart = html.indexOf('<div class="modal hidden" id="residentImportModal"');
     const exportStart = html.indexOf('<div class="modal hidden" id="residentExportModal"');
     assert.ok(importStart > managerStart && exportStart > managerStart);
-    const managerMarkup = html.slice(managerStart, importStart);
+    const firstSeparateModalStart = Math.min(importStart, exportStart);
+    const managerMarkup = html.slice(managerStart, firstSeparateModalStart);
     assert.ok(managerMarkup.includes('id="residentManagerList"'));
     assert.ok(!managerMarkup.includes('id="residentExportHeading"'));
     assert.ok(!managerMarkup.includes('id="residentImportHeading"'));
