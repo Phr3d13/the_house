@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const serverSource = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
 const clientSource = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+const designSystemCss = await readFile(new URL('../src/ui/design-system.css', import.meta.url), 'utf8');
 
 test('server serves all linked favicon PNGs as raw image bytes', () => {
   assert.match(serverSource, /favicon-16x16\.png/);
@@ -142,4 +143,15 @@ test('server serves and fingerprints every imported browser helper module', () =
   assert.match(serverSource, /host-resource-status\.js\?v=/);
   assert.match(clientSource, /from "\.\/work-recovery-counts\.js"/);
   assert.match(clientSource, /from "\.\/host-resource-status\.js"/);
+});
+
+test('server serves and fingerprints the shared design-system stylesheet', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('href="/src/ui/design-system.css"'));
+  assert.ok(serverSource.includes("resolve(SERVER_SOURCE_DIR, 'ui/design-system.css')"));
+  assert.ok(serverSource.includes("pathname === '/src/ui/design-system.css'"));
+  assert.ok(serverSource.includes("'Content-Type': 'text/css; charset=utf-8'"));
+  assert.ok(serverSource.includes('design-system.css?v='));
+  assert.ok(designSystemCss.includes('--house-bg'));
+  assert.ok(designSystemCss.includes('prefers-reduced-motion: reduce'));
 });
