@@ -90,6 +90,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/human-interaction-lease.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/navigation-model.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
@@ -3416,6 +3417,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the navigation model imported by the server browser client.
+    if (method === 'GET' && pathname === '/src/ui/navigation-model.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/navigation-model.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: module,
+        };
+      } catch (error) {
+        console.error('Failed to serve UI navigation model:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI navigation model' } };
+      }
+    }
+
     // Serve the authenticated Social workspace module as a first-party browser asset.
     if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
       try {
@@ -3461,6 +3477,7 @@ export class HouseServer {
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
