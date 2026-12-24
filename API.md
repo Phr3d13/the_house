@@ -303,6 +303,8 @@ GET /api/v1/rooms?type=shared
 }
 ```
 
+Room discovery and metadata reads are actor-scoped. House owners can inspect room metadata and rosters for governance; active human users and trusted resident actors see only the Common Room, rooms they own, and rooms where they are current members. A role office appears only for its current holder and actors with explicit office membership. GET /api/v1/rooms/{id} and GET /api/v1/rooms/{id}/members return the same not-found response for missing and inaccessible rooms, so private room existence and rosters are not disclosed. A room roster exposes public actor identity only; it never returns prompts, private state, memories, or runtime data.
+
 #### Invite a human user to a room
 
 ```http
