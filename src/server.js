@@ -1747,7 +1747,8 @@ export class HouseServer {
           return;
         }
         const contentType = response.headers?.['Content-Type'] || 'application/json';
-        if (Buffer.isBuffer(response.body) || contentType.includes('text/html') || contentType.includes('javascript')) {
+        const isTextResponse = contentType.startsWith('text/') || contentType.includes('javascript');
+        if (Buffer.isBuffer(response.body) || (isTextResponse && typeof response.body === 'string')) {
           res.end(response.body);
         } else {
           res.end(JSON.stringify(response.body));
