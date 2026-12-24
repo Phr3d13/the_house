@@ -47,3 +47,30 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
     assert.match(css, /\.house-skip-link\s*\{[\s\S]*?transform:\s*translateY\(calc\(-100% - 20px\)\)/);
     assert.match(css, /\.house-skip-link:focus,\s*\.house-skip-link:focus-visible\s*\{[^}]*transform:\s*translateY\(0\)/);
 });
+
+
+test("built-in WebUI has a primary destination rail before the resident context sidebar", () => {
+    const appStart = html.indexOf('<div class="app">');
+    const railStart = html.indexOf('<nav class="server-destination-rail"', appStart);
+    const sidebarStart = html.indexOf('<aside class="sidebar">', railStart);
+    const mainStart = html.indexOf('<main class="main"', sidebarStart);
+    assert.ok(appStart >= 0 && railStart > appStart && sidebarStart > railStart && mainStart > sidebarStart,
+        "the server shell is ordered destination rail, resident sidebar, then main workspace");
+    for (const category of SERVER_NAVIGATION_CATEGORIES) {
+        assert.ok(html.includes(`data-server-destination="${category.id}"`),
+            `missing primary destination button for ${category.id}`);
+    }
+    assert.match(controller, /renderServerDestinationNavigation\(\)/);
+    assert.match(controller, /serverDestinationNav\?\.addEventListener\("click"/);
+    assert.match(controller, /activeServerDestinationId = category/);
+});
+
+test("built-in chat workspace anchors the composer and scrolls only the transcript", async () => {
+    const css = await readFile(new URL("../src/ui/design-system.css", import.meta.url), "utf8");
+    assert.match(css, /\.house-workspace-panel\s*\{[^}]*overflow:\s*hidden/);
+    assert.match(css, /\.chat-container\s*\{[^}]*flex:\s*1 1 0[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.input-area\s*\{[^}]*flex:\s*0 0 auto/);
+    assert.match(css, /\.chat-container::-webkit-scrollbar-thumb/);
+    assert.match(css, /\.server-destination-rail\s*\{[^}]*flex:\s*0 0 76px/);
+});
+
