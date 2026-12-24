@@ -56,6 +56,28 @@ test("Resident Manager separates import and export into their own People & Memor
     assert.ok(controller.includes("renderResidentExportSelection();"));
 });
 
+test("embedded Resident Manager lets the unified menu own vertical scrolling", () => {
+    const listStart = html.indexOf(".sidebar-menu-view-host .resident-manager-list {");
+    const listEnd = html.indexOf("}", listStart);
+    assert.ok(listStart >= 0 && listEnd > listStart,
+        "embedded Resident Manager has a dedicated scroll behavior");
+    const embeddedListStyles = html.slice(listStart, listEnd);
+    for (const declaration of [
+        "flex: 0 0 auto;",
+        "min-height: auto;",
+        "overflow: visible;",
+        "overscroll-behavior: auto;",
+    ]) {
+        assert.ok(embeddedListStyles.includes(declaration),
+            "embedded Resident Manager does not trap scrolling with " + declaration);
+    }
+
+    const menuPanelStart = html.indexOf(".sidebar-menu-panel {");
+    const menuPanelEnd = html.indexOf("}", menuPanelStart);
+    assert.ok(html.slice(menuPanelStart, menuPanelEnd).includes("overflow-y: auto;"),
+        "the unified menu panel receives vertical scrolling from the resident information area");
+});
+
 test("Tool Approvals opens as a standalone popup instead of an admin-menu page", () => {
     assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.buttonId === "toolApprovalsBtn"), false);
     assert.equal(html.includes('id="toolApprovalsBtn"'), false,
