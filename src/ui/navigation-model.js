@@ -74,3 +74,34 @@ export function resolveAvailableNavigationEntryId(entries, requestedId, role, fa
     const fallback = visibleEntries.find(entry => entry.id === fallbackId);
     return fallback?.id ?? visibleEntries[0]?.id ?? null;
 }
+
+/**
+ * Resolve the next visible destination for a horizontal tablist.
+ * Arrow navigation wraps; Home and End jump to the visible boundaries.
+ * Returning null for unsupported keys or an unknown active id keeps callers
+ * from moving focus outside the navigation model.
+ */
+export function resolveNextNavigationEntryId(entries, currentId, key, role) {
+    const visibleEntries = getVisibleNavigationEntries(entries, role);
+    const currentIndex = visibleEntries.findIndex(entry => entry.id === currentId);
+    if (currentIndex < 0 || visibleEntries.length === 0) return null;
+
+    let nextIndex;
+    switch (key) {
+        case "ArrowRight":
+            nextIndex = (currentIndex + 1) % visibleEntries.length;
+            break;
+        case "ArrowLeft":
+            nextIndex = (currentIndex - 1 + visibleEntries.length) % visibleEntries.length;
+            break;
+        case "Home":
+            nextIndex = 0;
+            break;
+        case "End":
+            nextIndex = visibleEntries.length - 1;
+            break;
+        default:
+            return null;
+    }
+    return visibleEntries[nextIndex]?.id ?? null;
+}

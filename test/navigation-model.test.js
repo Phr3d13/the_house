@@ -9,6 +9,7 @@ import {
     getVisibleNavigationEntries,
     isNavigationEntryAvailable,
     resolveAvailableNavigationEntryId,
+    resolveNextNavigationEntryId,
 } from "../src/ui/navigation-model.js";
 
 test("server navigation preserves the four established administration categories", () => {
@@ -62,4 +63,17 @@ test("standalone workspaces preserve the distinct Chat & Work and human-user Soc
 test("unknown navigation access classes fail closed", () => {
     assert.equal(isNavigationEntryAvailable({ id: "future", access: "unrecognized" }, "owner"), false);
     assert.equal(isNavigationEntryAvailable(null, "owner"), false);
+});
+
+test("keyboard navigation wraps and respects role-visible destinations", () => {
+    assert.equal(resolveNextNavigationEntryId(SERVER_NAVIGATION_CATEGORIES, "workspace", "ArrowRight", "owner"), "house");
+    assert.equal(resolveNextNavigationEntryId(SERVER_NAVIGATION_CATEGORIES, "workspace", "ArrowLeft", "owner"), "people-memory");
+    assert.equal(resolveNextNavigationEntryId(SERVER_NAVIGATION_CATEGORIES, "house", "Home", "owner"), "workspace");
+    assert.equal(resolveNextNavigationEntryId(SERVER_NAVIGATION_CATEGORIES, "house", "End", "owner"), "people-memory");
+    assert.equal(resolveNextNavigationEntryId(SERVER_NAVIGATION_CATEGORIES, "workspace", "ArrowRight", "user"), "workspace");
+    assert.equal(resolveNextNavigationEntryId(STANDALONE_CLIENT_WORKSPACES, "chat", "ArrowRight", "user"), "social");
+    assert.equal(resolveNextNavigationEntryId(STANDALONE_CLIENT_WORKSPACES, "social", "ArrowRight", "user"), "chat");
+    assert.equal(resolveNextNavigationEntryId(STANDALONE_CLIENT_WORKSPACES, "chat", "End", "owner"), "chat");
+    assert.equal(resolveNextNavigationEntryId(STANDALONE_CLIENT_WORKSPACES, "chat", "PageDown", "user"), null);
+    assert.equal(resolveNextNavigationEntryId(STANDALONE_CLIENT_WORKSPACES, "missing", "ArrowRight", "user"), null);
 });

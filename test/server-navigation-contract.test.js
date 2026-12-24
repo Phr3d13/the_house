@@ -26,3 +26,9 @@ test("built-in WebUI controller consumes the navigation model rather than duplic
     assert.ok(controller.includes("SERVER_NAVIGATION_CATEGORIES.find(entry => entry.id === category)"));
     assert.ok(controller.includes("getVisibleNavigationEntries([entry], currentAccessRole)"));
 });
+
+test("built-in WebUI delegates category-tab keyboard movement to the shared navigation model", () => {
+    assert.ok(controller.includes("resolveNextNavigationEntryId("));
+    assert.ok(controller.includes("tab.dataset.sidebarMenuCategory"));
+    assert.ok(controller.includes("nextTab.focus()"));
+});
