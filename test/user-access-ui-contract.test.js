@@ -47,12 +47,20 @@ test('inference metrics and Details share the conversation thread toolbar', () =
   assert.match(html, /\.house-conversation-toolbar \.inference-usage-details\s*\{[\s\S]*?padding: 8px 0 2px/);
 });
 
-test('server navigation uses category tabs and a second row of destination tabs', () => {
+test('server navigation uses a persistent administration rail and category/destination tabs', () => {
   const sidebarStart = html.indexOf('<aside class="sidebar">');
   const sidebarEnd = html.indexOf('</aside>', sidebarStart);
   const sidebar = html.slice(sidebarStart, sidebarEnd);
-  assert.ok(sidebar.includes('id="sidebarMenuToggle"'));
-  assert.ok(sidebar.includes('aria-controls="sidebarMenu"'));
+  const railStart = html.indexOf('<nav class="house-admin-rail" id="houseAdminRail"');
+  const railEnd = html.indexOf('</nav>', railStart);
+  const rail = html.slice(railStart, railEnd);
+  assert.ok(railStart > 0 && railEnd > railStart, 'the persistent administration rail precedes the resident sidebar');
+  assert.ok(rail.includes('data-house-admin-category="workspace"'));
+  assert.ok(rail.includes('aria-controls="sidebarMenu"'));
+  for (const category of ['house', 'operations', 'people-memory']) {
+    assert.ok(rail.includes('data-house-admin-category="' + category + '"'), category + ' has a rail entry');
+  }
+  assert.ok(!sidebar.includes('sidebarMenuToggle'), 'the old hamburger toggle is replaced by the persistent rail');
   assert.ok(!sidebar.includes('class="sidebar-menu"') && !sidebar.includes('id="sidebarMenu"'),
     'the navigation overlay must not occupy space inside the resident sidebar');
 
@@ -103,8 +111,11 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(!html.includes('<nav class="house-workspace-tabs"'),
     'separate top-level workspace tabs remain removed');
 
-  assert.ok(client.includes('const sidebarMenuToggle = document.getElementById("sidebarMenuToggle")'));
-  assert.ok(client.includes('sidebarMenuToggle?.addEventListener("click"'));
+  assert.ok(client.includes('const houseAdminRail = document.getElementById("houseAdminRail")'));
+  assert.ok(client.includes('const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])]'));
+  assert.ok(client.includes('button.addEventListener("click", () => {'));
+  assert.ok(client.includes('setSidebarMenuOpen(true);'));
+  assert.ok(!client.includes('sidebarMenuToggle'), 'the controller no longer depends on the removed hamburger toggle');
   assert.ok(client.includes('sidebarMenu.hidden = !expanded'));
   assert.ok(client.includes('sidebarMenu.setAttribute("aria-hidden", String(!expanded))'));
   assert.ok(client.includes('from "./dialog-focus.js"'));
@@ -154,7 +165,7 @@ test('server navigation uses category tabs and a second row of destination tabs'
     assert.ok(category.access === 'any' || category.access === 'owner',
       category.id + ' declares an explicit supported access class');
   }
-  for (const id of ['sidebarMenuToggle', 'socialWorkspaceTab', 'workspaceMenuCategoryTab']) {
+  for (const id of ['houseAdminRail', 'socialWorkspaceTab', 'workspaceMenuCategoryTab']) {
     assert.ok(!SERVER_OWNER_ONLY_ELEMENT_IDS.includes(id),
       id + ' remains available as appropriate to authenticated workspace navigation');
   }
@@ -162,7 +173,9 @@ test('server navigation uses category tabs and a second row of destination tabs'
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes(destination.buttonId),
       destination.buttonId + ' remains owner-only');
   }
-  assert.ok(client.includes('if (sidebarMenuToggle) sidebarMenuToggle.hidden = false'));
+  assert.ok(client.includes('if (houseAdminRail) houseAdminRail.hidden = false'));
+  assert.ok(client.includes('if (railButton) railButton.hidden = !available'),
+    'each rail destination follows its category access class');
   assert.ok(client.includes('sidebarMenu?.addEventListener("click"'));
 });
 
