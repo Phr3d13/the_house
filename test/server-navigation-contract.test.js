@@ -75,6 +75,30 @@ test("Tool Approvals opens as a standalone popup instead of an admin-menu page",
     assert.ok(!controller.includes('const toolApprovalsBtn = document.getElementById("toolApprovalsBtn")'));
 });
 
+test("Memory Palace search toolbar keeps the search field flexible and status filter compact", () => {
+    const searchStyleStart = html.indexOf(".palace-toolbar #memoryPalaceSearch {");
+    const searchStyleEnd = html.indexOf("}", searchStyleStart);
+    const filterStyleStart = html.indexOf(".palace-toolbar #memoryPalaceStatusFilter {");
+    const filterStyleEnd = html.indexOf("}", filterStyleStart);
+    const buttonStyleStart = html.indexOf(".palace-toolbar button {");
+    const buttonStyleEnd = html.indexOf("}", buttonStyleStart);
+
+    assert.ok(searchStyleStart >= 0 && filterStyleStart > searchStyleStart && buttonStyleStart > filterStyleStart);
+    const searchStyles = html.slice(searchStyleStart, searchStyleEnd);
+    const filterStyles = html.slice(filterStyleStart, filterStyleEnd);
+    const buttonStyles = html.slice(buttonStyleStart, buttonStyleEnd);
+
+    assert.ok(searchStyles.includes("flex: 1 1 20rem;"));
+    assert.ok(searchStyles.includes("width: auto;"));
+    assert.ok(searchStyles.includes("min-width: 12rem;"));
+    assert.ok(filterStyles.includes("flex: 0 1 13rem;"));
+    assert.ok(filterStyles.includes("width: auto;"));
+    assert.ok(filterStyles.includes("max-width: 13rem;"));
+    assert.ok(buttonStyles.includes("flex: 0 0 auto;"));
+    assert.ok(html.includes(".palace-toolbar { flex-wrap: wrap; }"),
+        "the controls can wrap cleanly on narrow screens");
+});
+
 test("built-in WebUI controller consumes the navigation model rather than duplicating destination lists", () => {
     assert.ok(controller.includes('from "./navigation-model.js"'));
     assert.ok(controller.includes("const sidebarMenuDestinationConfig = SERVER_ADMIN_DESTINATIONS;"));
