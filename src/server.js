@@ -1322,13 +1322,13 @@ export class HouseServer {
               (path === 'rooms' && ['GET', 'POST'].includes(req.method)) ||
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
-              /^rooms\\/[^/]+\\/invitations$/.test(path) && req.method === 'POST' ||
-              /^rooms\\/[^/]+\\/membership$/.test(path) && req.method === 'DELETE' ||
-              /^rooms\\/[^/]+\\/members\\/(user|resident)\\/[^/]+$/.test(path) && req.method === 'DELETE' ||
-              /^rooms\\/[^/]+\\/membership-events$/.test(path) && req.method === 'GET' ||
+              /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
+              /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
+              /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
+              /^rooms\/[^/]+\/membership-events$/.test(path) && req.method === 'GET' ||
               (path === 'room-invitations' && req.method === 'GET') ||
-              /^room-invitations\\/[^/]+\\/(accept|decline)$/.test(path) && req.method === 'POST' ||
-              /^room-invitations\\/[^/]+$/.test(path) && req.method === 'DELETE' ||
+              /^room-invitations\/[^/]+\/(accept|decline)$/.test(path) && req.method === 'POST' ||
+              /^room-invitations\/[^/]+$/.test(path) && req.method === 'DELETE' ||
               (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
@@ -4741,7 +4741,7 @@ export class HouseServer {
       // Room invitation and membership lifecycle routes. A pending invite is
       // not membership and grants no room visibility until explicit acceptance.
       {
-        let match = path.match(/^rooms\\/([^/]+)\\/invitations$/);
+        let match = path.match(/^rooms\/([^/]+)\/invitations$/);
         if (match && method === 'POST') {
           const result = this.api.createRoomInvitation(match[1], body || {}, principal);
           const statusCode = result.success ? 201
@@ -4753,7 +4753,7 @@ export class HouseServer {
         if (path === 'room-invitations' && method === 'GET') {
           return { statusCode: 200, body: this.api.listRoomInvitations(principal) };
         }
-        match = path.match(/^room-invitations\\/([^/]+)\\/(accept|decline)$/);
+        match = path.match(/^room-invitations\/([^/]+)\/(accept|decline)$/);
         if (match && method === 'POST') {
           const result = this.api.respondToRoomInvitation(match[1], match[2], principal);
           const statusCode = result.success ? 200
@@ -4761,26 +4761,26 @@ export class HouseServer {
               : result.code === 'INVITATION_NOT_PENDING' ? 409 : 404;
           return { statusCode, body: result };
         }
-        match = path.match(/^room-invitations\\/([^/]+)$/);
+        match = path.match(/^room-invitations\/([^/]+)$/);
         if (match && method === 'DELETE') {
           const result = this.api.withdrawRoomInvitation(match[1], principal);
           const statusCode = result.success ? 200
             : result.code === 'INVITATION_NOT_PENDING' ? 409 : 404;
           return { statusCode, body: result };
         }
-        match = path.match(/^rooms\\/([^/]+)\\/membership$/);
+        match = path.match(/^rooms\/([^/]+)\/membership$/);
         if (match && method === 'DELETE') {
           const result = this.api.leaveRoomMembership(match[1], principal);
           const statusCode = result.success ? 200
             : result.code === 'ROOM_OWNER_CANNOT_LEAVE' ? 409 : 404;
           return { statusCode, body: result };
         }
-        match = path.match(/^rooms\\/([^/]+)\\/members\\/(user|resident)\\/([^/]+)$/);
+        match = path.match(/^rooms\/([^/]+)\/members\/(user|resident)\/([^/]+)$/);
         if (match && method === 'DELETE') {
           const result = this.api.removeRoomMember(match[1], match[2], decodeURIComponent(match[3]), principal);
           return { statusCode: result.success ? 200 : 404, body: result };
         }
-        match = path.match(/^rooms\\/([^/]+)\\/membership-events$/);
+        match = path.match(/^rooms\/([^/]+)\/membership-events$/);
         if (match && method === 'GET') {
           const result = this.api.listRoomMembershipEvents(match[1], principal, query);
           return { statusCode: result.success ? 200 : 404, body: result };
