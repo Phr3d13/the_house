@@ -272,6 +272,45 @@ GET /api/v1/rooms/{id}
 GET /api/v1/rooms?type=shared
 ```
 
+#### Invite a human user to a room
+
+```http
+POST /api/v1/rooms/{room_id}/invitations
+```
+
+```json
+{
+  "invitee_kind": "user",
+  "invitee_id": "House user ID",
+  "history_access": "from_acceptance"
+}
+```
+
+The room owner or an accepted room administrator may invite an active House user. `history_access` may be `from_acceptance` (the default) or `all_history`. Pending invitations do not grant room or roster access.
+
+#### View and answer room invitations
+
+```http
+GET  /api/v1/room-invitations
+POST /api/v1/room-invitations/{invitation_id}/accept
+POST /api/v1/room-invitations/{invitation_id}/decline
+DELETE /api/v1/room-invitations/{invitation_id}
+```
+
+The inbox contains only invitations addressed to the authenticated user. The invitee alone can accept or decline. The inviter or a room manager can withdraw a pending invitation. Invitations expire after seven days.
+
+#### Leave or manage room membership
+
+```http
+DELETE /api/v1/rooms/{room_id}/membership
+DELETE /api/v1/rooms/{room_id}/members/{user|resident}/{member_id}
+GET    /api/v1/rooms/{room_id}/membership-events
+```
+
+A user can leave a room; a room owner cannot leave without transferring ownership. The owner or an accepted room administrator can remove a member and inspect the room's membership event journal. Removal immediately blocks future room reads.
+
+**Boundary:** The history-access choice is persisted with membership, but room conversation/message authorization is not part of this API slice. Room membership never grants access to linked conversations, work items, or resident-private context.
+
 **Query Parameters:**
 
 - `type`: Filter by room type

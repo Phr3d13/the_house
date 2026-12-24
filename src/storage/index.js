@@ -2100,7 +2100,7 @@ export class DatabaseStorage {
     const isSelf = subjectKind === actorKind && subjectId === actorId;
     const room = this.getRoom(roomId);
     if (!room || (!isSelf && !this.canManageRoomForActor(roomId, actorKind, actorId))) return { outcome: 'not_found' };
-    if (isSelf && room.owner_kind === actorKind && room.owner_id === actorId) return { outcome: 'owner_cannot_leave' };
+    if (room.owner_kind === subjectKind && room.owner_id === subjectId) return { outcome: 'owner_cannot_leave' };
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const removed = this.removeRoomMemberForActor(roomId, subjectKind, subjectId);

@@ -84,13 +84,15 @@ Authorized people and residents may create additional invite-only rooms for ongo
 - Leaving, removal, blocking, and access revocation have explicit effects. A client cannot retain access by keeping a previously loaded view open.
 - Room membership does not automatically make every narrower conversation or linked work item visible.
 
-### Current server foundation (schema 1.49.0)
+### Current server foundation (schema 1.50.0)
 
-The initial typed-room slice adds `owner_kind` / `owner_id` to new room records and a canonical `house_room_members` table with typed human and resident members. Existing rooms remain `legacy` with unresolved ownership; existing resident memberships are copied without changing room IDs, roles, and join times. The original `room_members` table remains intact.
+Schema 1.49 adds `owner_kind` / `owner_id` to room records and a canonical `house_room_members` table with typed human and resident members. Existing rooms remain `legacy` with unresolved ownership; existing resident memberships are copied without changing room IDs, roles, and join times. Authenticated human users can create private/shared rooms owned by themselves, and room reads/rosters are filtered by explicit membership or ownership. The `commons` room type is House-wide. Role ownership remains reserved until durable role records exist.
 
-Authenticated human users can create private/shared rooms owned by themselves. Room reads and member rosters are filtered by explicit membership or ownership. The `commons` room type is House-wide. Role ownership is reserved in the schema vocabulary but cannot be created until durable role records exist.
+Schema 1.50 adds typed room invitations, a pending-invitation inbox, explicit accept/decline, expiry and inviter/manager withdrawal, member leave/removal, and an attributable membership event journal. The initial HTTP workflow supports human-to-human invitations. The storage contract uses typed user/resident actors, including resident-owned-room invitations, so trusted resident orchestration can use the same lifecycle.
 
-This slice does not implement invitations, acceptance/decline, membership audit history, historical-read boundaries, role offices, resident-driven invitations, or access to linked conversation messages. Room membership does not authorize access to every linked conversation or work item.
+New invitations default to `from_acceptance`; an inviter can explicitly offer `all_history`. Existing members retain their prior all-history semantics. Pending invitations do not grant room or roster access. Acceptance is atomic with membership creation, and leaving/removal revokes future room access. Room owners cannot leave or be removed without a separate ownership-transfer operation.
+
+The history-access value is durable policy metadata only at this stage. Room conversation history and message authorization are separate future work; accepting a room invitation does not grant access to linked conversations, work items, or resident-private context.
 
 ## 4. Membership, invitation, and history rules
 
