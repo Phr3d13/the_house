@@ -167,9 +167,18 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
-  // Rewind the newest history cursor before canonical rooms, invitations,
-  // and typed ownership/membership to model the requested historical schema.
+  // Rewind durable roles before replaying earlier room and conversation migrations.
+  // The source fixtures below intentionally represent schema versions before 1.53.
   versionDb.exec(`
+    DROP TRIGGER IF EXISTS house_role_retire_requires_no_assignment;
+    DROP TRIGGER IF EXISTS house_role_assignment_end_deleted_resident;
+    DROP TRIGGER IF EXISTS house_role_assignment_ended_event;
+    DROP TRIGGER IF EXISTS house_role_assignment_created_event;
+    DROP TABLE IF EXISTS house_role_events;
+    DROP TABLE IF EXISTS house_role_assignments;
+    DROP TABLE IF EXISTS house_role_offices;
+    DROP TABLE IF EXISTS house_roles;
+    DELETE FROM schema_version WHERE version = '1.53.0';
     DROP TRIGGER IF EXISTS house_conversation_message_sequence_insert;
     DROP TABLE IF EXISTS house_conversation_message_sequences;
     ALTER TABLE house_room_members DROP COLUMN history_access_after_sequence;
@@ -522,7 +531,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.52.0',
+    'house-schema-1.15.0-to-1.53.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));

@@ -101,7 +101,7 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
 
 
 test('schema 1.51 records canonical room identities and removes a deleted resident mapping', () => {
-  assert.equal(SCHEMA_VERSION, '1.52.0');
+  assert.equal(SCHEMA_VERSION, '1.53.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.51.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
