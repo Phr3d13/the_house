@@ -9,6 +9,7 @@ import {
 import { mergeModelCatalogs } from "./model-catalog.js";
 import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime, parseHouseUiTimestamp } from "./date-time.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
+import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable } from "./navigation-model.js";
 
 /**
  * The House Client
@@ -79,18 +80,7 @@ document.addEventListener("keydown", event => {
 const socialWorkspaceTab = document.getElementById("socialWorkspaceTab");
 const socialWorkspaceRoot = document.getElementById("socialWorkspaceRoot");
 
-const sidebarMenuDestinationConfig = Object.freeze([
-    { buttonId: "houseSettingsBtn", category: "house", modalId: "houseSettingsModal" },
-    { buttonId: "modelManagerBtn", category: "house", modalId: "managedModelManagerModal" },
-    { buttonId: "modelSpaceBtn", category: "house", modalId: "modelSpaceModal" },
-    { buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal" },
-    { buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal" },
-    { buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal" },
-    { buttonId: "toolApprovalsBtn", category: "operations", modalId: "toolApprovalsModal" },
-    { buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal" },
-    { buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal" },
-    { buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal" },
-]);
+const sidebarMenuDestinationConfig = SERVER_ADMIN_DESTINATIONS;
 const sidebarMenuDestinationByButton = new Map(sidebarMenuDestinationConfig.map(item => [item.buttonId, item]));
 let activeSidebarMenuDestination = null;
 
@@ -119,7 +109,7 @@ function clearSidebarMenuDestination() {
 
 function activateSidebarMenuDestination(buttonId, { openMenu = false } = {}) {
     const entry = sidebarMenuDestinationByButton.get(buttonId);
-    if (!entry || !setSidebarMenuCategory(entry.category)) return false;
+    if (!isNavigationEntryAvailable(entry, currentAccessRole) || !setSidebarMenuCategory(entry.category)) return false;
     for (const other of sidebarMenuDestinationConfig) {
         const button = document.getElementById(other.buttonId);
         const modal = document.getElementById(other.modalId);
@@ -158,15 +148,11 @@ function setAccessRole(role) {
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     setSocialMenuOpen(false);
-    const ownerOnlyIds = [
-        "houseMenuCategoryTab", "operationsMenuCategoryTab", "peopleMemoryMenuCategoryTab",
-        "houseSettingsBtn", "modelManagerBtn", "modelSpaceBtn", "directoryAccessManagerBtn",
-        "terminalConfiguratorBtn", "toolProposalsBtn", "toolApprovalsBtn",
-        "manageUsersBtn", "residentManagerBtn", "memoryPalaceBtn", "addResidentBtn",
-        "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
-        "houseEventStreamStatus", "doctorReportNotifications"
-    ];
-    for (const id of ownerOnlyIds) {
+    for (const entry of SERVER_NAVIGATION_CATEGORIES) {
+        const tab = document.getElementById(entry.tabId);
+        if (tab) tab.hidden = !getVisibleNavigationEntries([entry], currentAccessRole).length;
+    }
+    for (const id of SERVER_OWNER_ONLY_ELEMENT_IDS) {
         const element = document.getElementById(id);
         if (element) element.hidden = currentAccessRole !== "owner";
     }
@@ -242,7 +228,8 @@ const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sideba
 const sidebarMenuCategoryPanels = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-panel]") || [])];
 
 function setSidebarMenuCategory(category) {
-    if (category !== "workspace" && currentAccessRole !== "owner") return false;
+    const categoryEntry = SERVER_NAVIGATION_CATEGORIES.find(entry => entry.id === category);
+    if (!isNavigationEntryAvailable(categoryEntry, currentAccessRole)) return false;
     const selectedTab = sidebarMenuCategoryTabs.find(tab => tab.dataset.sidebarMenuCategory === category);
     if (!selectedTab || selectedTab.hidden) return false;
     for (const tab of sidebarMenuCategoryTabs) {

@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+    SERVER_ADMIN_DESTINATIONS,
+    SERVER_NAVIGATION_CATEGORIES,
+} from "../src/ui/navigation-model.js";
+
+const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const controller = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
+
+test("built-in WebUI markup contains every destination declared by its navigation model", () => {
+    for (const category of SERVER_NAVIGATION_CATEGORIES) {
+        assert.ok(html.includes(`id="${category.tabId}"`), `missing category tab ${category.tabId}`);
+        assert.ok(html.includes(`id="${category.panelId}"`), `missing category panel ${category.panelId}`);
+    }
+    for (const destination of SERVER_ADMIN_DESTINATIONS) {
+        assert.ok(html.includes(`id="${destination.buttonId}"`), `missing destination button ${destination.buttonId}`);
+        assert.ok(html.includes(`id="${destination.modalId}"`), `missing destination view ${destination.modalId}`);
+    }
+});
+
+test("built-in WebUI controller consumes the navigation model rather than duplicating destination lists", () => {
+    assert.ok(controller.includes('from "./navigation-model.js"'));
+    assert.ok(controller.includes("const sidebarMenuDestinationConfig = SERVER_ADMIN_DESTINATIONS;"));
+    assert.ok(controller.includes("SERVER_NAVIGATION_CATEGORIES.find(entry => entry.id === category)"));
+    assert.ok(controller.includes("getVisibleNavigationEntries([entry], currentAccessRole)"));
+});

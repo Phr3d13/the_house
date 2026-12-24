@@ -1,0 +1,76 @@
+/**
+ * Declarative destination and access-visibility model shared by House's two
+ * browser shells. This controls presentation only; House APIs remain the
+ * authority for authentication, authorization, and durable state.
+ */
+
+const freezeEntries = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
+
+export const SERVER_NAVIGATION_CATEGORIES = freezeEntries([
+    { id: "workspace", label: "Workspace", tabId: "workspaceMenuCategoryTab", panelId: "workspaceMenuPanel", access: "any" },
+    { id: "house", label: "House", tabId: "houseMenuCategoryTab", panelId: "houseMenuPanel", access: "owner" },
+    { id: "operations", label: "Operations", tabId: "operationsMenuCategoryTab", panelId: "operationsMenuPanel", access: "owner" },
+    { id: "people-memory", label: "People & Memory", tabId: "peopleMemoryMenuCategoryTab", panelId: "peopleMemoryMenuPanel", access: "owner" },
+]);
+
+export const SERVER_ADMIN_DESTINATIONS = freezeEntries([
+    { id: "house-settings", buttonId: "houseSettingsBtn", category: "house", modalId: "houseSettingsModal", access: "owner" },
+    { id: "model-manager", buttonId: "modelManagerBtn", category: "house", modalId: "managedModelManagerModal", access: "owner" },
+    { id: "model-space", buttonId: "modelSpaceBtn", category: "house", modalId: "modelSpaceModal", access: "owner" },
+    { id: "directory-access-manager", buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal", access: "owner" },
+    { id: "terminal-configurator", buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal", access: "owner" },
+    { id: "tool-proposals", buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal", access: "owner" },
+    { id: "tool-approvals", buttonId: "toolApprovalsBtn", category: "operations", modalId: "toolApprovalsModal", access: "owner" },
+    { id: "manage-users", buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal", access: "owner" },
+    { id: "resident-manager", buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal", access: "owner" },
+    { id: "memory-palace", buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal", access: "owner" },
+]);
+
+export const SERVER_OWNER_ONLY_ELEMENT_IDS = Object.freeze([
+    ...SERVER_ADMIN_DESTINATIONS.map(entry => entry.buttonId),
+    "addResidentBtn",
+    "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
+    "houseEventStreamStatus", "doctorReportNotifications",
+]);
+
+export const STANDALONE_CLIENT_WORKSPACES = freezeEntries([
+    { id: "chat", label: "Chat & Work", tabId: "chatWorkspaceTab", panelId: "chatWorkspacePanel", access: "any" },
+    { id: "social", label: "Social", tabId: "socialWorkspaceTab", panelId: "socialWorkspacePanel", access: "user" },
+]);
+
+export const CLIENT_OWNER_ONLY_ELEMENT_IDS = Object.freeze([
+    "houseSettingsBtn", "terminalConfiguratorBtn", "toolProposalsBtn",
+    "editResidentBtn", "memoryPalaceBtn", "addResidentBtn",
+    "hostResourceStatusToggle", "inferenceUsagePanel", "toolApprovalsBtn",
+    "hostResourceStatusPanel", "clientSettingsBtn",
+]);
+
+export function isNavigationEntryAvailable(entry, role) {
+    if (!entry || typeof entry !== "object") return false;
+    switch (entry.access) {
+        case "owner":
+            return role === "owner";
+        case "user":
+            return role === "user";
+        case "authenticated":
+            return role === "owner" || role === "user";
+        case "any":
+        case undefined:
+        case null:
+            return true;
+        default:
+            return false;
+    }
+}
+
+export function getVisibleNavigationEntries(entries, role) {
+    return (Array.isArray(entries) ? entries : []).filter(entry => isNavigationEntryAvailable(entry, role));
+}
+
+export function resolveAvailableNavigationEntryId(entries, requestedId, role, fallbackId = null) {
+    const visibleEntries = getVisibleNavigationEntries(entries, role);
+    const requested = visibleEntries.find(entry => entry.id === requestedId);
+    if (requested) return requested.id;
+    const fallback = visibleEntries.find(entry => entry.id === fallbackId);
+    return fallback?.id ?? visibleEntries[0]?.id ?? null;
+}
