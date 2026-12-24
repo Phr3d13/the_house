@@ -137,6 +137,10 @@ test('room invitations stay private until acceptance and preserve explicit histo
   });
   assert.equal(left.status, 200);
   assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: bobHeaders })).status, 404);
+  const auditAfterLeave = await (await fetch(`${baseUrl}/api/v1/rooms/${room.id}/membership-events`, {
+    headers: aliceHeaders,
+  })).json();
+  assert.ok(auditAfterLeave.data.some(event => event.event_type === 'member_left'));
 });
 
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
@@ -144,18 +148,20 @@ test('invitees may decline; inviters may withdraw; managers may remove members',
   const alice = createUser(server, 'room-actions-alice');
   const bob = createUser(server, 'room-actions-bob');
   const carol = createUser(server, 'room-actions-carol');
+  const moderator = createUser(server, 'room-actions-moderator');
   const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
   const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
   const carolHeaders = { 'X-API-Key': carol.key, 'Content-Type': 'application/json' };
+  const moderatorHeaders = { 'X-API-Key': moderator.key, 'Content-Type': 'application/json' };
 
   const room = await createUserRoom(baseUrl, aliceHeaders);
-  server.storage.addRoomMemberForActor(room.id, 'user', carol.user.id, 'admin');
-  const forbiddenOwnerRemoval = await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members/user/${alice.user.id}`, {
-    method: 'DELETE', headers: carolHeaders,
-  });
-  assert.equal(forbiddenOwnerRemoval.status, 409, 'room ownership cannot be removed through membership controls');
   const unauthorizedInvite = await invite(baseUrl, carolHeaders, room.id, bob.user.id);
   assert.equal(unauthorizedInvite.status, 403, 'a non-member cannot invite another user');
+  server.storage.addRoomMemberForActor(room.id, 'user', moderator.user.id, 'admin');
+  const forbiddenOwnerRemoval = await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members/user/${alice.user.id}`, {
+    method: 'DELETE', headers: moderatorHeaders,
+  });
+  assert.equal(forbiddenOwnerRemoval.status, 409, 'room ownership cannot be removed through membership controls');
   const declinedInvite = await invite(baseUrl, aliceHeaders, room.id, carol.user.id);
   const declinedId = (await declinedInvite.json()).data.id;
   const declined = await fetch(`${baseUrl}/api/v1/room-invitations/${declinedId}/decline`, {
@@ -193,6 +199,10 @@ test('invitees may decline; inviters may withdraw; managers may remove members',
   });
   assert.equal(removed.status, 200);
   assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: bobHeaders })).status, 404);
+  const auditAfterRemoval = await (await fetch(`${baseUrl}/api/v1/rooms/${room.id}/membership-events`, {
+    headers: aliceHeaders,
+  })).json();
+  assert.ok(auditAfterRemoval.data.some(event => event.event_type === 'member_removed'));
 
   const expiredInvite = await invite(baseUrl, aliceHeaders, room.id, carol.user.id);
   const expiredId = (await expiredInvite.json()).data.id;
