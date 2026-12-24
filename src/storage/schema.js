@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.49.0';
+export const SCHEMA_VERSION = '1.50.0';
 
 export const DATABASE_MIGRATIONS = [
   {
