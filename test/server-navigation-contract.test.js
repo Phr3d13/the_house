@@ -20,6 +20,42 @@ test("built-in WebUI markup contains every destination declared by its navigatio
     }
 });
 
+test("Resident Manager separates import and export into their own People & Memory pages", () => {
+    const panelStart = html.indexOf('<section class="sidebar-menu-category-panel" id="peopleMemoryMenuPanel"');
+    const panelEnd = html.indexOf("</section>", panelStart);
+    const peoplePanel = html.slice(panelStart, panelEnd);
+    for (const id of ["residentManagerBtn", "residentImportBtn", "residentExportBtn"]) {
+        assert.ok(peoplePanel.includes('id="' + id + '"'), "missing People & Memory subcategory " + id);
+    }
+
+    const managerStart = html.indexOf('<div class="modal hidden" id="residentManagerModal"');
+    const importStart = html.indexOf('<div class="modal hidden" id="residentImportModal"');
+    const exportStart = html.indexOf('<div class="modal hidden" id="residentExportModal"');
+    assert.ok(importStart > managerStart && exportStart > managerStart);
+    const firstSeparateModalStart = Math.min(importStart, exportStart);
+    const managerMarkup = html.slice(managerStart, firstSeparateModalStart);
+    assert.ok(managerMarkup.includes('id="residentManagerList"'));
+    assert.ok(!managerMarkup.includes('id="residentExportHeading"'));
+    assert.ok(!managerMarkup.includes('id="residentImportHeading"'));
+    assert.ok(!managerMarkup.includes('id="residentImportFileInput"'));
+    assert.ok(!managerMarkup.includes('id="residentExportSelectionList"'));
+
+    for (const [modalStart, titleId, primaryId] of [
+        [importStart, "residentImportTitle", "residentImportFileInput"],
+        [exportStart, "residentExportTitle", "residentExportSelectionList"],
+    ]) {
+        assert.ok(modalStart > managerStart);
+        const nextModalStart = html.indexOf('<div class="modal hidden"', modalStart + 1);
+        const modalMarkup = html.slice(modalStart, nextModalStart > modalStart ? nextModalStart : html.length);
+        assert.ok(modalMarkup.includes('id="' + titleId + '"'));
+        assert.ok(modalMarkup.includes('id="' + primaryId + '"'));
+    }
+
+    assert.ok(controller.includes("function openResidentImport()"));
+    assert.ok(controller.includes("async function openResidentExport()"));
+    assert.ok(controller.includes("renderResidentExportSelection();"));
+});
+
 test("Tool Approvals opens as a standalone popup instead of an admin-menu page", () => {
     assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.buttonId === "toolApprovalsBtn"), false);
     assert.equal(html.includes('id="toolApprovalsBtn"'), false,

@@ -22,6 +22,8 @@ export const SERVER_ADMIN_DESTINATIONS = freezeEntries([
     { id: "tool-proposals", buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal", access: "owner" },
     { id: "manage-users", buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal", access: "owner" },
     { id: "resident-manager", buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal", access: "owner" },
+    { id: "resident-import", buttonId: "residentImportBtn", category: "people-memory", modalId: "residentImportModal", access: "owner" },
+    { id: "resident-export", buttonId: "residentExportBtn", category: "people-memory", modalId: "residentExportModal", access: "owner" },
     { id: "memory-palace", buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal", access: "owner" },
 ]);
 
