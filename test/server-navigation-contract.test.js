@@ -51,6 +51,7 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
 
 test("built-in WebUI has a persistent, role-aware administration destination rail", () => {
     assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>'));
+    assert.ok(html.includes('aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu"'));
     for (const category of SERVER_NAVIGATION_CATEGORIES) {
         assert.ok(html.includes(`data-house-admin-category="${category.id}"`), `missing admin rail entry for ${category.id}`);
     }
