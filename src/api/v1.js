@@ -7626,6 +7626,9 @@ export class HouseAPI {
     const result = this.storage.removeRoomMemberByActor(
       roomId, memberKind, memberId, 'user', principal.subjectId,
     );
+    if (result.outcome === 'owner_cannot_leave') return ApiResponseSchema.parse({
+      success: false, error: 'The room owner cannot be removed without transferring ownership', code: 'ROOM_OWNER_CANNOT_LEAVE', timestamp,
+    });
     if (result.outcome !== 'removed') return ApiResponseSchema.parse({
       success: false, error: 'Room member not found or removal not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp,
     });

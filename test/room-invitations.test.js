@@ -149,6 +149,11 @@ test('invitees may decline; inviters may withdraw; managers may remove members',
   const carolHeaders = { 'X-API-Key': carol.key, 'Content-Type': 'application/json' };
 
   const room = await createUserRoom(baseUrl, aliceHeaders);
+  server.storage.addRoomMemberForActor(room.id, 'user', carol.user.id, 'admin');
+  const forbiddenOwnerRemoval = await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members/user/${alice.user.id}`, {
+    method: 'DELETE', headers: carolHeaders,
+  });
+  assert.equal(forbiddenOwnerRemoval.status, 409, 'room ownership cannot be removed through membership controls');
   const unauthorizedInvite = await invite(baseUrl, carolHeaders, room.id, bob.user.id);
   assert.equal(unauthorizedInvite.status, 403, 'a non-member cannot invite another user');
   const declinedInvite = await invite(baseUrl, aliceHeaders, room.id, carol.user.id);

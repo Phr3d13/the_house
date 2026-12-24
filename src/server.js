@@ -4778,7 +4778,8 @@ export class HouseServer {
         match = path.match(/^rooms\/([^/]+)\/members\/(user|resident)\/([^/]+)$/);
         if (match && method === 'DELETE') {
           const result = this.api.removeRoomMember(match[1], match[2], decodeURIComponent(match[3]), principal);
-          return { statusCode: result.success ? 200 : 404, body: result };
+          const statusCode = result.success ? 200 : result.code === 'ROOM_OWNER_CANNOT_LEAVE' ? 409 : 404;
+          return { statusCode, body: result };
         }
         match = path.match(/^rooms\/([^/]+)\/membership-events$/);
         if (match && method === 'GET') {

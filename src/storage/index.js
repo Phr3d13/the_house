@@ -1861,6 +1861,13 @@ export class DatabaseStorage {
 
   canManageRoomForActor(roomId, actorKind, actorId) {
     if (!['user', 'resident'].includes(actorKind) || typeof actorId !== 'string' || !actorId) return false;
+    if (actorKind === 'user') {
+      const actor = this.getHouseUser(actorId);
+      if (!actor || actor.status !== 'active') return false;
+    } else {
+      const actor = this.getResident(actorId);
+      if (!actor || actor.status !== 'active') return false;
+    }
     return Boolean(this.isRoomOwner(roomId, actorKind, actorId) ||
       this.db.prepare(`SELECT 1 FROM house_room_members WHERE room_id = :room_id
         AND member_kind = :kind AND member_id = :id AND role = 'admin'`)
@@ -1944,6 +1951,19 @@ export class DatabaseStorage {
     const invitationId = createId();
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      if (!this.getRoom(roomId)) throw Object.assign(new Error('Room not found'), { code: 'ROOM_NOT_FOUND' });
+      if (!this.canManageRoomForActor(roomId, inviterKind, inviterId)) {
+        throw Object.assign(new Error('Room owner or administrator membership is required'), { code: 'ROOM_MANAGE_REQUIRED' });
+      }
+      if (this.isRoomMemberForActor(roomId, inviteeKind, inviteeId)) {
+        throw Object.assign(new Error('The invitee is already a room member'), { code: 'ALREADY_MEMBER' });
+      }
+      const pendingWithinLock = this.db.prepare(`SELECT id FROM house_room_invitations
+        WHERE room_id = :room_id AND invitee_kind = :kind AND invitee_id = :id AND status = 'pending'`)
+        .get({ ':room_id': roomId, ':kind': inviteeKind, ':id': inviteeId });
+      if (pendingWithinLock) {
+        throw Object.assign(new Error('A pending invitation already exists for this actor'), { code: 'INVITATION_PENDING' });
+      }
       this.db.prepare(`INSERT INTO house_room_invitations
         (id, room_id, inviter_kind, inviter_id, invitee_kind, invitee_id,
           history_access, expires_at, status, created_at, updated_at)
@@ -1963,7 +1983,8 @@ export class DatabaseStorage {
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
-      if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE' || error?.errcode === 2067 ||
+          /UNIQUE constraint failed/i.test(error?.message || '')) {
         throw Object.assign(new Error('A pending invitation already exists for this actor'), { code: 'INVITATION_PENDING' });
       }
       throw error;
@@ -2098,13 +2119,22 @@ export class DatabaseStorage {
       throw new TypeError('Typed room member and actor identities are required');
     }
     const isSelf = subjectKind === actorKind && subjectId === actorId;
-    const room = this.getRoom(roomId);
-    if (!room || (!isSelf && !this.canManageRoomForActor(roomId, actorKind, actorId))) return { outcome: 'not_found' };
-    if (room.owner_kind === subjectKind && room.owner_id === subjectId) return { outcome: 'owner_cannot_leave' };
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const room = this.getRoom(roomId);
+      if (!room || (!isSelf && !this.canManageRoomForActor(roomId, actorKind, actorId))) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (room.owner_kind === subjectKind && room.owner_id === subjectId) {
+        this.db.exec('COMMIT');
+        return { outcome: 'owner_cannot_leave' };
+      }
       const removed = this.removeRoomMemberForActor(roomId, subjectKind, subjectId);
-      if (!removed) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+      if (!removed) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
       this.#recordRoomMembershipEvent({
         roomId, eventType: isSelf ? 'member_left' : 'member_removed',
         actorKind, actorId, subjectKind, subjectId,
@@ -2112,7 +2142,8 @@ export class DatabaseStorage {
       this.db.exec('COMMIT');
       return { outcome: isSelf ? 'left' : 'removed' };
     } catch (error) {
-      this.db.exec('ROLLBACK'); throw error;
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 
