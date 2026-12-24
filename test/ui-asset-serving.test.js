@@ -150,6 +150,10 @@ test('server serves, fingerprints, and versions every static import in the brows
     .map(match => match[1])
     .filter(specifier => (specifier.startsWith('./') || specifier.startsWith('../')) && specifier.endsWith('.js'));
   assert.ok(imports.length > 0, 'expected the browser client to have local module imports');
+  const clientHandlerStart = serverSource.indexOf('const clientScript =');
+  assert.ok(clientHandlerStart >= 0, 'expected a server route for the browser client module');
+  const clientHandlerEnd = serverSource.indexOf('return {', clientHandlerStart);
+  const clientHandler = serverSource.slice(clientHandlerStart, clientHandlerEnd);
 
   for (const specifier of imports) {
     const isUiModule = specifier.startsWith('./');
@@ -166,7 +170,7 @@ test('server serves, fingerprints, and versions every static import in the brows
       `UI version fingerprint must include imported browser module ${specifier}`,
     );
     assert.ok(
-      serverSource.includes(`replace('from "${specifier}"'`),
+      clientHandler.includes(`replace('from "${specifier}"'`),
       `client response must version imported browser module ${specifier}`,
     );
   }
