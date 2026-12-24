@@ -91,6 +91,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
   const hash = createHash('sha256');
@@ -3281,6 +3282,21 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared modal dialog-focus manager imported by the browser client.
+    if (method === 'GET' && pathname === '/src/ui/dialog-focus.js') {
+      try {
+        const helperScript = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: helperScript
+        };
+      } catch (error) {
+        console.error('Failed to serve UI dialog focus helper:', error);
+        return { statusCode: 500, body: { error: 'Failed to load UI dialog focus helper' } };
+      }
+    }
+
     // Serve the shared visual-system stylesheet as a first-party, no-store UI asset.
     if (method === 'GET' && pathname === '/src/ui/design-system.css') {
       try {
@@ -3437,6 +3453,7 @@ export class HouseServer {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./active-workspace.js"', `from "./active-workspace.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
           .replace('from "./work-recovery-counts.js"', `from "./work-recovery-counts.js?v=${await getUiClientVersion()}"`)
