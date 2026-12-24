@@ -2066,6 +2066,14 @@ export const DATABASE_MIGRATIONS = [
     down: `
       DROP TRIGGER IF EXISTS house_room_members_cleanup_user;
       DROP TRIGGER IF EXISTS house_room_members_cleanup_resident;
+
+      -- Rebuild the legacy resident-only view from the canonical typed table.
+      -- Schema 1.48 has no representation for human room membership.
+      DELETE FROM room_members;
+      INSERT INTO room_members (room_id, resident_id, role, joined_at)
+      SELECT room_id, member_id, role, joined_at
+      FROM house_room_members WHERE member_kind = 'resident';
+
       DROP INDEX IF EXISTS idx_rooms_owner;
       DROP INDEX IF EXISTS idx_house_room_members_room;
       DROP INDEX IF EXISTS idx_house_room_members_actor;

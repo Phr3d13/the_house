@@ -88,6 +88,14 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
       { owner_kind: 'legacy', owner_id: null });
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
       .get('user', 'user-owner-cleanup').count, 0);
+
+    db.exec(migration.down);
+    assert.deepEqual(
+      db.prepare('SELECT room_id, resident_id, role, joined_at FROM room_members').get(),
+      { room_id: 'legacy-room', resident_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' },
+      'rollback restores resident membership from the typed canonical table',
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'house_room_members'").get().count, 0);
   } finally { db.close(); }
 });
 
