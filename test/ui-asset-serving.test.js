@@ -145,6 +145,33 @@ test('server serves and fingerprints every imported browser helper module', () =
   assert.match(clientSource, /from "\.\/host-resource-status\.js"/);
 });
 
+test('server serves, fingerprints, and versions every static import in the browser client', () => {
+  const imports = [...clientSource.matchAll(/from\\s+["']([^"']+)["']/g)]
+    .map(match => match[1])
+    .filter(specifier => (specifier.startsWith('./') || specifier.startsWith('../')) && specifier.endsWith('.js'));
+  assert.ok(imports.length > 0, 'expected the browser client to have local module imports');
+
+  for (const specifier of imports) {
+    const isUiModule = specifier.startsWith('./');
+    const filePath = specifier.replace(/^\\.\\.?\\//, '');
+    const repositoryPath = isUiModule ? `ui/${filePath}` : filePath;
+    const routePath = isUiModule ? `/src/ui/${filePath}` : `/src/${filePath}`;
+
+    assert.ok(
+      serverSource.includes(`pathname === '${routePath}'`),
+      `server must serve imported browser module ${specifier} at ${routePath}`,
+    );
+    assert.ok(
+      serverSource.includes(`resolve(SERVER_SOURCE_DIR, '${repositoryPath}')`),
+      `UI version fingerprint must include imported browser module ${specifier}`,
+    );
+    assert.ok(
+      serverSource.includes(`replace('from "${specifier}"'`),
+      `client response must version imported browser module ${specifier}`,
+    );
+  }
+});
+
 test('server serves and fingerprints the shared dialog-focus browser module', () => {
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/dialog-focus\.js'\)/);
   assert.match(serverSource, /pathname === '\/src\/ui\/dialog-focus\.js'/);
