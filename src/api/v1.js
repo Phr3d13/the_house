@@ -20,7 +20,7 @@ import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT, 
 import {
   HOUSE_TOOL_CATALOG_NAME, MAX_RESIDENT_ACTIVE_TOOLS, getNativeToolCategoryNames, listNativeToolCategories,
 } from '../tool/native-tool-catalog.js';
-import { createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
+import { authorize, createResidentPrincipal, createUserPrincipal, isHousePrincipal } from '../security/authorization.js';
 import { listResidentUnresolvedCapabilityOutcomes, requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import {
   isCheckpointCurrentWorkAttempt,
@@ -317,6 +317,22 @@ function getToolCallDisplayTarget(capability, args = {}) {
     default:
       return '';
   }
+}
+
+
+function canReadRoomForPrincipal(storage, roomId, principal) {
+  if (!isHousePrincipal(principal) || !storage.getRoom(roomId)) return false;
+  if (principal.kind === 'owner') return true;
+  if (!['user', 'resident'].includes(principal.kind)) return false;
+  const actor = principal.kind === 'user'
+    ? storage.getHouseUser(principal.subjectId)
+    : storage.getResident(principal.subjectId);
+  if (!actor || actor.status !== 'active') return false;
+  return authorize(principal, 'room:read', {
+    isMember: storage.isRoomMemberForActor(roomId, principal.kind, principal.subjectId),
+    isOwner: storage.isRoomOwner(roomId, principal.kind, principal.subjectId),
+    isCommonRoom: storage.isCanonicalHouseRoom(roomId),
+  }).allowed;
 }
 
 export class HouseAPI {
@@ -5107,21 +5123,20 @@ export class HouseAPI {
    * @param {string} id - Room ID
    * @returns {Object} Room or error
    */
-  getRoom(id) {
-    const room = this.storage.getRoom(id);
-
-    if (!room) {
+  getRoom(id, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!canReadRoomForPrincipal(this.storage, id, principal)) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Room not found',
-        timestamp: new Date().toISOString(),
+        code: 'ROOM_NOT_FOUND',
+        timestamp,
       });
     }
-
     return ApiResponseSchema.parse({
       success: true,
-      data: room,
-      timestamp: new Date().toISOString(),
+      data: this.storage.getRoom(id),
+      timestamp,
     });
   }
 
@@ -5132,14 +5147,45 @@ export class HouseAPI {
    * @returns {Object} Rooms
    */
   listRooms(type = null, principal = null) {
-    const rooms = principal?.kind === 'user'
-      ? this.storage.listRoomsForActor('user', principal.subjectId, type)
-      : this.storage.listRooms(type);
-
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'An authenticated House actor is required to list rooms',
+        code: 'AUTHENTICATION_REQUIRED',
+        timestamp,
+      });
+    }
+    if (principal.kind === 'owner') {
+      return ApiResponseSchema.parse({
+        success: true,
+        data: this.storage.listRooms(type),
+        timestamp,
+      });
+    }
+    if (!['user', 'resident'].includes(principal.kind)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'This actor cannot access the room directory',
+        code: 'ROOM_DIRECTORY_NOT_AVAILABLE',
+        timestamp,
+      });
+    }
+    const actor = principal.kind === 'user'
+      ? this.storage.getHouseUser(principal.subjectId)
+      : this.storage.getResident(principal.subjectId);
+    if (!actor || actor.status !== 'active') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'The room directory is unavailable to this actor',
+        code: 'ROOM_DIRECTORY_NOT_AVAILABLE',
+        timestamp,
+      });
+    }
     return ApiResponseSchema.parse({
       success: true,
-      data: rooms,
-      timestamp: new Date().toISOString(),
+      data: this.storage.listRoomsForActor(principal.kind, principal.subjectId, type),
+      timestamp,
     });
   }
 
@@ -7697,12 +7743,12 @@ export class HouseAPI {
    * @param {string} room_id - Room ID
    * @returns {Object[]} Room members
    */
-  listRoomMembers(room_id) {
-    const room = this.storage.getRoom(room_id);
-    if (!room) {
+  listRoomMembers(room_id, principal = null) {
+    if (!canReadRoomForPrincipal(this.storage, room_id, principal)) {
       return ApiResponseSchema.parse({
         success: false,
         error: 'Room not found',
+        code: 'ROOM_NOT_FOUND',
         timestamp: new Date().toISOString(),
       });
     }
