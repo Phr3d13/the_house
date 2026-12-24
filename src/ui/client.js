@@ -9405,7 +9405,6 @@ function openToolApprovals() {
     if (!toolApprovalsModal) return;
     toolApprovalsModal.classList.remove("hidden");
     toolApprovalDialogFocus.activate({ initialFocus: closeToolApprovalsBtn });
-    void loadToolApprovals();
 }
 function closeToolApprovals() {
     toolApprovalsModal?.classList.add("hidden");
