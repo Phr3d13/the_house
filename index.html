@@ -1635,29 +1635,25 @@ html, body { height: 100%; min-height: 0; }
     border-right: 1px solid var(--house-border, #333);
 }
 .house-admin-rail[hidden] { display: none !important; }
+.house-admin-rail-spacer { flex: 1 1 auto; min-height: 0; }
 .house-admin-rail-button {
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
+    display: grid;
+    flex: 0 0 52px;
+    place-items: center;
+    width: 52px;
+    height: 52px;
     min-width: 0;
-    min-height: 64px;
-    padding: 7px 4px;
+    min-height: 52px;
+    margin: 0 auto;
+    padding: 0;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: 12px;
     background: transparent;
     color: var(--house-muted, #888);
-    font: inherit;
     cursor: pointer;
-    text-align: center;
 }
-.house-admin-rail-button:hover {
-    background: var(--house-assistant-message, #303030);
-    color: var(--house-text, #eee);
-}
-.house-admin-rail-button[aria-current="page"] {
+.house-admin-rail-button:hover,
+.house-admin-rail-button[aria-expanded="true"] {
     border-color: var(--house-border, #444);
     background: var(--house-bg, #101010);
     color: var(--house-text, #eee);
@@ -1666,17 +1662,7 @@ html, body { height: 100%; min-height: 0; }
     outline: 2px solid var(--house-primary, #4a90d9);
     outline-offset: 2px;
 }
-.house-admin-rail-mark {
-    display: grid;
-    place-items: center;
-    width: 27px;
-    height: 27px;
-    border: 1px solid currentColor;
-    border-radius: 9px;
-    font-size: .8rem;
-    font-weight: 750;
-}
-.house-admin-rail-label { font-size: .66rem; line-height: 1.15; overflow-wrap: anywhere; }
+.house-admin-rail-icon { display: block; width: 24px; height: 24px; }
 #mainContent {
     flex: 1 1 0;
     min-width: 0;
@@ -1741,7 +1727,7 @@ html, body { height: 100%; min-height: 0; }
         border-right: 0;
         border-bottom: 1px solid var(--house-border, #333);
     }
-    .house-admin-rail-button { flex: 0 0 78px; min-height: 58px; }
+    .house-admin-rail-button { flex: 0 0 48px; width: 48px; height: 48px; min-height: 48px; margin: 0 4px 0 auto; }
     #mainContent { width: 100%; min-height: 0; flex: 1 1 0; }
 }
 </style>
@@ -1749,26 +1735,15 @@ html, body { height: 100%; min-height: 0; }
 <body>
     <a class="house-skip-link" href="#mainContent">Skip to main content</a>
     <div class="app">
-        <nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>
-            <button class="house-admin-rail-button" type="button" data-house-admin-category="workspace"
-                aria-current="page" aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu">
-                <span class="house-admin-rail-mark" aria-hidden="true">W</span>
-                <span class="house-admin-rail-label">Workspace</span>
-            </button>
-            <button class="house-admin-rail-button" type="button" data-house-admin-category="house"
-                aria-current="false" aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
-                <span class="house-admin-rail-mark" aria-hidden="true">H</span>
-                <span class="house-admin-rail-label">House</span>
-            </button>
-            <button class="house-admin-rail-button" type="button" data-house-admin-category="operations"
-                aria-current="false" aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
-                <span class="house-admin-rail-mark" aria-hidden="true">O</span>
-                <span class="house-admin-rail-label">Operations</span>
-            </button>
-            <button class="house-admin-rail-button" type="button" data-house-admin-category="people-memory"
-                aria-current="false" aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
-                <span class="house-admin-rail-mark" aria-hidden="true">P</span>
-                <span class="house-admin-rail-label">People &amp; Memory</span>
+        <nav class="house-admin-rail" id="houseAdminRail" aria-label="Application navigation" hidden>
+            <div class="house-admin-rail-spacer" aria-hidden="true"></div>
+            <button class="house-admin-rail-button" id="houseAdminMenuButton" type="button"
+                aria-label="Open administration menu" title="Administration"
+                aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu">
+                <svg class="house-admin-rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16"></path>
+                </svg>
             </button>
         </nav>
         <aside class="sidebar">
