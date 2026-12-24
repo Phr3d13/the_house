@@ -218,6 +218,33 @@ async function startIsolatedAssetServer(t) {
   return baseUrl;
 }
 
+test('server serves and fingerprints the shared product-navigation modules and their dependencies', async t => {
+  const baseUrl = await startIsolatedAssetServer(t);
+  const clientResponse = await fetch(`${baseUrl}/src/ui/client.js?v=asset-test`);
+  const clientScript = await clientResponse.text();
+  assert.equal(clientResponse.status, 200);
+  assert.match(clientScript, /from "\.\/product-navigation\.js\?v=[a-f0-9]{64}"/);
+
+  const moduleResponse = await fetch(`${baseUrl}/src/ui/product-navigation.js?v=asset-test`);
+  const moduleScript = await moduleResponse.text();
+  assert.equal(moduleResponse.status, 200);
+  assert.equal(moduleResponse.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const versionedImports = [...moduleScript.matchAll(/from "\.\/([^"?]+)\?v=[a-f0-9]{64}"/g)]
+    .map(match => match[1]);
+  for (const dependency of ['product-navigation-plan.js', 'navigation-model.js', 'dialog-focus.js']) {
+    assert.ok(
+      versionedImports.includes(dependency),
+      `product-navigation module must fingerprint ${dependency}`,
+    );
+  }
+
+  const planResponse = await fetch(`${baseUrl}/src/ui/product-navigation-plan.js?v=asset-test`);
+  const planScript = await planResponse.text();
+  assert.equal(planResponse.status, 200);
+  assert.equal(planResponse.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.match(planScript, /HOUSE_PRODUCT_NAVIGATION_AREAS/);
+});
+
 test('server returns the shared design-system stylesheet as raw CSS text', async t => {
   const baseUrl = await startIsolatedAssetServer(t);
   const response = await fetch(`${baseUrl}/src/ui/design-system.css?v=asset-test`);

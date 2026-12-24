@@ -278,7 +278,7 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
 
 
 test("built-in WebUI provides one bottom-anchored administration menu button", () => {
-    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="Application navigation" hidden>'));
+    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="Product and administration navigation" hidden>'));
     const railStart = html.indexOf('<nav class="house-admin-rail" id="houseAdminRail"');
     const railEnd = html.indexOf('</nav>', railStart);
     const rail = html.slice(railStart, railEnd);

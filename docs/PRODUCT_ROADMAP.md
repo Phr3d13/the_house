@@ -25,18 +25,17 @@ Do not use a roadmap summary as evidence that the current branch is clean. Test 
 
 ## 1. UI foundation and navigation overhaul
 
-**Status: target architecture specified in [Room-first Application Architecture](ROOM_FIRST_UI_ARCHITECTURE.md); shell implementation has not started.**
+**Status: navigation foundations are underway.** The standalone Client's room-first shell foundation is implemented in Client PR #35. The built-in House is adding separate User / Client / Resident product-navigation areas while keeping its Admin hamburger and owner controls distinct. These are navigation foundations only; the complete room model, room-aware APIs, and everyday Community experience remain planned.
 
 The canonical architecture contract defines the product split, destination families, room/conversation/work boundaries, responsive shell regions, privacy invariants, and migration sequence. In particular, the standalone Client is organized around Community, Work, Social, Library, and Spaces rather than a global resident selector. The built-in WebUI remains the administration and oversight console.
 
-Establish the next UI architecture before adding substantial new destinations:
+Continue the architecture and shell work without duplicating business logic across clients:
 
-- Rework the application shell, navigation hierarchy, destination model, responsive layout, and reusable interaction patterns.
-- Keep the built-in server WebUI focused on administration and oversight; keep the standalone client focused on everyday chat and work. Shared visual language and shared workflows do not require identical applications.
-- Establish predictable desktop and mobile behavior, accessible keyboard/focus handling, readable typography, and consistent use of resident-owned visual identity.
-- Make room for future destinations such as the Common Room, Resident Rooms, role offices, Social, Personal Space, House Space, and the Library/Reading Room.
-- Keep House APIs authoritative for identity, permissions, and durable state. UI visibility is never an authorization boundary.
-- Avoid building the Library reader or other large new destinations into the current shell immediately before replacing it.
+- Keep the User / Client / Resident product-navigation areas distinct from the built-in House Admin menu. The standalone Client reuses the product structure and changes only the bottom hamburger's behavior; it never exposes House Admin controls.
+- Complete the destination model, responsive behavior, accessible keyboard/focus handling, readable typography, and consistent use of resident-owned visual identity.
+- Preserve the product boundaries: the Common Room, Resident Rooms, role offices, Social, Personal Space, House Space, and the Library/Reading Room remain distinct destinations or domain concepts as specified in the architecture document.
+- Implement feature behavior and authorization in House APIs first; clients remain stateless views over those APIs. UI visibility is never an authorization boundary.
+- Avoid building the Library reader or other large new destinations into a shell that is about to be replaced.
 
 The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) is a visual foundation, not a complete navigation or application-shell redesign.
 

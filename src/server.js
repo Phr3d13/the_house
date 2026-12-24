@@ -93,6 +93,8 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/navigation-model.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/product-navigation-plan.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
   const hash = createHash('sha256');
@@ -3284,6 +3286,39 @@ export class HouseServer {
       }
     }
 
+    // Serve the shared product-navigation plan and controller as versioned browser modules.
+    if (method === 'GET' && pathname === '/src/ui/product-navigation-plan.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/product-navigation-plan.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: module,
+        };
+      } catch (error) {
+        console.error('Failed to serve product navigation plan:', error);
+        return { statusCode: 500, body: { error: 'Failed to load product navigation plan' } };
+      }
+    }
+
+    if (method === 'GET' && pathname === '/src/ui/product-navigation.js') {
+      try {
+        const version = await getUiClientVersion();
+        const module = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'), 'utf-8'))
+          .replace('from "./product-navigation-plan.js"', `from "./product-navigation-plan.js?v=${version}"`)
+          .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${version}"`)
+          .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${version}"`);
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: module,
+        };
+      } catch (error) {
+        console.error('Failed to serve product navigation controller:', error);
+        return { statusCode: 500, body: { error: 'Failed to load product navigation controller' } };
+      }
+    }
+
     // Serve the shared modal dialog-focus manager imported by the browser client.
     if (method === 'GET' && pathname === '/src/ui/dialog-focus.js') {
       try {
@@ -3479,7 +3514,8 @@ export class HouseServer {
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
+          .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./product-navigation.js"', `from "./product-navigation.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },

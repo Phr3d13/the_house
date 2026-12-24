@@ -1649,6 +1649,175 @@ html, body { height: 100%; min-height: 0; }
     border-right: 1px solid var(--house-border, #333);
 }
 .house-admin-rail[hidden] { display: none !important; }
+.house-product-rail-button[aria-expanded="true"] {
+    border-color: var(--house-primary, #4a90d9);
+    background: var(--house-assistant-message, #303944);
+    color: var(--house-text, #eee);
+}
+.product-navigation-menu {
+    position: fixed;
+    inset: 0;
+    z-index: 1001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(12px, 3vh, 32px) clamp(12px, 3vw, 40px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(4, 8, 14, .76);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+}
+.product-navigation-menu[hidden] { display: none !important; }
+.product-navigation-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    width: min(100%, 1120px);
+    max-height: min(90vh, 900px);
+    min-height: min(520px, calc(100vh - 24px));
+    padding: clamp(18px, 2.5vw, 34px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--house-border, #3b4654);
+    border-radius: 18px;
+    background: var(--house-surface, #171d26);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, .5);
+}
+.product-navigation-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+}
+.product-navigation-eyebrow {
+    margin: 0 0 5px;
+    color: var(--house-muted, #a2aab5);
+    font-size: .76rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+.product-navigation-header h2 {
+    margin: 0;
+    color: var(--house-text, #eee);
+    font-size: 1.45rem;
+}
+.product-navigation-header #productNavigationSummary {
+    max-width: 760px;
+    margin: 6px 0 0;
+    color: var(--house-muted, #a2aab5);
+    line-height: 1.5;
+}
+.product-navigation-close {
+    display: inline-flex;
+    flex: 0 0 42px;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 1px solid var(--house-border, #444);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--house-text, #e0e0e0);
+    font: inherit;
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+.product-navigation-close:hover { border-color: var(--house-primary, #4a90d9); }
+.product-navigation-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid var(--house-border, #383f49);
+}
+.product-navigation-tab {
+    min-height: 42px;
+    padding: 8px 16px;
+    border: 1px solid transparent;
+    border-radius: 9px 9px 0 0;
+    background: transparent;
+    color: var(--house-muted, #a2aab5);
+    font: inherit;
+    font-weight: 680;
+    cursor: pointer;
+}
+.product-navigation-tab:hover { background: var(--house-panel, #202833); color: var(--house-text, #eee); }
+.product-navigation-tab[aria-selected="true"] {
+    border-color: var(--house-border, #383f49);
+    border-bottom-color: var(--house-primary, #4a90d9);
+    background: var(--house-panel, #202833);
+    color: var(--house-text, #eee);
+}
+.product-navigation-tab:focus-visible,
+.product-navigation-close:focus-visible {
+    outline: 2px solid var(--house-primary, #4a90d9);
+    outline-offset: 3px;
+}
+.product-navigation-panels { min-height: 200px; }
+.product-navigation-area[hidden] { display: none !important; }
+.product-navigation-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 12px;
+}
+.product-navigation-card {
+    min-width: 0;
+    padding: 15px 16px;
+    border: 1px solid var(--house-border, #383f49);
+    border-radius: 12px;
+    background: var(--house-panel, #202833);
+}
+.product-navigation-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+.product-navigation-card h3 {
+    margin: 0;
+    color: var(--house-text, #eee);
+    font-size: .98rem;
+    font-weight: 680;
+}
+.product-navigation-card p {
+    margin: 9px 0 0;
+    color: var(--house-muted, #a2aab5);
+    font-size: .86rem;
+    line-height: 1.5;
+}
+.product-navigation-status {
+    flex: 0 0 auto;
+    max-width: 48%;
+    padding: 3px 8px;
+    border: 1px solid var(--house-border, #444);
+    border-radius: 999px;
+    color: var(--house-muted, #b7bec8);
+    font-size: .7rem;
+    line-height: 1.35;
+    text-align: center;
+    white-space: normal;
+}
+.product-navigation-status[data-status="available"] { color: var(--house-success, #7bc39a); }
+.product-navigation-status[data-status="partial"],
+.product-navigation-status[data-status="foundation"] { color: var(--house-accent, #d5b36c); }
+.product-navigation-note {
+    margin: auto 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--house-border, #383f49);
+    color: var(--house-muted, #8f98a4);
+    font-size: .78rem;
+    line-height: 1.45;
+}
+.product-navigation-menu :focus-visible { outline-color: var(--house-primary, #4a90d9); }
+@media (max-width: 680px) {
+    .house-product-rail-button { flex: 0 0 48px; width: 48px; height: 48px; min-height: 48px; margin: 0 2px; }
+    .product-navigation-panel { min-height: min(440px, calc(100vh - 24px)); padding: 16px; }
+    .product-navigation-tab { flex: 1 1 0; min-width: 0; padding: 8px 6px; }
+    .product-navigation-card-heading { flex-direction: column; }
+    .product-navigation-status { max-width: 100%; }
+}
 .house-admin-rail-spacer { flex: 1 1 auto; min-height: 0; }
 .house-admin-rail-button {
     display: grid;
@@ -1744,12 +1913,45 @@ html, body { height: 100%; min-height: 0; }
     .house-admin-rail-button { flex: 0 0 48px; width: 48px; height: 48px; min-height: 48px; margin: 0 4px 0 auto; }
     #mainContent { width: 100%; min-height: 0; flex: 1 1 0; }
 }
+@media (max-width: 680px) {
+    /* Keep product navigation together; leave the Admin control at the far end. */
+    .house-admin-rail .house-product-rail-button { margin: 0 2px; }
+    .house-admin-rail .house-admin-rail-spacer { flex: 1 1 auto; min-width: 0; }
+    .house-admin-rail #houseAdminMenuButton { margin: 0 4px 0 auto; }
+}
 </style>
 </head>
 <body>
     <a class="house-skip-link" href="#mainContent">Skip to main content</a>
     <div class="app">
-        <nav class="house-admin-rail" id="houseAdminRail" aria-label="Application navigation" hidden>
+        <nav class="house-admin-rail" id="houseAdminRail" aria-label="Product and administration navigation" hidden>
+            <button class="house-admin-rail-button house-product-rail-button" type="button"
+                data-product-navigation-area="user" aria-label="Open User navigation" title="User"
+                aria-expanded="false" aria-haspopup="dialog" aria-controls="productNavigationMenu">
+                <svg class="house-admin-rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8" r="4"></circle>
+                    <path d="M4.5 21a7.5 7.5 0 0 1 15 0"></path>
+                </svg>
+            </button>
+            <button class="house-admin-rail-button house-product-rail-button" type="button"
+                data-product-navigation-area="client" aria-label="Open Client navigation" title="Client"
+                aria-expanded="false" aria-haspopup="dialog" aria-controls="productNavigationMenu">
+                <svg class="house-admin-rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="14" rx="2"></rect>
+                    <path d="M8 22h8M12 18v4M7 8h10"></path>
+                </svg>
+            </button>
+            <button class="house-admin-rail-button house-product-rail-button" type="button"
+                data-product-navigation-area="resident" aria-label="Open Resident navigation" title="Resident"
+                aria-expanded="false" aria-haspopup="dialog" aria-controls="productNavigationMenu">
+                <svg class="house-admin-rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="6" width="18" height="15" rx="4"></rect>
+                    <path d="M12 2v4M8 12h.01M16 12h.01M9 17h6"></path>
+                </svg>
+            </button>
             <div class="house-admin-rail-spacer" aria-hidden="true"></div>
             <button class="house-admin-rail-button" id="houseAdminMenuButton" type="button"
                 aria-label="Open administration menu" title="Administration"
@@ -1860,6 +2062,24 @@ html, body { height: 100%; min-height: 0; }
                         </section>
                     </div>
                 </nav>
+            </div>
+        </div>
+        <div class="product-navigation-menu" id="productNavigationMenu" role="dialog"
+            aria-label="Product navigation" aria-modal="true" aria-hidden="true" hidden>
+            <div class="product-navigation-panel">
+                <header class="product-navigation-header">
+                    <div>
+                        <p class="product-navigation-eyebrow">Product navigation map</p>
+                        <h2 id="productNavigationTitle">User</h2>
+                        <p id="productNavigationSummary"></p>
+                    </div>
+                    <button class="product-navigation-close" id="productNavigationCloseButton" type="button"
+                        aria-label="Close product navigation">&times;</button>
+                </header>
+                <div class="product-navigation-tabs" id="productNavigationTabs" role="tablist"
+                    aria-label="Product navigation areas" aria-orientation="horizontal"></div>
+                <div class="product-navigation-panels" id="productNavigationPanels"></div>
+                <p class="product-navigation-note">This is a product map, not a live feature directory or permission grant. Actual access is always enforced by House.</p>
             </div>
         </div>
         <main class="main" id="mainContent" tabindex="-1">
