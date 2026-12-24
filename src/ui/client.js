@@ -11,6 +11,7 @@ import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHo
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
 import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable, resolveNextNavigationEntryId } from "./navigation-model.js";
 import { createDialogFocusManager } from "./dialog-focus.js";
+import { mountProductNavigation } from "./product-navigation.js";
 
 /**
  * The House Client
@@ -176,6 +177,10 @@ function setAccessRole(role) {
 const sidebarMenu = document.getElementById("sidebarMenu");
 const houseAdminRail = document.getElementById("houseAdminRail");
 const houseAdminMenuButton = document.getElementById("houseAdminMenuButton");
+
+// User / Client / Resident navigation is shared product navigation. The
+// bottom hamburger remains the separate built-in House Admin entry point.
+mountProductNavigation();
 
 function updateHouseAdminMenuButtonState() {
     if (!houseAdminMenuButton) return;
