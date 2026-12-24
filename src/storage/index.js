@@ -1383,7 +1383,7 @@ export class DatabaseStorage {
     const ownerId = room.owner_id ?? (ownerKind === 'house' ? 'house-owner' : null);
     if (!['house', 'user', 'resident'].includes(ownerKind)) {
       throw new TypeError(ownerKind === 'role'
-        ? 'Role-owned rooms are unavailable until durable role records exist'
+        ? 'Role-owned rooms are provisioned only through the role lifecycle'
         : 'Room owner kind must be house, user, or resident');
     }
     if (ownerKind === 'house' && ownerId !== 'house-owner') throw new TypeError('House-owned rooms must use the canonical House owner');

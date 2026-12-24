@@ -5088,7 +5088,7 @@ export class HouseAPI {
     }
     const ownerId = principal.kind === 'user' ? principal.subjectId : ownerKind === 'house' ? 'house-owner' : body.owner_id;
     if (ownerKind === 'role') {
-      return ApiResponseSchema.parse({ success: false, error: 'Role-owned rooms will be enabled when durable role records are implemented', timestamp });
+      return ApiResponseSchema.parse({ success: false, error: 'Role-owned rooms are provisioned only through the role lifecycle', timestamp });
     }
     try {
       const created = this.storage.createRoom({
