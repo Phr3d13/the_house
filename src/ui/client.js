@@ -9,7 +9,7 @@ import {
 import { mergeModelCatalogs } from "./model-catalog.js";
 import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime, parseHouseUiTimestamp } from "./date-time.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
-import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable } from "./navigation-model.js";
+import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable, resolveNextNavigationEntryId } from "./navigation-model.js";
 
 /**
  * The House Client
@@ -257,15 +257,16 @@ function activateSidebarMenuCategory(tab) {
 for (const tab of sidebarMenuCategoryTabs) {
     tab.addEventListener("click", () => activateSidebarMenuCategory(tab));
     tab.addEventListener("keydown", event => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        const visibleTabs = sidebarMenuCategoryTabs.filter(item => !item.hidden);
-        const currentIndex = visibleTabs.indexOf(tab);
-        if (currentIndex < 0) return;
+        const nextCategory = resolveNextNavigationEntryId(
+            SERVER_NAVIGATION_CATEGORIES,
+            tab.dataset.sidebarMenuCategory,
+            event.key,
+            currentAccessRole,
+        );
+        if (!nextCategory) return;
+        const nextTab = sidebarMenuCategoryTabs.find(item => item.dataset.sidebarMenuCategory === nextCategory);
+        if (!nextTab || nextTab.hidden) return;
         event.preventDefault();
-        const nextIndex = event.key === "Home" ? 0
-            : event.key === "End" ? visibleTabs.length - 1
-            : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
-        const nextTab = visibleTabs[nextIndex];
         activateSidebarMenuCategory(nextTab);
         nextTab.focus();
     });
