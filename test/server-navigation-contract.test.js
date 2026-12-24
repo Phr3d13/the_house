@@ -61,15 +61,19 @@ test("built-in administration menu starts with category tabs and omits the redun
     const mobileTabsEnd = html.indexOf("}", mobileTabsStart);
     assert.ok(html.slice(navigationCssStart, navigationCssEnd).includes("position: relative;"));
     assert.ok(html.slice(closeCssStart, closeCssEnd).includes("position: absolute;"));
-    assert.ok(html.slice(desktopTabsStart, desktopTabsEnd).includes("padding: 0 54px 10px 0;"));
+    assert.ok(html.slice(desktopTabsStart, desktopTabsEnd).includes("padding: 0 54px 4px 0;"));
     assert.ok(html.slice(mobileTabsStart, mobileTabsEnd).includes("padding-right: 48px;"));
+    assert.ok(html.includes("gap: 12px;"), "desktop menu sections use a tighter vertical gap");
+    assert.ok(html.includes("padding: 8px 2px 4px;"), "desktop subcategory row has reduced vertical padding");
+    assert.ok(html.includes("min-height: 40px;"), "category and subcategory controls remain compact but touch-friendly");
+    assert.ok(html.includes("padding-top: 6px;"), "mobile subcategory row has reduced vertical padding");
 });
 
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
     assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
-    assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*46px/);
-    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*44px/);
-    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*44px/);
+    assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*40px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*40px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*40px/);
 });
 
 test("built-in WebUI exposes a keyboard skip link to its focusable main workspace", async () => {
