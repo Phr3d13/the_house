@@ -48,12 +48,19 @@ test("built-in administration menu starts with category tabs and omits the redun
     assert.ok(!panelContent.includes('sidebar-menu-heading'));
     assert.ok(!panelContent.includes('sidebar-menu-description'));
     assert.ok(!panelContent.includes('Choose a workspace or an administration area.'));
-    assert.ok(html.includes(".sidebar-menu-navigation {
-            position: relative;"), "navigation establishes the top row");
-    assert.ok(html.includes(".sidebar-menu-close {
-            position: absolute;"), "the close button shares the top row");
-    assert.ok(html.includes("padding: 0 54px 10px 0;"), "desktop tabs reserve space for the close control");
-    assert.ok(html.includes("padding-right: 48px;"), "mobile tabs reserve space for the close control");
+    const navigationCssStart = html.indexOf(".sidebar-menu-navigation {");
+    const navigationCssEnd = html.indexOf("}", navigationCssStart);
+    const closeCssStart = html.indexOf(".sidebar-menu-close {");
+    const closeCssEnd = html.indexOf("}", closeCssStart);
+    const desktopTabsStart = html.indexOf(".sidebar-menu-category-tabs {");
+    const desktopTabsEnd = html.indexOf("}", desktopTabsStart);
+    const mobileStart = html.indexOf("@media (max-width: 600px)");
+    const mobileTabsStart = html.indexOf(".sidebar-menu-category-tabs {", mobileStart);
+    const mobileTabsEnd = html.indexOf("}", mobileTabsStart);
+    assert.ok(html.slice(navigationCssStart, navigationCssEnd).includes("position: relative;"));
+    assert.ok(html.slice(closeCssStart, closeCssEnd).includes("position: absolute;"));
+    assert.ok(html.slice(desktopTabsStart, desktopTabsEnd).includes("padding: 0 54px 10px 0;"));
+    assert.ok(html.slice(mobileTabsStart, mobileTabsEnd).includes("padding-right: 48px;"));
 });
 
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
