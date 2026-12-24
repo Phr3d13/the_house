@@ -167,8 +167,18 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
-  // Remove typed ownership/membership when emulating a pre-1.49 source.
+  // Rewind room invitations first, then typed ownership/membership, to model
+  // the exact historical schema being imported.
   versionDb.exec(`
+    DROP INDEX IF EXISTS idx_house_room_membership_events_subject;
+    DROP INDEX IF EXISTS idx_house_room_membership_events_room;
+    DROP TABLE IF EXISTS house_room_membership_events;
+    DROP INDEX IF EXISTS idx_house_room_invitations_room;
+    DROP INDEX IF EXISTS idx_house_room_invitations_inbox;
+    DROP INDEX IF EXISTS idx_house_room_invitations_pending_unique;
+    DROP TABLE IF EXISTS house_room_invitations;
+    ALTER TABLE house_room_members DROP COLUMN history_access;
+    DELETE FROM schema_version WHERE version = '1.50.0';
     DROP TRIGGER IF EXISTS house_room_members_cleanup_user;
     DROP TRIGGER IF EXISTS house_room_members_cleanup_resident;
     DROP INDEX IF EXISTS idx_rooms_owner;
@@ -505,7 +515,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.49.0',
+    'house-schema-1.15.0-to-1.50.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
