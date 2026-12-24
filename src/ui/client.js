@@ -9224,7 +9224,6 @@ if (document.readyState === "loading") {
 
 // Per-invocation diagnostic tool approvals. This is owner-only UI; the server
 // independently authenticates every read and decision endpoint.
-const toolApprovalsBtn = document.getElementById("toolApprovalsBtn");
 const toolApprovalsModal = document.getElementById("toolApprovalsModal");
 const closeToolApprovalsBtn = document.getElementById("closeToolApprovalsBtn");
 const toolApprovalsList = document.getElementById("toolApprovalsList");
@@ -9399,13 +9398,18 @@ async function loadToolApprovals() {
         if (!toolApprovalCards.size) setHouseUiText(toolApprovalsList, error.message);
     }
 }
-toolApprovalsBtn?.addEventListener("click", async () => {
-    toolApprovalsModal.classList.remove("hidden");
-    await loadToolApprovals();
-    startToolApprovalWatch();
+const toolApprovalDialogFocus = createDialogFocusManager(toolApprovalsModal, {
+    onEscape: closeToolApprovals,
 });
+function openToolApprovals() {
+    if (!toolApprovalsModal) return;
+    toolApprovalsModal.classList.remove("hidden");
+    toolApprovalDialogFocus.activate({ initialFocus: closeToolApprovalsBtn });
+    void loadToolApprovals();
+}
 function closeToolApprovals() {
     toolApprovalsModal?.classList.add("hidden");
+    toolApprovalDialogFocus.deactivate({ restoreFocus: true });
 }
 closeToolApprovalsBtn?.addEventListener("click", closeToolApprovals);
 toolApprovalsModal?.addEventListener("click", event => {
@@ -9432,11 +9436,8 @@ async function pollToolApprovalQueue() {
         const result = await response.json();
         if (!result.success) throw new Error(result.error || "Could not check pending approvals");
         const pending = Array.isArray(result.data) ? result.data : [];
-        if (toolApprovalsBtn) toolApprovalsBtn.textContent = pending.length
-            ? `Tool Approvals (${pending.length})` : "Tool Approvals";
         if (pending.length && toolApprovalsModal?.classList.contains("hidden")) {
-            activateSidebarMenuDestination("toolApprovalsBtn", { openMenu: true });
-            toolApprovalsModal.classList.remove("hidden");
+            openToolApprovals();
         }
         if (!toolApprovalsModal?.classList.contains("hidden")) await loadToolApprovals();
     } catch (error) {
