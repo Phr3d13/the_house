@@ -60,7 +60,8 @@ test("built-in administration menu starts with category tabs and omits the redun
     const mobileTabsStart = html.indexOf(".sidebar-menu-category-tabs {", mobileStart);
     const mobileTabsEnd = html.indexOf("}", mobileTabsStart);
     assert.ok(html.slice(navigationCssStart, navigationCssEnd).includes("position: relative;"));
-    assert.ok(html.slice(closeCssStart, closeCssEnd).includes("position: absolute;"));
+    assert.ok(html.slice(closeCssStart, closeCssEnd).includes("position: sticky;"),
+        "the close control stays pinned with the sticky category row");
     assert.ok(html.slice(desktopTabsStart, desktopTabsEnd).includes("padding: 0 54px 4px 0;"));
     assert.ok(html.slice(mobileTabsStart, mobileTabsEnd).includes("padding-right: 48px;"));
     assert.ok(html.includes("gap: 12px;"), "desktop menu sections use a tighter vertical gap");
