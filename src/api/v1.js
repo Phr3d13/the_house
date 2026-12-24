@@ -4932,6 +4932,11 @@ export class HouseAPI {
       return ApiResponseSchema.parse({ success: false, error: 'Human users may create private or shared rooms; House-owned room types require House administration', timestamp });
     }
     const ownerKind = principal.kind === 'user' ? 'user' : (body.owner_kind || 'house');
+    if (principal.kind === 'owner' && ownerKind === 'user') {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Only the authenticated human user can create a user-owned room', timestamp,
+      });
+    }
     const ownerId = principal.kind === 'user' ? principal.subjectId : ownerKind === 'house' ? 'house-owner' : body.owner_id;
     if (ownerKind === 'role') {
       return ApiResponseSchema.parse({ success: false, error: 'Role-owned rooms will be enabled when durable role records are implemented', timestamp });
@@ -7496,7 +7501,6 @@ export class HouseAPI {
 
     const members = this.storage.listRoomMembers(room_id);
 
-    // Enrich with resident details
     // Room membership exposes public identity only. It does not grant a
     // participant access to a resident's private prompt, state, or runtime data,
     // nor to another human's account preferences.

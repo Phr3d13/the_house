@@ -115,6 +115,17 @@ test('humans can read rooms they own, belong to, or that are Commons', async t =
   assert.deepEqual(safeResidentMember.resident, { id: residentGuest.id, name: 'Roster Resident' });
   assert.doesNotMatch(JSON.stringify(safeRoster), /PRIVATE_ROOM_ROSTER_SYSTEM_PROMPT|PRIVATE_ROOM_ROSTER_STATE/);
 
+  const adminCannotCreateUserOwnedRoom = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      name: 'Impersonated user room', type: 'private',
+      owner_kind: 'user', owner_id: alice.user.id,
+    }),
+  });
+  assert.equal(adminCannotCreateUserOwnedRoom.status, 400,
+    'House Admin cannot manufacture a human-owned room in another user’s name');
+
   const common = await fetch(`${baseUrl}/api/v1/rooms`, {
     method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Commons', type: 'commons' }),
   });
