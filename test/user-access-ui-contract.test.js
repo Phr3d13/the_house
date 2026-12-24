@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import {
+  SERVER_ADMIN_DESTINATIONS,
+  SERVER_NAVIGATION_CATEGORIES,
+  SERVER_OWNER_ONLY_ELEMENT_IDS,
+} from '../src/ui/navigation-model.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = await readFile(path.join(root, 'index.html'), 'utf8');
@@ -117,11 +122,19 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('host.append(modal)'));
   assert.ok(client.includes('data-sidebar-menu-entry'));
   assert.ok(html.includes('.sidebar-menu-view-host .modal .modal-content'));
-  for (const modalId of ['houseSettingsModal', 'managedModelManagerModal', 'modelSpaceModal',
-    'directoryAccessManagerModal', 'terminalHudModal', 'toolProposalsModal', 'toolApprovalsModal',
-    'manageUsersModal', 'residentManagerModal', 'memoryPalaceModal']) {
-    assert.ok(client.includes('modalId: "' + modalId + '"'), modalId + ' is embedded in the unified navigation');
+  assert.ok(client.includes('const sidebarMenuDestinationConfig = SERVER_ADMIN_DESTINATIONS;'),
+    'the controller consumes the canonical navigation destination manifest');
+  for (const destination of SERVER_ADMIN_DESTINATIONS) {
+    assert.ok(overlay.includes('id="' + destination.buttonId + '"'),
+      destination.buttonId + ' remains in its declared navigation category');
+    assert.ok(html.includes('id="' + destination.modalId + '"'),
+      destination.modalId + ' exists as a mountable view');
+    assert.ok(SERVER_NAVIGATION_CATEGORIES.some(category => category.id === destination.category),
+      destination.id + ' belongs to a declared navigation category');
   }
+  assert.ok(client.includes('function mountSidebarMenuDestinations()'));
+  assert.ok(client.includes('host.append(modal)'),
+    'destination views are moved into their category hosts when the navigation mounts');
   assert.ok(client.includes('if (action.id === "socialWorkspaceTab") {'));
   assert.ok(client.includes('if (socialWorkspaceRoot?.contains(action)) return;'));
   assert.ok(!client.includes('setWorkspaceMode('), 'Social does not replace Chat & Work');
@@ -131,16 +144,24 @@ test('server navigation uses category tabs and a second row of destination tabs'
   assert.ok(client.includes('action.closest(".sidebar-menu-view-host")'));
   assert.ok(client.includes('closeSidebarMenu({ restoreFocus: true })'));
 
-  const ownerOnlyStart = client.indexOf('const ownerOnlyIds = [');
-  const ownerOnlyEnd = client.indexOf('];', ownerOnlyStart);
-  const ownerOnlyIds = client.slice(ownerOnlyStart, ownerOnlyEnd);
-  assert.ok(!/sidebarMenuToggle|socialWorkspaceTab|workspaceMenuCategoryTab/.test(ownerOnlyIds),
-    'authenticated owners and human users share workspace navigation');
-  for (const id of ['houseMenuCategoryTab', 'operationsMenuCategoryTab', 'peopleMemoryMenuCategoryTab',
-    'houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn', 'directoryAccessManagerBtn',
-    'terminalConfiguratorBtn', 'toolProposalsBtn', 'toolApprovalsBtn', 'manageUsersBtn',
-    'residentManagerBtn', 'memoryPalaceBtn']) {
-    assert.ok(ownerOnlyIds.includes('"' + id + '"'), id + ' remains owner-only');
+  assert.ok(client.includes('for (const entry of SERVER_NAVIGATION_CATEGORIES)'),
+    'category visibility is derived from navigation metadata');
+  assert.ok(client.includes('for (const id of SERVER_OWNER_ONLY_ELEMENT_IDS)'),
+    'owner-only oversight visibility is derived from the canonical manifest');
+  for (const category of SERVER_NAVIGATION_CATEGORIES) {
+    if (category.access === 'owner') {
+      assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes(category.id) === false,
+        'category tabs use their own access declaration rather than the owner element list');
+      assert.ok(category.tabId && category.panelId);
+    }
+  }
+  for (const id of ['sidebarMenuToggle', 'socialWorkspaceTab', 'workspaceMenuCategoryTab']) {
+    assert.ok(!SERVER_OWNER_ONLY_ELEMENT_IDS.includes(id),
+      id + ' remains available as appropriate to authenticated workspace navigation');
+  }
+  for (const destination of SERVER_ADMIN_DESTINATIONS) {
+    assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes(destination.buttonId),
+      destination.buttonId + ' remains owner-only');
   }
   assert.ok(client.includes('if (sidebarMenuToggle) sidebarMenuToggle.hidden = false'));
   assert.ok(client.includes('sidebarMenu?.addEventListener("click"'));
