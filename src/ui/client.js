@@ -322,7 +322,7 @@ sidebarMenu?.addEventListener("click", event => {
 
 document.addEventListener("pointerdown", event => {
     if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
-        houseAdminRail?.contains(event.target)) return;
+        houseAdminRail?.contains(event.target) || editModal?.contains(event.target)) return;
     closeSidebarMenu();
 });
 
