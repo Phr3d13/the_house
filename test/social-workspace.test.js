@@ -106,18 +106,31 @@ test("Social profile stores and applies the authenticated user's local time zone
   assert.ok(client.includes('setHouseUiTimeZone(timeZone)'));
 });
 
-test("owner inspector uses only dedicated audited GET endpoints and renders no composer", async () => {
+test("owner inspection history is dedicated to transcript openings", async () => {
   const source = await read("src/ui/social-workspace.js");
   const start = source.indexOf("  async ownerConversations()");
   const end = source.indexOf("  async ownerAccessLog()", start);
   const ownerView = source.slice(start, end);
+  const accessLogView = source.slice(end);
   assert.ok(ownerView.includes("social/owner/resident-direct?limit=200"));
   assert.ok(ownerView.includes("/messages?limit=200"));
   assert.ok(ownerView.includes("does not mark messages read"));
-  assert.ok(ownerView.includes("Recent inspection history"));
+  assert.equal(ownerView.includes("resident-direct/access-log"), false,
+    "resident conversations do not fetch duplicate inspection history");
+  assert.equal(ownerView.includes("Recent inspection history"), false,
+    "resident conversations do not render a second inspection history list");
+  assert.equal(ownerView.includes("house-social-owner-history"), false);
   assert.equal(ownerView.includes("this.post("), false);
   assert.equal(ownerView.includes("method: \"POST\""), false);
   assert.ok(ownerView.includes("/messages?limit=200&offset="), "owner transcripts are paginated");
+  assert.ok(accessLogView.includes('social/owner/resident-direct/access-log?limit=500'),
+    "the dedicated inspection history section still loads transcript inspections");
+  assert.ok(accessLogView.includes("Owner inspection history"));
+  assert.ok(accessLogView.includes("Audited read-only resident-to-resident transcript openings."));
+  assert.ok(accessLogView.includes("No transcripts opened yet."));
+  assert.ok(accessLogView.includes('this.card("Transcript opened"'));
+  assert.equal(accessLogView.includes("Conversation list viewed"), false,
+    "the history view never presents list/menu openings as inspections");
 });
 
 test("Social browser content uses textContent and is served and fingerprinted as a first-party asset", async () => {

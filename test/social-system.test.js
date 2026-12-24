@@ -718,6 +718,13 @@ test('owner can oversee resident-to-resident private DMs without joining or chan
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].conversation_id, conversationId);
   assert.deepEqual(inbox[0].participants.map(item => item.resident_id).sort(), [first.id, second.id].sort());
+  assert.deepEqual(social.listOwnerResidentDirectInspectionEvents('house-owner'), [],
+    "loading the resident-conversation list does not create an inspection event");
+  storage.db.prepare(`
+    INSERT INTO house_social_owner_inspections
+      (id, owner_id, action, conversation_id, message_count)
+    VALUES (?, 'house-owner', 'listed_resident_direct_conversations', NULL, 0)
+  `).run('owner-view-legacy-list-inspection');
   const transcript = social.listOwnerResidentDirectMessages('house-owner', conversationId);
   assert.deepEqual(transcript.map(item => item.content), [
     'Resident One: I have been thinking about this.',
@@ -729,8 +736,11 @@ test('owner can oversee resident-to-resident private DMs without joining or chan
   assert.equal(storage.getConversationParticipants(conversationId).length, 2, 'owner is not a participant');
   assert.throws(() => social.listOwnerResidentDirectMessages('not-owner', conversationId), /owner access/i);
   const audit = social.listOwnerResidentDirectInspectionEvents('house-owner');
-  assert.ok(audit.some(item => item.action === 'listed_resident_direct_conversations'));
-  assert.ok(audit.some(item => item.action === 'viewed_resident_direct_transcript' && item.conversation_id === conversationId));
+  assert.equal(audit.length, 1, "inspection history shows transcript openings only");
+  assert.equal(audit[0].action, 'viewed_resident_direct_transcript');
+  assert.equal(audit[0].conversation_id, conversationId);
+  assert.equal(JSON.stringify(audit).includes('owner-view-legacy-list-inspection'), false,
+    "legacy conversation-list events remain stored but are hidden from transcript inspection history");
   assert.equal(JSON.stringify(audit).includes('I have been thinking'), false);
 });
 

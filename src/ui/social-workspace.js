@@ -824,8 +824,6 @@ export class HouseSocialWorkspace {
     const generation = this.viewGeneration;
     const items = await this.api("social/owner/resident-direct?limit=200");
     if (!this.isCurrentView(generation)) return;
-    let history = await this.api("social/owner/resident-direct/access-log?limit=100");
-    if (!this.isCurrentView(generation)) return;
     const layout = el("div", "", "house-social-owner-layout");
     const list = el("div");
     list.append(this.heading("Resident-to-resident conversations",
@@ -853,8 +851,6 @@ export class HouseSocialWorkspace {
       const messages = await this.api("social/owner/resident-direct/" +
         encodeURIComponent(selected.conversation_id) + "/messages?limit=200&offset=" + offset);
       if (!this.isCurrentView(generation)) return;
-      history = await this.api("social/owner/resident-direct/access-log?limit=100");
-      if (!this.isCurrentView(generation)) return;
       detail.append(this.heading("Read-only transcript", (selected.participants || []).map(row => row.display_name).join(" ↔ ")));
       detail.append(el("p", "This inspection does not mark messages read, notify residents, add you as a participant, or allow replies.", "house-social-note"));
       const transcript = el("div", "", "house-social-transcript");
@@ -881,15 +877,9 @@ export class HouseSocialWorkspace {
       }
       detail.append(transcript);
     } else detail.append(this.heading("Select a resident conversation"));
-    const log = el("div", "", "house-social-owner-history");
-    log.append(this.heading("Recent inspection history"));
-    log.append(this.rows(history, "No owner transcript inspections recorded.", entry =>
-      this.card(entry.action === "viewed_resident_direct_transcript" ? "Transcript opened" : "Conversation list viewed",
-        dateText(entry.inspected_at) + (entry.conversation_id ? " · " + entry.conversation_id : "") +
-        (entry.message_count ? " · " + entry.message_count + " messages" : ""))));
     if (!this.isCurrentView(generation)) return;
     layout.append(list, detail);
-    this.content.replaceChildren(layout, log);
+    this.content.replaceChildren(layout);
   }
 
   async ownerAccessLog() {
@@ -897,9 +887,9 @@ export class HouseSocialWorkspace {
     const history = await this.api("social/owner/resident-direct/access-log?limit=500");
     if (!this.isCurrentView(generation)) return;
     this.content.replaceChildren(
-      this.heading("Owner inspection history", "Audited read-only resident-to-resident Social inspections."),
-      this.rows(history, "No inspection events recorded.", entry =>
-        this.card(entry.action === "viewed_resident_direct_transcript" ? "Transcript opened" : "Conversation list viewed",
+      this.heading("Owner inspection history", "Audited read-only resident-to-resident transcript openings."),
+      this.rows(history, "No transcripts opened yet.", entry =>
+        this.card("Transcript opened",
           dateText(entry.inspected_at) + (entry.conversation_id ? " · " + entry.conversation_id : "") +
           (entry.message_count ? " · " + entry.message_count + " messages" : ""))),
     );

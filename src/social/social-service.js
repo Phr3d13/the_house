@@ -1869,7 +1869,6 @@ export class HouseSocialService {
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.id DESC
       LIMIT :limit OFFSET :offset
     `).all({ ':limit': limit, ':offset': offset });
-    this.#recordOwnerInspection(ownerId, 'listed_resident_direct_conversations');
     return rows.map(row => ({
       conversation_id: row.conversation_id,
       summary: row.summary,
@@ -1942,6 +1941,7 @@ export class HouseSocialService {
       SELECT id, owner_id, action, conversation_id, message_count,
         datetime(inspected_at) AS inspected_at
       FROM house_social_owner_inspections
+      WHERE action = 'viewed_resident_direct_transcript'
       ORDER BY inspected_at DESC, id DESC LIMIT :limit OFFSET :offset
     `).all({ ':limit': limit, ':offset': offset });
   }
