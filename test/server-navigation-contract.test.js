@@ -49,15 +49,23 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
 });
 
 
-test("built-in WebUI has a persistent, role-aware administration destination rail", () => {
-    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>'));
-    assert.ok(html.includes('aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu"'));
-    for (const category of SERVER_NAVIGATION_CATEGORIES) {
-        assert.ok(html.includes(`data-house-admin-category="${category.id}"`), `missing admin rail entry for ${category.id}`);
-    }
-    assert.ok(controller.includes('const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])]'));
-    assert.ok(controller.includes('button.dataset.houseAdminCategory === entry.id'));
-    assert.ok(controller.includes('setSidebarMenuOpen(true);'));
+test("built-in WebUI provides one bottom-anchored administration menu button", () => {
+    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="Application navigation" hidden>'));
+    const railStart = html.indexOf('<nav class="house-admin-rail" id="houseAdminRail"');
+    const railEnd = html.indexOf('</nav>', railStart);
+    const rail = html.slice(railStart, railEnd);
+    assert.ok(rail.indexOf('class="house-admin-rail-spacer"') < rail.indexOf('id="houseAdminMenuButton"'),
+        "the flexible spacer keeps the administration button at the bottom of the vertical rail");
+    assert.ok(rail.includes('aria-label="Open administration menu"'));
+    assert.ok(rail.includes('title="Administration"'));
+    assert.ok(rail.includes('aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu"'));
+    assert.ok(!rail.includes('data-house-admin-category'), "category buttons live only inside the unified menu");
+    assert.ok(html.includes('.house-admin-rail-spacer { flex: 1 1 auto;'));
+    assert.ok(controller.includes('const houseAdminMenuButton = document.getElementById("houseAdminMenuButton")'));
+    assert.ok(controller.includes('houseAdminMenuButton?.addEventListener("click", () => {'));
+    assert.ok(controller.includes('setSidebarMenuOpen(opening, { restoreFocus: !opening })'));
+    assert.ok(controller.includes('houseAdminMenuButton.setAttribute("aria-expanded"'));
+    assert.ok(!controller.includes("houseAdminRailButtons"));
     assert.ok(!controller.includes("sidebarMenuToggle"));
 });
 

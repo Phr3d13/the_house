@@ -154,8 +154,6 @@ function setAccessRole(role) {
         const available = Boolean(getVisibleNavigationEntries([entry], currentAccessRole).length);
         const tab = document.getElementById(entry.tabId);
         if (tab) tab.hidden = !available;
-        const railButton = houseAdminRailButtons.find(button => button.dataset.houseAdminCategory === entry.id);
-        if (railButton) railButton.hidden = !available;
     }
     for (const id of SERVER_OWNER_ONLY_ELEMENT_IDS) {
         const element = document.getElementById(id);
@@ -177,17 +175,11 @@ function setAccessRole(role) {
 
 const sidebarMenu = document.getElementById("sidebarMenu");
 const houseAdminRail = document.getElementById("houseAdminRail");
-const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])];
+const houseAdminMenuButton = document.getElementById("houseAdminMenuButton");
 
-function updateHouseAdminRailSelection() {
-    const selectedCategory = sidebarMenu && !sidebarMenu.hidden
-        ? sidebarMenuCategoryTabs.find(tab => tab.getAttribute("aria-selected") === "true")?.dataset.sidebarMenuCategory
-        : "workspace";
-    for (const button of houseAdminRailButtons) {
-        const selected = button.dataset.houseAdminCategory === selectedCategory;
-        button.setAttribute("aria-current", selected ? "page" : "false");
-        button.setAttribute("aria-expanded", String(Boolean(sidebarMenu && !sidebarMenu.hidden && selected)));
-    }
+function updateHouseAdminMenuButtonState() {
+    if (!houseAdminMenuButton) return;
+    houseAdminMenuButton.setAttribute("aria-expanded", String(Boolean(sidebarMenu && !sidebarMenu.hidden)));
 }
 
 function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
@@ -202,7 +194,7 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     } else {
         sidebarMenuFocusManager.activate();
     }
-    updateHouseAdminRailSelection();
+    updateHouseAdminMenuButtonState();
 }
 
 function closeSidebarMenu(options) {
@@ -211,6 +203,11 @@ function closeSidebarMenu(options) {
 
 const sidebarMenuFocusManager = createDialogFocusManager(sidebarMenu, {
     onEscape: () => closeSidebarMenu({ restoreFocus: true }),
+});
+
+houseAdminMenuButton?.addEventListener("click", () => {
+    const opening = Boolean(sidebarMenu?.hidden);
+    setSidebarMenuOpen(opening, { restoreFocus: !opening });
 });
 
 const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-category]") || [])];
@@ -234,7 +231,6 @@ function setSidebarMenuCategory(category) {
     for (const panel of sidebarMenuCategoryPanels) {
         panel.hidden = panel.dataset.sidebarMenuPanel !== category;
     }
-    updateHouseAdminRailSelection();
     return true;
 }
 
@@ -242,14 +238,6 @@ function activateSidebarMenuCategory(tab) {
     const category = tab?.dataset.sidebarMenuCategory;
     if (!setSidebarMenuCategory(category)) return;
     if (category !== "workspace") setSocialMenuOpen(false);
-}
-
-for (const button of houseAdminRailButtons) {
-    button.addEventListener("click", () => {
-        const category = button.dataset.houseAdminCategory;
-        if (!setSidebarMenuCategory(category)) return;
-        setSidebarMenuOpen(true);
-    });
 }
 
 for (const tab of sidebarMenuCategoryTabs) {
