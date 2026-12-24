@@ -158,7 +158,12 @@ test('role lifecycle provisions a stable office and restores independent members
     resident_id: first.id, room_id: officeId, summary: 'Institutional office history',
   });
   assert.equal(server.storage.isResidentAuthorizedForConversation(first.id, officeConversation.id), true);
+  const firstHome = server.storage.getCanonicalRoom('resident_home', 'resident', first.id);
+  const firstPrivateConversation = server.storage.createConversation({
+    resident_id: first.id, room_id: firstHome.id, summary: 'Personal resident history',
+  });
 
+  const secondBeforeAppointment = server.storage.getResident(second.id);
   const appointedSecond = await request(baseUrl, 'roles/' + role.id + '/assignments', {
     method: 'POST', body: { resident_id: second.id },
   });
@@ -168,8 +173,15 @@ test('role lifecycle provisions a stable office and restores independent members
   assert.ok(server.storage.listConversations(second.id).some(item => item.id === officeConversation.id));
   assert.ok(server.storage.getConversationParticipants(officeConversation.id)
     .some(item => item.participant_kind === 'resident' && item.participant_id === second.id));
+  const secondAfterAppointment = server.storage.getResident(second.id);
+  assert.equal(secondAfterAppointment.system_prompt, secondBeforeAppointment.system_prompt);
+  assert.deepEqual(secondAfterAppointment.state, secondBeforeAppointment.state);
   const secondHome = server.storage.getCanonicalRoom('resident_home', 'resident', second.id);
+  assert.equal(server.storage.isRoomAccessibleToActor(firstHome.id, 'resident', second.id), false);
   assert.equal(server.storage.isRoomAccessibleToActor(secondHome.id, 'resident', first.id), false);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(second.id, firstPrivateConversation.id), false);
+  assert.equal(server.storage.listConversations(second.id)
+    .some(item => item.id === firstPrivateConversation.id), false);
 
   const endedSecond = await request(baseUrl, 'roles/' + role.id + '/assignments/current/end', { method: 'POST' });
   assert.equal(endedSecond.status, 200);
