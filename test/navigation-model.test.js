@@ -38,6 +38,11 @@ test("server administration destinations remain owner-visible and grouped by the
     }
 });
 
+test("tool approvals are surfaced as a popup, not an administration destination", () => {
+    assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.id === "tool-approvals"), false);
+    assert.equal(SERVER_OWNER_ONLY_ELEMENT_IDS.includes("toolApprovalsBtn"), false);
+});
+
 test("owner-only presentation elements stay explicitly catalogued per application", () => {
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes("houseEventStreamStatus"));
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes("doctorReportNotifications"));
