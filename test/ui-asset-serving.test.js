@@ -229,10 +229,11 @@ test('server serves and fingerprints the shared product-navigation modules and t
   const moduleScript = await moduleResponse.text();
   assert.equal(moduleResponse.status, 200);
   assert.equal(moduleResponse.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const versionedImports = [...moduleScript.matchAll(/from "\.\/([^"?]+)\?v=[a-f0-9]{64}"/g)]
+    .map(match => match[1]);
   for (const dependency of ['product-navigation-plan.js', 'navigation-model.js', 'dialog-focus.js']) {
-    assert.match(
-      moduleScript,
-      new RegExp(`from "\\\./${dependency.replaceAll('.', '\\\\.')}\\?v=[a-f0-9]{64}"`),
+    assert.ok(
+      versionedImports.includes(dependency),
       `product-navigation module must fingerprint ${dependency}`,
     );
   }
