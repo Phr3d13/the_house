@@ -1134,6 +1134,9 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // Recreate the pre-1.48 layout: the migration has not yet been recorded and
   // the append-only chunk table does not exist.
   storage.getDatabase().exec('DROP TABLE conversation_turn_stream_chunks');
+  const roomHistoryMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.52.0');
+  storage.getDatabase().exec(roomHistoryMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.52.0');
   const canonicalRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.51.0');
   storage.getDatabase().exec(canonicalRoomMigration.down);
   storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.51.0');
