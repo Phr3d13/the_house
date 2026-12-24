@@ -244,7 +244,11 @@
             bottom: 0;
             z-index: 3;
             padding: 12px 0 2px;
-            background: var(--house-panel, #202833);
+            background: transparent;
+            pointer-events: none;
+        }
+        .sidebar-menu-view-host .modal .form-actions > * {
+            pointer-events: auto;
         }
         .sidebar-menu .btn.sidebar-menu-subtab[aria-current="page"] {
             color: var(--house-text, #eee);
