@@ -11,6 +11,7 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = await readFile(path.join(root, 'index.html'), 'utf8');
+const designSystemCss = await readFile(path.join(root, 'src/ui/design-system.css'), 'utf8');
 const client = await readFile(path.join(root, 'src/ui/client.js'), 'utf8');
 const server = await readFile(path.join(root, 'src/server.js'), 'utf8');
 const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
@@ -29,9 +30,9 @@ test('composer places Attach, expanding input, Send, and stacked Interject/Stop 
   const stop = html.indexOf('id="stopBtn"', stack);
   assert.ok(attach < input && input < send && send < stack && stack < interject && interject < stop,
     'composer order is Attach, message, Send, Interject, Stop');
-  assert.match(html, /\.composer-side-actions\s*\{[\s\S]*?grid-template-rows:\s*repeat\(2/);
-  assert.match(html, /\.composer-side-actions\s*\{[\s\S]*?height:\s*48px/);
-  assert.match(html, /\.composer-input-row \.message-input\s*\{[\s\S]*?max-height:\s*min\(240px,\s*38vh\)/);
+  assert.match(designSystemCss, /\.composer-side-actions\s*\{[\s\S]*?grid-template-rows:\s*repeat\(2/);
+  assert.match(designSystemCss, /\.composer-side-actions\s*\{[\s\S]*?height:\s*48px/);
+  assert.match(designSystemCss, /\.composer-input-row \.message-input\s*\{[\s\S]*?max-height:\s*min\(240px,\s*38vh\)/);
   assert.match(client, /const resizeComposer = \(\) =>/);
   assert.match(client, /messageInput\.style\.overflowY = messageInput\.scrollHeight > maxHeight \? "auto" : "hidden"/);
   assert.match(client, /interjectBtn\?\.addEventListener\("click", interjectActiveWorkRun\)/);
