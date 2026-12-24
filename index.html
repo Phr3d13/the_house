@@ -1200,6 +1200,14 @@
             gap: 11px;
             padding: 18px 24px 24px;
         }
+
+        /* Embedded pages use the menu panel as the only vertical scroll container. */
+        .sidebar-menu-view-host .resident-manager-list {
+            flex: 0 0 auto;
+            min-height: auto;
+            overflow: visible;
+            overscroll-behavior: auto;
+        }
         .resident-manager-card {
             min-width: 0;
             padding: 14px;
