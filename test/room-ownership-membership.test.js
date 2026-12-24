@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DATABASE_MIGRATIONS } from '../src/storage/schema.js';
+import { DATABASE_MIGRATIONS, SCHEMA_VERSION } from '../src/storage/schema.js';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
 
