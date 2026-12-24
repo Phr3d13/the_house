@@ -47,3 +47,26 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
     assert.match(css, /\.house-skip-link\s*\{[\s\S]*?transform:\s*translateY\(calc\(-100% - 20px\)\)/);
     assert.match(css, /\.house-skip-link:focus,\s*\.house-skip-link:focus-visible\s*\{[^}]*transform:\s*translateY\(0\)/);
 });
+
+
+test("built-in WebUI has a persistent, role-aware administration destination rail", () => {
+    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>'));
+    for (const category of SERVER_NAVIGATION_CATEGORIES) {
+        assert.ok(html.includes(`data-house-admin-category="${category.id}"`), `missing admin rail entry for ${category.id}`);
+    }
+    assert.ok(controller.includes('const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])]'));
+    assert.ok(controller.includes('button.dataset.houseAdminCategory === entry.id'));
+    assert.ok(controller.includes('setSidebarMenuOpen(true);'));
+    assert.ok(!controller.includes("sidebarMenuToggle"));
+});
+
+test("built-in WebUI keeps the chat composer pinned while only message history scrolls", () => {
+    const shellStyles = html.match(/<style id="house-admin-shell-overrides">([\\s\\S]*?)<\\/style>/)?.[1] || "";
+    assert.match(shellStyles, /#mainContent\\s*\\{[^}]*min-height:\\s*0[^}]*overflow:\\s*hidden/);
+    assert.match(shellStyles, /#chatWorkspacePanel\\s*\\{[^}]*min-height:\\s*0[^}]*overflow:\\s*hidden/);
+    assert.match(shellStyles, /#chatContainer\\s*\\{[^}]*min-height:\\s*0[^}]*overflow-y:\\s*auto/);
+    assert.match(shellStyles, /#chatWorkspacePanel > \\.input-area\\s*\\{[^}]*flex:\\s*0 0 auto/);
+    assert.match(shellStyles, /ResizeObserver/); // The latest-message affordance tracks the composer as it grows.
+    assert.match(shellStyles, /::-webkit-scrollbar-thumb/);
+    assert.match(shellStyles, /scrollbar-color:/);
+});
