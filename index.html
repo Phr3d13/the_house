@@ -1904,6 +1904,12 @@ html, body { height: 100%; min-height: 0; }
     .house-admin-rail-button { flex: 0 0 48px; width: 48px; height: 48px; min-height: 48px; margin: 0 4px 0 auto; }
     #mainContent { width: 100%; min-height: 0; flex: 1 1 0; }
 }
+@media (max-width: 680px) {
+    /* Keep product navigation together; leave the Admin control at the far end. */
+    .house-admin-rail .house-product-rail-button { margin: 0 2px; }
+    .house-admin-rail .house-admin-rail-spacer { flex: 1 1 auto; min-width: 0; }
+    .house-admin-rail #houseAdminMenuButton { margin: 0 4px 0 auto; }
+}
 </style>
 </head>
 <body>
