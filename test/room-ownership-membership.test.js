@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DATABASE_MIGRATIONS } from '../src/storage/schema.js';
+import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
+
+async function startIsolatedServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-room-domain-'));
+  const server = new HouseServer({ dataDir: directory, ownerApiKey: TEST_OWNER_API_KEY });
+  server.port = 0;
+  server.initialize = async function initializeForRoomTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
+  return { server, baseUrl };
+}
+
+function createUser(server, loginName) {
+  const user = server.storage.createHouseUser({ login_name: loginName, display_name: loginName });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({ user_id: user.id, key_hash: credential.key_hash, key_prefix: credential.key_prefix });
+  return { user, key: credential.key };
+}
+
+test('1.49 migration preserves legacy ownership and backfills typed resident memberships', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.49.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT,
+        type TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE house_users (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE room_members (room_id TEXT NOT NULL, resident_id TEXT NOT NULL,
+        role TEXT DEFAULT 'member', joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, resident_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE);
+      INSERT INTO residents (id) VALUES ('legacy-resident');
+      INSERT INTO rooms (id, name, type) VALUES ('legacy-room', 'Old room', 'private');
+      INSERT INTO room_members (room_id, resident_id, role, joined_at)
+        VALUES ('legacy-room', 'legacy-resident', 'admin', '2025-01-02 03:04:05');
+    `);
+    db.exec('BEGIN IMMEDIATE'); db.exec(migration.up); db.exec('COMMIT');
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('legacy-room') },
+      { owner_kind: 'legacy', owner_id: null });
+    assert.deepEqual({ ...db.prepare('SELECT room_id, member_kind, member_id, role, joined_at FROM house_room_members').get() },
+      { room_id: 'legacy-room', member_kind: 'resident', member_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM room_members').get().count, 1);
+
+    db.exec(`
+      INSERT INTO residents (id) VALUES ('resident-owner-cleanup');
+      INSERT INTO house_users (id) VALUES ('user-owner-cleanup');
+      INSERT INTO rooms (id, name, type, owner_kind, owner_id)
+        VALUES ('resident-owned-cleanup', 'Resident room', 'private', 'resident', 'resident-owner-cleanup');
+      INSERT INTO rooms (id, name, type, owner_kind, owner_id)
+        VALUES ('user-owned-cleanup', 'User room', 'private', 'user', 'user-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('resident-owned-cleanup', 'resident', 'resident-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('resident-owned-cleanup', 'user', 'user-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('user-owned-cleanup', 'user', 'user-owner-cleanup');
+      DELETE FROM residents WHERE id = 'resident-owner-cleanup';
+    `);
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('resident-owned-cleanup') },
+      { owner_kind: 'legacy', owner_id: null });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
+      .get('resident', 'resident-owner-cleanup').count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE room_id = ?')
+      .get('resident-owned-cleanup').count, 1,
+      'deleting a resident preserves the room and removes only that actor’s membership');
+
+    db.exec("DELETE FROM house_users WHERE id = 'user-owner-cleanup'");
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('user-owned-cleanup') },
+      { owner_kind: 'legacy', owner_id: null });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
+      .get('user', 'user-owner-cleanup').count, 0);
+
+    db.exec(migration.down);
+    assert.deepEqual(
+      { ...db.prepare('SELECT room_id, resident_id, role, joined_at FROM room_members').get() },
+      { room_id: 'legacy-room', resident_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' },
+      'rollback restores resident membership from the typed canonical table',
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'house_room_members'").get().count, 0);
+  } finally { db.close(); }
+});
+
+test('humans can read rooms they own, belong to, or that are Commons', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-alice');
+  const bob = createUser(server, 'room-bob');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms`)).status, 401);
+
+  const create = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ name: 'Alice room', type: 'private' }),
+  });
+  assert.equal(create.status, 201);
+  const room = (await create.json()).data;
+  assert.equal(room.owner_kind, 'user');
+  assert.equal(room.owner_id, alice.user.id);
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: aliceHeaders })).status, 200);
+  const ownRoster = await (await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: aliceHeaders })).json();
+  assert.equal(ownRoster.data[0].member_kind, 'user');
+  assert.equal(ownRoster.data[0].member_id, alice.user.id);
+
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: bobHeaders })).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: bobHeaders })).status, 404);
+  const bobRooms = await (await fetch(`${baseUrl}/api/v1/rooms`, { headers: bobHeaders })).json();
+  assert.equal(bobRooms.data.some(item => item.id === room.id), false);
+
+  const spoofed = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ name: 'Spoofed', type: 'private', owner_kind: 'user', owner_id: bob.user.id }),
+  });
+  assert.equal(spoofed.status, 400);
+  const forgedCommons = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ name: 'No', type: 'commons' }),
+  });
+  assert.equal(forgedCommons.status, 400);
+
+  server.storage.addRoomMemberForActor(room.id, 'user', bob.user.id);
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: bobHeaders })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: bobHeaders })).status, 200);
+
+  const residentGuest = server.storage.createResident({
+    id: 'room-roster-private-resident',
+    name: 'Roster Resident',
+    system_prompt: 'PRIVATE_ROOM_ROSTER_SYSTEM_PROMPT',
+    state: { private_marker: 'PRIVATE_ROOM_ROSTER_STATE' },
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', residentGuest.id);
+  const safeRosterResponse = await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: aliceHeaders });
+  assert.equal(safeRosterResponse.status, 200);
+  const safeRoster = (await safeRosterResponse.json()).data;
+  const safeResidentMember = safeRoster.find(item => item.member_kind === 'resident');
+  assert.deepEqual(safeResidentMember.resident, { id: residentGuest.id, name: 'Roster Resident' });
+  assert.doesNotMatch(JSON.stringify(safeRoster), /PRIVATE_ROOM_ROSTER_SYSTEM_PROMPT|PRIVATE_ROOM_ROSTER_STATE/);
+
+  const adminCannotCreateUserOwnedRoom = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      name: 'Impersonated user room', type: 'private',
+      owner_kind: 'user', owner_id: alice.user.id,
+    }),
+  });
+  assert.equal(adminCannotCreateUserOwnedRoom.status, 400,
+    'House Admin cannot manufacture a human-owned room in another user’s name');
+
+  const common = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Commons', type: 'commons' }),
+  });
+  assert.equal(common.status, 201);
+  const commonId = (await common.json()).data.id;
+  assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${commonId}`, { headers: bobHeaders })).status, 200);
+  const bobCommons = await (await fetch(`${baseUrl}/api/v1/rooms`, { headers: bobHeaders })).json();
+  assert.ok(bobCommons.data.some(item => item.id === commonId));
+});
+
+test('House can provision resident-owned rooms and resident join routes write typed members', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'room-owner-resident', name: 'Room Owner', system_prompt: 'Test resident', state: {},
+  });
+  const headers = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  const response = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ name: 'Resident home', type: 'private', owner_kind: 'resident', owner_id: resident.id }),
+  });
+  assert.equal(response.status, 201);
+  const room = (await response.json()).data;
+  assert.equal(room.owner_kind, 'resident');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', resident.id), true);
+  assert.equal(server.storage.getRoomMember(room.id, resident.id).role, 'admin');
+
+  const guest = server.storage.createResident({
+    id: 'room-guest-resident', name: 'Room Guest', system_prompt: 'Test resident', state: {},
+  });
+  const joined = await fetch(`${baseUrl}/api/v1/residents/${guest.id}/join-room`, {
+    method: 'POST', headers, body: JSON.stringify({ room_id: room.id, role: 'member' }),
+  });
+  assert.equal(joined.status, 201);
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', guest.id), true);
+  const roster = await (await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers })).json();
+  assert.equal(roster.data.length, 2);
+  assert.ok(roster.data.every(item => item.member_kind === 'resident'));
+});
