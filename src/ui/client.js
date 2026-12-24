@@ -169,6 +169,7 @@ function renderServerDestinationNavigation() {
 
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
+    activeServerDestinationId = "workspace";
     renderServerDestinationNavigation();
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
