@@ -184,7 +184,9 @@ function updateHouseAdminRailSelection() {
         ? sidebarMenuCategoryTabs.find(tab => tab.getAttribute("aria-selected") === "true")?.dataset.sidebarMenuCategory
         : "workspace";
     for (const button of houseAdminRailButtons) {
-        button.setAttribute("aria-current", button.dataset.houseAdminCategory === selectedCategory ? "page" : "false");
+        const selected = button.dataset.houseAdminCategory === selectedCategory;
+        button.setAttribute("aria-current", selected ? "page" : "false");
+        button.setAttribute("aria-expanded", String(Boolean(sidebarMenu && !sidebarMenu.hidden && selected)));
     }
 }
 
