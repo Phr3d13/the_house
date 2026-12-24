@@ -170,6 +170,9 @@ async function createSourceHouse(t, {
   // Rewind room invitations first, then typed ownership/membership, to model
   // the exact historical schema being imported.
   versionDb.exec(`
+    DROP TRIGGER IF EXISTS house_canonical_rooms_cleanup_resident;
+    DROP TABLE IF EXISTS house_canonical_rooms;
+    DELETE FROM schema_version WHERE version = '1.51.0';
     DROP INDEX IF EXISTS idx_house_room_membership_events_subject;
     DROP INDEX IF EXISTS idx_house_room_membership_events_room;
     DROP TABLE IF EXISTS house_room_membership_events;
@@ -515,7 +518,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.50.0',
+    'house-schema-1.15.0-to-1.51.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));

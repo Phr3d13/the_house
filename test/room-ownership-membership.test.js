@@ -99,6 +99,75 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
   } finally { db.close(); }
 });
 
+
+test('schema 1.51 records canonical room identities and removes a deleted resident mapping', () => {
+  assert.equal(SCHEMA_VERSION, '1.51.0');
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.51.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(
+      'PRAGMA foreign_keys = ON; ' +
+      'CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL); ' +
+      'CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL, owner_kind TEXT, owner_id TEXT); ' +
+      "INSERT INTO residents (id) VALUES ('canonical-resident'); " +
+      "INSERT INTO rooms (id, owner_kind, owner_id) VALUES ('canonical-home', 'resident', 'canonical-resident');"
+    );
+    db.exec(migration.up);
+    db.prepare("INSERT INTO house_canonical_rooms (purpose, owner_kind, owner_id, room_id) VALUES ('resident_home', 'resident', 'canonical-resident', 'canonical-home')").run();
+    db.prepare("DELETE FROM residents WHERE id = 'canonical-resident'").run();
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_canonical_rooms').get().count, 0);
+    assert.ok(db.prepare("SELECT id FROM rooms WHERE id = 'canonical-home'").get(),
+      'the durable room record is preserved when its resident is deleted');
+    db.exec(migration.down);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'house_canonical_rooms'").get().count, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('canonical Common and Resident Rooms are provisioned idempotently', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'canonical-room-alice');
+  const aliceHeaders = { 'X-API-Key': alice.key };
+  const common = server.storage.getCanonicalRoom('common', 'house', 'house-owner');
+  assert.ok(common);
+  assert.equal(common.name, 'Common Room');
+  assert.equal(common.canonical_purpose, 'common');
+  const reconciled = server.storage.ensureCanonicalRooms();
+  assert.equal(reconciled.common_room.id, common.id);
+  assert.equal(server.storage.getDatabase().prepare("SELECT COUNT(*) AS count FROM house_canonical_rooms WHERE purpose = 'common'").get().count, 1);
+  const visibleRooms = await (await fetch(`${baseUrl}/api/v1/rooms`, { headers: aliceHeaders })).json();
+  assert.ok(visibleRooms.data.some(room => room.id === common.id && room.canonical_purpose === 'common'));
+
+  const resident = server.storage.createResident({
+    id: 'canonical-room-new-resident', name: 'New Resident',
+    system_prompt: 'Private test prompt', state: {},
+  });
+  const home = server.storage.getCanonicalRoom('resident_home', 'resident', resident.id);
+  assert.ok(home);
+  assert.equal(home.name, "New Resident's Room");
+  assert.equal(home.type, 'private');
+  assert.equal(home.canonical_purpose, 'resident_home');
+  assert.equal(server.storage.isRoomOwner(home.id, 'resident', resident.id), true);
+  assert.equal(server.storage.isRoomMemberForActor(home.id, 'resident', resident.id), true);
+  assert.equal(server.storage.getRoomMemberForActor(home.id, 'resident', resident.id).role, 'admin');
+  assert.equal(server.storage.deleteRoom(home.id), false, 'canonical rooms cannot be deleted through generic room storage');
+  assert.equal(server.storage.ensureResidentRoom(resident.id).id, home.id);
+
+  // Simulate a resident that predates automatic room provisioning.
+  server.storage.getDatabase().prepare(
+    'INSERT INTO residents (id, name, system_prompt, state) ' +
+    "VALUES ('canonical-room-preexisting', 'Preexisting Resident', 'Private prompt', '{}')"
+  ).run();
+  const secondPass = server.storage.ensureCanonicalRooms();
+  const existingHome = server.storage.getCanonicalRoom('resident_home', 'resident', 'canonical-room-preexisting');
+  assert.ok(existingHome);
+  assert.equal(existingHome.owner_id, 'canonical-room-preexisting');
+  assert.ok(secondPass.resident_rooms.some(room => room.id === existingHome.id));
+  assert.equal(server.storage.ensureCanonicalRooms().common_room.id, common.id);
+});
 test('humans can read rooms they own, belong to, or that are Commons', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-alice');
@@ -164,11 +233,13 @@ test('humans can read rooms they own, belong to, or that are Commons', async t =
   assert.equal(adminCannotCreateUserOwnedRoom.status, 400,
     'House Admin cannot manufacture a human-owned room in another user’s name');
 
-  const common = await fetch(`${baseUrl}/api/v1/rooms`, {
-    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Commons', type: 'commons' }),
+  const commonRoom = server.storage.getCanonicalRoom('common', 'house', 'house-owner');
+  assert.ok(commonRoom);
+  const commonId = commonRoom.id;
+  const duplicateCommon = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Second Commons', type: 'commons' }),
   });
-  assert.equal(common.status, 201);
-  const commonId = (await common.json()).data.id;
+  assert.equal(duplicateCommon.status, 400, 'House Admin cannot create a second Common Room');
   assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${commonId}`, { headers: bobHeaders })).status, 200);
   const bobCommons = await (await fetch(`${baseUrl}/api/v1/rooms`, { headers: bobHeaders })).json();
   assert.ok(bobCommons.data.some(item => item.id === commonId));

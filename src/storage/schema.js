@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.50.0';
+export const SCHEMA_VERSION = '1.51.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2146,13 +2146,38 @@ export const DATABASE_MIGRATIONS = [
     `,
   },
 
+  {
+    version: '1.51.0',
+    transactional: true,
+    up: [
+      "CREATE TABLE house_canonical_rooms (",
+      "  purpose TEXT NOT NULL CHECK(purpose IN ('common','resident_home')),",
+      "  owner_kind TEXT NOT NULL CHECK(owner_kind IN ('house','resident')),",
+      "  owner_id TEXT NOT NULL,",
+      "  room_id TEXT NOT NULL UNIQUE,",
+      "  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+      "  PRIMARY KEY (purpose, owner_kind, owner_id),",
+      "  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,",
+      "  CHECK((purpose = 'common' AND owner_kind = 'house' AND owner_id = 'house-owner') OR (purpose = 'resident_home' AND owner_kind = 'resident'))",
+      ");",
+      "CREATE TRIGGER house_canonical_rooms_cleanup_resident",
+      "AFTER DELETE ON residents",
+      "BEGIN",
+      "  DELETE FROM house_canonical_rooms WHERE purpose = 'resident_home' AND owner_kind = 'resident' AND owner_id = OLD.id;",
+      "END;",
+    ].join('\n'),
+    down: [
+      'DROP TRIGGER IF EXISTS house_canonical_rooms_cleanup_resident;',
+      'DROP TABLE IF EXISTS house_canonical_rooms;',
+    ].join('\n'),
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.50.0',
+      version: '1.51.0',
     },
   },
 ];
