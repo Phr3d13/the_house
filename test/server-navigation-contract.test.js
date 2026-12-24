@@ -34,7 +34,8 @@ test("Resident Manager separates import and export into their own People & Memor
     assert.ok(importStart > managerStart && exportStart > managerStart);
     const managerMarkup = html.slice(managerStart, importStart);
     assert.ok(managerMarkup.includes('id="residentManagerList"'));
-    assert.ok(!managerMarkup.includes('residentImportPanel'));
+    assert.ok(!managerMarkup.includes('id="residentExportHeading"'));
+    assert.ok(!managerMarkup.includes('id="residentImportHeading"'));
     assert.ok(!managerMarkup.includes('id="residentImportFileInput"'));
     assert.ok(!managerMarkup.includes('id="residentExportSelectionList"'));
 
