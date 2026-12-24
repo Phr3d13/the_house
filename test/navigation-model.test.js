@@ -38,6 +38,21 @@ test("server administration destinations remain owner-visible and grouped by the
     }
 });
 
+test("Resident Manager, Import, and Export are separate People & Memory destinations", () => {
+    const peopleEntries = SERVER_ADMIN_DESTINATIONS
+        .filter(entry => entry.category === "people-memory")
+        .map(entry => entry.id);
+    assert.deepEqual(
+        peopleEntries,
+        ["manage-users", "resident-manager", "resident-import", "resident-export", "memory-palace"],
+    );
+    for (const id of ["resident-manager", "resident-import", "resident-export"]) {
+        const entry = SERVER_ADMIN_DESTINATIONS.find(item => item.id === id);
+        assert.equal(entry?.access, "owner");
+        assert.ok(entry?.buttonId && entry?.modalId);
+    }
+});
+
 test("owner-only presentation elements stay explicitly catalogued per application", () => {
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes("houseEventStreamStatus"));
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes("doctorReportNotifications"));
