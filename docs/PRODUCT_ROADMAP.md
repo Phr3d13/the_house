@@ -25,7 +25,9 @@ Do not use a roadmap summary as evidence that the current branch is clean. Test 
 
 ## 1. UI foundation and navigation overhaul
 
-**Status: planned product direction; no standalone overhaul milestone is currently implemented.**
+**Status: target architecture specified in [Room-first Application Architecture](ROOM_FIRST_UI_ARCHITECTURE.md); shell implementation has not started.**
+
+The canonical architecture contract defines the product split, destination families, room/conversation/work boundaries, responsive shell regions, privacy invariants, and migration sequence. In particular, the standalone Client is organized around Community, Work, Social, Library, and Spaces rather than a global resident selector. The built-in WebUI remains the administration and oversight console.
 
 Establish the next UI architecture before adding substantial new destinations:
 
