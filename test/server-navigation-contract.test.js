@@ -33,6 +33,27 @@ test("built-in WebUI delegates category-tab keyboard movement to the shared navi
     assert.ok(controller.includes("nextTab.focus()"));
 });
 
+test("built-in administration menu starts with category tabs and omits the redundant heading block", () => {
+    const panelStart = html.indexOf('<div class="sidebar-menu-panel">');
+    const panelContent = html.slice(panelStart + '<div class="sidebar-menu-panel">'.length).trimStart();
+    const navigationStart = panelContent.indexOf('<nav class="sidebar-menu-navigation"');
+    const closeButton = panelContent.indexOf('class="sidebar-menu-close"');
+    const categoryTabs = panelContent.indexOf('class="sidebar-menu-category-tabs"');
+    assert.ok(panelStart >= 0 && panelContent.startsWith('<nav class="sidebar-menu-navigation"'),
+        "category navigation is the first content inside the menu panel");
+    assert.ok(closeButton > navigationStart && closeButton < categoryTabs,
+        "the close control shares the top navigation row without taking a separate header row");
+    assert.ok(!panelContent.includes('class="sidebar-menu-header"'));
+    assert.ok(!panelContent.includes('sidebar-menu-kicker'));
+    assert.ok(!panelContent.includes('sidebar-menu-heading'));
+    assert.ok(!panelContent.includes('sidebar-menu-description'));
+    assert.ok(!panelContent.includes('Choose a workspace or an administration area.'));
+    assert.match(html, /\\.sidebar-menu-navigation\\s*\\{[^}]*position:\\s*relative/);
+    assert.match(html, /\\.sidebar-menu-close\\s*\\{[^}]*position:\\s*absolute/);
+    assert.match(html, /\\.sidebar-menu-category-tabs\\s*\\{[\\s\\S]*?padding:\\s*0 54px 10px 0/);
+    assert.match(html, /@media \\(max-width:\\s*600px\\)\\s*\\{[\\s\\S]*?\\.sidebar-menu-category-tabs\\s*\\{[^}]*padding-right:\\s*48px/);
+});
+
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
     assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
     assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*46px/);
