@@ -1,5 +1,7 @@
 # Immediately Next Roadmap
 
+For the current product-level ordering, including the UI overhaul and the owner-supplied Library, see [Product Roadmap](PRODUCT_ROADMAP.md). This document preserves the detailed acceptance criteria for the community, stewardship, delegation, and volunteer-compute work.
+
 This is the next planned product/engineering sequence after the current stabilization gate. It records direction and acceptance boundaries; it does **not** authorize starting feature implementation before the gate is complete.
 
 ## Entry gate — finish Jarvis's current re-exploration and stabilize main

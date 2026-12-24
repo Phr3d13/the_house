@@ -1,3 +1,9 @@
+> **Historical planning document — not the current implementation roadmap.**
+>
+> This file records an early MVP-era plan and contains milestones, technology assumptions, and unchecked tasks that predate the current House-native architecture. Do not use its checklist or milestone numbering to infer current implementation status or priorities. Use [Product Roadmap](PRODUCT_ROADMAP.md) for current product direction, [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for detailed near-term acceptance criteria, and the linked subsystem design documents for current contracts.
+>
+> This file is retained as historical context; it is not an active work queue.
+
 # Implementation Plan
 
 **Status: milestone-based roadmap; MVP first, features later.**

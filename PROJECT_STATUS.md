@@ -56,6 +56,8 @@ The project owner confirmed all tests passed in both repositories after the owne
 
 ## Strategic direction under design (not yet implemented)
 
+The consolidated product sequence, including the agreed UI overhaul and owner-supplied Library, is maintained in [Product Roadmap](docs/PRODUCT_ROADMAP.md). That roadmap distinguishes existing foundations from genuinely future work.
+
 The next product horizon is a persistent, agentic House community:
 - One Common Room for authorized House members, a private Resident Room for every resident, role-owned offices for continuing jobs, and additional invite-only rooms.
 - Multiple conversations can run within a room; conversation, room membership, and actual work remain separate House concepts.
