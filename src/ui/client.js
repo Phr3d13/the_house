@@ -8892,6 +8892,14 @@ async function init() {
         if (session?.data?.authenticated) {
             setAccessRole(session.data.role);
             if (currentAccessRole === "user") await loadUserTimeZone();
+        } else {
+            // A House restart invalidates its in-memory browser sessions. Do not
+            // rely on the first protected API request to happen to produce a
+            // 401 before showing the key prompt: make unauthenticated startup
+            // an explicit, blocking authentication step.
+            await requestOwnerLogin();
+            ownerLoginInProgress = null;
+            if (currentAccessRole === "owner") startToolApprovalWatch();
         }
     } catch {}
     await fetchResidents();
