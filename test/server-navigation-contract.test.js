@@ -47,3 +47,32 @@ test("built-in WebUI exposes a keyboard skip link to its focusable main workspac
     assert.match(css, /\.house-skip-link\s*\{[\s\S]*?transform:\s*translateY\(calc\(-100% - 20px\)\)/);
     assert.match(css, /\.house-skip-link:focus,\s*\.house-skip-link:focus-visible\s*\{[^}]*transform:\s*translateY\(0\)/);
 });
+
+
+test("built-in WebUI has a persistent, role-aware administration destination rail", () => {
+    assert.ok(html.includes('<nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>'));
+    assert.ok(html.includes('aria-expanded="false" aria-haspopup="dialog" aria-controls="sidebarMenu"'));
+    for (const category of SERVER_NAVIGATION_CATEGORIES) {
+        assert.ok(html.includes(`data-house-admin-category="${category.id}"`), `missing admin rail entry for ${category.id}`);
+    }
+    assert.ok(controller.includes('const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])]'));
+    assert.ok(controller.includes('button.dataset.houseAdminCategory === entry.id'));
+    assert.ok(controller.includes('setSidebarMenuOpen(true);'));
+    assert.ok(!controller.includes("sidebarMenuToggle"));
+});
+
+test("built-in WebUI keeps the chat composer pinned while only message history scrolls", () => {
+    const styleStart = html.indexOf('<style id="house-admin-shell-overrides">');
+    const styleEnd = html.indexOf("</style>", styleStart);
+    const shellStyles = styleStart >= 0 && styleEnd > styleStart ? html.slice(styleStart, styleEnd) : "";
+    assert.ok(shellStyles.includes("#mainContent {"));
+    assert.ok(shellStyles.includes("#chatWorkspacePanel {"));
+    assert.ok(shellStyles.includes("#chatContainer {"));
+    assert.ok(shellStyles.includes("#chatWorkspacePanel > .input-area {"));
+    assert.ok(shellStyles.includes("min-height: 0;"));
+    assert.ok(shellStyles.includes("overflow-y: auto;"));
+    assert.ok(shellStyles.includes("flex: 0 0 auto;"));
+    assert.ok(shellStyles.includes("::-webkit-scrollbar-thumb"));
+    assert.ok(shellStyles.includes("scrollbar-color:"));
+    assert.ok(controller.includes("new ResizeObserver(updateComposerOffset)"));
+});

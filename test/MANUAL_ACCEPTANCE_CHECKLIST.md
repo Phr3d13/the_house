@@ -4,10 +4,12 @@ These checks are intentionally not part of `npm test` or GitHub Actions. They in
 
 ## Server WebUI presentation
 
-- Check the resident-aware workspace header updates when switching residents and conversations.
-- Check palettes remain readable across the ten semantic color tokens and operational status indicators.
-- Check scrollbars preserve native scrolling and remain palette-aware.
-- Check narrow layouts and reduced-motion preferences in an actual browser.
+- Check the administration destination rail shows Workspace to human users and all four categories to the owner.
+- Check the resident sidebar and workspace remain usable at desktop and narrow/mobile widths.
+- Check chat history scrolls independently while the composer stays anchored to the bottom of the visible workspace, including while the textarea expands.
+- Check the latest-message control stays just above the composer as its height changes.
+- Check scrollbars preserve native scrolling while using the visible palette-aware treatment.
+- Check keyboard skip navigation remains off-screen until focused, and check narrow layouts and reduced-motion preferences in an actual browser.
 
 ## Resident import and export
 

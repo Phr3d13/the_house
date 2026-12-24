@@ -149,9 +149,13 @@ function setAccessRole(role) {
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     setSocialMenuOpen(false);
+    if (houseAdminRail) houseAdminRail.hidden = false;
     for (const entry of SERVER_NAVIGATION_CATEGORIES) {
+        const available = Boolean(getVisibleNavigationEntries([entry], currentAccessRole).length);
         const tab = document.getElementById(entry.tabId);
-        if (tab) tab.hidden = !getVisibleNavigationEntries([entry], currentAccessRole).length;
+        if (tab) tab.hidden = !available;
+        const railButton = houseAdminRailButtons.find(button => button.dataset.houseAdminCategory === entry.id);
+        if (railButton) railButton.hidden = !available;
     }
     for (const id of SERVER_OWNER_ONLY_ELEMENT_IDS) {
         const element = document.getElementById(id);
@@ -168,29 +172,37 @@ function setAccessRole(role) {
     // The owner may have hidden residents in the sidebar. Human-user sessions
     // intentionally show every resident granted to that account.
     renderResidentList();
-    if (sidebarMenuToggle) sidebarMenuToggle.hidden = false;
     if (currentAccessRole !== "owner") closeSidebarMenu();
 }
 
-const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
 const sidebarMenu = document.getElementById("sidebarMenu");
+const houseAdminRail = document.getElementById("houseAdminRail");
+const houseAdminRailButtons = [...(houseAdminRail?.querySelectorAll("[data-house-admin-category]") || [])];
+
+function updateHouseAdminRailSelection() {
+    const selectedCategory = sidebarMenu && !sidebarMenu.hidden
+        ? sidebarMenuCategoryTabs.find(tab => tab.getAttribute("aria-selected") === "true")?.dataset.sidebarMenuCategory
+        : "workspace";
+    for (const button of houseAdminRailButtons) {
+        const selected = button.dataset.houseAdminCategory === selectedCategory;
+        button.setAttribute("aria-current", selected ? "page" : "false");
+        button.setAttribute("aria-expanded", String(Boolean(sidebarMenu && !sidebarMenu.hidden && selected)));
+    }
+}
 
 function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
-    if (!sidebarMenu || !sidebarMenuToggle) return;
-    const expanded = Boolean(open) && !sidebarMenuToggle.hidden;
+    if (!sidebarMenu) return;
+    const expanded = Boolean(open);
     sidebarMenu.hidden = !expanded;
     sidebarMenu.setAttribute("aria-hidden", String(!expanded));
-    sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
     if (!expanded) {
-        sidebarMenuFocusManager.deactivate({ restoreFocus: restoreFocus && !sidebarMenuToggle.hidden });
+        sidebarMenuFocusManager.deactivate({ restoreFocus });
         clearSidebarMenuDestination();
         setSocialMenuOpen(false);
     } else {
         sidebarMenuFocusManager.activate();
     }
-    const label = expanded ? "Close navigation menu" : "Open navigation menu";
-    sidebarMenuToggle.setAttribute("aria-label", label);
-    sidebarMenuToggle.title = label;
+    updateHouseAdminRailSelection();
 }
 
 function closeSidebarMenu(options) {
@@ -199,11 +211,6 @@ function closeSidebarMenu(options) {
 
 const sidebarMenuFocusManager = createDialogFocusManager(sidebarMenu, {
     onEscape: () => closeSidebarMenu({ restoreFocus: true }),
-});
-
-sidebarMenuToggle?.addEventListener("click", () => {
-    const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
-    setSidebarMenuOpen(!expanded);
 });
 
 const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-category]") || [])];
@@ -227,6 +234,7 @@ function setSidebarMenuCategory(category) {
     for (const panel of sidebarMenuCategoryPanels) {
         panel.hidden = panel.dataset.sidebarMenuPanel !== category;
     }
+    updateHouseAdminRailSelection();
     return true;
 }
 
@@ -234,6 +242,14 @@ function activateSidebarMenuCategory(tab) {
     const category = tab?.dataset.sidebarMenuCategory;
     if (!setSidebarMenuCategory(category)) return;
     if (category !== "workspace") setSocialMenuOpen(false);
+}
+
+for (const button of houseAdminRailButtons) {
+    button.addEventListener("click", () => {
+        const category = button.dataset.houseAdminCategory;
+        if (!setSidebarMenuCategory(category)) return;
+        setSidebarMenuOpen(true);
+    });
 }
 
 for (const tab of sidebarMenuCategoryTabs) {
@@ -293,7 +309,7 @@ sidebarMenu?.addEventListener("click", event => {
 
 document.addEventListener("pointerdown", event => {
     if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
-        sidebarMenuToggle?.contains(event.target)) return;
+        houseAdminRail?.contains(event.target)) return;
     closeSidebarMenu();
 });
 
@@ -1384,6 +1400,19 @@ hostResourceStatusToggle?.addEventListener("click", () => {
 
 const chatContainer = document.getElementById("chatContainer");
 const chatLatestButton = document.getElementById("chatLatestButton");
+const mainContent = document.getElementById("mainContent");
+const inputArea = document.querySelector("#chatWorkspacePanel > .input-area");
+if (mainContent && inputArea) {
+    const updateComposerOffset = () => {
+        const height = inputArea.getBoundingClientRect().height;
+        mainContent.style.setProperty("--house-composer-offset", Math.ceil(height) + "px");
+    };
+    if (typeof ResizeObserver === "function") {
+        const composerResizeObserver = new ResizeObserver(updateComposerOffset);
+        composerResizeObserver.observe(inputArea);
+    }
+    updateComposerOffset();
+}
 let chatFollowingLatest = true;
 const CHAT_BOTTOM_THRESHOLD_PX = 96;
 
