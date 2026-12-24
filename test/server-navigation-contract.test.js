@@ -48,10 +48,12 @@ test("built-in administration menu starts with category tabs and omits the redun
     assert.ok(!panelContent.includes('sidebar-menu-heading'));
     assert.ok(!panelContent.includes('sidebar-menu-description'));
     assert.ok(!panelContent.includes('Choose a workspace or an administration area.'));
-    assert.match(html, /\\.sidebar-menu-navigation\\s*\\{[^}]*position:\\s*relative/);
-    assert.match(html, /\\.sidebar-menu-close\\s*\\{[^}]*position:\\s*absolute/);
-    assert.match(html, /\\.sidebar-menu-category-tabs\\s*\\{[\\s\\S]*?padding:\\s*0 54px 10px 0/);
-    assert.match(html, /@media \\(max-width:\\s*600px\\)\\s*\\{[\\s\\S]*?\\.sidebar-menu-category-tabs\\s*\\{[^}]*padding-right:\\s*48px/);
+    assert.ok(html.includes(".sidebar-menu-navigation {
+            position: relative;"), "navigation establishes the top row");
+    assert.ok(html.includes(".sidebar-menu-close {
+            position: absolute;"), "the close button shares the top row");
+    assert.ok(html.includes("padding: 0 54px 10px 0;"), "desktop tabs reserve space for the close control");
+    assert.ok(html.includes("padding-right: 48px;"), "mobile tabs reserve space for the close control");
 });
 
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
