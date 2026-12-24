@@ -243,6 +243,31 @@ test("built-in navigation declares horizontal tabs with consistent mobile touch 
     assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*40px/);
 });
 
+test("built-in admin category row scrolls horizontally instead of wrapping", () => {
+    const shellStart = html.indexOf('<style id="house-admin-shell-overrides">');
+    const shellEnd = html.indexOf("</style>", shellStart);
+    const shellStyles = shellStart >= 0 && shellEnd > shellStart
+        ? html.slice(shellStart, shellEnd)
+        : "";
+    const tabsStart = shellStyles.indexOf(".sidebar-menu-category-tabs {");
+    const tabsEnd = shellStyles.indexOf("}", tabsStart);
+    const tabStart = shellStyles.indexOf(".sidebar-menu-category-tab {", tabsEnd);
+    const tabEnd = shellStyles.indexOf("}", tabStart);
+    const tabsCss = shellStyles.slice(tabsStart, tabsEnd);
+    const tabCss = shellStyles.slice(tabStart, tabEnd);
+
+    assert.ok(tabsStart >= 0 && tabsEnd > tabsStart);
+    assert.ok(tabsCss.includes("flex-wrap: nowrap;"),
+        "category labels remain on one row rather than adding vertical navigation rows");
+    assert.ok(tabsCss.includes("overflow-x: auto;") && tabsCss.includes("overflow-y: hidden;"),
+        "narrow screens can reach every category with horizontal scrolling");
+    assert.ok(tabsCss.includes("overscroll-behavior-x: contain;"),
+        "horizontal navigation does not chain into the surrounding page");
+    assert.ok(tabsCss.includes("scrollbar-width: thin;"));
+    assert.ok(tabCss.includes("flex: 0 0 auto;"),
+        "category labels keep their natural width and do not shrink");
+});
+
 test("built-in WebUI exposes a keyboard skip link to its focusable main workspace", async () => {
     const css = await readFile(new URL("../src/ui/design-system.css", import.meta.url), "utf8");
     assert.ok(html.includes('<a class="house-skip-link" href="#mainContent">Skip to main content</a>'));
