@@ -25,6 +25,22 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
+function isCheckpointOwnedByIntention(checkpoint, intentionId) {
+  const workItemId = checkpoint?.work_item_id;
+  if (typeof workItemId !== 'string') return false;
+  return workItemId === `intention-work:${intentionId}` ||
+    workItemId.startsWith(`intention-resume:${intentionId}:`) ||
+    workItemId.startsWith(`intention-update:${intentionId}:`) ||
+    workItemId.startsWith(`intention-evidence:${intentionId}:`);
+}
+
+function isExternalIntentionEvidenceSource(storage, sourceId, intentionId) {
+  if (typeof sourceId !== 'string' || !sourceId) return false;
+  if (!sourceId.startsWith('checkpoint:')) return true;
+  const checkpoint = storage.getWorkCheckpoint?.(sourceId.slice('checkpoint:'.length));
+  return Boolean(checkpoint && !isCheckpointOwnedByIntention(checkpoint, intentionId));
+}
+
 // A successful model turn is not proof that a Doctor completed its review.
 // Only a durable report tied to this exact Doctor, page, and patient closes it.
 function listAllAgencyActivity(storage, residentId) {
@@ -1668,9 +1684,6 @@ export class AutonomyScheduler {
       const intentionBefore = workItem.type === 'intention'
         ? claimedLifecycle.intentions.find(item => item.id === workItem.payload?.intention_id) || null
         : null;
-      const intentionCheckpointBefore = intentionBefore && workItem.checkpoint_id
-        ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
-        : null;
       if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
           (!autonomyEnabled ||
            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
@@ -2031,28 +2044,23 @@ export class AutonomyScheduler {
             const intentionCheckpointAfter = workItem.checkpoint_id
               ? this.storage.getWorkCheckpoint?.(workItem.checkpoint_id) || null
               : null;
-            const intentionChanged = Boolean(intentionAfter && (
-              intentionAfter.title !== intentionBefore.title ||
-              intentionAfter.description !== intentionBefore.description ||
-              intentionAfter.next_action !== intentionBefore.next_action
-            ));
             const isMeaningfulCheckpointValue = value =>
               typeof value === 'string' && value.trim() &&
               !/^House recorded work item .+ as completed\.$/i.test(value.trim());
-            const checkpointAddedEvidence = ['completed_steps', 'findings', 'unresolved_questions'].some(field => {
-              const before = Array.isArray(intentionCheckpointBefore?.[field])
-                ? intentionCheckpointBefore[field].filter(isMeaningfulCheckpointValue) : [];
-              const beforeSet = new Set(before);
-              const after = Array.isArray(intentionCheckpointAfter?.[field])
-                ? intentionCheckpointAfter[field] : [];
-              return after.some(value => isMeaningfulCheckpointValue(value) && !beforeSet.has(value));
-            });
-            const checkpointNextActionChanged = Boolean(
-              intentionCheckpointAfter?.next_action &&
-              intentionCheckpointAfter.next_action !== intentionCheckpointBefore?.next_action,
-            );
+            const progressEvidence = ['completed_steps', 'findings', 'unresolved_questions']
+              .flatMap(field => Array.isArray(intentionCheckpointAfter?.[field])
+                ? intentionCheckpointAfter[field] : [])
+              .filter(isMeaningfulCheckpointValue);
+            const previouslyRelated = new Set(Array.isArray(intentionBefore.related_experience_ids)
+              ? intentionBefore.related_experience_ids : []);
+            const newlyRelatedExternalEvidence = (intentionAfter?.related_experience_ids || [])
+              .filter(sourceId => !previouslyRelated.has(sourceId))
+              .some(sourceId => isExternalIntentionEvidenceSource(
+                this.storage, sourceId, intentionBefore.id,
+              ));
             await this.workStack.recordIntentionSliceOutcome?.(resident.id, intentionBefore.id, {
-              progressed: intentionChanged || checkpointAddedEvidence || checkpointNextActionChanged,
+              progressEvidence,
+              newExperienceEvidence: newlyRelatedExternalEvidence,
               workItemId: workItem.id,
             });
           }
@@ -2123,6 +2131,8 @@ export class AutonomyScheduler {
                 title: intention.title,
                 description: intention.description,
                 next_action: intention.next_action,
+                source_ids: Array.isArray(intention.related_experience_ids)
+                  ? intention.related_experience_ids.slice(-20) : [],
                 ...(intention.source_context || {}),
               },
             });

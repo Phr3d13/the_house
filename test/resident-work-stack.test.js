@@ -1646,7 +1646,7 @@ test('dream-created desires preserve session accounting and mandatory rest', asy
 });
 
 
-test('intention continuation pauses after repeated completed slices with no verified progress', async () => {
+test('intention continuation pauses after repeated slices without progress and ignores superficial rewording', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
   const created = await stack.manageIntention('resident-stagnant', {
     action: 'create',
@@ -1661,40 +1661,52 @@ test('intention continuation pauses after repeated completed slices with no veri
   assert.equal(outcome.paused, false);
   assert.equal(outcome.intention.stagnant_slices, 1);
 
-  await stack.enqueue('resident-stagnant', {
-    id: 'same-intention-next-slice', type: 'intention',
-    payload: { intention_id: created.intention.id, next_action: 'Look for an independent source.' },
+  const materialEdit = await stack.manageIntention('resident-stagnant', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Check another source and compare its provenance.',
   });
+  assert.equal(materialEdit.duplicate, false);
+  assert.equal(materialEdit.intention.stagnant_slices, 1,
+    'a wording change during active continuation cannot erase prior stagnation');
+  const superficialEdit = await stack.manageIntention('resident-stagnant', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Check another source and compare its provenance carefully.',
+  });
+  assert.equal(superficialEdit.duplicate, true);
+  assert.equal(superficialEdit.unchanged, true);
+  assert.equal(superficialEdit.semantic_noop, true);
+
+  const pending = stack.list('resident-stagnant').items.find(item =>
+    item.type === 'intention' && item.payload?.intention_id === created.intention.id &&
+    item.status === 'pending',
+  );
+  assert.ok(pending);
   outcome = await stack.recordIntentionSliceOutcome(
-    'resident-stagnant', created.intention.id, { progressed: false, workItemId: 'same-intention-next-slice' },
+    'resident-stagnant', created.intention.id, { progressed: false, workItemId: pending.id },
   );
   assert.equal(outcome.paused, true);
   let lifecycle = stack.list('resident-stagnant');
   assert.equal(lifecycle.intentions[0].continuation_pause_reason, 'no_verified_progress');
   assert.equal(lifecycle.intentions[0].stagnant_slices, 2);
-  assert.equal(lifecycle.items.find(item => item.id === 'same-intention-next-slice').status, 'superseded');
+  assert.equal(lifecycle.items.find(item => item.id === pending.id).status, 'superseded');
 
-  const noOp = await stack.manageIntention('resident-stagnant', {
+  const pausedParaphrase = await stack.manageIntention('resident-stagnant', {
     action: 'update',
     intention_id: created.intention.id,
-    title: 'Investigate the same unresolved question',
-    description: '',
-    next_action: 'Look for an independent source.',
+    next_action: 'Check another source and compare its provenance carefully.',
   });
-  assert.equal(noOp.duplicate, true);
-  assert.equal(noOp.unchanged, true);
+  assert.equal(pausedParaphrase.duplicate, true);
+  assert.equal(pausedParaphrase.unchanged, true);
   lifecycle = stack.list('resident-stagnant');
   assert.equal(lifecycle.intentions[0].stagnant_slices, 2);
   assert.equal(lifecycle.intentions[0].continuation_paused_at !== undefined, true);
-  assert.ok(!lifecycle.items.some(item =>
-    item.type === 'intention' && item.payload?.intention_id === created.intention.id &&
-    item.status === 'pending',
-  ), 'repeating the same update cannot manufacture new work');
 
   await stack.manageIntention('resident-stagnant', {
     action: 'update',
     intention_id: created.intention.id,
-    next_action: 'Try a different source and compare its provenance.',
+    next_action: 'Use a separate dataset and cross-check its provenance.',
   });
   lifecycle = stack.list('resident-stagnant');
   assert.equal(lifecycle.intentions[0].continuation_paused_at, undefined);
@@ -1703,7 +1715,7 @@ test('intention continuation pauses after repeated completed slices with no veri
   assert.ok(lifecycle.items.some(item =>
     item.type === 'intention' && item.payload?.intention_id === created.intention.id &&
     item.status === 'pending',
-  ), 'a deliberate revision permits the intention to resume');
+  ), 'a deliberate material re-plan permits one bounded continuation');
 });
 
 
@@ -1772,4 +1784,170 @@ test('a desire already represented by an active intention enriches that intentio
   assert.deepEqual(lifecycle.intentions[0].related_experience_ids, ['new-reflection-evidence']);
   assert.equal(lifecycle.items.length, 0);
   assert.equal(lifecycle.intentions[0].stagnant_slices, 0);
+});
+
+
+test('paraphrased checkpoint notes do not repeatedly reset intention stagnation', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const created = await stack.manageIntention('resident-evidence-progress', {
+    action: 'create',
+    title: 'Verify an unresolved research finding',
+    next_action: 'Compare the independent source.',
+  });
+
+  let outcome = await stack.recordIntentionSliceOutcome(
+    'resident-evidence-progress',
+    created.intention.id,
+    { progressEvidence: ['Found the same result from source A.'], workItemId: 'slice-1' },
+  );
+  assert.equal(outcome.progressed, true);
+  assert.equal(outcome.intention.stagnant_slices, 0);
+  assert.equal(outcome.intention.progress_evidence.length, 1);
+
+  outcome = await stack.recordIntentionSliceOutcome(
+    'resident-evidence-progress',
+    created.intention.id,
+    { progressEvidence: ['Found the same result using source A.'], workItemId: 'slice-2' },
+  );
+  assert.equal(outcome.progressed, false,
+    'a close paraphrase of previously recorded evidence is not new progress');
+  assert.equal(outcome.intention.stagnant_slices, 1);
+
+  outcome = await stack.recordIntentionSliceOutcome(
+    'resident-evidence-progress',
+    created.intention.id,
+    { progressEvidence: ['Found the same result from source A.'], workItemId: 'slice-3' },
+  );
+  assert.equal(outcome.progressed, false);
+  assert.equal(outcome.paused, true);
+  assert.equal(outcome.intention.stagnant_slices, 2);
+});
+
+test('fresh source evidence reopens a paused intention without reviving duplicate evidence', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const desire = await stack.addDesire('resident-new-evidence', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:original-evidence'],
+  });
+  const created = await stack.manageIntention('resident-new-evidence', {
+    action: 'create',
+    title: 'Investigate resident autonomy feedback loops',
+    source_desire_id: desire.desire.id,
+    next_action: 'Compare the last two reflection cycles.',
+  });
+
+  const first = await stack.claimNext('resident-new-evidence');
+  await stack.settle('resident-new-evidence', first.id, first.lease_id, 'completed');
+  await stack.recordIntentionSliceOutcome(
+    'resident-new-evidence', created.intention.id, { progressed: false, workItemId: first.id },
+  );
+  await stack.enqueue('resident-new-evidence', {
+    id: 'resident-new-evidence-second-slice',
+    type: 'intention',
+    payload: { intention_id: created.intention.id, next_action: 'Compare the last two reflection cycles.' },
+  });
+  await stack.recordIntentionSliceOutcome(
+    'resident-new-evidence', created.intention.id,
+    { progressed: false, workItemId: 'resident-new-evidence-second-slice' },
+  );
+  let lifecycle = stack.list('resident-new-evidence');
+  assert.equal(lifecycle.intentions[0].continuation_paused_at !== undefined, true);
+
+  await stack.setMode('resident-new-evidence', 'asleep', 'no_pending_work');
+  const replay = await stack.addDesire('resident-new-evidence', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:original-evidence'],
+  });
+  lifecycle = stack.list('resident-new-evidence');
+  assert.equal(replay.duplicate, true);
+  assert.equal(lifecycle.intentions[0].continuation_paused_at !== undefined, true);
+  assert.equal(lifecycle.items.filter(item => item.type === 'intention' && item.status === 'pending').length, 0);
+
+  const updated = await stack.addDesire('resident-new-evidence', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:new-independent-evidence'],
+  });
+  lifecycle = stack.list('resident-new-evidence');
+  assert.equal(updated.duplicate, true);
+  assert.equal(lifecycle.intentions[0].continuation_paused_at, undefined);
+  assert.equal(lifecycle.intentions[0].stagnant_slices, 0);
+  assert.deepEqual(lifecycle.intentions[0].related_experience_ids, [
+    'message:original-evidence', 'message:new-independent-evidence',
+  ]);
+  assert.equal(lifecycle.mode, 'awake',
+    'new evidence may wake an otherwise idle resident');
+  assert.equal(lifecycle.items.filter(item => item.type === 'intention' && item.status === 'pending').length, 1);
+
+  await stack.addDesire('resident-new-evidence', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:new-independent-evidence'],
+  });
+  lifecycle = stack.list('resident-new-evidence');
+  assert.equal(lifecycle.items.filter(item => item.type === 'intention' && item.status === 'pending').length, 1,
+    'replaying the same source event cannot enqueue another continuation');
+});
+
+test('fresh intention evidence is queued during timed rest without shortening the rest', async () => {
+  const storage = createStorage();
+  storage.updateResidentAutonomySettings('resident-evidence-rest', {
+    enabled: true,
+    lifecycle: {
+      version: 1,
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'session_slice_limit',
+      session_slices: 2,
+      session_started_at: '2026-12-11T11:00:00.000Z',
+      session_id: 'session-evidence-rest',
+      rest_until: '2026-12-11T12:10:00.000Z',
+      rest_kind: 'session_limit',
+      desires: [{
+        id: 'desire-evidence-rest',
+        content: 'Investigate resident autonomy feedback loops',
+        status: 'pursued',
+        intention_id: 'intention-evidence-rest',
+        source_ids: ['message:rest-before'],
+      }],
+      intentions: [{
+        id: 'intention-evidence-rest',
+        title: 'Investigate resident autonomy feedback loops',
+        description: '',
+        next_action: 'Compare the last two reflection cycles.',
+        source_desire_id: 'desire-evidence-rest',
+        status: 'active',
+        stagnant_slices: 2,
+        continuation_paused_at: '2026-12-11T11:55:00.000Z',
+        continuation_pause_reason: 'no_verified_progress',
+        related_experience_ids: ['message:rest-before'],
+      }],
+      items: [],
+    },
+  });
+  const stack = new ResidentWorkStack({
+    storage,
+    now: () => new Date('2026-12-11T12:00:00.000Z'),
+  });
+
+  const replay = await stack.addDesire('resident-evidence-rest', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:rest-before'],
+  });
+  assert.equal(replay.duplicate, true);
+  assert.equal(stack.list('resident-evidence-rest').intentions[0].continuation_paused_at !== undefined, true);
+
+  const fresh = await stack.addDesire('resident-evidence-rest', {
+    content: 'Investigate resident autonomy feedback loops',
+    source_ids: ['message:rest-after'],
+  });
+  const lifecycle = stack.list('resident-evidence-rest');
+  assert.equal(fresh.duplicate, true);
+  assert.equal(lifecycle.intentions[0].continuation_paused_at, undefined);
+  assert.equal(lifecycle.items.filter(item => item.type === 'intention' && item.status === 'pending').length, 1);
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.phase, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'session_limit');
+  assert.equal(lifecycle.rest_until, '2026-12-11T12:10:00.000Z');
+  assert.equal(lifecycle.session_slices, 2);
+  assert.equal(lifecycle.session_started_at, '2026-12-11T11:00:00.000Z');
+  assert.equal(lifecycle.session_id, 'session-evidence-rest');
 });
