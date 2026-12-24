@@ -56,6 +56,40 @@ test("Resident Manager separates import and export into their own People & Memor
     assert.ok(controller.includes("renderResidentExportSelection();"));
 });
 
+test("embedded Resident Manager lets the unified menu own vertical scrolling", () => {
+    const listStart = html.indexOf(".sidebar-menu-view-host .resident-manager-list {");
+    const listEnd = html.indexOf("}", listStart);
+    assert.ok(listStart >= 0 && listEnd > listStart,
+        "embedded Resident Manager has a dedicated scroll behavior");
+    const embeddedListStyles = html.slice(listStart, listEnd);
+    for (const declaration of [
+        "flex: 0 0 auto;",
+        "min-height: auto;",
+        "overflow: visible;",
+        "overscroll-behavior: auto;",
+    ]) {
+        assert.ok(embeddedListStyles.includes(declaration),
+            "embedded Resident Manager does not trap scrolling with " + declaration);
+    }
+
+    const menuPanelStart = html.indexOf(".sidebar-menu-panel {");
+    const menuPanelEnd = html.indexOf("}", menuPanelStart);
+    assert.ok(html.slice(menuPanelStart, menuPanelEnd).includes("overflow-y: auto;"),
+        "the unified menu panel receives vertical scrolling from the resident information area");
+});
+
+test("Resident Editor interactions do not dismiss the underlying administration menu", () => {
+    const pointerdownStart = controller.indexOf('document.addEventListener("pointerdown", event => {\n    if (sidebarMenu?.hidden');
+    const pointerdownEnd = controller.indexOf("\n});", pointerdownStart);
+    assert.ok(pointerdownStart >= 0 && pointerdownEnd > pointerdownStart,
+        "the administration menu has an outside-click guard");
+    const pointerdownHandler = controller.slice(pointerdownStart, pointerdownEnd);
+    assert.ok(pointerdownHandler.includes("editModal?.contains(event.target)"),
+        "interactions inside the Resident Editor are treated as part of the open administration flow");
+    assert.ok(controller.includes('const editModal = document.getElementById("editResidentModal");'));
+    assert.ok(controller.includes('editButton.addEventListener("click"'));
+});
+
 test("Tool Approvals opens as a standalone popup instead of an admin-menu page", () => {
     assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.buttonId === "toolApprovalsBtn"), false);
     assert.equal(html.includes('id="toolApprovalsBtn"'), false,
