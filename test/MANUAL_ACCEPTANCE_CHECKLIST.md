@@ -4,7 +4,8 @@ These checks are intentionally not part of `npm test` or GitHub Actions. They in
 
 ## Server WebUI presentation
 
-- Check the administration destination rail shows Workspace to human users and all four categories to the owner.
+- Check the outer rail leaves its main navigation area available and keeps one Administration hamburger button anchored at the bottom; on narrow layouts, check it stays at the far end of the horizontal rail.
+- Check the Administration button opens and closes the unified menu, and the Workspace, House, Operations, and People & Memory category tabs remain inside it with role-appropriate visibility.
 - Check the resident sidebar and workspace remain usable at desktop and narrow/mobile widths.
 - Check chat history scrolls independently while the composer stays anchored to the bottom of the visible workspace, including while the textarea expands.
 - Check the latest-message control stays just above the composer as its height changes.
