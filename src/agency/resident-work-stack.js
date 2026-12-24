@@ -1700,6 +1700,7 @@ export class ResidentWorkStack {
             title: intention.title,
             description: intention.description,
             next_action: intention.next_action,
+            source_ids: (intention.related_experience_ids || []).slice(-20),
             ...(intention.source_context || {}),
           };
           if (queuedIntention) {
