@@ -1270,8 +1270,8 @@ export class DatabaseStorage {
           ':charter': Object.hasOwn(next, 'charter') ? next.charter : existing.charter,
         });
       if (Object.hasOwn(next, 'name') && existing.office?.room_id) {
-        this.db.prepare('UPDATE rooms SET name = :name, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
-          .run({ ':id': existing.office.room_id, ':name': next.name + ' Office' });
+        this.db.prepare('UPDATE rooms SET name = :name, description = :description, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+          .run({ ':id': existing.office.room_id, ':name': next.name + ' Office', ':description': 'Private institutional office for the ' + next.name + ' role.' });
       }
       this.#recordRoleEvent({ roleId, eventType: 'role_updated', actorId, details: { fields: Object.keys(next) } });
       this.db.exec('COMMIT');

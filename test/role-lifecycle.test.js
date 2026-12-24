@@ -33,10 +33,6 @@ function createResident(server, name) {
   });
 }
 
-function ownerHeaders() {
-  return { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
-}
-
 async function request(baseUrl, path, { method = 'GET', body, apiKey = TEST_OWNER_API_KEY } = {}) {
   const response = await fetch(baseUrl + '/api/v1/' + path, {
     method,
