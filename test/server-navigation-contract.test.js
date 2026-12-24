@@ -34,8 +34,10 @@ test("built-in WebUI delegates category-tab keyboard movement to the shared navi
 });
 
 test("built-in administration menu starts with category tabs and omits the redundant heading block", () => {
-    const panelStart = html.indexOf('<div class="sidebar-menu-panel">');
-    const panelContent = html.slice(panelStart + '<div class="sidebar-menu-panel">'.length).trimStart();
+    const overlayStart = html.indexOf('<div class="sidebar-menu" id="sidebarMenu"');
+    const panelStart = html.indexOf('<div class="sidebar-menu-panel">', overlayStart);
+    const mainStart = html.indexOf('<main class="main"', panelStart);
+    const panelContent = html.slice(panelStart + '<div class="sidebar-menu-panel">'.length, mainStart).trimStart();
     const navigationStart = panelContent.indexOf('<nav class="sidebar-menu-navigation"');
     const closeButton = panelContent.indexOf('class="sidebar-menu-close"');
     const categoryTabs = panelContent.indexOf('class="sidebar-menu-category-tabs"');
