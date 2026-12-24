@@ -498,3 +498,187 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 font-size: .64rem;
             }
         }
+
+
+/* The built-in WebUI uses the same three-part frame as the standalone client:
+   primary destination rail, resident/context sidebar, and main workspace. */
+html, body {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.app {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.server-destination-rail {
+  display: flex;
+  flex: 0 0 76px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 7px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--house-surface, #1a1a1a);
+  border-right: 1px solid var(--house-border, #333);
+}
+.server-destination-button {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 7px 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--house-muted, #888);
+  font: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+.server-destination-button:hover {
+  background: var(--house-assistant-message, #303030);
+  color: var(--house-text, #eee);
+}
+.server-destination-button[aria-current="page"] {
+  border-color: var(--house-border, #444);
+  background: var(--house-bg, #101010);
+  color: var(--house-text, #eee);
+}
+.server-destination-button:focus-visible {
+  outline: 2px solid var(--house-primary, #4a90d9);
+  outline-offset: 2px;
+}
+.server-destination-mark {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  font-size: .8rem;
+  font-weight: 750;
+}
+.server-destination-label {
+  font-size: .68rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.server-destination-rail[hidden],
+.server-destination-button[hidden] {
+  display: none !important;
+}
+
+/* The transcript is the only scrolling surface in the chat workspace.
+   Keeping the composer outside that scroll region anchors it to the window. */
+.main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.house-workspace-panel {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.chat-container {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.input-area {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+/* Keep the resident palette scrollbar treatment on the actual scroll regions. */
+.chat-container,
+.resident-list,
+.server-destination-rail,
+.sidebar-menu-panel,
+.modal-content,
+.inference-usage-history {
+  scrollbar-width: thin;
+  scrollbar-color: var(--house-muted-track, var(--house-muted, #858b94)) transparent;
+}
+.chat-container::-webkit-scrollbar,
+.resident-list::-webkit-scrollbar,
+.server-destination-rail::-webkit-scrollbar,
+.sidebar-menu-panel::-webkit-scrollbar,
+.modal-content::-webkit-scrollbar,
+.inference-usage-history::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.chat-container::-webkit-scrollbar-track,
+.resident-list::-webkit-scrollbar-track,
+.server-destination-rail::-webkit-scrollbar-track,
+.sidebar-menu-panel::-webkit-scrollbar-track,
+.modal-content::-webkit-scrollbar-track,
+.inference-usage-history::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-container::-webkit-scrollbar-thumb,
+.resident-list::-webkit-scrollbar-thumb,
+.server-destination-rail::-webkit-scrollbar-thumb,
+.sidebar-menu-panel::-webkit-scrollbar-thumb,
+.modal-content::-webkit-scrollbar-thumb,
+.inference-usage-history::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--house-muted-track, var(--house-border, #3b4652));
+  background-clip: padding-box;
+}
+.chat-container::-webkit-scrollbar-thumb:hover,
+.resident-list::-webkit-scrollbar-thumb:hover,
+.server-destination-rail::-webkit-scrollbar-thumb:hover,
+.sidebar-menu-panel::-webkit-scrollbar-thumb:hover,
+.modal-content::-webkit-scrollbar-thumb:hover,
+.inference-usage-history::-webkit-scrollbar-thumb:hover {
+  background: var(--house-primary, #4a90d9);
+  background-clip: padding-box;
+}
+
+@media (max-width: 680px) {
+  .app {
+    flex-direction: column;
+  }
+  .server-destination-rail {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 5px;
+    padding: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--house-border, #333);
+  }
+  .server-destination-button {
+    flex: 0 0 76px;
+    min-height: 64px;
+  }
+}
+
