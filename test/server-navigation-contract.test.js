@@ -69,6 +69,35 @@ test("built-in administration menu starts with category tabs and omits the redun
     assert.ok(html.includes("padding-top: 6px;"), "mobile subcategory row has reduced vertical padding");
 });
 
+test("built-in administration menu keeps all three navigation rows sticky and stacked", () => {
+    const categoryTabsStart = html.indexOf(".sidebar-menu-category-tabs {");
+    const categoryTabsEnd = html.indexOf("}", categoryTabsStart);
+    const subtabsStart = html.indexOf(".sidebar-menu-subtabs {");
+    const subtabsEnd = html.indexOf("}", subtabsStart);
+    const pageHeaderStart = html.indexOf(".sidebar-menu-view-host .modal .modal-header {");
+    const pageHeaderEnd = html.indexOf("}", pageHeaderStart);
+    const menuCloseStart = html.indexOf(".sidebar-menu-close {");
+    const menuCloseEnd = html.indexOf("}", menuCloseStart);
+    const categoryTabsCss = html.slice(categoryTabsStart, categoryTabsEnd);
+    const subtabsCss = html.slice(subtabsStart, subtabsEnd);
+    const pageHeaderCss = html.slice(pageHeaderStart, pageHeaderEnd);
+    const menuCloseCss = html.slice(menuCloseStart, menuCloseEnd);
+
+    assert.ok(categoryTabsCss.includes("position: sticky;") && categoryTabsCss.includes("top: 0;"));
+    assert.ok(subtabsCss.includes("position: sticky;") &&
+        subtabsCss.includes("top: var(--sidebar-menu-category-sticky-height, 0px);"));
+    assert.ok(pageHeaderCss.includes("position: sticky;") &&
+        pageHeaderCss.includes("var(--sidebar-menu-category-sticky-height, 0px)") &&
+        pageHeaderCss.includes("var(--sidebar-menu-subtabs-sticky-height, 0px)"));
+    assert.ok(menuCloseCss.includes("position: sticky;"),
+        "the top-right menu close control stays alongside the category row");
+    assert.ok(controller.includes("function updateSidebarMenuStickyOffsets()"));
+    assert.ok(controller.includes("new ResizeObserver(updateSidebarMenuStickyOffsets)"));
+    assert.ok(controller.includes('setProperty("--sidebar-menu-category-sticky-height"'));
+    assert.ok(controller.includes('setProperty("--sidebar-menu-subtabs-sticky-height"'));
+    assert.ok(controller.includes("updateSidebarMenuStickyOffsets();"));
+});
+
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
     assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
     assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*40px/);
