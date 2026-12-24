@@ -3436,8 +3436,7 @@ export class HouseServer {
     if (method === 'GET' && pathname === '/src/ui/social-workspace.js') {
       try {
         const module = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'), 'utf-8'))
-          .replace('from "./date-time.js"', `from "./date-time.js?v=${await getUiClientVersion()}"`)
-          .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./date-time.js"', `from "./date-time.js?v=${await getUiClientVersion()}"`);
         return {
           statusCode: 200,
           headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -3478,6 +3477,7 @@ export class HouseServer {
           .replace('from "./human-interaction-lease.js"', 'from "./human-interaction-lease.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"');
         return {
           statusCode: 200,
