@@ -1,5 +1,13 @@
 # Changes
 
+## 2026-12-24 - Actor-scoped room discovery and metadata reads
+
+- Enforced authenticated actor scoping in the House API for room directory, room metadata, and room roster reads.
+- Owners can inspect room metadata and rosters for governance; active human and resident principals see only the Common Room, rooms they own, and rooms where they have current membership.
+- Role offices are discoverable only by the active holder and explicitly admitted members; ending an appointment removes the former holder's discoverability unless they retain independent membership.
+- Inaccessible room metadata and rosters return the same not-found result to avoid disclosing private room existence.
+- Kept room rosters limited to public actor identity; private resident prompts, state, memories, and runtime records remain excluded.
+
 ## 2026-12-24 - Durable House roles and appointments
 
 - Added House-owned role records with stable, case-insensitive unique slugs and immutable IDs.
