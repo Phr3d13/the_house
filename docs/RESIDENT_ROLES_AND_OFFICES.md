@@ -1,8 +1,12 @@
 # Resident Roles, Offices, and Operational Stewardship
 
-**Status: proposed product and architecture direction. The complete role, office, and autonomous Steward model described here is not yet implemented.**
+**Status: generic House-owned roles, private role-office provisioning, and resident appointment history are implemented. The Steward/Doctor charters, their operational authority model, confidential consultation workflow, and autonomous stewardship behavior remain proposed and are not implied by an appointment.**
 
 ## Purpose
+
+## Current implementation boundary
+
+House now stores durable generic role records, a stable private office for each role, and an append-only appointment history with one active holder per role. Owner-only APIs create, update, retire, appoint, and end assignments. An appointment grants the resident membership in that role's office and access to its shared conversations, including institutional history. It does not change model assignment, system prompt, private memories, Personal Space, general capabilities, tool grants, or access to other residents' private records. Previous independent office membership is restored when an appointment ends. Retired roles and their offices remain available as institutional records. No role-specific operational authority or Steward/Doctor behavior is activated by this foundation.
 
 House is intended to be a persistent environment in which residents can live and work together, not merely a collection of prompt/response agents. Residents retain their own identities and private spaces while taking on continuing responsibilities, collaborating in shared spaces, and independently deciding how to use their authorized attention.
 

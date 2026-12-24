@@ -4795,6 +4795,65 @@ export class HouseServer {
         }
       }
 
+
+      // Durable roles and appointments are owner-governed House records.
+      // Office membership is scoped to the role's private room and grants no
+      // resident capabilities or access to personal resident records.
+      {
+        const roleStatus = result => {
+          if (result.success) return 200;
+          if (result.code === 'OWNER_REQUIRED') return 403;
+          if (['ROLE_NOT_FOUND', 'RESIDENT_NOT_FOUND'].includes(result.code)) return 404;
+          if ([
+            'ROLE_SLUG_CONFLICT', 'ROLE_ALREADY_ASSIGNED', 'ROLE_HAS_ACTIVE_ASSIGNMENT',
+            'ROLE_RETIRED', 'ROLE_ASSIGNMENT_NOT_ACTIVE', 'ROLE_ASSIGNMENT_CONFLICT',
+          ].includes(result.code)) return 409;
+          return 400;
+        };
+        let match;
+        if (path === 'roles' && method === 'GET') {
+          const result = this.api.listRoles(principal, query);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        if (path === 'roles' && method === 'POST') {
+          const result = this.api.createRole(body || {}, principal);
+          return { statusCode: result.success ? 201 : roleStatus(result), body: result };
+        }
+        match = path.match(/^roles\/([^/]+)\/assignments\/current\/end$/);
+        if (match && method === 'POST') {
+          const result = this.api.endCurrentRoleAssignment(decodeURIComponent(match[1]), body || {}, principal);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        match = path.match(/^roles\/([^/]+)\/assignments$/);
+        if (match && method === 'GET') {
+          const result = this.api.listRoleAssignments(decodeURIComponent(match[1]), principal, query);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        if (match && method === 'POST') {
+          const result = this.api.assignResidentToRole(decodeURIComponent(match[1]), body || {}, principal);
+          return { statusCode: result.success ? (result.data.already_assigned ? 200 : 201) : roleStatus(result), body: result };
+        }
+        match = path.match(/^roles\/([^/]+)\/events$/);
+        if (match && method === 'GET') {
+          const result = this.api.listRoleEvents(decodeURIComponent(match[1]), principal, query);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        match = path.match(/^roles\/([^/]+)\/retire$/);
+        if (match && method === 'POST') {
+          const result = this.api.retireRole(decodeURIComponent(match[1]), principal);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        match = path.match(/^roles\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const result = this.api.getRole(decodeURIComponent(match[1]), principal);
+          return { statusCode: roleStatus(result), body: result };
+        }
+        if (match && method === 'PATCH') {
+          const result = this.api.updateRole(decodeURIComponent(match[1]), body || {}, principal);
+          return { statusCode: roleStatus(result), body: result };
+        }
+      }
+
       // Room invitation and membership lifecycle routes. A pending invite is
       // not membership and grants no room visibility until explicit acceptance.
       {

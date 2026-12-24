@@ -1,5 +1,14 @@
 # Changes
 
+## 2026-12-24 - Durable House roles and appointments
+
+- Added House-owned role records with stable, case-insensitive unique slugs and immutable IDs.
+- Provisioned one persistent private role office per role. Role offices cannot be deleted through ordinary room deletion.
+- Added owner-only role create/update/retire and appointment lifecycle APIs with retained assignment history and audit events.
+- Appointments add office membership only. They do not grant resident capabilities or access to personal memories, prompts, tools, model settings, or Personal Space.
+- Ending an appointment removes only its own office membership and restores any pre-existing independent membership. A deleted resident's active assignment is ended while its history remains.
+- Resident export/import schema compatibility now recognizes House schema 1.53.0; role and office records remain House-local and are not included in portable resident exports.
+
 ## 2026-12-08 - Assistant Response Persistence
 
 ### Problem

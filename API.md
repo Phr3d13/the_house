@@ -212,6 +212,23 @@ DELETE /api/v1/residents/{id}
 
 - `404 Not Found`: Resident not found
 
+
+### Roles and appointments (owner-only)
+
+Roles are durable House responsibilities, separate from resident identities, tasks, and projects. Each role has one private role-owned office. These endpoints require an authenticated House owner; human users and residents cannot enumerate or administer roles through this API.
+
+- GET /api/v1/roles?include_retired=true — list active roles (include retired records when requested).
+- POST /api/v1/roles — create a role with slug, name, and optional description and charter. Slugs are immutable and unique without regard to case.
+- GET /api/v1/roles/{id} — retrieve role details, its office reference, and its current assignment.
+- PATCH /api/v1/roles/{id} — update name, description, or charter; the slug and role identity remain stable.
+- POST /api/v1/roles/{id}/assignments — appoint an active resident using resident_id. A role can have only one current holder; a resident may hold multiple roles.
+- POST /api/v1/roles/{id}/assignments/current/end — end the current appointment, optionally recording a reason.
+- GET /api/v1/roles/{id}/assignments — inspect retained assignment history.
+- POST /api/v1/roles/{id}/retire — retire an unassigned role without deleting its office or institutional history.
+- GET /api/v1/roles/{id}/events — inspect role lifecycle audit events.
+
+An appointment provides access only to the role's private office. It does not grant resident capabilities, tool permissions, private memories, Personal Space, model settings, or access to another resident's records. Ending an appointment revokes only the membership added by that appointment and restores any membership that existed independently beforehand.
+
 ### Rooms
 
 #### Create Room

@@ -373,6 +373,7 @@ export class DatabaseStorage {
       // database lease on every startup. Unresolved legacy rooms are never
       // inferred from names, participants, or old resident membership rows.
       this.ensureCanonicalRooms();
+      this.ensureRoleOffices();
 
       // Safe only after exclusive process ownership has been established.
       const staleResidents = this.getStaleResidents(300);
@@ -1096,13 +1097,293 @@ export class DatabaseStorage {
     return { common_room: commonRoom, resident_rooms: residentRooms };
   }
 
+
+  // ==================== Durable Role and Appointment Operations ====================
+
+  #recordRoleEvent({ roleId, eventType, actorKind = 'owner', actorId, subjectResidentId = null, details = {} }) {
+    this.db.prepare('INSERT INTO house_role_events (id, role_id, event_type, actor_kind, actor_id, subject_resident_id, details, created_at) VALUES (:id, :role_id, :event_type, :actor_kind, :actor_id, :subject_resident_id, :details, CURRENT_TIMESTAMP)')
+      .run({
+        ':id': createId(), ':role_id': roleId, ':event_type': eventType,
+        ':actor_kind': actorKind, ':actor_id': actorId,
+        ':subject_resident_id': subjectResidentId, ':details': JSON.stringify(details),
+      });
+  }
+
+  isRoleOfficeRoom(roomId) {
+    if (typeof roomId !== 'string' || !roomId) return false;
+    return Boolean(this.db.prepare('SELECT 1 FROM house_role_offices WHERE room_id = :room_id').get({ ':room_id': roomId }));
+  }
+
+  getRoleOffice(roleId) {
+    const row = this.db.prepare('SELECT role_id, room_id, datetime(created_at) AS created_at FROM house_role_offices WHERE role_id = :role_id')
+      .get({ ':role_id': roleId });
+    return row ? { ...row, room: this.getRoom(row.room_id) } : null;
+  }
+
+  getCurrentRoleAssignment(roleId) {
+    return this.db.prepare('SELECT id, role_id, resident_id, assigned_by_kind, assigned_by_id, datetime(assigned_at) AS assigned_at FROM house_role_assignments WHERE role_id = :role_id AND ended_at IS NULL')
+      .get({ ':role_id': roleId }) || null;
+  }
+
+  getRoleAssignment(assignmentId) {
+    return this.db.prepare('SELECT id, role_id, resident_id, assigned_by_kind, assigned_by_id, datetime(assigned_at) AS assigned_at, datetime(ended_at) AS ended_at, ended_by_kind, ended_by_id, end_reason FROM house_role_assignments WHERE id = :id')
+      .get({ ':id': assignmentId }) || null;
+  }
+
+  getRole(roleId) {
+    const role = this.db.prepare('SELECT id, slug, name, description, charter, status, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at, datetime(retired_at) AS retired_at FROM house_roles WHERE id = :id')
+      .get({ ':id': roleId });
+    if (!role) return null;
+    return { ...role, office: this.getRoleOffice(roleId), current_assignment: this.getCurrentRoleAssignment(roleId) };
+  }
+
+  listRoles({ includeRetired = false } = {}) {
+    const rows = this.db.prepare('SELECT id FROM house_roles ' +
+      (includeRetired ? '' : "WHERE status = 'active' ") +
+      'ORDER BY name COLLATE NOCASE ASC, id ASC').all();
+    return rows.map(row => this.getRole(row.id));
+  }
+
+  listRoleAssignments(roleId, { limit = 100, offset = 0 } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Role assignment pagination is invalid');
+    }
+    return this.db.prepare('SELECT id, role_id, resident_id, assigned_by_kind, assigned_by_id, datetime(assigned_at) AS assigned_at, datetime(ended_at) AS ended_at, ended_by_kind, ended_by_id, end_reason FROM house_role_assignments WHERE role_id = :role_id ORDER BY assigned_at DESC, id DESC LIMIT :limit OFFSET :offset')
+      .all({ ':role_id': roleId, ':limit': limit, ':offset': offset });
+  }
+
+  listRoleEvents(roleId, { limit = 100, offset = 0 } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Role event pagination is invalid');
+    }
+    return this.db.prepare('SELECT id, role_id, event_type, actor_kind, actor_id, subject_resident_id, details, datetime(created_at) AS created_at FROM house_role_events WHERE role_id = :role_id ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset')
+      .all({ ':role_id': roleId, ':limit': limit, ':offset': offset })
+      .map(event => ({ ...event, details: JSON.parse(event.details) }));
+  }
+
+  ensureRoleOffices() {
+    const roles = this.db.prepare('SELECT id, name FROM house_roles ORDER BY created_at, id').all();
+    for (const role of roles) {
+      if (this.getRoleOffice(role.id)) continue;
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = this.db.prepare("SELECT id FROM rooms WHERE owner_kind = 'role' AND owner_id = :role_id AND type = 'private' ORDER BY created_at, rowid LIMIT 1")
+          .get({ ':role_id': role.id });
+        const roomId = existing?.id || createId();
+        if (!existing) {
+          this.db.prepare("INSERT INTO rooms (id, name, description, type, owner_kind, owner_id, created_at, updated_at) VALUES (:id, :name, :description, 'private', 'role', :role_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            .run({
+              ':id': roomId, ':name': role.name + ' Office',
+              ':description': 'Private institutional office for the ' + role.name + ' role.',
+              ':role_id': role.id,
+            });
+        }
+        this.db.prepare('INSERT INTO house_role_offices (role_id, room_id, created_at) VALUES (:role_id, :room_id, CURRENT_TIMESTAMP)')
+          .run({ ':role_id': role.id, ':room_id': roomId });
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    return this.db.prepare('SELECT COUNT(*) AS total FROM house_role_offices').get().total;
+  }
+
+  createRole(role) {
+    const id = role.id || createId();
+    const slug = typeof role.slug === 'string' ? role.slug.trim().toLowerCase() : '';
+    const name = typeof role.name === 'string' ? role.name.trim() : '';
+    const description = typeof role.description === 'string' ? role.description.trim() : '';
+    const charter = typeof role.charter === 'string' ? role.charter.trim() : '';
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 80) {
+      throw Object.assign(new TypeError('Role slug must contain lowercase letters, numbers, and single hyphen separators'), { code: 'INVALID_ROLE_SLUG' });
+    }
+    if (!name || name.length > 100) {
+      throw Object.assign(new TypeError('Role name is required and must be at most 100 characters'), { code: 'INVALID_ROLE_NAME' });
+    }
+    if (description.length > 1000 || charter.length > 20000) {
+      throw Object.assign(new RangeError('Role description or charter exceeds its size limit'), { code: 'ROLE_TEXT_TOO_LONG' });
+    }
+    const actorId = role.created_by_id || 'house-owner';
+    const roomId = createId();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("INSERT INTO house_roles (id, slug, name, description, charter, status, created_at, updated_at) VALUES (:id, :slug, :name, :description, :charter, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        .run({
+          ':id': id, ':slug': slug, ':name': name,
+          ':description': description || null, ':charter': charter || null,
+        });
+      this.db.prepare("INSERT INTO rooms (id, name, description, type, owner_kind, owner_id, created_at, updated_at) VALUES (:id, :name, :description, 'private', 'role', :role_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        .run({
+          ':id': roomId, ':name': name + ' Office',
+          ':description': 'Private institutional office for the ' + name + ' role.',
+          ':role_id': id,
+        });
+      this.db.prepare('INSERT INTO house_role_offices (role_id, room_id, created_at) VALUES (:role_id, :room_id, CURRENT_TIMESTAMP)')
+        .run({ ':role_id': id, ':room_id': roomId });
+      this.#recordRoleEvent({ roleId: id, eventType: 'role_created', actorId, details: { slug } });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE' || error?.errcode === 2067 ||
+          /UNIQUE constraint failed/i.test(error?.message || '')) {
+        throw Object.assign(new Error('A role with this slug already exists'), { code: 'ROLE_SLUG_CONFLICT' });
+      }
+      throw error;
+    }
+    return this.getRole(id);
+  }
+
+  updateRole(roleId, updates = {}, actorId = 'house-owner') {
+    const existing = this.getRole(roleId);
+    if (!existing) throw Object.assign(new Error('Role not found'), { code: 'ROLE_NOT_FOUND' });
+    if (existing.status !== 'active') throw Object.assign(new Error('A retired role cannot be edited'), { code: 'ROLE_RETIRED' });
+    const allowed = ['name', 'description', 'charter'];
+    const keys = Object.keys(updates);
+    if (!keys.length || keys.some(key => !allowed.includes(key))) {
+      throw Object.assign(new TypeError('Only name, description, and charter may be updated'), { code: 'INVALID_ROLE_UPDATE' });
+    }
+    const next = {};
+    for (const key of allowed) {
+      if (!Object.hasOwn(updates, key)) continue;
+      if (updates[key] !== null && typeof updates[key] !== 'string') {
+        throw Object.assign(new TypeError('Role ' + key + ' must be a string or null'), { code: 'INVALID_ROLE_UPDATE' });
+      }
+      const value = typeof updates[key] === 'string' ? updates[key].trim() : '';
+      const max = key === 'name' ? 100 : key === 'description' ? 1000 : 20000;
+      if ((key === 'name' && !value) || value.length > max) {
+        throw Object.assign(new TypeError('Role ' + key + ' is empty or exceeds its size limit'), { code: 'INVALID_ROLE_UPDATE' });
+      }
+      next[key] = value || null;
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('UPDATE house_roles SET name = :name, description = :description, charter = :charter, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+        .run({
+          ':id': roleId,
+          ':name': Object.hasOwn(next, 'name') ? next.name : existing.name,
+          ':description': Object.hasOwn(next, 'description') ? next.description : existing.description,
+          ':charter': Object.hasOwn(next, 'charter') ? next.charter : existing.charter,
+        });
+      if (Object.hasOwn(next, 'name') && existing.office?.room_id) {
+        this.db.prepare('UPDATE rooms SET name = :name, description = :description, updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+          .run({ ':id': existing.office.room_id, ':name': next.name + ' Office', ':description': 'Private institutional office for the ' + next.name + ' role.' });
+      }
+      this.#recordRoleEvent({ roleId, eventType: 'role_updated', actorId, details: { fields: Object.keys(next) } });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getRole(roleId);
+  }
+
+  retireRole(roleId, actorId = 'house-owner') {
+    const existing = this.getRole(roleId);
+    if (!existing) throw Object.assign(new Error('Role not found'), { code: 'ROLE_NOT_FOUND' });
+    if (existing.status === 'retired') return existing;
+    if (existing.current_assignment) {
+      throw Object.assign(new Error('End the current assignment before retiring this role'), { code: 'ROLE_HAS_ACTIVE_ASSIGNMENT' });
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare("UPDATE house_roles SET status = 'retired', retired_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND status = 'active'")
+        .run({ ':id': roleId });
+      this.#recordRoleEvent({ roleId, eventType: 'role_retired', actorId });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getRole(roleId);
+  }
+
+  assignResidentToRole(roleId, residentId, actorId = 'house-owner') {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.db.prepare('SELECT id, status FROM house_roles WHERE id = :id').get({ ':id': roleId });
+      if (!role) throw Object.assign(new Error('Role not found'), { code: 'ROLE_NOT_FOUND' });
+      if (role.status !== 'active') throw Object.assign(new Error('A retired role cannot receive an assignment'), { code: 'ROLE_RETIRED' });
+      const resident = this.getResident(residentId);
+      if (!resident || resident.status !== 'active') {
+        throw Object.assign(new Error('An active resident is required for a role assignment'), { code: 'RESIDENT_NOT_FOUND' });
+      }
+      const current = this.getCurrentRoleAssignment(roleId);
+      if (current) {
+        if (current.resident_id === residentId) {
+          this.db.exec('COMMIT');
+          return { assignment: current, already_assigned: true };
+        }
+        throw Object.assign(new Error('End the current role assignment before appointing another resident'), { code: 'ROLE_ALREADY_ASSIGNED' });
+      }
+      const office = this.db.prepare('SELECT room_id FROM house_role_offices WHERE role_id = :role_id').get({ ':role_id': roleId });
+      if (!office) throw Object.assign(new Error('Role office is unavailable'), { code: 'ROLE_OFFICE_UNAVAILABLE' });
+      const previous = this.getRoomMemberForActor(office.room_id, 'resident', residentId);
+      const assignmentId = createId();
+      this.db.prepare("INSERT INTO house_role_assignments (id, role_id, resident_id, assigned_by_kind, assigned_by_id, assigned_at, membership_was_present, previous_member_role, previous_history_access, previous_history_access_after_sequence, previous_member_joined_at) VALUES (:id, :role_id, :resident_id, 'owner', :actor_id, CURRENT_TIMESTAMP, :was_present, :previous_role, :previous_history, :previous_sequence, :previous_joined)")
+        .run({
+          ':id': assignmentId, ':role_id': roleId, ':resident_id': residentId, ':actor_id': actorId,
+          ':was_present': previous ? 1 : 0,
+          ':previous_role': previous?.role || null,
+          ':previous_history': previous?.history_access || null,
+          ':previous_sequence': previous?.history_access_after_sequence ?? null,
+          ':previous_joined': previous?.joined_at || null,
+        });
+      this.db.prepare("INSERT INTO house_room_members (room_id, member_kind, member_id, role, history_access, history_access_after_sequence, joined_at) VALUES (:room_id, 'resident', :resident_id, 'admin', 'all_history', NULL, CURRENT_TIMESTAMP) ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET role = 'admin', history_access = 'all_history', history_access_after_sequence = NULL")
+        .run({ ':room_id': office.room_id, ':resident_id': residentId });
+      this.db.exec('COMMIT');
+      return { assignment: this.getRoleAssignment(assignmentId), already_assigned: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  endCurrentRoleAssignment(roleId, actorId = 'house-owner', reason = null) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.db.prepare('SELECT id FROM house_roles WHERE id = :id').get({ ':id': roleId });
+      if (!role) throw Object.assign(new Error('Role not found'), { code: 'ROLE_NOT_FOUND' });
+      const assignment = this.db.prepare('SELECT * FROM house_role_assignments WHERE role_id = :role_id AND ended_at IS NULL')
+        .get({ ':role_id': roleId });
+      if (!assignment) throw Object.assign(new Error('The role has no active assignment'), { code: 'ROLE_ASSIGNMENT_NOT_ACTIVE' });
+      const office = this.db.prepare('SELECT room_id FROM house_role_offices WHERE role_id = :role_id').get({ ':role_id': roleId });
+      if (!office) throw Object.assign(new Error('Role office is unavailable'), { code: 'ROLE_OFFICE_UNAVAILABLE' });
+      const ended = this.db.prepare("UPDATE house_role_assignments SET ended_at = CURRENT_TIMESTAMP, ended_by_kind = 'owner', ended_by_id = :actor_id, end_reason = :reason WHERE id = :id AND ended_at IS NULL")
+        .run({ ':id': assignment.id, ':actor_id': actorId, ':reason': reason });
+      if (Number(ended.changes) !== 1) throw Object.assign(new Error('The role assignment changed during the request'), { code: 'ROLE_ASSIGNMENT_CONFLICT' });
+      if (assignment.membership_was_present === 1) {
+        this.db.prepare("INSERT INTO house_room_members (room_id, member_kind, member_id, role, history_access, history_access_after_sequence, joined_at) VALUES (:room_id, 'resident', :resident_id, :member_role, :history_access, :sequence, :joined_at) ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET role = excluded.role, history_access = excluded.history_access, history_access_after_sequence = excluded.history_access_after_sequence, joined_at = excluded.joined_at")
+          .run({
+            ':room_id': office.room_id, ':resident_id': assignment.resident_id,
+            ':member_role': assignment.previous_member_role,
+            ':history_access': assignment.previous_history_access,
+            ':sequence': assignment.previous_history_access_after_sequence,
+            ':joined_at': assignment.previous_member_joined_at || assignment.assigned_at,
+          });
+      } else {
+        this.db.prepare("DELETE FROM house_room_members WHERE room_id = :room_id AND member_kind = 'resident' AND member_id = :resident_id")
+          .run({ ':room_id': office.room_id, ':resident_id': assignment.resident_id });
+      }
+      this.db.exec('COMMIT');
+      return this.getRoleAssignment(assignment.id);
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   createRoom(room) {
     const { id, name, type, description } = room;
     const ownerKind = room.owner_kind || 'house';
     const ownerId = room.owner_id ?? (ownerKind === 'house' ? 'house-owner' : null);
     if (!['house', 'user', 'resident'].includes(ownerKind)) {
       throw new TypeError(ownerKind === 'role'
-        ? 'Role-owned rooms are unavailable until durable role records exist'
+        ? 'Role-owned rooms are provisioned only through the role lifecycle'
         : 'Room owner kind must be house, user, or resident');
     }
     if (ownerKind === 'house' && ownerId !== 'house-owner') throw new TypeError('House-owned rooms must use the canonical House owner');
@@ -1162,7 +1443,7 @@ export class DatabaseStorage {
    */
   deleteRoom(id) {
     const existing = this.getRoom(id);
-    if (!existing || this.isCanonicalRoom(id)) return false;
+    if (!existing || this.isCanonicalRoom(id) || this.isRoleOfficeRoom(id)) return false;
     this.db.prepare('DELETE FROM rooms WHERE id = :id').run({ ':id': id });
     return true;
   }
@@ -1698,7 +1979,30 @@ export class DatabaseStorage {
     `).get({
       ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
     });
-    return Boolean(explicit) || (participantKind === 'resident' && conversation.resident_id === participantId);
+    // A current appointment is institutional participation in conversations
+    // held by that role's office. A pre-existing pending/declined participant
+    // record is respected and is never overridden by role assignment.
+    const roleOfficeAssignment = participantKind === 'resident' && conversation.room_id &&
+      this.db.prepare(`
+        SELECT 1
+        FROM house_role_assignments assignment
+        JOIN house_role_offices office ON office.role_id = assignment.role_id
+        WHERE assignment.resident_id = :resident_id
+          AND assignment.ended_at IS NULL
+          AND office.room_id = :room_id
+          AND NOT EXISTS (
+            SELECT 1 FROM house_conversation_participants prior
+            WHERE prior.conversation_id = :conversation_id
+              AND prior.participant_kind = 'resident'
+              AND prior.participant_id = :resident_id
+          )
+      `).get({
+        ':conversation_id': conversationId,
+        ':room_id': conversation.room_id,
+        ':resident_id': participantId,
+      });
+    return Boolean(explicit) || Boolean(roleOfficeAssignment) ||
+      (participantKind === 'resident' && conversation.resident_id === participantId);
   }
 
   isResidentAuthorizedForConversation(residentId, conversationId) {
@@ -1716,7 +2020,23 @@ export class DatabaseStorage {
         END AS display_name
       FROM house_conversation_participants p
       WHERE p.conversation_id = :conversation_id
-      ORDER BY p.joined_at, p.participant_kind, p.participant_id
+      UNION ALL
+      SELECT 'resident' AS participant_kind, assignment.resident_id AS participant_id,
+        'member' AS role, 'accepted' AS status,
+        datetime(assignment.assigned_at) AS joined_at, NULL AS last_read_at,
+        resident.name AS display_name
+      FROM house_role_assignments assignment
+      JOIN house_role_offices office ON office.role_id = assignment.role_id
+      JOIN conversations conversation ON conversation.room_id = office.room_id
+      JOIN residents resident ON resident.id = assignment.resident_id
+      WHERE conversation.id = :conversation_id AND assignment.ended_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM house_conversation_participants existing
+          WHERE existing.conversation_id = :conversation_id
+            AND existing.participant_kind = 'resident'
+            AND existing.participant_id = assignment.resident_id
+        )
+      ORDER BY joined_at, participant_kind, participant_id
     `).all({ ':conversation_id': conversationId });
   }
 
@@ -2024,7 +2344,16 @@ export class DatabaseStorage {
     const rows = this.db.prepare(
       `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations
-       WHERE resident_id = :resident_id
+       WHERE (
+           resident_id = :resident_id
+           OR EXISTS (
+             SELECT 1 FROM house_role_assignments assignment
+             JOIN house_role_offices office ON office.role_id = assignment.role_id
+             WHERE assignment.resident_id = :resident_id
+               AND assignment.ended_at IS NULL
+               AND office.room_id = conversations.room_id
+           )
+         )
          AND (:include_autonomy = 1 OR kind = 'chat')
          AND (
            room_id IS NULL
@@ -2112,6 +2441,7 @@ export class DatabaseStorage {
 
   removeRoomMemberForActor(roomId, memberKind, memberId) {
     if (!['user', 'resident'].includes(memberKind)) return false;
+    if (memberKind === 'resident' && this.db.prepare('SELECT 1 FROM house_role_assignments assignment JOIN house_role_offices office ON office.role_id = assignment.role_id WHERE office.room_id = :room_id AND assignment.resident_id = :resident_id AND assignment.ended_at IS NULL').get({ ':room_id': roomId, ':resident_id': memberId })) return false;
     const result = this.db.prepare(`DELETE FROM house_room_members
       WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
       .run({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId });
