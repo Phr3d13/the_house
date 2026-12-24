@@ -145,6 +145,13 @@ test('server serves and fingerprints every imported browser helper module', () =
   assert.match(clientSource, /from "\.\/host-resource-status\.js"/);
 });
 
+test('server serves and fingerprints the shared dialog-focus browser module', () => {
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/dialog-focus\.js'\)/);
+  assert.match(serverSource, /pathname === '\/src\/ui\/dialog-focus\.js'/);
+  assert.match(serverSource, /dialog-focus\.js\?v=/);
+  assert.match(clientSource, /from "\.\/dialog-focus\.js"/);
+});
+
 test('server serves and fingerprints the shared design-system stylesheet', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('href="/src/ui/design-system.css"'));
