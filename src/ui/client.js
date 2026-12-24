@@ -10,6 +10,7 @@ import { mergeModelCatalogs } from "./model-catalog.js";
 import { getBrowserTimeZone, setHouseUiTimeZone, formatHouseUiDateTime, formatHouseUiDate, formatHouseUiTime, parseHouseUiTimestamp } from "./date-time.js";
 import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "./work-recovery-counts.js";
 import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable, resolveNextNavigationEntryId } from "./navigation-model.js";
+import { createDialogFocusManager } from "./dialog-focus.js";
 
 /**
  * The House Client
@@ -174,24 +175,6 @@ function setAccessRole(role) {
 const sidebarMenuToggle = document.getElementById("sidebarMenuToggle");
 const sidebarMenu = document.getElementById("sidebarMenu");
 
-function getSidebarMenuFocusableActions() {
-    if (!sidebarMenu) return [];
-    const selector = [
-        "button:not(:disabled)",
-        "a[href]",
-        "input:not(:disabled):not([type='hidden'])",
-        "select:not(:disabled)",
-        "textarea:not(:disabled)",
-        "[tabindex]:not([tabindex='-1'])",
-    ].join(", ");
-    return [...sidebarMenu.querySelectorAll(selector)].filter(element =>
-        !element.hidden &&
-        !element.closest("[hidden], [inert], [aria-hidden='true']") &&
-        element.tabIndex >= 0 &&
-        element.getClientRects().length > 0
-    );
-}
-
 function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     if (!sidebarMenu || !sidebarMenuToggle) return;
     const expanded = Boolean(open) && !sidebarMenuToggle.hidden;
@@ -199,25 +182,24 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
     sidebarMenu.setAttribute("aria-hidden", String(!expanded));
     sidebarMenuToggle.setAttribute("aria-expanded", String(expanded));
     if (!expanded) {
+        sidebarMenuFocusManager.deactivate({ restoreFocus: restoreFocus && !sidebarMenuToggle.hidden });
         clearSidebarMenuDestination();
         setSocialMenuOpen(false);
+    } else {
+        sidebarMenuFocusManager.activate();
     }
     const label = expanded ? "Close navigation menu" : "Open navigation menu";
     sidebarMenuToggle.setAttribute("aria-label", label);
     sidebarMenuToggle.title = label;
-    if (expanded) {
-        requestAnimationFrame(() => {
-            if (sidebarMenu.hidden) return;
-            getSidebarMenuFocusableActions()[0]?.focus();
-        });
-    } else if (restoreFocus && !sidebarMenuToggle.hidden) {
-        sidebarMenuToggle.focus();
-    }
 }
 
 function closeSidebarMenu(options) {
     setSidebarMenuOpen(false, options);
 }
+
+const sidebarMenuFocusManager = createDialogFocusManager(sidebarMenu, {
+    onEscape: () => closeSidebarMenu({ restoreFocus: true }),
+});
 
 sidebarMenuToggle?.addEventListener("click", () => {
     const expanded = sidebarMenuToggle.getAttribute("aria-expanded") === "true";
@@ -315,41 +297,19 @@ document.addEventListener("pointerdown", event => {
     closeSidebarMenu();
 });
 
-document.addEventListener("keydown", event => {
-    if (sidebarMenu?.hidden) return;
-    if (event.key === "Escape") {
-        closeSidebarMenu({ restoreFocus: true });
-        return;
-    }
-    if (event.key !== "Tab") return;
-    const actions = getSidebarMenuFocusableActions();
-    if (!actions.length) {
-        event.preventDefault();
-        return;
-    }
-    const first = actions[0];
-    const last = actions[actions.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !sidebarMenu.contains(document.activeElement))) {
-        event.preventDefault();
-        last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-    }
-});
-
 const ownerLoginModal = document.getElementById("ownerLoginModal");
 const ownerLoginForm = document.getElementById("ownerLoginForm");
 const ownerApiKeyInput = document.getElementById("ownerApiKey");
 const ownerLoginError = document.getElementById("ownerLoginError");
 const ownerLoginSubmit = document.getElementById("ownerLoginSubmit");
+const ownerLoginDialogFocus = createDialogFocusManager(ownerLoginModal);
 
 function requestOwnerLogin() {
     if (!ownerLoginInProgress) {
         ownerLoginInProgress = new Promise(resolve => { resolveOwnerLogin = resolve; });
         ownerLoginError.textContent = "";
         ownerLoginModal.classList.remove("hidden");
-        requestAnimationFrame(() => ownerApiKeyInput.focus());
+        ownerLoginDialogFocus.activate({ initialFocus: ownerApiKeyInput });
     }
     return ownerLoginInProgress;
 }
@@ -381,6 +341,7 @@ ownerLoginForm?.addEventListener("submit", async event => {
         if (currentAccessRole === "user") await loadUserTimeZone();
         ownerLoginError.textContent = "";
         ownerLoginModal.classList.add("hidden");
+        ownerLoginDialogFocus.deactivate();
         const resolve = resolveOwnerLogin;
         resolveOwnerLogin = null;
         if (resolve) resolve(true);
