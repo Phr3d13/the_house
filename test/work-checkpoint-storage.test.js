@@ -562,7 +562,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the new room-domain migration before simulating the older schema.
+  // Rewind room invitations before reverting typed room ownership.
+  const invitationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.50.0');
+  storage.db.exec(invitationMigration.down);
+  storage.db.exec('ALTER TABLE house_room_members DROP COLUMN history_access;');
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.50.0');
+
   const typedRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.49.0');
   storage.db.exec(typedRoomMigration.down);
   storage.db.exec('ALTER TABLE rooms DROP COLUMN owner_id; ALTER TABLE rooms DROP COLUMN owner_kind;');
@@ -1062,7 +1067,12 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the new room-domain migration before simulating the older schema.
+  // Rewind room invitations before reverting typed room ownership.
+  const invitationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.50.0');
+  storage.db.exec(invitationMigration.down);
+  storage.db.exec('ALTER TABLE house_room_members DROP COLUMN history_access;');
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.50.0');
+
   const typedRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.49.0');
   storage.db.exec(typedRoomMigration.down);
   storage.db.exec('ALTER TABLE rooms DROP COLUMN owner_id; ALTER TABLE rooms DROP COLUMN owner_kind;');

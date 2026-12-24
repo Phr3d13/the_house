@@ -1322,6 +1322,13 @@ export class HouseServer {
               (path === 'rooms' && ['GET', 'POST'].includes(req.method)) ||
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
+              /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
+              /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
+              /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
+              /^rooms\/[^/]+\/membership-events$/.test(path) && req.method === 'GET' ||
+              (path === 'room-invitations' && req.method === 'GET') ||
+              /^room-invitations\/[^/]+\/(accept|decline)$/.test(path) && req.method === 'POST' ||
+              /^room-invitations\/[^/]+$/.test(path) && req.method === 'DELETE' ||
               (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
@@ -4728,6 +4735,56 @@ export class HouseServer {
         match = path.match(/^residents\/([^/]+)\/checkpoints\/([^/]+)$/);
         if (match && method === 'PATCH') {
           return { statusCode: 200, body: this.api.updateWorkCheckpoint(match[1], match[2], body) };
+        }
+      }
+
+      // Room invitation and membership lifecycle routes. A pending invite is
+      // not membership and grants no room visibility until explicit acceptance.
+      {
+        let match = path.match(/^rooms\/([^/]+)\/invitations$/);
+        if (match && method === 'POST') {
+          const result = this.api.createRoomInvitation(match[1], body || {}, principal);
+          const statusCode = result.success ? 201
+            : result.code === 'ROOM_NOT_FOUND' ? 404
+              : result.code === 'ROOM_MANAGE_REQUIRED' ? 403
+                : ['ALREADY_MEMBER', 'INVITATION_PENDING'].includes(result.code) ? 409 : 400;
+          return { statusCode, body: result };
+        }
+        if (path === 'room-invitations' && method === 'GET') {
+          return { statusCode: 200, body: this.api.listRoomInvitations(principal) };
+        }
+        match = path.match(/^room-invitations\/([^/]+)\/(accept|decline)$/);
+        if (match && method === 'POST') {
+          const result = this.api.respondToRoomInvitation(match[1], match[2], principal);
+          const statusCode = result.success ? 200
+            : result.code === 'INVITATION_EXPIRED' ? 410
+              : result.code === 'INVITATION_NOT_PENDING' ? 409 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^room-invitations\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          const result = this.api.withdrawRoomInvitation(match[1], principal);
+          const statusCode = result.success ? 200
+            : result.code === 'INVITATION_NOT_PENDING' ? 409 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^rooms\/([^/]+)\/membership$/);
+        if (match && method === 'DELETE') {
+          const result = this.api.leaveRoomMembership(match[1], principal);
+          const statusCode = result.success ? 200
+            : result.code === 'ROOM_OWNER_CANNOT_LEAVE' ? 409 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^rooms\/([^/]+)\/members\/(user|resident)\/([^/]+)$/);
+        if (match && method === 'DELETE') {
+          const result = this.api.removeRoomMember(match[1], match[2], decodeURIComponent(match[3]), principal);
+          const statusCode = result.success ? 200 : result.code === 'ROOM_OWNER_CANNOT_LEAVE' ? 409 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^rooms\/([^/]+)\/membership-events$/);
+        if (match && method === 'GET') {
+          const result = this.api.listRoomMembershipEvents(match[1], principal, query);
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 

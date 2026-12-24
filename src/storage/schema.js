@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.49.0';
+export const SCHEMA_VERSION = '1.50.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2081,13 +2081,78 @@ export const DATABASE_MIGRATIONS = [
       -- SQLite owner columns are intentionally retained during downgrade.
     `,
   },
+
+  {
+    version: '1.50.0',
+    transactional: true,
+    up: `
+      ALTER TABLE house_room_members ADD COLUMN history_access TEXT NOT NULL DEFAULT 'all_history'
+        CHECK(history_access IN ('from_acceptance','all_history'));
+      CREATE TABLE house_room_invitations (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        inviter_kind TEXT NOT NULL CHECK(inviter_kind IN ('user','resident')),
+        inviter_id TEXT NOT NULL,
+        invitee_kind TEXT NOT NULL CHECK(invitee_kind IN ('user','resident')),
+        invitee_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','accepted','declined','withdrawn','revoked','expired','cancelled')),
+        history_access TEXT NOT NULL DEFAULT 'from_acceptance'
+          CHECK(history_access IN ('from_acceptance','all_history')),
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        responded_at TEXT,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        CHECK(inviter_kind <> invitee_kind OR inviter_id <> invitee_id)
+      );
+      CREATE UNIQUE INDEX idx_house_room_invitations_pending_unique
+        ON house_room_invitations(room_id, invitee_kind, invitee_id) WHERE status = 'pending';
+      CREATE INDEX idx_house_room_invitations_inbox
+        ON house_room_invitations(invitee_kind, invitee_id, status, created_at);
+      CREATE INDEX idx_house_room_invitations_room
+        ON house_room_invitations(room_id, status, created_at);
+      CREATE TABLE house_room_membership_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        invitation_id TEXT,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'invitation_created','invitation_accepted','invitation_declined',
+          'invitation_withdrawn','invitation_expired','invitation_cancelled',
+          'member_left','member_removed'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident','owner','system')),
+        actor_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind IN ('user','resident')),
+        subject_id TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (invitation_id) REFERENCES house_room_invitations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_room_membership_events_room
+        ON house_room_membership_events(room_id, created_at, id);
+      CREATE INDEX idx_house_room_membership_events_subject
+        ON house_room_membership_events(subject_kind, subject_id, created_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_room_membership_events_subject;
+      DROP INDEX IF EXISTS idx_house_room_membership_events_room;
+      DROP TABLE IF EXISTS house_room_membership_events;
+      DROP INDEX IF EXISTS idx_house_room_invitations_room;
+      DROP INDEX IF EXISTS idx_house_room_invitations_inbox;
+      DROP INDEX IF EXISTS idx_house_room_invitations_pending_unique;
+      DROP TABLE IF EXISTS house_room_invitations;
+    `,
+  },
+
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.49.0',
+      version: '1.50.0',
     },
   },
 ];
