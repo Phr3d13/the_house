@@ -193,6 +193,7 @@ function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
         setSocialMenuOpen(false);
     } else {
         sidebarMenuFocusManager.activate();
+        updateSidebarMenuStickyOffsets();
     }
     updateHouseAdminMenuButtonState();
 }
@@ -212,6 +213,29 @@ houseAdminMenuButton?.addEventListener("click", () => {
 
 const sidebarMenuCategoryTabs = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-category]") || [])];
 const sidebarMenuCategoryPanels = [...(sidebarMenu?.querySelectorAll("[data-sidebar-menu-panel]") || [])];
+const sidebarMenuPanel = sidebarMenu?.querySelector(".sidebar-menu-panel");
+const sidebarMenuCategoryTabsContainer = sidebarMenu?.querySelector(".sidebar-menu-category-tabs");
+
+function updateSidebarMenuStickyOffsets() {
+    if (!sidebarMenuPanel) return;
+    const categoryHeight = sidebarMenuCategoryTabsContainer?.getBoundingClientRect().height || 0;
+    const activePanel = sidebarMenuCategoryPanels.find(panel => !panel.hidden);
+    const subtabs = activePanel?.querySelector(".sidebar-menu-subtabs");
+    const subtabsHeight = subtabs && !subtabs.hidden
+        ? subtabs.getBoundingClientRect().height
+        : 0;
+    sidebarMenuPanel.style.setProperty("--sidebar-menu-category-sticky-height", categoryHeight + "px");
+    sidebarMenuPanel.style.setProperty("--sidebar-menu-subtabs-sticky-height", subtabsHeight + "px");
+}
+
+const sidebarMenuStickyResizeObserver = typeof ResizeObserver === "function" && sidebarMenuPanel
+    ? new ResizeObserver(updateSidebarMenuStickyOffsets)
+    : null;
+if (sidebarMenuCategoryTabsContainer) sidebarMenuStickyResizeObserver?.observe(sidebarMenuCategoryTabsContainer);
+for (const panel of sidebarMenuCategoryPanels) {
+    const subtabs = panel.querySelector(".sidebar-menu-subtabs");
+    if (subtabs) sidebarMenuStickyResizeObserver?.observe(subtabs);
+}
 
 function setSidebarMenuCategory(category) {
     const categoryEntry = SERVER_NAVIGATION_CATEGORIES.find(entry => entry.id === category);
@@ -231,6 +255,7 @@ function setSidebarMenuCategory(category) {
     for (const panel of sidebarMenuCategoryPanels) {
         panel.hidden = panel.dataset.sidebarMenuPanel !== category;
     }
+    updateSidebarMenuStickyOffsets();
     return true;
 }
 
