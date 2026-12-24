@@ -4912,6 +4912,155 @@ export class HouseAPI {
     return { success: true, data: messages, timestamp: new Date().toISOString() };
   }
 
+
+  // ==================== House Role and Appointment API ====================
+
+  listRoles(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to manage roles', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: this.storage.listRoles({ includeRetired: query.include_retired === true || query.include_retired === 'true' }),
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: 'ROLE_LIST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  getRole(roleId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to manage roles', timestamp };
+    }
+    const role = this.storage.getRole(roleId);
+    return role
+      ? { success: true, data: role, timestamp }
+      : { success: false, code: 'ROLE_NOT_FOUND', error: 'Role not found', timestamp };
+  }
+
+  createRole(body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to create roles', timestamp };
+    }
+    try {
+      const data = this.storage.createRole({
+        id: createId(),
+        slug: body.slug,
+        name: body.name,
+        description: body.description,
+        charter: body.charter,
+        created_by_id: principal.subjectId,
+      });
+      return { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'INVALID_ROLE', error: error.message, timestamp };
+    }
+  }
+
+  updateRole(roleId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to update roles', timestamp };
+    }
+    try {
+      const data = this.storage.updateRole(roleId, body, principal.subjectId);
+      return { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'INVALID_ROLE_UPDATE', error: error.message, timestamp };
+    }
+  }
+
+  retireRole(roleId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to retire roles', timestamp };
+    }
+    try {
+      return { success: true, data: this.storage.retireRole(roleId, principal.subjectId), timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'ROLE_RETIRE_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listRoleAssignments(roleId, principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to inspect role assignments', timestamp };
+    }
+    try {
+      const data = this.storage.listRoleAssignments(roleId, {
+        limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+        offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+      });
+      return data === null
+        ? { success: false, code: 'ROLE_NOT_FOUND', error: 'Role not found', timestamp }
+        : { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: 'INVALID_ROLE_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  assignResidentToRole(roleId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to appoint residents', timestamp };
+    }
+    if (typeof body.resident_id !== 'string' || !body.resident_id.trim()) {
+      return { success: false, code: 'INVALID_ROLE_ASSIGNMENT', error: 'A resident_id is required', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: this.storage.assignResidentToRole(roleId, body.resident_id.trim(), principal.subjectId),
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: error.code || 'ROLE_ASSIGNMENT_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  endCurrentRoleAssignment(roleId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to end role assignments', timestamp };
+    }
+    if (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.trim().length > 1000)) {
+      return { success: false, code: 'INVALID_ROLE_ASSIGNMENT', error: 'Assignment end reason must be a string of at most 1000 characters', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: this.storage.endCurrentRoleAssignment(roleId, principal.subjectId, body.reason?.trim() || null),
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: error.code || 'ROLE_ASSIGNMENT_END_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listRoleEvents(roleId, principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to inspect role history', timestamp };
+    }
+    try {
+      const data = this.storage.listRoleEvents(roleId, {
+        limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+        offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+      });
+      return data === null
+        ? { success: false, code: 'ROLE_NOT_FOUND', error: 'Role not found', timestamp }
+        : { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: 'INVALID_ROLE_QUERY', error: error.message, timestamp };
+    }
+  }
+
   // ==================== Room API ====================
 
   /**
