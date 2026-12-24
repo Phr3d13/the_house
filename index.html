@@ -1815,7 +1815,6 @@ html, body { height: 100%; min-height: 0; }
                             <div class="sidebar-menu-subtabs" aria-label="Operations entries">
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="terminalConfiguratorBtn" type="button" data-sidebar-menu-entry="terminalConfiguratorBtn">Terminal Configurator</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="toolProposalsBtn" type="button" data-sidebar-menu-entry="toolProposalsBtn">Tool Proposals</button>
-                                <button class="btn btn-secondary sidebar-menu-subtab" id="toolApprovalsBtn" type="button" data-sidebar-menu-entry="toolApprovalsBtn">Tool Approvals</button>
                             </div>
                             <div class="sidebar-menu-view-host" data-sidebar-menu-view-host="operations"></div>
                         </section>
@@ -1977,9 +1976,9 @@ html, body { height: 100%; min-height: 0; }
             <div class="capability-status" id="toolProposalsStatus" role="status" aria-live="polite"></div>
         </div>
     </div>
-    <div class="modal hidden" id="toolApprovalsModal">
+    <div class="modal hidden" id="toolApprovalsModal" role="dialog" aria-modal="true" aria-labelledby="toolApprovalsTitle">
         <div class="modal-content" style="width:760px;max-height:85vh;overflow:auto">
-            <div class="modal-header"><h2 class="modal-title">Resident Tool Requests</h2><button class="close-btn" id="closeToolApprovalsBtn">&times;</button></div>
+            <div class="modal-header"><h2 class="modal-title" id="toolApprovalsTitle">Resident Tool Requests</h2><button class="close-btn" id="closeToolApprovalsBtn" type="button" aria-label="Close resident tool requests">&times;</button></div>
             <p style="color:#999;font-size:0.85rem;line-height:1.5;margin-bottom:16px">Each approval applies once to the exact invocation shown. Denied, expired, or unanswered requests are not executed. There is no standing approval.</p>
             <div id="toolApprovalsList" class="capability-list" aria-live="polite"><span style="color:#888">Loading pending requests…</span></div>
             <div class="capability-status" id="toolApprovalsStatus" role="status" aria-live="polite"></div>

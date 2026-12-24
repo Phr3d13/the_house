@@ -20,6 +20,25 @@ test("built-in WebUI markup contains every destination declared by its navigatio
     }
 });
 
+test("Tool Approvals opens as a standalone popup instead of an admin-menu page", () => {
+    assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.buttonId === "toolApprovalsBtn"), false);
+    assert.equal(html.includes('id="toolApprovalsBtn"'), false,
+        "Tool Approvals is not presented as an Operations subtab");
+
+    const modalStart = html.indexOf('<div class="modal hidden" id="toolApprovalsModal"');
+    const mainEnd = html.indexOf("</main>", html.indexOf('<main class="main" id="mainContent"'));
+    assert.ok(modalStart > mainEnd, "the popup stays outside the admin navigation and workspace content");
+    const modalOpening = html.slice(modalStart, html.indexOf(">", modalStart) + 1);
+    assert.ok(modalOpening.includes('role="dialog"') && modalOpening.includes('aria-modal="true"'));
+    assert.ok(modalOpening.includes('aria-labelledby="toolApprovalsTitle"'));
+
+    assert.ok(controller.includes("const toolApprovalDialogFocus = createDialogFocusManager(toolApprovalsModal"));
+    assert.ok(controller.includes("function openToolApprovals()"));
+    assert.ok(controller.includes("openToolApprovals();"));
+    assert.ok(!controller.includes('activateSidebarMenuDestination("toolApprovalsBtn"'));
+    assert.ok(!controller.includes('const toolApprovalsBtn = document.getElementById("toolApprovalsBtn")'));
+});
+
 test("built-in WebUI controller consumes the navigation model rather than duplicating destination lists", () => {
     assert.ok(controller.includes('from "./navigation-model.js"'));
     assert.ok(controller.includes("const sidebarMenuDestinationConfig = SERVER_ADMIN_DESTINATIONS;"));
