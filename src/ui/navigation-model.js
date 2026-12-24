@@ -29,7 +29,7 @@ export const SERVER_ADMIN_DESTINATIONS = freezeEntries([
 
 export const SERVER_OWNER_ONLY_ELEMENT_IDS = Object.freeze([
     ...SERVER_ADMIN_DESTINATIONS.map(entry => entry.buttonId),
-    "addResidentBtn",
+    "addResidentBtn", "houseAdminMenuButton",
     "hostResourceStatus", "hostResourceStatusToggle", "inferenceUsagePanel",
     "houseEventStreamStatus", "doctorReportNotifications",
 ]);
