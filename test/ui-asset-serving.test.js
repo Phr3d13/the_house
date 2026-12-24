@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HouseServer } from './helpers/server.js';
 
 const serverSource = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
 const clientSource = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
@@ -192,4 +195,35 @@ test('server serves and fingerprints the shared design-system stylesheet', async
   assert.ok(serverSource.includes('design-system.css?v='));
   assert.ok(designSystemCss.includes('--house-bg'));
   assert.ok(designSystemCss.includes('prefers-reduced-motion: reduce'));
+});
+
+
+async function startIsolatedAssetServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-ui-assets-'));
+  const server = new HouseServer({ dataDir: directory });
+  server.port = 0;
+  server.initialize = async function initializeUiAssetTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return baseUrl;
+}
+
+test('server returns the shared design-system stylesheet as raw CSS text', async t => {
+  const baseUrl = await startIsolatedAssetServer(t);
+  const response = await fetch(`${baseUrl}/src/ui/design-system.css?v=asset-test`);
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /^text\\/css\\s*;/);
+  assert.equal(await response.text(), designSystemCss,
+    'the served stylesheet must match the source file, not a JSON-encoded string');
 });
