@@ -1509,6 +1509,10 @@ const terminalHudPreview = document.getElementById("terminalHudPreview");
 const terminalHudStatus = document.getElementById("terminalHudStatus");
 const residentManagerBtn = document.getElementById("residentManagerBtn");
 const residentManagerModal = document.getElementById("residentManagerModal");
+const residentImportBtn = document.getElementById("residentImportBtn");
+const residentImportModal = document.getElementById("residentImportModal");
+const residentExportBtn = document.getElementById("residentExportBtn");
+const residentExportModal = document.getElementById("residentExportModal");
 const residentManagerList = document.getElementById("residentManagerList");
 const residentManagerStatus = document.getElementById("residentManagerStatus");
 const residentManagerSearch = document.getElementById("residentManagerSearch");
@@ -4030,7 +4034,24 @@ async function openResidentManager() {
     renderResidentManager();
     await fetchResidents({ quiet: true });
     renderResidentManager();
+}
+
+function openResidentImport() {
+    if (currentAccessRole !== "owner") return;
+    residentImportModal?.classList.remove("hidden");
+}
+
+async function openResidentExport() {
+    if (currentAccessRole !== "owner" || !residentExportModal) return;
+    residentExportModal.classList.remove("hidden");
+    if (residentExportStatus) residentExportStatus.textContent = "Loading residents for export…";
+    await fetchResidents({ quiet: true });
     renderResidentExportSelection();
+    if (residentExportStatus) {
+        residentExportStatus.textContent = residents.length
+            ? residents.length + " resident(s) available for export."
+            : "";
+    }
 }
 
 async function updateResidentAutonomy() {
@@ -4241,6 +4262,7 @@ async function fetchResidents({ quiet = false } = {}) {
         residents = allResidents;
         renderResidentList();
         if (residentManagerModal && !residentManagerModal.classList.contains("hidden")) renderResidentManager();
+        if (residentExportModal && !residentExportModal.classList.contains("hidden")) renderResidentExportSelection();
         if (currentAccessRole !== "user") void refreshResidentLifecycles();
     } catch (error) {
         console.error("Error fetching residents:", error);
@@ -8990,6 +9012,20 @@ async function init() {
     document.getElementById("closeResidentManagerBtn")?.addEventListener("click", () => residentManagerModal.classList.add("hidden"));
     residentManagerModal?.addEventListener("click", event => {
         if (event.target === residentManagerModal) residentManagerModal.classList.add("hidden");
+    });
+    residentImportBtn?.addEventListener("click", openResidentImport);
+    document.getElementById("closeResidentImportBtn")?.addEventListener("click", () => residentImportModal?.classList.add("hidden"));
+    residentImportModal?.addEventListener("click", event => {
+        if (event.target === residentImportModal) residentImportModal.classList.add("hidden");
+    });
+    residentExportBtn?.addEventListener("click", () => {
+        openResidentExport().catch(error => {
+            if (residentExportStatus) residentExportStatus.textContent = "Resident export could not load: " + error.message;
+        });
+    });
+    document.getElementById("closeResidentExportBtn")?.addEventListener("click", () => residentExportModal?.classList.add("hidden"));
+    residentExportModal?.addEventListener("click", event => {
+        if (event.target === residentExportModal) residentExportModal.classList.add("hidden");
     });
     residentManagerSearch?.addEventListener("input", renderResidentManager);
     residentExportSelectAllBtn?.addEventListener("click", () => {
