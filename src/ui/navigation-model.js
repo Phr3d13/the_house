@@ -20,7 +20,6 @@ export const SERVER_ADMIN_DESTINATIONS = freezeEntries([
     { id: "directory-access-manager", buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal", access: "owner" },
     { id: "terminal-configurator", buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal", access: "owner" },
     { id: "tool-proposals", buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal", access: "owner" },
-    { id: "tool-approvals", buttonId: "toolApprovalsBtn", category: "operations", modalId: "toolApprovalsModal", access: "owner" },
     { id: "manage-users", buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal", access: "owner" },
     { id: "resident-manager", buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal", access: "owner" },
     { id: "memory-palace", buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal", access: "owner" },
