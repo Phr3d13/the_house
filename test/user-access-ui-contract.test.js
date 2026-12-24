@@ -176,9 +176,10 @@ test('server navigation uses a bottom-anchored administration button and unified
     assert.ok(SERVER_OWNER_ONLY_ELEMENT_IDS.includes(destination.buttonId),
       destination.buttonId + ' remains owner-only');
   }
-  assert.ok(client.includes('if (houseAdminRail) houseAdminRail.hidden = false'));
-  assert.ok(client.includes('if (railButton) railButton.hidden = !available'),
-    'each rail destination follows its category access class');
+  assert.ok(client.includes('if (houseAdminRail) houseAdminRail.hidden = false'),
+    'the Administration menu opener remains available to authenticated users');
+  assert.ok(client.includes('if (tab) tab.hidden = !available'),
+    'category-tab visibility follows each category access class');
   assert.ok(client.includes('sidebarMenu?.addEventListener("click"'));
 });
 
