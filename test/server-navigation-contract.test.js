@@ -104,6 +104,24 @@ test("built-in administration menu keeps all three navigation rows sticky and st
     assert.ok(controller.includes("updateSidebarMenuStickyOffsets();"));
 });
 
+test("sticky form action buttons float without an opaque or blocking bar", () => {
+    const actionsStart = html.indexOf(".sidebar-menu-view-host .modal .form-actions {");
+    const actionsEnd = html.indexOf("}", actionsStart);
+    const actionsCss = html.slice(actionsStart, actionsEnd);
+    const childrenStart = html.indexOf(".sidebar-menu-view-host .modal .form-actions > * {");
+    const childrenEnd = html.indexOf("}", childrenStart);
+    const childrenCss = html.slice(childrenStart, childrenEnd);
+
+    assert.ok(actionsCss.includes("position: sticky;") && actionsCss.includes("bottom: 0;"),
+        "form action buttons remain pinned to the bottom while the modal content scrolls");
+    assert.ok(actionsCss.includes("background: transparent;"),
+        "the action row does not paint an opaque strip over form content");
+    assert.ok(actionsCss.includes("pointer-events: none;"),
+        "empty space in the invisible action row does not block the underlying form");
+    assert.ok(childrenCss.includes("pointer-events: auto;"),
+        "the Cancel and Save controls remain interactive");
+});
+
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
     assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
     assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*40px/);
