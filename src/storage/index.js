@@ -1979,7 +1979,30 @@ export class DatabaseStorage {
     `).get({
       ':conversation_id': conversationId, ':kind': participantKind, ':participant_id': participantId,
     });
-    return Boolean(explicit) || (participantKind === 'resident' && conversation.resident_id === participantId);
+    // A current appointment is institutional participation in conversations
+    // held by that role's office. A pre-existing pending/declined participant
+    // record is respected and is never overridden by role assignment.
+    const roleOfficeAssignment = participantKind === 'resident' && conversation.room_id &&
+      this.db.prepare(`
+        SELECT 1
+        FROM house_role_assignments assignment
+        JOIN house_role_offices office ON office.role_id = assignment.role_id
+        WHERE assignment.resident_id = :resident_id
+          AND assignment.ended_at IS NULL
+          AND office.room_id = :room_id
+          AND NOT EXISTS (
+            SELECT 1 FROM house_conversation_participants prior
+            WHERE prior.conversation_id = :conversation_id
+              AND prior.participant_kind = 'resident'
+              AND prior.participant_id = :resident_id
+          )
+      `).get({
+        ':conversation_id': conversationId,
+        ':room_id': conversation.room_id,
+        ':resident_id': participantId,
+      });
+    return Boolean(explicit) || Boolean(roleOfficeAssignment) ||
+      (participantKind === 'resident' && conversation.resident_id === participantId);
   }
 
   isResidentAuthorizedForConversation(residentId, conversationId) {
@@ -1997,7 +2020,23 @@ export class DatabaseStorage {
         END AS display_name
       FROM house_conversation_participants p
       WHERE p.conversation_id = :conversation_id
-      ORDER BY p.joined_at, p.participant_kind, p.participant_id
+      UNION ALL
+      SELECT 'resident' AS participant_kind, assignment.resident_id AS participant_id,
+        'member' AS role, 'accepted' AS status,
+        datetime(assignment.assigned_at) AS joined_at, NULL AS last_read_at,
+        resident.name AS display_name
+      FROM house_role_assignments assignment
+      JOIN house_role_offices office ON office.role_id = assignment.role_id
+      JOIN conversations conversation ON conversation.room_id = office.room_id
+      JOIN residents resident ON resident.id = assignment.resident_id
+      WHERE conversation.id = :conversation_id AND assignment.ended_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM house_conversation_participants existing
+          WHERE existing.conversation_id = :conversation_id
+            AND existing.participant_kind = 'resident'
+            AND existing.participant_id = assignment.resident_id
+        )
+      ORDER BY joined_at, participant_kind, participant_id
     `).all({ ':conversation_id': conversationId });
   }
 
@@ -2305,7 +2344,16 @@ export class DatabaseStorage {
     const rows = this.db.prepare(
       `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations
-       WHERE resident_id = :resident_id
+       WHERE (
+           resident_id = :resident_id
+           OR EXISTS (
+             SELECT 1 FROM house_role_assignments assignment
+             JOIN house_role_offices office ON office.role_id = assignment.role_id
+             WHERE assignment.resident_id = :resident_id
+               AND assignment.ended_at IS NULL
+               AND office.room_id = conversations.room_id
+           )
+         )
          AND (:include_autonomy = 1 OR kind = 'chat')
          AND (
            room_id IS NULL

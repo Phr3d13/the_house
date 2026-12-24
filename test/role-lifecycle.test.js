@@ -154,11 +154,20 @@ test('role lifecycle provisions a stable office and restores independent members
   assert.equal(restored.history_access_after_sequence, priorMembership.history_access_after_sequence);
   assert.equal(restored.joined_at, priorMembership.joined_at);
 
+  const officeConversation = server.storage.createConversation({
+    resident_id: first.id, room_id: officeId, summary: 'Institutional office history',
+  });
+  assert.equal(server.storage.isResidentAuthorizedForConversation(first.id, officeConversation.id), true);
+
   const appointedSecond = await request(baseUrl, 'roles/' + role.id + '/assignments', {
     method: 'POST', body: { resident_id: second.id },
   });
   assert.equal(appointedSecond.status, 201);
   assert.equal(server.storage.isRoomAccessibleToActor(officeId, 'resident', second.id), true);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(second.id, officeConversation.id), true);
+  assert.ok(server.storage.listConversations(second.id).some(item => item.id === officeConversation.id));
+  assert.ok(server.storage.getConversationParticipants(officeConversation.id)
+    .some(item => item.participant_kind === 'resident' && item.participant_id === second.id));
   const secondHome = server.storage.getCanonicalRoom('resident_home', 'resident', second.id);
   assert.equal(server.storage.isRoomAccessibleToActor(secondHome.id, 'resident', first.id), false);
 
@@ -166,6 +175,8 @@ test('role lifecycle provisions a stable office and restores independent members
   assert.equal(endedSecond.status, 200);
   assert.equal(server.storage.getRoomMemberForActor(officeId, 'resident', second.id), null);
   assert.equal(server.storage.isRoomAccessibleToActor(officeId, 'resident', second.id), false);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(second.id, officeConversation.id), false);
+  assert.equal(server.storage.listConversations(second.id).some(item => item.id === officeConversation.id), false);
 
   const history = await request(baseUrl, 'roles/' + role.id + '/assignments');
   assert.equal(history.status, 200);
