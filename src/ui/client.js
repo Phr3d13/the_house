@@ -142,8 +142,34 @@ socialWorkspaceTab?.addEventListener("click", () => {
     setSocialMenuOpen(open);
 });
 
+const serverDestinationNav = document.getElementById("serverDestinationNav");
+let activeServerDestinationId = "workspace";
+
+function renderServerDestinationNavigation() {
+    if (!serverDestinationNav) return;
+    const visibleIds = new Set(
+        getVisibleNavigationEntries(SERVER_NAVIGATION_CATEGORIES, currentAccessRole)
+            .map(entry => entry.id),
+    );
+    serverDestinationNav.hidden = !currentAccessRole;
+    for (const category of SERVER_NAVIGATION_CATEGORIES) {
+        const button = serverDestinationNav.querySelector(
+            `[data-server-destination="${category.id}"]`,
+        );
+        if (!button) continue;
+        const visible = visibleIds.has(category.id);
+        button.hidden = !visible;
+        if (category.id === activeServerDestinationId) {
+            button.setAttribute("aria-current", "page");
+        } else {
+            button.removeAttribute("aria-current");
+        }
+    }
+}
+
 function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
+    renderServerDestinationNavigation();
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
@@ -233,6 +259,8 @@ function setSidebarMenuCategory(category) {
 function activateSidebarMenuCategory(tab) {
     const category = tab?.dataset.sidebarMenuCategory;
     if (!setSidebarMenuCategory(category)) return;
+    activeServerDestinationId = category;
+    renderServerDestinationNavigation();
     if (category !== "workspace") setSocialMenuOpen(false);
 }
 
@@ -253,6 +281,23 @@ for (const tab of sidebarMenuCategoryTabs) {
         nextTab.focus();
     });
 }
+
+serverDestinationNav?.addEventListener("click", event => {
+    const button = event.target.closest?.("[data-server-destination]");
+    if (!button || button.disabled || button.hidden) return;
+    const category = button.dataset.serverDestination;
+    if (!setSidebarMenuCategory(category)) return;
+    activeServerDestinationId = category;
+    renderServerDestinationNavigation();
+    if (category === "workspace") {
+        closeSidebarMenu();
+        return;
+    }
+    setSidebarMenuOpen(true);
+    requestAnimationFrame(() => {
+        sidebarMenuCategoryTabs.find(tab => tab.dataset.sidebarMenuCategory === category)?.focus();
+    });
+});
 setSidebarMenuCategory("workspace");
 mountSidebarMenuDestinations();
 for (const entry of sidebarMenuDestinationConfig) {
