@@ -146,14 +146,14 @@ test('server serves and fingerprints every imported browser helper module', () =
 });
 
 test('server serves, fingerprints, and versions every static import in the browser client', () => {
-  const imports = [...clientSource.matchAll(/from\\s+["']([^"']+)["']/g)]
+  const imports = [...clientSource.matchAll(/from\s+["']([^"']+)["']/g)]
     .map(match => match[1])
     .filter(specifier => (specifier.startsWith('./') || specifier.startsWith('../')) && specifier.endsWith('.js'));
   assert.ok(imports.length > 0, 'expected the browser client to have local module imports');
 
   for (const specifier of imports) {
     const isUiModule = specifier.startsWith('./');
-    const filePath = specifier.replace(/^\\.\\.?\\//, '');
+    const filePath = specifier.replace(/^\.\.?\//, '');
     const repositoryPath = isUiModule ? `ui/${filePath}` : filePath;
     const routePath = isUiModule ? `/src/ui/${filePath}` : `/src/${filePath}`;
 
