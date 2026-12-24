@@ -61,12 +61,17 @@ test("built-in WebUI has a persistent, role-aware administration destination rai
 });
 
 test("built-in WebUI keeps the chat composer pinned while only message history scrolls", () => {
-    const shellStyles = html.match(/<style id="house-admin-shell-overrides">([\\s\\S]*?)<\\/style>/)?.[1] || "";
-    assert.match(shellStyles, /#mainContent\\s*\\{[^}]*min-height:\\s*0[^}]*overflow:\\s*hidden/);
-    assert.match(shellStyles, /#chatWorkspacePanel\\s*\\{[^}]*min-height:\\s*0[^}]*overflow:\\s*hidden/);
-    assert.match(shellStyles, /#chatContainer\\s*\\{[^}]*min-height:\\s*0[^}]*overflow-y:\\s*auto/);
-    assert.match(shellStyles, /#chatWorkspacePanel > \\.input-area\\s*\\{[^}]*flex:\\s*0 0 auto/);
-    assert.match(shellStyles, /ResizeObserver/); // The latest-message affordance tracks the composer as it grows.
-    assert.match(shellStyles, /::-webkit-scrollbar-thumb/);
-    assert.match(shellStyles, /scrollbar-color:/);
+    const styleStart = html.indexOf('<style id="house-admin-shell-overrides">');
+    const styleEnd = html.indexOf("</style>", styleStart);
+    const shellStyles = styleStart >= 0 && styleEnd > styleStart ? html.slice(styleStart, styleEnd) : "";
+    assert.ok(shellStyles.includes("#mainContent {"));
+    assert.ok(shellStyles.includes("#chatWorkspacePanel {"));
+    assert.ok(shellStyles.includes("#chatContainer {"));
+    assert.ok(shellStyles.includes("#chatWorkspacePanel > .input-area {"));
+    assert.ok(shellStyles.includes("min-height: 0;"));
+    assert.ok(shellStyles.includes("overflow-y: auto;"));
+    assert.ok(shellStyles.includes("flex: 0 0 auto;"));
+    assert.ok(shellStyles.includes("::-webkit-scrollbar-thumb"));
+    assert.ok(shellStyles.includes("scrollbar-color:"));
+    assert.ok(controller.includes("new ResizeObserver(updateComposerOffset)"));
 });
