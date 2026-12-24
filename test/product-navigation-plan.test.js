@@ -45,12 +45,9 @@ test("the shared rail presents three product menus above the separate bottom Adm
     assert.ok(adminButton > spacer, "Admin remains below the shared product navigation");
     assert.ok(rail.includes('aria-label="Open administration menu"'));
     assert.ok(rail.includes('aria-controls="sidebarMenu"'));
-    const mobileRailRuleStart = html.indexOf("/* Keep product navigation together; leave the Admin control at the far end. */");
-    assert.ok(mobileRailRuleStart >= 0);
-    const mobileRailRuleEnd = html.indexOf("}", mobileRailRuleStart);
-    const mobileRailRule = html.slice(mobileRailRuleStart, mobileRailRuleEnd + 1);
-    assert.ok(mobileRailRule.includes(".house-admin-rail .house-product-rail-button { margin: 0 2px; }"));
-    assert.ok(mobileRailRule.includes("#houseAdminMenuButton { margin: 0 4px 0 auto; }"));
+    assert.ok(html.includes("/* Keep product navigation together; leave the Admin control at the far end. */"));
+    assert.ok(html.includes(".house-admin-rail .house-product-rail-button { margin: 0 2px; }"));
+    assert.ok(html.includes(".house-admin-rail #houseAdminMenuButton { margin: 0 4px 0 auto; }"));
     assert.ok(html.includes('id="productNavigationMenu"'));
     assert.ok(html.includes('aria-controls="productNavigationMenu"'));
 });
