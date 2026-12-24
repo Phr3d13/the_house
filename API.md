@@ -272,6 +272,20 @@ GET /api/v1/rooms/{id}
 GET /api/v1/rooms?type=shared
 ```
 
+**Query Parameters:**
+
+- `type`: Filter by room type
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": [ { ... }, ... ],
+  "timestamp": "string"
+}
+```
+
 #### Invite a human user to a room
 
 ```http
@@ -310,20 +324,6 @@ GET    /api/v1/rooms/{room_id}/membership-events
 A user can leave a room; a room owner cannot leave without transferring ownership. The owner or an accepted room administrator can remove a member and inspect the room's membership event journal. Removal immediately blocks future room reads.
 
 **Boundary:** The history-access choice is persisted with membership, but room conversation/message authorization is not part of this API slice. Room membership never grants access to linked conversations, work items, or resident-private context.
-
-**Query Parameters:**
-
-- `type`: Filter by room type
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "data": [ { ... }, ... ],
-  "timestamp": "string"
-}
-```
 
 ### Memories
 
