@@ -1824,6 +1824,8 @@ html, body { height: 100%; min-height: 0; }
                             <div class="sidebar-menu-subtabs" aria-label="People and memory entries">
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="manageUsersBtn" type="button" data-sidebar-menu-entry="manageUsersBtn">Manage Users</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="residentManagerBtn" type="button" data-sidebar-menu-entry="residentManagerBtn">Resident Manager</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="residentImportBtn" type="button" data-sidebar-menu-entry="residentImportBtn">Import</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="residentExportBtn" type="button" data-sidebar-menu-entry="residentExportBtn">Export</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="memoryPalaceBtn" type="button" disabled data-sidebar-menu-entry="memoryPalaceBtn">Memory Palace</button>
                             </div>
                             <div class="sidebar-menu-view-host" data-sidebar-menu-view-host="people-memory"></div>
@@ -2315,11 +2317,21 @@ html, body { height: 100%; min-height: 0; }
                     placeholder="Find a resident…" aria-label="Find a resident">
                 <div class="resident-manager-status" id="residentManagerStatus" role="status" aria-live="polite"></div>
             </div>
-            <section class="resident-import-panel" aria-labelledby="residentExportHeading">
-                <div>
-                    <h3 id="residentExportHeading">Take residents to another House</h3>
-                    <p>Export selected residents as a portable .house.zip package. It includes their eligible identity and history, but never House users, permissions, credentials, autonomy, runtime links, or social consent.</p>
+            <div class="resident-manager-list" id="residentManagerList" aria-live="polite">
+                <p class="resident-editor-section-description">Loading residents…</p>
+            </div>
+        </div>
+    </div>
+    <div class="modal hidden" id="residentExportModal" aria-labelledby="residentExportTitle">
+        <div class="modal-content">
+            <div class="modal-header resident-manager-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="residentExportTitle">Export Residents</h2>
+                    <p class="resident-editor-subtitle">Export selected residents as a portable .house.zip package. It includes eligible identity and history, but never House users, permissions, credentials, autonomy, runtime links, or social consent.</p>
                 </div>
+                <button class="close-btn" id="closeResidentExportBtn" type="button" aria-label="Close Resident Export">&times;</button>
+            </div>
+            <section class="resident-import-panel" aria-label="Resident export selection">
                 <div class="resident-import-selection-actions">
                     <button class="btn btn-secondary" id="residentExportSelectAllBtn" type="button">Select all</button>
                     <button class="btn btn-secondary" id="residentExportSelectNoneBtn" type="button">Select none</button>
@@ -2328,22 +2340,26 @@ html, body { height: 100%; min-height: 0; }
                 <div class="resident-export-selection-list" id="residentExportSelectionList" aria-label="Residents available for export"></div>
                 <div class="resident-import-status" id="residentExportStatus" role="status" aria-live="polite"></div>
             </section>
-            <section class="resident-import-panel" aria-labelledby="residentImportHeading">
-                <div>
-                    <h3 id="residentImportHeading">Bring residents from another House</h3>
-                    <p>Choose a portable .house.zip package or a House SQLite database. Portable packages are self-contained and can be imported while the source House is running; shut down the source House cleanly before copying a raw database file. Preview only: scanning is read-only; no residents are imported yet.</p>
+        </div>
+    </div>
+    <div class="modal hidden" id="residentImportModal" aria-labelledby="residentImportTitle">
+        <div class="modal-content">
+            <div class="modal-header resident-manager-header">
+                <div class="resident-editor-heading">
+                    <h2 class="modal-title" id="residentImportTitle">Import Residents</h2>
+                    <p class="resident-editor-subtitle">Choose a portable .house.zip package or a House SQLite database. Portable packages are self-contained and can be imported while the source House is running; shut down the source House cleanly before copying a raw database file. Preview only: scanning is read-only; no residents are imported yet.</p>
                 </div>
+                <button class="close-btn" id="closeResidentImportBtn" type="button" aria-label="Close Resident Import">&times;</button>
+            </div>
+            <section class="resident-import-panel" aria-label="Resident import preview and selection">
                 <div class="resident-import-actions">
                     <input id="residentImportFileInput" type="file" accept=".house.zip,.zip,.db,.sqlite,.sqlite3,application/zip,application/vnd.sqlite3,application/x-sqlite3" hidden>
-                    <button class="btn btn-secondary" id="residentImportChooseFileBtn" type="button">Import from database file</button>
+                    <button class="btn btn-secondary" id="residentImportChooseFileBtn" type="button">Choose package or database</button>
                     <button class="btn btn-secondary" id="residentImportClearBtn" type="button" hidden>Clear preview</button>
                 </div>
                 <div class="resident-import-status" id="residentImportStatus" role="status" aria-live="polite"></div>
                 <section class="resident-import-preview" id="residentImportPreview" aria-label="Resident import preview" hidden></section>
             </section>
-            <div class="resident-manager-list" id="residentManagerList" aria-live="polite">
-                <p class="resident-editor-section-description">Loading residents…</p>
-            </div>
         </div>
     </div>
     <div class="modal hidden" id="editResidentModal" role="dialog" aria-modal="true" aria-labelledby="editResidentTitle">
