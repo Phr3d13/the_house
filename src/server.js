@@ -91,6 +91,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
   const hash = createHash('sha256');
   for (const file of files) {
@@ -3261,7 +3262,8 @@ export class HouseServer {
         // browser shell or bootstrapper keeps the same page origin.
         const versionedHtml = html
           .replace('<head>', `<head>\n    <meta name="house-client-version" content="${version}">`)
-          .replace('src="/src/ui/client.js"', `src="/src/ui/client.js?v=${version}"`);
+          .replace('src="/src/ui/client.js"', `src="/src/ui/client.js?v=${version}"`)
+          .replace('href="/src/ui/design-system.css"', `href="/src/ui/design-system.css?v=${version}"`);
         return {
           statusCode: 200,
           headers: {
@@ -3276,6 +3278,21 @@ export class HouseServer {
           statusCode: 500,
           body: { error: 'Failed to load UI' }
         };
+      }
+    }
+
+    // Serve the shared visual-system stylesheet as a first-party, no-store UI asset.
+    if (method === 'GET' && pathname === '/src/ui/design-system.css') {
+      try {
+        const stylesheet = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: stylesheet
+        };
+      } catch (error) {
+        console.error('Failed to serve design-system stylesheet:', error);
+        return { statusCode: 404, body: { error: 'Stylesheet not found' } };
       }
     }
 
