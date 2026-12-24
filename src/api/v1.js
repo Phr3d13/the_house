@@ -7524,6 +7524,131 @@ export class HouseAPI {
     });
   }
 
+  // ==================== Room Invitation and Membership Lifecycle API ====================
+
+  createRoomInvitation(roomId, body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') {
+      return ApiResponseSchema.parse({ success: false, error: 'An authenticated human room manager is required', code: 'ROOM_MANAGE_REQUIRED', timestamp });
+    }
+    try {
+      if (body.invitee_kind !== 'user') throw Object.assign(new Error('Human room invitations currently target active House users'), { code: 'INVALID_INVITEE_KIND' });
+      const invitation = this.storage.createRoomInvitation({
+        room_id: roomId, inviter_kind: 'user', inviter_id: principal.subjectId,
+        invitee_kind: 'user', invitee_id: body.invitee_id,
+        history_access: body.history_access || 'from_acceptance',
+      });
+      return ApiResponseSchema.parse({ success: true, data: invitation, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, error: error?.message || 'Room invitation could not be created',
+        code: error?.code || 'INVALID_ROOM_INVITATION', timestamp,
+      });
+    }
+  }
+
+  listRoomInvitations(principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') {
+      return ApiResponseSchema.parse({ success: false, error: 'A human user account is required', timestamp });
+    }
+    return ApiResponseSchema.parse({
+      success: true, data: this.storage.listRoomInvitationsForActor('user', principal.subjectId), timestamp,
+    });
+  }
+
+  respondToRoomInvitation(invitationId, decision, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user' || !['accept', 'decline'].includes(decision)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Only the addressed human invitee can accept or decline', code: 'INVITATION_NOT_FOUND', timestamp });
+    }
+    try {
+      const result = this.storage.respondToRoomInvitation(invitationId, 'user', principal.subjectId, decision);
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
+      });
+      if (result.outcome === 'expired') return ApiResponseSchema.parse({
+        success: false, error: 'Room invitation has expired', code: 'INVITATION_EXPIRED', timestamp,
+      });
+      if (result.outcome === 'already_member') return ApiResponseSchema.parse({
+        success: false, error: 'You already have room membership', code: 'ALREADY_MEMBER', timestamp,
+      });
+      if (result.outcome === 'not_pending') return ApiResponseSchema.parse({
+        success: false, error: 'Room invitation is no longer pending', code: 'INVITATION_NOT_PENDING', timestamp,
+      });
+      return ApiResponseSchema.parse({ success: true, data: result.invitation, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error?.message || 'Room invitation response failed', timestamp });
+    }
+  }
+
+  withdrawRoomInvitation(invitationId, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!['user', 'owner'].includes(principal?.kind)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Room invitation management is not permitted', code: 'INVITATION_NOT_FOUND', timestamp });
+    }
+    try {
+      const result = this.storage.withdrawRoomInvitation(invitationId, principal.kind, principal.subjectId);
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
+      });
+      if (result.outcome === 'not_pending') return ApiResponseSchema.parse({
+        success: false, error: 'Room invitation is no longer pending', code: 'INVITATION_NOT_PENDING', timestamp,
+      });
+      return ApiResponseSchema.parse({ success: true, data: result.invitation, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error?.message || 'Room invitation could not be withdrawn', timestamp });
+    }
+  }
+
+  leaveRoomMembership(roomId, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+      success: false, error: 'An authenticated human user is required', code: 'ROOM_MEMBERSHIP_NOT_FOUND', timestamp,
+    });
+    const result = this.storage.removeRoomMemberByActor(
+      roomId, 'user', principal.subjectId, 'user', principal.subjectId,
+    );
+    if (result.outcome === 'owner_cannot_leave') return ApiResponseSchema.parse({
+      success: false, error: 'A room owner cannot leave without transferring ownership', code: 'ROOM_OWNER_CANNOT_LEAVE', timestamp,
+    });
+    if (result.outcome !== 'left') return ApiResponseSchema.parse({
+      success: false, error: 'Room membership not found', code: 'ROOM_MEMBERSHIP_NOT_FOUND', timestamp,
+    });
+    return ApiResponseSchema.parse({ success: true, data: { room_id: roomId, left: true }, timestamp });
+  }
+
+  removeRoomMember(roomId, memberKind, memberId, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user' || !['user', 'resident'].includes(memberKind)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Room membership management is not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp });
+    }
+    const result = this.storage.removeRoomMemberByActor(
+      roomId, memberKind, memberId, 'user', principal.subjectId,
+    );
+    if (result.outcome !== 'removed') return ApiResponseSchema.parse({
+      success: false, error: 'Room member not found or removal not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp,
+    });
+    return ApiResponseSchema.parse({
+      success: true, data: { room_id: roomId, member_kind: memberKind, member_id: memberId, removed: true }, timestamp,
+    });
+  }
+
+  listRoomMembershipEvents(roomId, principal = null, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+      success: false, error: 'Room membership audit access is not permitted', code: 'ROOM_NOT_FOUND', timestamp,
+    });
+    const events = this.storage.listRoomMembershipEvents(roomId, 'user', principal.subjectId, {
+      limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+      offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+    });
+    if (events === null) return ApiResponseSchema.parse({
+      success: false, error: 'Room not found', code: 'ROOM_NOT_FOUND', timestamp,
+    });
+    return ApiResponseSchema.parse({ success: true, data: events, timestamp });
+  }
+
   // ==================== Runtime Integration API ====================
 
   /**
