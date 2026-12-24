@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DATABASE_MIGRATIONS, SCHEMA_VERSION } from '../src/storage/schema.js';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createOwnerPrincipal, createResidentPrincipal, createUserPrincipal } from '../src/security/authorization.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-domain-'));
@@ -272,4 +273,120 @@ test('House can provision resident-owned rooms and resident join routes write ty
   const roster = await (await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers })).json();
   assert.equal(roster.data.length, 2);
   assert.ok(roster.data.every(item => item.member_kind === 'resident'));
+});
+
+
+test('room directory, metadata, and roster reads are scoped to the authenticated actor', async t => {
+  const { server } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-scope-alice');
+  const bob = createUser(server, 'room-scope-bob');
+  const firstResident = server.storage.createResident({
+    id: 'room-scope-resident-a',
+    name: 'Room Scope A',
+    system_prompt: 'PRIVATE_A_PROMPT',
+    state: { private_marker: 'PRIVATE_A_STATE' },
+  });
+  const secondResident = server.storage.createResident({
+    id: 'room-scope-resident-b',
+    name: 'Room Scope B',
+    system_prompt: 'PRIVATE_B_PROMPT',
+    state: { private_marker: 'PRIVATE_B_STATE' },
+  });
+  const firstHome = server.storage.getCanonicalRoom('resident_home', 'resident', firstResident.id);
+  const secondHome = server.storage.getCanonicalRoom('resident_home', 'resident', secondResident.id);
+  const aliceRoom = server.storage.createRoom({
+    id: 'room-scope-alice-room',
+    name: "Alice's Private Room",
+    type: 'private',
+    owner_kind: 'user',
+    owner_id: alice.user.id,
+  });
+  const bobRoom = server.storage.createRoom({
+    id: 'room-scope-bob-room',
+    name: "Bob's Private Room",
+    type: 'private',
+    owner_kind: 'user',
+    owner_id: bob.user.id,
+  });
+  const role = server.storage.createRole({
+    slug: 'room-scope-role',
+    name: 'Room Scope Role',
+    created_by_id: 'house-owner',
+  });
+  const officeId = role.office.room_id;
+  server.storage.assignResidentToRole(role.id, firstResident.id, 'house-owner');
+  server.storage.addRoomMemberForActor(officeId, 'user', alice.user.id);
+  const common = server.storage.getCanonicalRoom('common', 'house', 'house-owner');
+
+  const alicePrincipal = createUserPrincipal(alice.user.id);
+  const bobPrincipal = createUserPrincipal(bob.user.id);
+  const firstPrincipal = createResidentPrincipal(firstResident.id);
+  const secondPrincipal = createResidentPrincipal(secondResident.id);
+  const ownerPrincipal = createOwnerPrincipal();
+
+  const aliceRooms = server.api.listRooms(null, alicePrincipal);
+  assert.equal(aliceRooms.success, true);
+  assert.ok(aliceRooms.data.some(room => room.id === common.id));
+  assert.ok(aliceRooms.data.some(room => room.id === aliceRoom.id));
+  assert.ok(aliceRooms.data.some(room => room.id === officeId));
+  assert.equal(aliceRooms.data.some(room => room.id === bobRoom.id), false);
+  assert.equal(aliceRooms.data.some(room => room.id === firstHome.id), false);
+  assert.equal(aliceRooms.data.some(room => room.id === secondHome.id), false);
+
+  const bobRooms = server.api.listRooms(null, bobPrincipal);
+  assert.equal(bobRooms.success, true);
+  assert.ok(bobRooms.data.some(room => room.id === bobRoom.id));
+  assert.equal(bobRooms.data.some(room => room.id === aliceRoom.id), false);
+  assert.equal(bobRooms.data.some(room => room.id === officeId), false);
+
+  const firstRooms = server.api.listRooms(null, firstPrincipal);
+  assert.equal(firstRooms.success, true);
+  assert.ok(firstRooms.data.some(room => room.id === firstHome.id));
+  assert.ok(firstRooms.data.some(room => room.id === officeId));
+  assert.ok(firstRooms.data.some(room => room.id === common.id));
+  assert.equal(firstRooms.data.some(room => room.id === secondHome.id), false);
+  assert.equal(firstRooms.data.some(room => room.id === aliceRoom.id), false);
+  assert.equal(firstRooms.data.some(room => room.id === bobRoom.id), false);
+
+  const secondRooms = server.api.listRooms(null, secondPrincipal);
+  assert.equal(secondRooms.success, true);
+  assert.ok(secondRooms.data.some(room => room.id === secondHome.id));
+  assert.equal(secondRooms.data.some(room => room.id === officeId), false);
+  assert.equal(secondRooms.data.some(room => room.id === firstHome.id), false);
+
+  assert.equal(server.api.getRoom(officeId, firstPrincipal).success, true);
+  assert.equal(server.api.getRoom(officeId, alicePrincipal).success, true);
+  assert.equal(server.api.getRoom(officeId, bobPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.getRoom(secondHome.id, firstPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.getRoom(aliceRoom.id, secondPrincipal).code, 'ROOM_NOT_FOUND');
+
+  const officeRoster = server.api.listRoomMembers(officeId, firstPrincipal);
+  assert.equal(officeRoster.success, true);
+  assert.ok(officeRoster.data.some(member =>
+    member.member_kind === 'resident' && member.member_id === firstResident.id));
+  assert.ok(officeRoster.data.some(member =>
+    member.member_kind === 'user' && member.member_id === alice.user.id));
+  assert.equal(server.api.listRoomMembers(officeId, secondPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.listRoomMembers(aliceRoom.id, bobPrincipal).code, 'ROOM_NOT_FOUND');
+
+  const ownerRooms = server.api.listRooms(null, ownerPrincipal);
+  assert.equal(ownerRooms.success, true);
+  assert.ok(ownerRooms.data.some(room => room.id === aliceRoom.id));
+  assert.ok(ownerRooms.data.some(room => room.id === bobRoom.id));
+  assert.equal(server.api.getRoom(bobRoom.id, ownerPrincipal).success, true);
+  assert.equal(server.api.listRoomMembers(bobRoom.id, ownerPrincipal).success, true);
+
+  assert.equal(server.api.listRooms(null).code, 'AUTHENTICATION_REQUIRED');
+  assert.equal(server.api.getRoom(officeId).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.listRoomMembers(officeId).code, 'ROOM_NOT_FOUND');
+
+  server.storage.endCurrentRoleAssignment(role.id, 'house-owner', 'Test transfer');
+  assert.equal(server.api.getRoom(officeId, firstPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.listRoomMembers(officeId, firstPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.listRooms(null, firstPrincipal).data.some(room => room.id === officeId), false);
+
+  server.storage.assignResidentToRole(role.id, secondResident.id, 'house-owner');
+  assert.equal(server.api.getRoom(officeId, secondPrincipal).success, true);
+  assert.equal(server.api.getRoom(officeId, firstPrincipal).code, 'ROOM_NOT_FOUND');
+  assert.equal(server.api.listRooms(null, secondPrincipal).data.some(room => room.id === officeId), true);
 });
