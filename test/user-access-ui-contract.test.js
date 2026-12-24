@@ -92,11 +92,25 @@ test('server navigation uses a bottom-anchored administration button and unified
   for (const id of [
     'socialWorkspaceTab',
     'houseSettingsBtn', 'modelManagerBtn', 'modelSpaceBtn', 'directoryAccessManagerBtn',
-    'terminalConfiguratorBtn', 'toolProposalsBtn', 'toolApprovalsBtn',
+    'terminalConfiguratorBtn', 'toolProposalsBtn',
     'manageUsersBtn', 'residentManagerBtn', 'memoryPalaceBtn',
   ]) {
     assert.ok(overlay.includes('id="' + id + '"'), id + ' destination exists');
   }
+  assert.ok(!overlay.includes('id="toolApprovalsBtn"'),
+    'Tool Approvals is no longer an Operations destination');
+  const toolApprovalsModalStart = html.indexOf('<div class="modal hidden" id="toolApprovalsModal"');
+  const mainEnd = html.indexOf('</main>', html.indexOf('<main class="main" id="mainContent"'));
+  assert.ok(toolApprovalsModalStart > mainEnd,
+    'Tool Approvals is mounted as a standalone popup outside the administration menu');
+  const toolApprovalsModalOpening = html.slice(toolApprovalsModalStart, html.indexOf('>', toolApprovalsModalStart) + 1);
+  assert.ok(toolApprovalsModalOpening.includes('role="dialog"') &&
+    toolApprovalsModalOpening.includes('aria-modal="true"') &&
+    toolApprovalsModalOpening.includes('aria-labelledby="toolApprovalsTitle"'));
+  assert.ok(client.includes('function openToolApprovals()'));
+  assert.ok(client.includes('openToolApprovals();'));
+  assert.ok(client.includes('const toolApprovalDialogFocus = createDialogFocusManager(toolApprovalsModal'));
+
   assert.ok(!overlay.includes('id="chatWorkspaceTab"'));
   assert.doesNotMatch(overlay, /Chat &amp; Work/,
     'Chat & Work is the base workspace and is not repeated as a menu entry');
