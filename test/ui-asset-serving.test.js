@@ -223,7 +223,7 @@ test('server returns the shared design-system stylesheet as raw CSS text', async
   const response = await fetch(`${baseUrl}/src/ui/design-system.css?v=asset-test`);
 
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type') || '', /^text\\/css\\s*;/);
+  assert.equal(response.headers.get('content-type'), 'text/css; charset=utf-8');
   assert.equal(await response.text(), designSystemCss,
     'the served stylesheet must match the source file, not a JSON-encoded string');
 });
