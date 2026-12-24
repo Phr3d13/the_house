@@ -71,6 +71,15 @@ export function authorize(principalValue, action, target = {}) {
 
 
   if (principalValue.kind === 'user') {
+    if (action === 'room:read' || action === 'room:members:read') {
+      const allowed = target.isMember === true || target.isOwner === true || target.isCommonRoom === true;
+      return allowed ? { allowed: true, statusCode: 200, reason: 'room_access' }
+        : { allowed: false, statusCode: 404, reason: 'room_not_found' };
+    }
+    if (action === 'room:manage') {
+      return target.isOwner === true ? { allowed: true, statusCode: 200, reason: 'room_owner' }
+        : { allowed: false, statusCode: 403, reason: 'room_owner_required' };
+    }
     if (action === 'resident:read' || action === 'resident:conversation:read' ||
         action === 'resident:conversation:write') {
       return target.hasResidentGrant === true
@@ -87,6 +96,15 @@ export function authorize(principalValue, action, target = {}) {
   }
 
   if (principalValue.kind === 'resident') {
+    if (action === 'room:read' || action === 'room:members:read') {
+      const allowed = target.isMember === true || target.isOwner === true || target.isCommonRoom === true;
+      return allowed ? { allowed: true, statusCode: 200, reason: 'room_access' }
+        : { allowed: false, statusCode: 404, reason: 'room_not_found' };
+    }
+    if (action === 'room:manage') {
+      return target.isOwner === true ? { allowed: true, statusCode: 200, reason: 'room_owner' }
+        : { allowed: false, statusCode: 403, reason: 'room_owner_required' };
+    }
     if (action === 'resident:read' || action === 'resident:write' ||
         action === 'resident:agency' || action === 'resident:memory:read' ||
         action === 'resident:conversation:read' || action === 'resident:conversation:write') {

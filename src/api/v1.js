@@ -4920,28 +4920,31 @@ export class HouseAPI {
    * @param {Object} body - Room data
    * @returns {Object} Created room
    */
-  async createRoom(body) {
-    // If ID is provided in body, use it; otherwise generate a new one
-    const roomData = {
-      name: body.name,
-      type: body.type,
-      description: body.description,
-    };
-
-    // Preserve provided ID if present, otherwise generate one
-    if (body.id) {
-      roomData.id = body.id;
-    } else {
-      roomData.id = createId();
+  async createRoom(body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!principal || !['owner', 'user'].includes(principal.kind)) {
+      return ApiResponseSchema.parse({ success: false, error: 'An authenticated House owner or human user is required', timestamp });
     }
-
-    const created = this.storage.createRoom(roomData);
-
-    return ApiResponseSchema.parse({
-      success: true,
-      data: created,
-      timestamp: new Date().toISOString(),
-    });
+    if (principal.kind === 'user' && (body.owner_kind !== undefined || body.owner_id !== undefined)) {
+      return ApiResponseSchema.parse({ success: false, error: 'A user-created room is owned by the authenticated user', timestamp });
+    }
+    if (principal.kind === 'user' && !['private', 'shared'].includes(body.type)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Human users may create private or shared rooms; House-owned room types require House administration', timestamp });
+    }
+    const ownerKind = principal.kind === 'user' ? 'user' : (body.owner_kind || 'house');
+    const ownerId = principal.kind === 'user' ? principal.subjectId : ownerKind === 'house' ? 'house-owner' : body.owner_id;
+    if (ownerKind === 'role') {
+      return ApiResponseSchema.parse({ success: false, error: 'Role-owned rooms will be enabled when durable role records are implemented', timestamp });
+    }
+    try {
+      const created = this.storage.createRoom({
+        id: body.id || createId(), name: body.name, type: body.type, description: body.description,
+        owner_kind: ownerKind, owner_id: ownerId,
+      });
+      return ApiResponseSchema.parse({ success: true, data: created, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({ success: false, error: error?.message || 'Room could not be created', timestamp });
+    }
   }
 
   /**
@@ -4974,8 +4977,10 @@ export class HouseAPI {
    * @param {string} type - Filter by room type (optional)
    * @returns {Object} Rooms
    */
-  listRooms(type = null) {
-    const rooms = this.storage.listRooms(type);
+  listRooms(type = null, principal = null) {
+    const rooms = principal?.kind === 'user'
+      ? this.storage.listRoomsForActor('user', principal.subjectId, type)
+      : this.storage.listRooms(type);
 
     return ApiResponseSchema.parse({
       success: true,
@@ -7494,7 +7499,9 @@ export class HouseAPI {
     // Enrich with resident details
     const enrichedMembers = members.map(member => ({
       ...member,
-      resident: this.storage.getResident(member.resident_id),
+      ...(member.member_kind === 'user'
+        ? { user: this.storage.getHouseUser(member.member_id) }
+        : { resident: this.storage.getResident(member.member_id) }),
     }));
 
     return ApiResponseSchema.parse({

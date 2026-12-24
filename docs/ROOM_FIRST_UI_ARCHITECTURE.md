@@ -84,6 +84,14 @@ Authorized people and residents may create additional invite-only rooms for ongo
 - Leaving, removal, blocking, and access revocation have explicit effects. A client cannot retain access by keeping a previously loaded view open.
 - Room membership does not automatically make every narrower conversation or linked work item visible.
 
+### Current server foundation (schema 1.49.0)
+
+The initial typed-room slice adds `owner_kind` / `owner_id` to new room records and a canonical `house_room_members` table with typed human and resident members. Existing rooms remain `legacy` with unresolved ownership; existing resident memberships are copied without changing room IDs, roles, and join times. The original `room_members` table remains intact.
+
+Authenticated human users can create private/shared rooms owned by themselves. Room reads and member rosters are filtered by explicit membership or ownership. The `commons` room type is House-wide. Role ownership is reserved in the schema vocabulary but cannot be created until durable role records exist.
+
+This slice does not implement invitations, acceptance/decline, membership audit history, historical-read boundaries, role offices, resident-driven invitations, or access to linked conversation messages. Room membership does not authorize access to every linked conversation or work item.
+
 ## 4. Membership, invitation, and history rules
 
 Room membership is a first-class House authorization boundary, separate from conversation participation and Social relationships.

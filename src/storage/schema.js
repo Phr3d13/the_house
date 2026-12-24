@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.48.0';
+export const SCHEMA_VERSION = '1.49.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2020,13 +2020,44 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE conversation_turn_stream_chunks;
     `,
   },
+  {
+    version: '1.49.0',
+    transactional: true,
+    up: `
+      ALTER TABLE rooms ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'legacy'
+        CHECK(owner_kind IN ('house','user','resident','role','legacy'));
+      ALTER TABLE rooms ADD COLUMN owner_id TEXT;
+      CREATE TABLE house_room_members (
+        room_id TEXT NOT NULL,
+        member_kind TEXT NOT NULL CHECK(member_kind IN ('user','resident')),
+        member_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('member','admin')),
+        joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, member_kind, member_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+      );
+      INSERT INTO house_room_members (room_id, member_kind, member_id, role, joined_at)
+      SELECT room_id, 'resident', resident_id, role, COALESCE(joined_at, CURRENT_TIMESTAMP)
+      FROM room_members;
+      CREATE INDEX idx_house_room_members_actor ON house_room_members(member_kind, member_id, room_id);
+      CREATE INDEX idx_house_room_members_room ON house_room_members(room_id, joined_at, member_kind, member_id);
+      CREATE INDEX idx_rooms_owner ON rooms(owner_kind, owner_id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_rooms_owner;
+      DROP INDEX IF EXISTS idx_house_room_members_room;
+      DROP INDEX IF EXISTS idx_house_room_members_actor;
+      DROP TABLE IF EXISTS house_room_members;
+      -- SQLite owner columns are intentionally retained during downgrade.
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.48.0',
+      version: '1.49.0',
     },
   },
 ];

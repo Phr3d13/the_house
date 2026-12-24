@@ -1319,6 +1319,9 @@ export class HouseServer {
             const allowed =
               (path === 'residents' && req.method === 'GET') ||
               (path === 'conversations' && req.method === 'POST') ||
+              (path === 'rooms' && ['GET', 'POST'].includes(req.method)) ||
+              /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
+              /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
               (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
@@ -4740,13 +4743,31 @@ export class HouseServer {
       }
 
       if (path.startsWith('rooms/') && path.endsWith('/members') && method === 'GET') {
-        const id = path.substring(6, path.length - 8); // Extract ID, excluding '/members'
+        const id = path.substring(6, path.length - 8);
+        if (principal?.kind === 'user') {
+          const room = this.storage.getRoom(id);
+          const decision = authorize(principal, 'room:members:read', {
+            isMember: this.storage.isRoomMemberForActor(id, 'user', principal.subjectId),
+            isOwner: this.storage.isRoomOwner(id, 'user', principal.subjectId),
+            isCommonRoom: room?.type === 'commons',
+          });
+          if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
+        }
         return { statusCode: 200, body: await this.api.listRoomMembers(id) };
       }
 
       if (path.startsWith('rooms/')) {
-        const id = path.substring(6); // Extract ID (length of 'rooms/')
+        const id = path.substring(6);
         if (method === 'GET') {
+          if (principal?.kind === 'user') {
+            const room = this.storage.getRoom(id);
+            const decision = authorize(principal, 'room:read', {
+              isMember: this.storage.isRoomMemberForActor(id, 'user', principal.subjectId),
+              isOwner: this.storage.isRoomOwner(id, 'user', principal.subjectId),
+              isCommonRoom: room?.type === 'commons',
+            });
+            if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
+          }
           return { statusCode: 200, body: this.api.getRoom(id) };
         }
       }
@@ -5033,10 +5054,11 @@ export class HouseServer {
       // Rooms
       if (path === 'rooms') {
         if (method === 'POST') {
-          return { statusCode: 201, body: await this.api.createRoom(body) };
+          const result = await this.api.createRoom(body || {}, principal);
+          return { statusCode: result.success ? 201 : 400, body: result };
         }
         if (method === 'GET') {
-          return { statusCode: 200, body: await this.api.listRooms(query.type || null) };
+          return { statusCode: 200, body: await this.api.listRooms(query.type || null, principal) };
         }
       }
 

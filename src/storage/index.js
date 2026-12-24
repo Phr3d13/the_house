@@ -946,73 +946,98 @@ export class DatabaseStorage {
 
   // ==================== Room Operations ====================
 
-  /**
-   * Create a new room
-   * @param {Object} room - Room data
-   * @param {string} room.name - Room name
-   * @param {string} room.type - Room type
-   * @param {string} room.description - Room description (optional)
-   * @returns {Object} Created room
-   */
   createRoom(room) {
     const { id, name, type, description } = room;
+    const ownerKind = room.owner_kind || 'house';
+    const ownerId = room.owner_id ?? (ownerKind === 'house' ? 'house-owner' : null);
+    if (!['house', 'user', 'resident'].includes(ownerKind)) {
+      throw new TypeError(ownerKind === 'role'
+        ? 'Role-owned rooms are unavailable until durable role records exist'
+        : 'Room owner kind must be house, user, or resident');
+    }
+    if (ownerKind === 'house' && ownerId !== 'house-owner') throw new TypeError('House-owned rooms must use the canonical House owner');
+    if (ownerKind !== 'house' && (typeof ownerId !== 'string' || !ownerId.trim())) throw new TypeError('A room owner ID is required');
+    if (ownerKind === 'user') {
+      const owner = this.getHouseUser(ownerId);
+      if (!owner || owner.status !== 'active') throw new Error('Room owner user was not found or is disabled');
+    }
+    if (ownerKind === 'resident' && !this.getResident(ownerId)) throw new Error('Room owner resident was not found');
 
-    this.db.prepare(
-      `INSERT INTO rooms (id, name, type, description, created_at, updated_at)
-       VALUES (:id, :name, :type, :description, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run({
-      ':id': id,
-      ':name': name,
-      ':type': type,
-      ':description': description || null,
-    });
-
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`INSERT INTO rooms
+        (id, name, type, description, owner_kind, owner_id, created_at, updated_at)
+        VALUES (:id, :name, :type, :description, :owner_kind, :owner_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+        .run({
+          ':id': id, ':name': name, ':type': type, ':description': description || null,
+          ':owner_kind': ownerKind, ':owner_id': ownerId,
+        });
+      if (ownerKind === 'user' || ownerKind === 'resident') {
+        this.db.prepare(`INSERT INTO house_room_members
+          (room_id, member_kind, member_id, role, joined_at)
+          VALUES (:room_id, :member_kind, :member_id, 'admin', CURRENT_TIMESTAMP)`)
+          .run({ ':room_id': id, ':member_kind': ownerKind, ':member_id': ownerId });
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
     return this.getRoom(id);
   }
 
-  /**
-   * Retrieve a room by ID
-   * @param {string} id - Room ID
-   * @returns {Object|null} Room or null if not found
-   */
   getRoom(id) {
-    const row = this.db.prepare(
-      `SELECT id, name, description, type, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
-               strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
-       FROM rooms WHERE id = :id`
-    ).get({ ':id': id });
-
-    return row || null;
+    return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
+      strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
+      FROM rooms WHERE id = :id`).get({ ':id': id }) || null;
   }
 
-  /**
-   * List all rooms
-   * @param {string} type - Filter by room type (optional)
-   * @returns {Object[]} Rooms
-   */
   listRooms(type = null) {
     const params = type ? { ':type': type } : {};
     const whereClause = type ? 'WHERE type = :type' : '';
-
-    return this.db.prepare(
-      `SELECT id, name, description, type, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
-               strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
-       FROM rooms ${whereClause}
-       ORDER BY created_at DESC`
-    ).all(params);
+    return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
+      strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
+      FROM rooms ${whereClause} ORDER BY created_at DESC`).all(params);
   }
 
-  /**
-   * Delete a room
-   * @param {string} id - Room ID
-   * @returns {boolean} True if deleted, false if not found
-   */
-  deleteRoom(id) {
-    const existing = this.getRoom(id);
-    if (!existing) return false;
+  listRoomsForActor(memberKind, memberId, type = null) {
+    if (!['user', 'resident'].includes(memberKind) || typeof memberId !== 'string' || !memberId) return [];
+    const params = { ':kind': memberKind, ':member_id': memberId };
+    if (type) params[':type'] = type;
+    return this.db.prepare(`SELECT id, name, description, type, owner_kind, owner_id,
+      strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at,
+      strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) as updated_at
+      FROM rooms
+      WHERE ${type ? 'type = :type AND ' : ''}
+        (type = 'commons'
+         OR (owner_kind = :kind AND owner_id = :member_id)
+         OR EXISTS (SELECT 1 FROM house_room_members member
+           WHERE member.room_id = rooms.id AND member.member_kind = :kind
+             AND member.member_id = :member_id))
+      ORDER BY created_at DESC`).all(params);
+  }
 
-    this.db.prepare('DELETE FROM rooms WHERE id = :id').run({ ':id': id });
-    return true;
+  isRoomOwner(roomId, ownerKind, ownerId) {
+    if (!['user', 'resident'].includes(ownerKind) || typeof ownerId !== 'string') return false;
+    return Boolean(this.db.prepare(
+      'SELECT 1 FROM rooms WHERE id = :room_id AND owner_kind = :kind AND owner_id = :owner_id'
+    ).get({ ':room_id': roomId, ':kind': ownerKind, ':owner_id': ownerId }));
+  }
+
+  isRoomMemberForActor(roomId, memberKind, memberId) {
+    if (!['user', 'resident'].includes(memberKind) || typeof memberId !== 'string') return false;
+    return Boolean(this.db.prepare(`SELECT 1 FROM house_room_members
+      WHERE room_id = :room_id AND member_kind = :kind AND member_id = :member_id`)
+      .get({ ':room_id': roomId, ':kind': memberKind, ':member_id': memberId }));
+  }
+
+  canActorAccessRoom(roomId, memberKind, memberId) {
+    const room = this.getRoom(roomId);
+    return Boolean(room && ['user', 'resident'].includes(memberKind) &&
+      (room.type === 'commons' || this.isRoomOwner(roomId, memberKind, memberId) ||
+       this.isRoomMemberForActor(roomId, memberKind, memberId)));
   }
 
   // ==================== Memory Operations ====================
@@ -1761,68 +1786,62 @@ export class DatabaseStorage {
     });
   }
 
-  // ==================== Room Member Operations ====================
+  // ==================== Typed Room Member Operations ====================
 
-  /**
-   * Add a member to a room
-   * @param {string} room_id - Room ID
-   * @param {string} resident_id - Resident ID
-   * @param {string} role - Member role (default: 'member')
-   * @returns {Object} Created room member
-   */
+  addRoomMemberForActor(roomId, memberKind, memberId, role = 'member') {
+    if (!['user', 'resident'].includes(memberKind)) throw new TypeError('Room member kind must be user or resident');
+    if (!['member', 'admin'].includes(role)) throw new TypeError('Room member role must be member or admin');
+    if (!this.getRoom(roomId)) throw new Error('Room not found');
+    if (memberKind === 'user') {
+      const user = this.getHouseUser(memberId);
+      if (!user || user.status !== 'active') throw new Error('Room member user was not found or is disabled');
+    } else if (!this.getResident(memberId)) throw new Error('Room member resident was not found');
+    this.db.prepare(`INSERT INTO house_room_members
+      (room_id, member_kind, member_id, role, joined_at)
+      VALUES (:room_id, :member_kind, :member_id, :role, CURRENT_TIMESTAMP)
+      ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET role = excluded.role`)
+      .run({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId, ':role': role });
+    return this.getRoomMemberForActor(roomId, memberKind, memberId);
+  }
+
+  getRoomMemberForActor(roomId, memberKind, memberId) {
+    if (!['user', 'resident'].includes(memberKind)) return null;
+    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, datetime(joined_at) as joined_at
+      FROM house_room_members
+      WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
+      .get({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId }) || null;
+  }
+
+  // Compatibility wrappers for the original resident-only storage API.
   addRoomMember(room_id, resident_id, role = 'member') {
-    this.db.prepare(
-      `INSERT INTO room_members (room_id, resident_id, role, joined_at)
-       VALUES (:room_id, :resident_id, :role, CURRENT_TIMESTAMP)`
-    ).run({
-      ':room_id': room_id,
-      ':resident_id': resident_id,
-      ':role': role,
-    });
-
-    return this.getRoomMember(room_id, resident_id);
+    const member = this.addRoomMemberForActor(room_id, 'resident', resident_id, role);
+    return member ? { ...member, resident_id } : null;
   }
 
-  /**
-   * Retrieve a room member
-   * @param {string} room_id - Room ID
-   * @param {string} resident_id - Resident ID
-   * @returns {Object|null} Room member or null if not found
-   */
   getRoomMember(room_id, resident_id) {
-    const row = this.db.prepare(
-      `SELECT room_id, resident_id, role, datetime(joined_at) as joined_at
-       FROM room_members WHERE room_id = :room_id AND resident_id = :resident_id`
-    ).get({ ':room_id': room_id, ':resident_id': resident_id });
-
-    return row || null;
+    const member = this.getRoomMemberForActor(room_id, 'resident', resident_id);
+    return member ? { ...member, resident_id } : null;
   }
 
-  /**
-   * List members of a room
-   * @param {string} room_id - Room ID
-   * @returns {Object[]} Room members
-   */
   listRoomMembers(room_id) {
-    return this.db.prepare(
-      `SELECT room_id, resident_id, role, datetime(joined_at) as joined_at
-       FROM room_members WHERE room_id = :room_id`
-    ).all({ ':room_id': room_id });
+    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, datetime(joined_at) as joined_at
+      FROM house_room_members WHERE room_id = :room_id
+      ORDER BY joined_at, member_kind, member_id`).all({ ':room_id': room_id }).map(member => ({
+        ...member,
+        ...(member.member_kind === 'resident' ? { resident_id: member.member_id } : { user_id: member.member_id }),
+      }));
   }
 
-  /**
-   * Remove a member from a room
-   * @param {string} room_id - Room ID
-   * @param {string} resident_id - Resident ID
-   * @returns {boolean} True if removed, false if not found
-   */
-  removeRoomMember(room_id, resident_id) {
-    const existing = this.getRoomMember(room_id, resident_id);
-    if (!existing) return false;
+  removeRoomMemberForActor(roomId, memberKind, memberId) {
+    if (!['user', 'resident'].includes(memberKind)) return false;
+    const result = this.db.prepare(`DELETE FROM house_room_members
+      WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
+      .run({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId });
+    return Number(result.changes) === 1;
+  }
 
-    this.db.prepare('DELETE FROM room_members WHERE room_id = :room_id AND resident_id = :resident_id')
-      .run({ ':room_id': room_id, ':resident_id': resident_id });
-    return true;
+  removeRoomMember(room_id, resident_id) {
+    return this.removeRoomMemberForActor(room_id, 'resident', resident_id);
   }
 
   // ==================== Conversation Message Operations ====================

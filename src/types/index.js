@@ -32,6 +32,8 @@ export const RoomSchema = z.object({
   name: z.string().min(1).max(255),
   description: z.string().optional(),
   type: RoomTypeSchema,
+  owner_kind: z.enum(['house', 'user', 'resident', 'role', 'legacy']).optional(),
+  owner_id: z.string().nullable().optional(),
   created_at: z.string().datetime(),
   updated_at: z.string().datetime().optional(),
 });
