@@ -101,6 +101,20 @@ test('humans can read rooms they own, belong to, or that are Commons', async t =
   assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}`, { headers: bobHeaders })).status, 200);
   assert.equal((await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: bobHeaders })).status, 200);
 
+  const residentGuest = server.storage.createResident({
+    id: 'room-roster-private-resident',
+    name: 'Roster Resident',
+    system_prompt: 'PRIVATE_ROOM_ROSTER_SYSTEM_PROMPT',
+    state: { private_marker: 'PRIVATE_ROOM_ROSTER_STATE' },
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', residentGuest.id);
+  const safeRosterResponse = await fetch(`${baseUrl}/api/v1/rooms/${room.id}/members`, { headers: aliceHeaders });
+  assert.equal(safeRosterResponse.status, 200);
+  const safeRoster = (await safeRosterResponse.json()).data;
+  const safeResidentMember = safeRoster.find(item => item.member_kind === 'resident');
+  assert.deepEqual(safeResidentMember.resident, { id: residentGuest.id, name: 'Roster Resident' });
+  assert.doesNotMatch(JSON.stringify(safeRoster), /PRIVATE_ROOM_ROSTER_SYSTEM_PROMPT|PRIVATE_ROOM_ROSTER_STATE/);
+
   const common = await fetch(`${baseUrl}/api/v1/rooms`, {
     method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: 'Commons', type: 'commons' }),
   });

@@ -7497,11 +7497,20 @@ export class HouseAPI {
     const members = this.storage.listRoomMembers(room_id);
 
     // Enrich with resident details
+    // Room membership exposes public identity only. It does not grant a
+    // participant access to a resident's private prompt, state, or runtime data,
+    // nor to another human's account preferences.
     const enrichedMembers = members.map(member => ({
       ...member,
       ...(member.member_kind === 'user'
-        ? { user: this.storage.getHouseUser(member.member_id) }
-        : { resident: this.storage.getResident(member.member_id) }),
+        ? (() => {
+          const user = this.storage.getHouseUser(member.member_id);
+          return { user: user ? { id: user.id, display_name: user.display_name } : null };
+        })()
+        : (() => {
+          const resident = this.storage.getResident(member.member_id);
+          return { resident: resident ? { id: resident.id, name: resident.name } : null };
+        })()),
     }));
 
     return ApiResponseSchema.parse({
