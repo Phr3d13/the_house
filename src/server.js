@@ -4925,7 +4925,8 @@ export class HouseServer {
           });
           if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
         }
-        return { statusCode: 200, body: this.api.listRoomMembers(id, principal) };
+        const result = this.api.listRoomMembers(id, principal);
+        return { statusCode: result.success ? 200 : 404, body: result };
       }
 
       if (path.startsWith('rooms/')) {
@@ -4939,7 +4940,8 @@ export class HouseServer {
             });
             if (!decision.allowed) return { statusCode: 404, body: { success: false, error: 'Room not found' } };
           }
-          return { statusCode: 200, body: this.api.getRoom(id, principal) };
+          const result = this.api.getRoom(id, principal);
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 
