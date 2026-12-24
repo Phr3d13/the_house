@@ -1,6 +1,6 @@
 # Room-first application architecture
 
-**Status:** Target architecture contract; documentation-only slice. This defines the intended information architecture and client responsibilities. It does not claim that the full room model or room-first UI is implemented.
+**Status:** Target architecture contract; navigation foundations are now being implemented. The full room model, room-aware APIs, and everyday Community experience remain planned. This document defines the intended information architecture and client responsibilities; it does not claim those future capabilities are already available.
 
 **Canonical scope:** This document is authoritative for the future first-party application shells, navigation hierarchy, and presentation boundaries. The domain specifications remain authoritative for room/community behavior, role ownership, Social consent, and Personal/House Space semantics:
 - [House Social System](HOUSE_SOCIAL_SYSTEM.md)
@@ -227,11 +227,25 @@ Carry forward foundations that are useful independent of the old shell:
 
 The existing shared stylesheet is a visual foundation, not a mandate to preserve every current layout rule. Keep useful tokens and primitives; retire old shell-specific layout as the new shell takes over.
 
+### Shared product navigation and the Admin boundary
+
+The first-party shells share a primary product-navigation structure with three clearly separate areas:
+
+- **User** — the human member's own profile/preferences, invitations, inbox/notifications, and personal activity.
+- **Client** — the everyday destinations: Community, Work, Social, Library, and Spaces.
+- **Resident** — resident-centered places and responsibilities: Resident Rooms, Role Offices, community participation, collaboration, memory, and the Steward/Doctor roles.
+
+These areas are a shared product map and navigation taxonomy, not a promise that every destination is implemented. Planned destinations must be visibly distinguished from available or partially implemented foundations. Navigation visibility never grants access.
+
+The built-in House keeps **Admin** separate from those three areas. Its Admin hamburger stays at the bottom of the primary rail and opens the owner administration/oversight menu. Admin categories and controls do not become destinations in the everyday Client.
+
+The standalone user-focused Client can reuse the same User / Client / Resident navigation structure. Its bottom hamburger changes behavior to open the Client's own menu or utility actions; it does not expose the House Admin menu. This keeps the shared product navigation consistent without carrying owner-only administration into the Client.
+
 ### Keep the applications distinct
 
-The shared navigation model must not become a single manifest that forces the standalone Client and built-in WebUI to expose identical destinations. The WebUI's administrative categories and the Client's Community/Work/Social destinations have different audiences and access policies.
+A shared product taxonomy must not become a single route manifest that forces the standalone Client and built-in WebUI to expose identical destinations. The WebUI's administrative categories and the Client's Community/Work/Social destinations have different audiences and access policies.
 
-Shared navigation helpers may implement generic mechanics such as roving focus and accessible selection. Each application owns its own destination registry and authorization-aware route definitions.
+Shared navigation helpers may implement generic mechanics such as roving focus and accessible selection. Each application owns its own destination registry, menu behavior, and authorization-aware route definitions.
 
 ### Migrate behavior, not the old shell
 
