@@ -1878,6 +1878,20 @@ test('fresh source evidence reopens a paused intention without reviving duplicat
     'new evidence may wake an otherwise idle resident');
   assert.equal(lifecycle.items.filter(item => item.type === 'intention' && item.status === 'pending').length, 1);
 
+  await stack.manageIntention('resident-new-evidence', {
+    action: 'update',
+    intention_id: created.intention.id,
+    next_action: 'Check a second independent input for the same effect.',
+  });
+  lifecycle = stack.list('resident-new-evidence');
+  const queuedEvidence = lifecycle.items.find(item =>
+    item.type === 'intention' && item.status === 'pending' &&
+    item.payload?.intention_id === created.intention.id,
+  );
+  assert.deepEqual(queuedEvidence.payload.source_ids, [
+    'message:original-evidence', 'message:new-independent-evidence',
+  ], 'a material edit must preserve the fresh evidence attached to the queued intention');
+
   await stack.addDesire('resident-new-evidence', {
     content: 'Investigate resident autonomy feedback loops',
     source_ids: ['message:new-independent-evidence'],
