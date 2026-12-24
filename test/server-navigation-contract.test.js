@@ -32,3 +32,10 @@ test("built-in WebUI delegates category-tab keyboard movement to the shared navi
     assert.ok(controller.includes("tab.dataset.sidebarMenuCategory"));
     assert.ok(controller.includes("nextTab.focus()"));
 });
+
+test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
+    assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
+    assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*46px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*44px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*44px/);
+});
