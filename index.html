@@ -1609,24 +1609,172 @@
 
     </style>
 <link rel="stylesheet" href="/src/ui/design-system.css">
+<style id="house-admin-shell-overrides">
+/* Keep the administration shell inside the viewport; only the message history scrolls. */
+html, body { height: 100%; min-height: 0; }
+.app {
+    height: 100vh;
+    height: 100dvh;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+.house-admin-rail {
+    display: flex;
+    flex: 0 0 76px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 76px;
+    min-width: 76px;
+    min-height: 0;
+    padding: 10px 7px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--house-surface, #1a1a1a);
+    border-right: 1px solid var(--house-border, #333);
+}
+.house-admin-rail[hidden] { display: none !important; }
+.house-admin-rail-button {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 64px;
+    padding: 7px 4px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--house-muted, #888);
+    font: inherit;
+    cursor: pointer;
+    text-align: center;
+}
+.house-admin-rail-button:hover {
+    background: var(--house-assistant-message, #303030);
+    color: var(--house-text, #eee);
+}
+.house-admin-rail-button[aria-current="page"] {
+    border-color: var(--house-border, #444);
+    background: var(--house-bg, #101010);
+    color: var(--house-text, #eee);
+}
+.house-admin-rail-button:focus-visible {
+    outline: 2px solid var(--house-primary, #4a90d9);
+    outline-offset: 2px;
+}
+.house-admin-rail-mark {
+    display: grid;
+    place-items: center;
+    width: 27px;
+    height: 27px;
+    border: 1px solid currentColor;
+    border-radius: 9px;
+    font-size: .8rem;
+    font-weight: 750;
+}
+.house-admin-rail-label { font-size: .66rem; line-height: 1.15; overflow-wrap: anywhere; }
+#mainContent {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+#mainContent > .workspace-header,
+#mainContent > .doctor-report-notifications { flex: 0 0 auto; }
+#chatWorkspacePanel {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+#inferenceUsagePanel { flex: 0 0 auto; }
+#chatContainer {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+#chatWorkspacePanel > .input-area {
+    position: relative;
+    z-index: 3;
+    flex: 0 0 auto;
+}
+#chatLatestButton {
+    bottom: calc(var(--house-composer-offset, 112px) + 12px);
+}
+/* Keep the custom, palette-aware scrollbar visible in both WebKit and Firefox. */
+.app, .app * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--house-muted, #858b94) var(--house-panel, #202833);
+}
+.app *::-webkit-scrollbar { width: 10px; height: 10px; }
+.app *::-webkit-scrollbar-track {
+    border-radius: 999px;
+    background: rgba(128, 139, 153, .13);
+}
+.app *::-webkit-scrollbar-thumb {
+    border: 2px solid var(--house-surface, #1a1a1a);
+    border-radius: 999px;
+    background: var(--house-muted, #858b94);
+}
+.app *::-webkit-scrollbar-thumb:hover { background: var(--house-primary, #4a90d9); }
+@media (max-width: 680px) {
+    .house-admin-rail {
+        flex: 0 0 auto;
+        flex-direction: row;
+        align-items: stretch;
+        gap: 5px;
+        width: 100%;
+        min-width: 0;
+        padding: 6px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        border-right: 0;
+        border-bottom: 1px solid var(--house-border, #333);
+    }
+    .house-admin-rail-button { flex: 0 0 78px; min-height: 58px; }
+    #mainContent { width: 100%; min-height: 0; flex: 1 1 0; }
+}
+</style>
 </head>
 <body>
     <a class="house-skip-link" href="#mainContent">Skip to main content</a>
     <div class="app">
+        <nav class="house-admin-rail" id="houseAdminRail" aria-label="House destinations" hidden>
+            <button class="house-admin-rail-button" type="button" data-house-admin-category="workspace"
+                aria-current="page" aria-haspopup="dialog" aria-controls="sidebarMenu">
+                <span class="house-admin-rail-mark" aria-hidden="true">W</span>
+                <span class="house-admin-rail-label">Workspace</span>
+            </button>
+            <button class="house-admin-rail-button" type="button" data-house-admin-category="house"
+                aria-current="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
+                <span class="house-admin-rail-mark" aria-hidden="true">H</span>
+                <span class="house-admin-rail-label">House</span>
+            </button>
+            <button class="house-admin-rail-button" type="button" data-house-admin-category="operations"
+                aria-current="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
+                <span class="house-admin-rail-mark" aria-hidden="true">O</span>
+                <span class="house-admin-rail-label">Operations</span>
+            </button>
+            <button class="house-admin-rail-button" type="button" data-house-admin-category="people-memory"
+                aria-current="false" aria-haspopup="dialog" aria-controls="sidebarMenu" hidden>
+                <span class="house-admin-rail-mark" aria-hidden="true">P</span>
+                <span class="house-admin-rail-label">People &amp; Memory</span>
+            </button>
+        </nav>
         <aside class="sidebar">
             <div class="sidebar-header">
                 <div class="sidebar-header-row">
                     <h1>The House</h1>
-                    <button class="sidebar-menu-toggle" id="sidebarMenuToggle" type="button"
-                        aria-label="Open navigation menu" aria-expanded="false" aria-controls="sidebarMenu"
-                        title="Open navigation menu" hidden>
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                            stroke-linecap="round" aria-hidden="true">
-                            <line x1="4" y1="6" x2="20" y2="6"></line>
-                            <line x1="4" y1="12" x2="20" y2="12"></line>
-                            <line x1="4" y1="18" x2="20" y2="18"></line>
-                        </svg>
-                    </button>
                 </div>
             </div>
 
