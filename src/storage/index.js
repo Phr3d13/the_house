@@ -1798,25 +1798,30 @@ export class DatabaseStorage {
 
   // ==================== Typed Room Member Operations ====================
 
-  addRoomMemberForActor(roomId, memberKind, memberId, role = 'member') {
+  addRoomMemberForActor(roomId, memberKind, memberId, role = 'member', historyAccess = 'all_history') {
     if (!['user', 'resident'].includes(memberKind)) throw new TypeError('Room member kind must be user or resident');
     if (!['member', 'admin'].includes(role)) throw new TypeError('Room member role must be member or admin');
+    if (!['from_acceptance', 'all_history'].includes(historyAccess)) throw new TypeError('Invalid room history access');
     if (!this.getRoom(roomId)) throw new Error('Room not found');
     if (memberKind === 'user') {
       const user = this.getHouseUser(memberId);
       if (!user || user.status !== 'active') throw new Error('Room member user was not found or is disabled');
     } else if (!this.getResident(memberId)) throw new Error('Room member resident was not found');
     this.db.prepare(`INSERT INTO house_room_members
-      (room_id, member_kind, member_id, role, joined_at)
-      VALUES (:room_id, :member_kind, :member_id, :role, CURRENT_TIMESTAMP)
-      ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET role = excluded.role`)
-      .run({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId, ':role': role });
+      (room_id, member_kind, member_id, role, history_access, joined_at)
+      VALUES (:room_id, :member_kind, :member_id, :role, :history_access, CURRENT_TIMESTAMP)
+      ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET
+        role = excluded.role, history_access = excluded.history_access`)
+      .run({
+        ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId,
+        ':role': role, ':history_access': historyAccess,
+      });
     return this.getRoomMemberForActor(roomId, memberKind, memberId);
   }
 
   getRoomMemberForActor(roomId, memberKind, memberId) {
     if (!['user', 'resident'].includes(memberKind)) return null;
-    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, datetime(joined_at) as joined_at
+    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, history_access, datetime(joined_at) as joined_at
       FROM house_room_members
       WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
       .get({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId }) || null;
@@ -1834,7 +1839,7 @@ export class DatabaseStorage {
   }
 
   listRoomMembers(room_id) {
-    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, datetime(joined_at) as joined_at
+    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, history_access, datetime(joined_at) as joined_at
       FROM house_room_members WHERE room_id = :room_id
       ORDER BY joined_at, member_kind, member_id`).all({ ':room_id': room_id }).map(member => ({
         ...member,
@@ -1852,6 +1857,276 @@ export class DatabaseStorage {
 
   removeRoomMember(room_id, resident_id) {
     return this.removeRoomMemberForActor(room_id, 'resident', resident_id);
+  }
+
+  canManageRoomForActor(roomId, actorKind, actorId) {
+    if (!['user', 'resident'].includes(actorKind) || typeof actorId !== 'string' || !actorId) return false;
+    return Boolean(this.isRoomOwner(roomId, actorKind, actorId) ||
+      this.db.prepare(`SELECT 1 FROM house_room_members WHERE room_id = :room_id
+        AND member_kind = :kind AND member_id = :id AND role = 'admin'`)
+        .get({ ':room_id': roomId, ':kind': actorKind, ':id': actorId }));
+  }
+
+  #recordRoomMembershipEvent({ roomId, invitationId = null, eventType, actorKind, actorId, subjectKind, subjectId, details = {} }) {
+    this.db.prepare(`INSERT INTO house_room_membership_events
+      (id, room_id, invitation_id, event_type, actor_kind, actor_id, subject_kind, subject_id, details, created_at)
+      VALUES (:id, :room_id, :invitation_id, :event_type, :actor_kind, :actor_id,
+        :subject_kind, :subject_id, :details, CURRENT_TIMESTAMP)`)
+      .run({
+        ':id': createId(), ':room_id': roomId, ':invitation_id': invitationId,
+        ':event_type': eventType, ':actor_kind': actorKind, ':actor_id': actorId,
+        ':subject_kind': subjectKind, ':subject_id': subjectId, ':details': JSON.stringify(details),
+      });
+  }
+
+  expireRoomInvitations(roomId = null) {
+    const params = {};
+    const filter = roomId ? ' AND room_id = :room_id' : '';
+    if (roomId) params[':room_id'] = roomId;
+    const expired = this.db.prepare(`SELECT id, room_id, invitee_kind, invitee_id
+      FROM house_room_invitations WHERE status = 'pending'
+        AND datetime(expires_at) <= datetime('now')${filter}`).all(params);
+    if (!expired.length) return 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const invitation of expired) {
+        const changed = this.db.prepare(`UPDATE house_room_invitations SET status = 'expired',
+          updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP
+          WHERE id = :id AND status = 'pending'`).run({ ':id': invitation.id });
+        if (Number(changed.changes) === 1) this.#recordRoomMembershipEvent({
+          roomId: invitation.room_id, invitationId: invitation.id,
+          eventType: 'invitation_expired', actorKind: 'system', actorId: 'house-system',
+          subjectKind: invitation.invitee_kind, subjectId: invitation.invitee_id,
+        });
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return expired.length;
+  }
+
+  createRoomInvitation({
+    room_id: roomId, inviter_kind: inviterKind, inviter_id: inviterId,
+    invitee_kind: inviteeKind, invitee_id: inviteeId,
+    history_access: historyAccess = 'from_acceptance', expires_at: expiresAt = null,
+  }) {
+    if (!['user', 'resident'].includes(inviterKind) || !['user', 'resident'].includes(inviteeKind)) {
+      throw new TypeError('Room invitations require typed user or resident actors');
+    }
+    if (typeof inviterId !== 'string' || !inviterId.trim() ||
+        typeof inviteeId !== 'string' || !inviteeId.trim()) throw new TypeError('Room invitation actor IDs are required');
+    if (!['from_acceptance', 'all_history'].includes(historyAccess)) {
+      throw new TypeError('Room history access must be from_acceptance or all_history');
+    }
+    if (inviterKind === inviteeKind && inviterId === inviteeId) throw new TypeError('An actor cannot invite itself to a room');
+    if (!this.getRoom(roomId)) throw Object.assign(new Error('Room not found'), { code: 'ROOM_NOT_FOUND' });
+    if (!this.canManageRoomForActor(roomId, inviterKind, inviterId)) {
+      throw Object.assign(new Error('Room owner or administrator membership is required'), { code: 'ROOM_MANAGE_REQUIRED' });
+    }
+    if (inviteeKind === 'user') {
+      const user = this.getHouseUser(inviteeId);
+      if (!user || user.status !== 'active') throw Object.assign(new Error('Active invitee user was not found'), { code: 'INVITEE_NOT_FOUND' });
+    } else if (!this.getResident(inviteeId)) {
+      throw Object.assign(new Error('Invitee resident was not found'), { code: 'INVITEE_NOT_FOUND' });
+    }
+    if (this.isRoomMemberForActor(roomId, inviteeKind, inviteeId)) {
+      throw Object.assign(new Error('The invitee is already a room member'), { code: 'ALREADY_MEMBER' });
+    }
+    this.expireRoomInvitations(roomId);
+    const existing = this.db.prepare(`SELECT id FROM house_room_invitations
+      WHERE room_id = :room_id AND invitee_kind = :kind AND invitee_id = :id AND status = 'pending'`)
+      .get({ ':room_id': roomId, ':kind': inviteeKind, ':id': inviteeId });
+    if (existing) throw Object.assign(new Error('A pending invitation already exists for this actor'), { code: 'INVITATION_PENDING' });
+    const expires = expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    if (!Number.isFinite(Date.parse(expires)) || Date.parse(expires) <= Date.now()) throw new TypeError('Room invitation expiry must be a future timestamp');
+    const invitationId = createId();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`INSERT INTO house_room_invitations
+        (id, room_id, inviter_kind, inviter_id, invitee_kind, invitee_id,
+          history_access, expires_at, status, created_at, updated_at)
+        VALUES (:id, :room_id, :inviter_kind, :inviter_id, :invitee_kind, :invitee_id,
+          :history_access, :expires_at, 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+        .run({
+          ':id': invitationId, ':room_id': roomId, ':inviter_kind': inviterKind, ':inviter_id': inviterId,
+          ':invitee_kind': inviteeKind, ':invitee_id': inviteeId,
+          ':history_access': historyAccess, ':expires_at': expires,
+        });
+      this.#recordRoomMembershipEvent({
+        roomId, invitationId, eventType: 'invitation_created',
+        actorKind: inviterKind, actorId: inviterId,
+        subjectKind: inviteeKind, subjectId: inviteeId,
+        details: { history_access: historyAccess, expires_at: expires },
+      });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+        throw Object.assign(new Error('A pending invitation already exists for this actor'), { code: 'INVITATION_PENDING' });
+      }
+      throw error;
+    }
+    return this.getRoomInvitation(invitationId);
+  }
+
+  getRoomInvitation(invitationId) {
+    return this.db.prepare(`SELECT id, room_id, inviter_kind, inviter_id, invitee_kind, invitee_id,
+      status, history_access, datetime(expires_at) AS expires_at,
+      datetime(created_at) AS created_at, datetime(updated_at) AS updated_at,
+      datetime(responded_at) AS responded_at
+      FROM house_room_invitations WHERE id = :id`).get({ ':id': invitationId }) || null;
+  }
+
+  listRoomInvitationsForActor(actorKind, actorId) {
+    if (!['user', 'resident'].includes(actorKind) || typeof actorId !== 'string' || !actorId) return [];
+    this.expireRoomInvitations();
+    return this.db.prepare(`SELECT invitation.id, invitation.room_id, room.name AS room_name,
+      room.type AS room_type, invitation.inviter_kind, invitation.inviter_id,
+      CASE invitation.inviter_kind WHEN 'user' THEN inviter_user.display_name
+        WHEN 'resident' THEN inviter_resident.name END AS inviter_display_name,
+      invitation.invitee_kind, invitation.invitee_id, invitation.status,
+      invitation.history_access, datetime(invitation.expires_at) AS expires_at,
+      datetime(invitation.created_at) AS created_at
+      FROM house_room_invitations invitation
+      JOIN rooms room ON room.id = invitation.room_id
+      LEFT JOIN house_users inviter_user
+        ON invitation.inviter_kind = 'user' AND inviter_user.id = invitation.inviter_id
+      LEFT JOIN residents inviter_resident
+        ON invitation.inviter_kind = 'resident' AND inviter_resident.id = invitation.inviter_id
+      WHERE invitation.invitee_kind = :kind AND invitation.invitee_id = :id
+        AND invitation.status = 'pending'
+      ORDER BY invitation.created_at DESC, invitation.id DESC`)
+      .all({ ':kind': actorKind, ':id': actorId });
+  }
+
+  respondToRoomInvitation(invitationId, actorKind, actorId, decision) {
+    if (!['user', 'resident'].includes(actorKind) || !['accept', 'decline'].includes(decision)) {
+      throw new TypeError('A typed invitee and accept or decline decision are required');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation = this.getRoomInvitation(invitationId);
+      if (!invitation || invitation.invitee_kind !== actorKind || invitation.invitee_id !== actorId) {
+        this.db.exec('COMMIT'); return { outcome: 'not_found' };
+      }
+      if (invitation.status !== 'pending') {
+        this.db.exec('COMMIT'); return { outcome: 'not_pending', invitation };
+      }
+      const expired = this.db.prepare(`SELECT CASE WHEN datetime(:expires_at) <= datetime('now')
+        THEN 1 ELSE 0 END AS expired`).get({ ':expires_at': invitation.expires_at }).expired === 1;
+      if (expired) {
+        this.db.prepare(`UPDATE house_room_invitations SET status = 'expired',
+          updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP WHERE id = :id`)
+          .run({ ':id': invitationId });
+        this.#recordRoomMembershipEvent({
+          roomId: invitation.room_id, invitationId,
+          eventType: 'invitation_expired', actorKind: 'system', actorId: 'house-system',
+          subjectKind: actorKind, subjectId: actorId,
+        });
+        this.db.exec('COMMIT'); return { outcome: 'expired' };
+      }
+      if (decision === 'accept') {
+        if (actorKind === 'user') {
+          const user = this.getHouseUser(actorId);
+          if (!user || user.status !== 'active') { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+        } else if (!this.getResident(actorId)) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+        if (this.isRoomMemberForActor(invitation.room_id, actorKind, actorId)) {
+          this.db.prepare(`UPDATE house_room_invitations SET status = 'cancelled',
+            updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP WHERE id = :id`)
+            .run({ ':id': invitationId });
+          this.#recordRoomMembershipEvent({
+            roomId: invitation.room_id, invitationId,
+            eventType: 'invitation_cancelled', actorKind: 'system', actorId: 'house-system',
+            subjectKind: actorKind, subjectId: actorId, details: { reason: 'already_member' },
+          });
+          this.db.exec('COMMIT'); return { outcome: 'already_member' };
+        }
+        this.db.prepare(`INSERT INTO house_room_members
+          (room_id, member_kind, member_id, role, history_access, joined_at)
+          VALUES (:room_id, :kind, :id, 'member', :history_access, CURRENT_TIMESTAMP)`)
+          .run({ ':room_id': invitation.room_id, ':kind': actorKind, ':id': actorId, ':history_access': invitation.history_access });
+      }
+      const nextStatus = decision === 'accept' ? 'accepted' : 'declined';
+      this.db.prepare(`UPDATE house_room_invitations SET status = :status,
+        updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'pending'`).run({ ':status': nextStatus, ':id': invitationId });
+      this.#recordRoomMembershipEvent({
+        roomId: invitation.room_id, invitationId,
+        eventType: decision === 'accept' ? 'invitation_accepted' : 'invitation_declined',
+        actorKind, actorId, subjectKind: actorKind, subjectId: actorId,
+        details: { history_access: invitation.history_access },
+      });
+      this.db.exec('COMMIT');
+      return { outcome: nextStatus, invitation: this.getRoomInvitation(invitationId) };
+    } catch (error) {
+      this.db.exec('ROLLBACK'); throw error;
+    }
+  }
+
+  withdrawRoomInvitation(invitationId, actorKind, actorId) {
+    if (!['user', 'resident', 'owner'].includes(actorKind) || typeof actorId !== 'string' || !actorId) {
+      throw new TypeError('A typed invitation manager is required');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation = this.getRoomInvitation(invitationId);
+      if (!invitation) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+      const isInviter = invitation.inviter_kind === actorKind && invitation.inviter_id === actorId;
+      const isManager = actorKind === 'owner' ? actorId === 'house-owner'
+        : this.canManageRoomForActor(invitation.room_id, actorKind, actorId);
+      if (!isInviter && !isManager) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+      if (invitation.status !== 'pending') { this.db.exec('COMMIT'); return { outcome: 'not_pending' }; }
+      this.db.prepare(`UPDATE house_room_invitations SET status = 'withdrawn',
+        updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND status = 'pending'`).run({ ':id': invitationId });
+      this.#recordRoomMembershipEvent({
+        roomId: invitation.room_id, invitationId, eventType: 'invitation_withdrawn',
+        actorKind, actorId, subjectKind: invitation.invitee_kind, subjectId: invitation.invitee_id,
+      });
+      this.db.exec('COMMIT');
+      return { outcome: 'withdrawn', invitation: this.getRoomInvitation(invitationId) };
+    } catch (error) {
+      this.db.exec('ROLLBACK'); throw error;
+    }
+  }
+
+  removeRoomMemberByActor(roomId, subjectKind, subjectId, actorKind, actorId) {
+    if (!['user', 'resident'].includes(subjectKind) ||
+        !['user', 'resident'].includes(actorKind) || typeof actorId !== 'string' || !actorId) {
+      throw new TypeError('Typed room member and actor identities are required');
+    }
+    const isSelf = subjectKind === actorKind && subjectId === actorId;
+    const room = this.getRoom(roomId);
+    if (!room || (!isSelf && !this.canManageRoomForActor(roomId, actorKind, actorId))) return { outcome: 'not_found' };
+    if (isSelf && room.owner_kind === actorKind && room.owner_id === actorId) return { outcome: 'owner_cannot_leave' };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const removed = this.removeRoomMemberForActor(roomId, subjectKind, subjectId);
+      if (!removed) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+      this.#recordRoomMembershipEvent({
+        roomId, eventType: isSelf ? 'member_left' : 'member_removed',
+        actorKind, actorId, subjectKind, subjectId,
+      });
+      this.db.exec('COMMIT');
+      return { outcome: isSelf ? 'left' : 'removed' };
+    } catch (error) {
+      this.db.exec('ROLLBACK'); throw error;
+    }
+  }
+
+  listRoomMembershipEvents(roomId, actorKind, actorId, { limit = 100, offset = 0 } = {}) {
+    if (!this.canManageRoomForActor(roomId, actorKind, actorId) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return null;
+    return this.db.prepare(`SELECT id, room_id, invitation_id, event_type,
+      actor_kind, actor_id, subject_kind, subject_id, details,
+      datetime(created_at) AS created_at
+      FROM house_room_membership_events WHERE room_id = :room_id
+      ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset`)
+      .all({ ':room_id': roomId, ':limit': limit, ':offset': offset })
+      .map(event => ({ ...event, details: JSON.parse(event.details) }));
   }
 
   // ==================== Conversation Message Operations ====================
