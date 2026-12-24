@@ -13,6 +13,7 @@ import {
   ResidentDatabaseScanError,
   scanHouseDatabaseFile,
 } from '../../src/continuity/resident-database-scanner.js';
+import { SCHEMA_VERSION } from '../../src/storage/schema.js';
 
 async function createFixture(t, {
   schemaVersion = '1.44.0',
@@ -112,7 +113,7 @@ test('read-only scan discovers residents, schema, source House identity, and ava
 
   const result = await scanHouseDatabaseFile(fixture.databasePath);
   assert.equal(result.schema.source_version, '1.44.0');
-  assert.equal(result.schema.current_version, '1.48.0');
+  assert.equal(result.schema.current_version, SCHEMA_VERSION);
   assert.equal(result.schema.compatibility, 'older');
   assert.equal(result.source_house_id, 'source-house-uuid');
   assert.equal(result.resident_count, 2);

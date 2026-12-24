@@ -7,6 +7,7 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseTurnCoordinator } from '../src/turn/turn-coordinator.js';
+import { DATABASE_MIGRATIONS } from '../src/storage/schema.js';
 
 async function createFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'house-turns-'));
@@ -1133,7 +1134,10 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // Recreate the pre-1.48 layout: the migration has not yet been recorded and
   // the append-only chunk table does not exist.
   storage.getDatabase().exec('DROP TABLE conversation_turn_stream_chunks');
-  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.48.0');
+  const roomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.49.0');
+  storage.getDatabase().exec(roomMigration.down);
+  storage.getDatabase().exec('ALTER TABLE rooms DROP COLUMN owner_id; ALTER TABLE rooms DROP COLUMN owner_kind;');
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version IN (?, ?)').run('1.48.0', '1.49.0');
   await storage.close();
 
   const migrated = new DatabaseStorage(databasePath);

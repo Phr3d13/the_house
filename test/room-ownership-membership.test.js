@@ -54,9 +54,9 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
         VALUES ('legacy-room', 'legacy-resident', 'admin', '2025-01-02 03:04:05');
     `);
     db.exec('BEGIN IMMEDIATE'); db.exec(migration.up); db.exec('COMMIT');
-    assert.deepEqual(db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('legacy-room'),
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('legacy-room') },
       { owner_kind: 'legacy', owner_id: null });
-    assert.deepEqual(db.prepare('SELECT room_id, member_kind, member_id, role, joined_at FROM house_room_members').get(),
+    assert.deepEqual({ ...db.prepare('SELECT room_id, member_kind, member_id, role, joined_at FROM house_room_members').get() },
       { room_id: 'legacy-room', member_kind: 'resident', member_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' });
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM room_members').get().count, 1);
 
@@ -75,7 +75,7 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
         VALUES ('user-owned-cleanup', 'user', 'user-owner-cleanup');
       DELETE FROM residents WHERE id = 'resident-owner-cleanup';
     `);
-    assert.deepEqual(db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('resident-owned-cleanup'),
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('resident-owned-cleanup') },
       { owner_kind: 'legacy', owner_id: null });
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
       .get('resident', 'resident-owner-cleanup').count, 0);
@@ -84,14 +84,14 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
       'deleting a resident preserves the room and removes only that actor’s membership');
 
     db.exec("DELETE FROM house_users WHERE id = 'user-owner-cleanup'");
-    assert.deepEqual(db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('user-owned-cleanup'),
+    assert.deepEqual({ ...db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('user-owned-cleanup') },
       { owner_kind: 'legacy', owner_id: null });
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
       .get('user', 'user-owner-cleanup').count, 0);
 
     db.exec(migration.down);
     assert.deepEqual(
-      db.prepare('SELECT room_id, resident_id, role, joined_at FROM room_members').get(),
+      { ...db.prepare('SELECT room_id, resident_id, role, joined_at FROM room_members').get() },
       { room_id: 'legacy-room', resident_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' },
       'rollback restores resident membership from the typed canonical table',
     );

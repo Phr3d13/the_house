@@ -7,6 +7,7 @@ import { DatabaseStorage } from '../src/storage/index.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { AutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
 import { resolveCheckpointSourceTurn } from '../src/tool/interrupted-work-recovery.js';
+import { DATABASE_MIGRATIONS } from '../src/storage/schema.js';
 
 test('work checkpoints persist work-attempt and source-event provenance across restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-checkpoint-provenance-'));
@@ -561,6 +562,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
+  // Rewind the new room-domain migration before simulating the older schema.
+  const typedRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.49.0');
+  storage.db.exec(typedRoomMigration.down);
+  storage.db.exec('ALTER TABLE rooms DROP COLUMN owner_id; ALTER TABLE rooms DROP COLUMN owner_kind;');
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.49.0');
+
   // Recreate the 1.18 table shape to exercise the real forward migration path.
   // Foreign-key enforcement must be off for the parent-table rebuild itself.
   storage.db.exec(`
@@ -1054,6 +1061,12 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     status: 'interrupted',
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
+
+  // Rewind the new room-domain migration before simulating the older schema.
+  const typedRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.49.0');
+  storage.db.exec(typedRoomMigration.down);
+  storage.db.exec('ALTER TABLE rooms DROP COLUMN owner_id; ALTER TABLE rooms DROP COLUMN owner_kind;');
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.49.0');
 
   // Recreate the 1.31 checkpoint constraint and rewind only the migration
   // marker. This exercises the actual forward migration on the next startup.
