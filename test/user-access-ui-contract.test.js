@@ -410,3 +410,12 @@ test('server resident cards show lifecycle, autonomy, and pause state to human u
   assert.match(renderer, /if \(currentAccessRole !== "user"\)/);
   assert.match(renderer, /entry\.lifecycleControls\.replaceChildren\(\)/);
 });
+
+test('server UI prompts for a key before loading residents when startup has no valid session', () => {
+  const initStart = client.indexOf('async function init()');
+  const residentLoad = client.indexOf('await fetchResidents();', initStart);
+  assert.ok(initStart >= 0 && residentLoad > initStart, 'startup authentication precedes resident loading');
+  const bootstrap = client.slice(initStart, residentLoad);
+  assert.match(bootstrap, /if \(session\?\.data\?\.authenticated\)[\s\S]*setAccessRole\(session\.data\.role\)[\s\S]*\}\s*else\s*\{[\s\S]*await requestOwnerLogin\(\);[\s\S]*ownerLoginInProgress = null;/);
+  assert.match(server, /requestPath === '\/api\/auth\/session'[\s\S]*authenticated: false, role: null/);
+});
