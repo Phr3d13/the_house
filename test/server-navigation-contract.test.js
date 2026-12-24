@@ -33,11 +33,101 @@ test("built-in WebUI delegates category-tab keyboard movement to the shared navi
     assert.ok(controller.includes("nextTab.focus()"));
 });
 
+test("built-in administration menu starts with category tabs and omits the redundant heading block", () => {
+    const overlayStart = html.indexOf('<div class="sidebar-menu" id="sidebarMenu"');
+    const panelStart = html.indexOf('<div class="sidebar-menu-panel">', overlayStart);
+    const mainStart = html.indexOf('<main class="main"', panelStart);
+    const panelContent = html.slice(panelStart + '<div class="sidebar-menu-panel">'.length, mainStart).trimStart();
+    const navigationStart = panelContent.indexOf('<nav class="sidebar-menu-navigation"');
+    const closeButton = panelContent.indexOf('class="sidebar-menu-close"');
+    const categoryTabs = panelContent.indexOf('class="sidebar-menu-category-tabs"');
+    assert.ok(panelStart >= 0 && panelContent.startsWith('<nav class="sidebar-menu-navigation"'),
+        "category navigation is the first content inside the menu panel");
+    assert.ok(closeButton > navigationStart && closeButton < categoryTabs,
+        "the close control shares the top navigation row without taking a separate header row");
+    assert.ok(!panelContent.includes('class="sidebar-menu-header"'));
+    assert.ok(!panelContent.includes('sidebar-menu-kicker'));
+    assert.ok(!panelContent.includes('sidebar-menu-heading'));
+    assert.ok(!panelContent.includes('sidebar-menu-description'));
+    assert.ok(!panelContent.includes('Choose a workspace or an administration area.'));
+    const navigationCssStart = html.indexOf(".sidebar-menu-navigation {");
+    const navigationCssEnd = html.indexOf("}", navigationCssStart);
+    const closeCssStart = html.indexOf(".sidebar-menu-close {");
+    const closeCssEnd = html.indexOf("}", closeCssStart);
+    const desktopTabsStart = html.indexOf(".sidebar-menu-category-tabs {");
+    const desktopTabsEnd = html.indexOf("}", desktopTabsStart);
+    const mobileStart = html.indexOf("@media (max-width: 600px)");
+    const mobileTabsStart = html.indexOf(".sidebar-menu-category-tabs {", mobileStart);
+    const mobileTabsEnd = html.indexOf("}", mobileTabsStart);
+    assert.ok(html.slice(navigationCssStart, navigationCssEnd).includes("position: relative;"));
+    assert.ok(html.slice(closeCssStart, closeCssEnd).includes("position: sticky;"),
+        "the close control stays pinned with the sticky category row");
+    assert.ok(html.slice(desktopTabsStart, desktopTabsEnd).includes("padding: 0 54px 4px 0;"));
+    assert.ok(html.slice(mobileTabsStart, mobileTabsEnd).includes("padding-right: 48px;"));
+    assert.ok(html.includes("gap: 12px;"), "desktop menu sections use a tighter vertical gap");
+    assert.ok(html.includes("padding: 8px 2px 4px;"), "desktop subcategory row has reduced vertical padding");
+    assert.ok(html.includes("min-height: 40px;"), "category and subcategory controls remain compact but touch-friendly");
+    assert.ok(html.includes("padding-top: 6px;"), "mobile subcategory row has reduced vertical padding");
+});
+
+test("built-in administration menu keeps all three navigation rows sticky and stacked", () => {
+    const categoryTabsStart = html.indexOf(".sidebar-menu-category-tabs {");
+    const categoryTabsEnd = html.indexOf("}", categoryTabsStart);
+    const subtabsStart = html.indexOf(".sidebar-menu-subtabs {");
+    const subtabsEnd = html.indexOf("}", subtabsStart);
+    const pageHeaderStart = html.indexOf(".sidebar-menu-view-host .modal .modal-header {");
+    const pageHeaderEnd = html.indexOf("}", pageHeaderStart);
+    const navigationStart = html.indexOf(".sidebar-menu-navigation {");
+    const navigationEnd = html.indexOf("}", navigationStart);
+    const navigationCss = html.slice(navigationStart, navigationEnd);
+    assert.ok(navigationCss.includes("flex: 0 0 auto;"),
+        "the navigation wrapper retains its full content height so sticky children remain in scope");
+
+    const menuCloseStart = html.indexOf(".sidebar-menu-close {");
+    const menuCloseEnd = html.indexOf("}", menuCloseStart);
+    const categoryTabsCss = html.slice(categoryTabsStart, categoryTabsEnd);
+    const subtabsCss = html.slice(subtabsStart, subtabsEnd);
+    const pageHeaderCss = html.slice(pageHeaderStart, pageHeaderEnd);
+    const menuCloseCss = html.slice(menuCloseStart, menuCloseEnd);
+
+    assert.ok(categoryTabsCss.includes("position: sticky;") && categoryTabsCss.includes("top: 0;"));
+    assert.ok(subtabsCss.includes("position: sticky;") &&
+        subtabsCss.includes("top: var(--sidebar-menu-category-sticky-height, 0px);"));
+    assert.ok(pageHeaderCss.includes("position: sticky;") &&
+        pageHeaderCss.includes("var(--sidebar-menu-category-sticky-height, 0px)") &&
+        pageHeaderCss.includes("var(--sidebar-menu-subtabs-sticky-height, 0px)"));
+    assert.ok(menuCloseCss.includes("position: sticky;"),
+        "the top-right menu close control stays alongside the category row");
+    assert.ok(controller.includes("function updateSidebarMenuStickyOffsets()"));
+    assert.ok(controller.includes("new ResizeObserver(updateSidebarMenuStickyOffsets)"));
+    assert.ok(controller.includes('setProperty("--sidebar-menu-category-sticky-height"'));
+    assert.ok(controller.includes('setProperty("--sidebar-menu-subtabs-sticky-height"'));
+    assert.ok(controller.includes("updateSidebarMenuStickyOffsets();"));
+});
+
+test("sticky form action buttons float without an opaque or blocking bar", () => {
+    const actionsStart = html.indexOf(".sidebar-menu-view-host .modal .form-actions {");
+    const actionsEnd = html.indexOf("}", actionsStart);
+    const actionsCss = html.slice(actionsStart, actionsEnd);
+    const childrenStart = html.indexOf(".sidebar-menu-view-host .modal .form-actions > * {");
+    const childrenEnd = html.indexOf("}", childrenStart);
+    const childrenCss = html.slice(childrenStart, childrenEnd);
+
+    assert.ok(actionsCss.includes("position: sticky;") && actionsCss.includes("bottom: 0;"),
+        "form action buttons remain pinned to the bottom while the modal content scrolls");
+    assert.ok(actionsCss.includes("background: transparent;"),
+        "the action row does not paint an opaque strip over form content");
+    assert.ok(actionsCss.includes("pointer-events: none;"),
+        "empty space in the invisible action row does not block the underlying form");
+    assert.ok(childrenCss.includes("pointer-events: auto;"),
+        "the Cancel and Save controls remain interactive");
+});
+
 test("built-in navigation declares horizontal tabs with consistent mobile touch targets", () => {
     assert.ok(html.includes('role="tablist" aria-label="Navigation categories" aria-orientation="horizontal"'));
-    assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*46px/);
-    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*44px/);
-    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*44px/);
+    assert.match(html, /\.sidebar-menu-category-tab\s*\{[\s\S]*?min-height:\s*40px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu-category-tab\s*\{[^}]*min-height:\s*40px/);
+    assert.match(html, /@media \(max-width:\s*600px\)\s*\{[\s\S]*?\.sidebar-menu \.btn\.sidebar-menu-subtab\s*\{[^}]*min-height:\s*40px/);
 });
 
 test("built-in WebUI exposes a keyboard skip link to its focusable main workspace", async () => {
