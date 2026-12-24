@@ -5085,6 +5085,11 @@ export class HouseServer {
           if (!canAccessConversationForPrincipal(this.storage, principal, match[1])) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
+          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, match[1]);
+          if (afterSequence !== null &&
+              !conversationTurnIsVisibleAfterSequence(this.storage, match[2], afterSequence)) {
+            return { statusCode: 404, body: { success: false, error: 'Turn not found' } };
+          }
           const result = await this.api.recordConversationTurnToolCallReview(
             match[1], match[2], match[3], body,
           );
@@ -5098,6 +5103,11 @@ export class HouseServer {
         if (match && method === 'POST') {
           if (!canAccessConversationForPrincipal(this.storage, principal, match[1])) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
+          }
+          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, match[1]);
+          if (afterSequence !== null &&
+              !conversationTurnIsVisibleAfterSequence(this.storage, match[2], afterSequence)) {
+            return { statusCode: 404, body: { success: false, error: 'Turn not found' } };
           }
           const result = await this.api.cancelConversationTurn(match[1], match[2]);
           return { statusCode: result.success ? 200 : 409, body: result };
