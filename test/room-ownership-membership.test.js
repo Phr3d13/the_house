@@ -42,6 +42,7 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
       CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL);
       CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT,
         type TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE house_users (id TEXT PRIMARY KEY NOT NULL);
       CREATE TABLE room_members (room_id TEXT NOT NULL, resident_id TEXT NOT NULL,
         role TEXT DEFAULT 'member', joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (room_id, resident_id),
@@ -58,6 +59,35 @@ test('1.49 migration preserves legacy ownership and backfills typed resident mem
     assert.deepEqual(db.prepare('SELECT room_id, member_kind, member_id, role, joined_at FROM house_room_members').get(),
       { room_id: 'legacy-room', member_kind: 'resident', member_id: 'legacy-resident', role: 'admin', joined_at: '2025-01-02 03:04:05' });
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM room_members').get().count, 1);
+
+    db.exec(`
+      INSERT INTO residents (id) VALUES ('resident-owner-cleanup');
+      INSERT INTO house_users (id) VALUES ('user-owner-cleanup');
+      INSERT INTO rooms (id, name, type, owner_kind, owner_id)
+        VALUES ('resident-owned-cleanup', 'Resident room', 'private', 'resident', 'resident-owner-cleanup');
+      INSERT INTO rooms (id, name, type, owner_kind, owner_id)
+        VALUES ('user-owned-cleanup', 'User room', 'private', 'user', 'user-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('resident-owned-cleanup', 'resident', 'resident-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('resident-owned-cleanup', 'user', 'user-owner-cleanup');
+      INSERT INTO house_room_members (room_id, member_kind, member_id)
+        VALUES ('user-owned-cleanup', 'user', 'user-owner-cleanup');
+      DELETE FROM residents WHERE id = 'resident-owner-cleanup';
+    `);
+    assert.deepEqual(db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('resident-owned-cleanup'),
+      { owner_kind: 'legacy', owner_id: null });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
+      .get('resident', 'resident-owner-cleanup').count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE room_id = ?')
+      .get('resident-owned-cleanup').count, 1,
+      'deleting a resident preserves the room and removes only that actor’s membership');
+
+    db.exec("DELETE FROM house_users WHERE id = 'user-owner-cleanup'");
+    assert.deepEqual(db.prepare('SELECT owner_kind, owner_id FROM rooms WHERE id = ?').get('user-owned-cleanup'),
+      { owner_kind: 'legacy', owner_id: null });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM house_room_members WHERE member_kind = ? AND member_id = ?')
+      .get('user', 'user-owner-cleanup').count, 0);
   } finally { db.close(); }
 });
 
