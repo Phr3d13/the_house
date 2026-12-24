@@ -78,6 +78,18 @@ test("embedded Resident Manager lets the unified menu own vertical scrolling", (
         "the unified menu panel receives vertical scrolling from the resident information area");
 });
 
+test("Resident Editor interactions do not dismiss the underlying administration menu", () => {
+    const pointerdownStart = controller.indexOf('document.addEventListener("pointerdown", event => {\n    if (sidebarMenu?.hidden');
+    const pointerdownEnd = controller.indexOf("\n});", pointerdownStart);
+    assert.ok(pointerdownStart >= 0 && pointerdownEnd > pointerdownStart,
+        "the administration menu has an outside-click guard");
+    const pointerdownHandler = controller.slice(pointerdownStart, pointerdownEnd);
+    assert.ok(pointerdownHandler.includes("editModal?.contains(event.target)"),
+        "interactions inside the Resident Editor are treated as part of the open administration flow");
+    assert.ok(controller.includes('const editModal = document.getElementById("editResidentModal");'));
+    assert.ok(controller.includes('editButton.addEventListener("click"'));
+});
+
 test("Tool Approvals opens as a standalone popup instead of an admin-menu page", () => {
     assert.equal(SERVER_ADMIN_DESTINATIONS.some(entry => entry.buttonId === "toolApprovalsBtn"), false);
     assert.equal(html.includes('id="toolApprovalsBtn"'), false,
