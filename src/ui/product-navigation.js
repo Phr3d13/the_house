@@ -109,9 +109,7 @@ export function mountProductNavigation() {
         if (!selectArea(areaId)) return;
         menu.hidden = false;
         menu.setAttribute("aria-hidden", "false");
-        for (const button of railButtons) {
-            button.setAttribute("aria-expanded", String(button.dataset.productNavigationArea === activeAreaId));
-        }
+        for (const button of railButtons) button.setAttribute("aria-expanded", "true");
         if (!isOpen) {
             isOpen = true;
             focusManager.activate({ initialFocus: () => tabButtons.get(activeAreaId) });
