@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.51.0';
+export const SCHEMA_VERSION = '1.52.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2171,13 +2171,53 @@ export const DATABASE_MIGRATIONS = [
       'DROP TABLE IF EXISTS house_canonical_rooms;',
     ].join('\n'),
   },
+
+  {
+    version: '1.52.0',
+    transactional: true,
+    up: `
+      CREATE TABLE house_conversation_message_sequences (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id TEXT NOT NULL UNIQUE,
+        FOREIGN KEY (message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
+      );
+
+      INSERT INTO house_conversation_message_sequences (message_id)
+      SELECT id FROM conversation_messages ORDER BY created_at, rowid;
+
+      CREATE TRIGGER house_conversation_message_sequence_insert
+      AFTER INSERT ON conversation_messages
+      BEGIN
+        INSERT INTO house_conversation_message_sequences (message_id) VALUES (NEW.id);
+      END;
+
+      ALTER TABLE house_room_members ADD COLUMN history_access_after_sequence INTEGER
+        CHECK(history_access_after_sequence IS NULL OR history_access_after_sequence >= 0);
+
+      UPDATE house_room_members
+      SET history_access_after_sequence = COALESCE((
+        SELECT MAX(sequence.sequence)
+        FROM conversations conversation
+        JOIN conversation_messages message ON message.conversation_id = conversation.id
+        JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+        WHERE conversation.room_id = house_room_members.room_id
+          AND datetime(message.created_at) <= datetime(house_room_members.joined_at)
+      ), 0)
+      WHERE history_access = 'from_acceptance';
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_conversation_message_sequence_insert;
+      DROP TABLE IF EXISTS house_conversation_message_sequences;
+      ALTER TABLE house_room_members DROP COLUMN history_access_after_sequence;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.51.0',
+      version: '1.52.0',
     },
   },
 ];

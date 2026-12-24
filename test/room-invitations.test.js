@@ -50,7 +50,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.51.0');
+  assert.equal(SCHEMA_VERSION, '1.52.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -240,4 +240,271 @@ test('resident-owned rooms use the same typed invitation and acceptance lifecycl
   assert.equal(server.storage.respondToRoomInvitation(invitation.id, 'user', guest.user.id, 'accept').outcome, 'accepted');
   assert.equal(server.storage.getRoomMemberForActor(room.id, 'user', guest.user.id).history_access, 'all_history');
   assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', human.user.id), false);
+});
+
+
+test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
+  assert.equal(SCHEMA_VERSION, '1.52.0');
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE house_room_members (
+        room_id TEXT NOT NULL, member_kind TEXT NOT NULL, member_id TEXT NOT NULL,
+        role TEXT NOT NULL, history_access TEXT NOT NULL, joined_at TEXT NOT NULL
+      );
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, room_id TEXT NOT NULL);
+      CREATE TABLE conversation_messages (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      INSERT INTO house_room_members
+        (room_id, member_kind, member_id, role, history_access, joined_at)
+        VALUES ('room-a', 'user', 'user-a', 'member', 'from_acceptance', '2026-02-01 00:00:02');
+      INSERT INTO conversations (id, room_id) VALUES ('conversation-a', 'room-a');
+      INSERT INTO conversation_messages (id, conversation_id, created_at)
+        VALUES ('before-acceptance', 'conversation-a', '2026-02-01 00:00:01');
+      INSERT INTO conversation_messages (id, conversation_id, created_at)
+        VALUES ('after-acceptance', 'conversation-a', '2026-02-01 00:00:03');
+    `);
+    db.exec(migration.up);
+    const beforeSequence = db.prepare(
+      "SELECT sequence FROM house_conversation_message_sequences WHERE message_id = 'before-acceptance'"
+    ).get().sequence;
+    const afterSequence = db.prepare(
+      "SELECT sequence FROM house_conversation_message_sequences WHERE message_id = 'after-acceptance'"
+    ).get().sequence;
+    const member = db.prepare(
+      "SELECT history_access_after_sequence FROM house_room_members WHERE room_id = 'room-a'"
+    ).get();
+    assert.equal(member.history_access_after_sequence, beforeSequence);
+    assert.ok(afterSequence > beforeSequence);
+    const trigger = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'house_conversation_message_sequence_insert'"
+    ).get();
+    assert.ok(trigger, 'future conversation messages receive a monotonic sequence');
+    db.exec("INSERT INTO conversation_messages (id, conversation_id, created_at) VALUES ('future-message', 'conversation-a', '2026-02-01 00:00:04')");
+    const futureSequence = db.prepare(
+      "SELECT sequence FROM house_conversation_message_sequences WHERE message_id = 'future-message'"
+    ).get().sequence;
+    assert.ok(futureSequence > afterSequence);
+    db.exec(migration.down);
+  } finally {
+    db.close();
+  }
+});
+
+test('room conversations require both room access and conversation participation; history offers are enforced', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-chat-alice');
+  const bob = createUser(server, 'room-chat-bob');
+  const carol = createUser(server, 'room-chat-carol');
+  const dave = createUser(server, 'room-chat-dave');
+  const mallory = createUser(server, 'room-chat-mallory');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const carolHeaders = { 'X-API-Key': carol.key, 'Content-Type': 'application/json' };
+  const daveHeaders = { 'X-API-Key': dave.key, 'Content-Type': 'application/json' };
+  const malloryHeaders = { 'X-API-Key': mallory.key, 'Content-Type': 'application/json' };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const room = await createUserRoom(baseUrl, aliceHeaders, 'Resident collaboration room');
+  const resident = server.storage.createResident({
+    id: 'room-chat-resident',
+    name: 'Room Host',
+    system_prompt: 'A private resident prompt that must remain private.',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+
+  const conversation = server.storage.createConversation({
+    resident_id: resident.id,
+    room_id: room.id,
+    summary: 'Shared room discussion',
+    created_by_user_id: alice.user.id,
+  });
+  server.storage.getDatabase().prepare(
+    "UPDATE conversations SET created_at = '2000-01-01 00:00:00', updated_at = '2000-01-01 00:00:00' WHERE id = ?"
+  ).run(conversation.id);
+  const oldMessage = server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'Visible only to all-history members.',
+  });
+  const oldAssistantMessage = server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'Old assistant response must stay hidden from from-acceptance members.',
+  });
+  const oldSequence = server.storage.getDatabase().prepare(
+    'SELECT sequence FROM house_conversation_message_sequences WHERE message_id = ?'
+  ).get(oldAssistantMessage.id).sequence;
+  server.storage.getDatabase().prepare(
+    'INSERT INTO conversation_message_attachments (id, message_id, mime_type, byte_size, data) VALUES (?, ?, ?, ?, ?)'
+  ).run('room-chat-old-attachment', oldMessage.id, 'image/png', 1, new Uint8Array([1]));
+
+  const bobInviteResponse = await invite(baseUrl, aliceHeaders, room.id, bob.user.id);
+  assert.equal(bobInviteResponse.status, 201);
+  const bobInvitation = (await bobInviteResponse.json()).data;
+  assert.equal(bobInvitation.history_access, 'from_acceptance');
+  const bobAccepted = await fetch(`${baseUrl}/api/v1/room-invitations/${bobInvitation.id}/accept`, {
+    method: 'POST', headers: bobHeaders,
+  });
+  assert.equal(bobAccepted.status, 200);
+  const bobMembership = server.storage.getRoomMemberForActor(room.id, 'user', bob.user.id);
+  assert.equal(bobMembership.history_access, 'from_acceptance');
+  assert.equal(bobMembership.history_access_after_sequence, oldSequence);
+  assert.equal(server.storage.isHouseUserGrantedResident(bob.user.id, resident.id), false,
+    'room participation does not grant resident-private access');
+
+  const carolInviteResponse = await invite(baseUrl, aliceHeaders, room.id, carol.user.id, 'all_history');
+  assert.equal(carolInviteResponse.status, 201);
+  const carolInvitation = (await carolInviteResponse.json()).data;
+  const carolAccepted = await fetch(`${baseUrl}/api/v1/room-invitations/${carolInvitation.id}/accept`, {
+    method: 'POST', headers: carolHeaders,
+  });
+  assert.equal(carolAccepted.status, 200);
+  assert.equal(
+    server.storage.getRoomMemberForActor(room.id, 'user', carol.user.id).history_access_after_sequence,
+    null,
+  );
+
+  const daveInviteResponse = await invite(baseUrl, aliceHeaders, room.id, dave.user.id);
+  assert.equal(daveInviteResponse.status, 201);
+  const daveInvitation = (await daveInviteResponse.json()).data;
+  assert.equal((await fetch(`${baseUrl}/api/v1/room-invitations/${daveInvitation.id}/accept`, {
+    method: 'POST', headers: daveHeaders,
+  })).status, 200);
+
+  // Room membership and conversation participation are independent, explicit boundaries.
+  server.storage.addConversationParticipant(conversation.id, 'user', bob.user.id);
+  server.storage.addConversationParticipant(conversation.id, 'user', carol.user.id);
+  server.storage.getDatabase().prepare(
+    `INSERT INTO house_conversation_participants
+      (conversation_id, participant_kind, participant_id, role)
+      VALUES (?, 'user', ?, 'member')`
+  ).run(conversation.id, mallory.user.id);
+
+  const bobWrite = await fetch(`${baseUrl}/api/v1/conversations/${conversation.id}/messages`, {
+    method: 'POST',
+    headers: bobHeaders,
+    body: JSON.stringify({ role: 'user', content: 'A new message after joining.' }),
+  });
+  assert.equal(bobWrite.status, 201, 'room participation does not require resident-private grants');
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'A new assistant response after joining.',
+  });
+
+  const bobConversationList = await fetch(
+    `${baseUrl}/api/v1/residents/${resident.id}/conversations`, { headers: bobHeaders },
+  );
+  assert.equal(bobConversationList.status, 200,
+    'room participants can use resident-scoped conversation discovery without a private resident grant');
+  const bobConversationListData = await bobConversationList.json();
+  assert.equal(bobConversationListData.data.find(item => item.id === conversation.id).unread_count, 1,
+    'hidden earlier messages do not inflate the room conversation unread count');
+
+  const bobResponses = await fetch(
+    `${baseUrl}/api/v1/residents/${resident.id}/responses?conversation_id=${conversation.id}`,
+    { headers: bobHeaders },
+  );
+  assert.equal(bobResponses.status, 200);
+  const bobResponseContent = (await bobResponses.json()).data.responses.map(message => message.content);
+  assert.deepEqual(bobResponseContent, ['A new assistant response after joining.']);
+
+  const bobMessages = await (await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages?after_sequence=0`, { headers: bobHeaders },
+  )).json();
+  assert.deepEqual(bobMessages.data.map(message => message.content), [
+    'A new message after joining.',
+    'A new assistant response after joining.',
+  ]);
+
+  const bobState = await (await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/state`, { headers: bobHeaders },
+  )).json();
+  assert.deepEqual(bobState.data.messages.map(message => message.content), [
+    'A new message after joining.',
+    'A new assistant response after joining.',
+  ]);
+  assert.ok(Array.isArray(bobState.data.participants));
+  assert.ok(!JSON.stringify(bobState.data.participants).includes(resident.system_prompt));
+
+  const carolResponses = await fetch(
+    `${baseUrl}/api/v1/residents/${resident.id}/responses?conversation_id=${conversation.id}`,
+    { headers: carolHeaders },
+  );
+  assert.equal(carolResponses.status, 200);
+  assert.deepEqual(
+    (await carolResponses.json()).data.responses.map(message => message.content),
+    [
+      'Old assistant response must stay hidden from from-acceptance members.',
+      'A new assistant response after joining.',
+    ],
+  );
+
+  const carolMessages = await (await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages`, { headers: carolHeaders },
+  )).json();
+  assert.deepEqual(
+    carolMessages.data.map(message => message.content),
+    [
+      'Visible only to all-history members.',
+      'Old assistant response must stay hidden from from-acceptance members.',
+      'A new message after joining.',
+      'A new assistant response after joining.',
+    ],
+  );
+
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}`, { headers: bobHeaders },
+  )).status, 200);
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/participants`, { headers: bobHeaders },
+  )).status, 200);
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages/${oldMessage.id}/attachments/room-chat-old-attachment`,
+    { headers: bobHeaders },
+  )).status, 404, 'a from-acceptance member cannot fetch an older attachment');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages/${oldMessage.id}/attachments/room-chat-old-attachment`,
+    { headers: carolHeaders },
+  )).status, 200, 'an all-history member can fetch older attachments');
+
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages`, { headers: daveHeaders },
+  )).status, 404, 'room membership alone is not enough without conversation participation');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages`, { headers: malloryHeaders },
+  )).status, 404, 'conversation participation alone is not enough without room membership');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/participants`, { headers: malloryHeaders },
+  )).status, 404);
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}`, { headers: ownerHeaders },
+  )).status, 404, 'owner status does not grant access to private room transcripts');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/residents/${resident.id}/responses?conversation_id=${conversation.id}`,
+    { headers: ownerHeaders },
+  )).status, 404, 'legacy resident response projection must not bypass private room access');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/residents/${resident.id}/responses?conversation_id=${conversation.id}`,
+    { headers: malloryHeaders },
+  )).status, 404, 'legacy response projection must enforce both authorization boundaries');
+
+  const removed = await fetch(
+    `${baseUrl}/api/v1/rooms/${room.id}/members/user/${bob.user.id}`,
+    { method: 'DELETE', headers: aliceHeaders },
+  );
+  assert.equal(removed.status, 200);
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages`, { headers: bobHeaders },
+  )).status, 404, 'room-member removal immediately revokes conversation access');
+  assert.equal((await fetch(
+    `${baseUrl}/api/v1/conversations/${conversation.id}/messages`,
+    { method: 'POST', headers: bobHeaders, body: JSON.stringify({ role: 'user', content: 'Must be rejected.' }) },
+  )).status, 404);
 });

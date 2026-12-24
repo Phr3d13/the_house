@@ -562,7 +562,10 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind canonical room provisioning and invitations before typed ownership.
+  // Rewind the history cursor, canonical rooms, and invitations before typed ownership.
+  const roomHistoryMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.52.0');
+  storage.db.exec(roomHistoryMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.52.0');
   const canonicalRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.51.0');
   storage.db.exec(canonicalRoomMigration.down);
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.51.0');
@@ -1070,7 +1073,10 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind canonical room provisioning and invitations before typed ownership.
+  // Rewind the history cursor, canonical rooms, and invitations before typed ownership.
+  const roomHistoryMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.52.0');
+  storage.db.exec(roomHistoryMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.52.0');
   const canonicalRoomMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.51.0');
   storage.db.exec(canonicalRoomMigration.down);
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.51.0');

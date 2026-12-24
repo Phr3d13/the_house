@@ -5233,7 +5233,7 @@ export class HouseAPI {
     for (const userId of userIds) {
       const user = this.storage.getHouseUser(userId);
       if (!user || user.status !== 'active' ||
-          residentIds.some(memberId => !this.storage.isHouseUserGrantedResident(userId, memberId))) {
+          (!room_id && residentIds.some(memberId => !this.storage.isHouseUserGrantedResident(userId, memberId)))) {
         return ApiResponseSchema.parse({
           success: false, error: 'Every invited user must be active and have access to every resident in the group',
           timestamp: new Date().toISOString(),
@@ -5610,6 +5610,10 @@ export class HouseAPI {
           !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
         return ApiResponseSchema.parse({ success: false, error: 'Conversation access is not available to this user', timestamp });
       }
+      if (actor?.kind === 'resident' &&
+          !this.storage.isResidentAuthorizedForConversation(actor.subjectId, conversation_id)) {
+        return ApiResponseSchema.parse({ success: false, error: 'Conversation access is not available to this resident', timestamp });
+      }
     }
     const residentId = options.targetResidentId || body.target_resident_id || conversation.resident_id;
     if (!this.storage.isConversationParticipant(conversation_id, 'resident', residentId)) {
@@ -5625,7 +5629,8 @@ export class HouseAPI {
       if (counterpart.kind !== 'resident' || counterpart.id !== residentId) {
         return ApiResponseSchema.parse({ success: false, error: 'The selected recipient is not the direct conversation counterpart', timestamp });
       }
-    } else if (actor?.kind === 'user' && !this.storage.isHouseUserGrantedResident(actor.subjectId, residentId)) {
+    } else if (actor?.kind === 'user' && !conversation.room_id &&
+        !this.storage.isHouseUserGrantedResident(actor.subjectId, residentId)) {
       return ApiResponseSchema.parse({ success: false, error: 'You do not have access to this resident', timestamp });
     }
     const conversationResident = this.storage.getResident(residentId);
@@ -6820,6 +6825,8 @@ export class HouseAPI {
     const messages = this.storage.listConversationMessages(conversation_id, {
       limit,
       offset,
+      ...(Number.isSafeInteger(query.after_sequence) && query.after_sequence >= 0
+        ? { after_sequence: query.after_sequence } : {}),
     });
 
     return ApiResponseSchema.parse({
@@ -6846,11 +6853,13 @@ export class HouseAPI {
     }
 
     const { limit = 100 } = query;
-    const totalMessages = this.storage.countConversationMessages(conversation_id);
+    const historyOptions = Number.isSafeInteger(query.after_sequence) && query.after_sequence >= 0
+      ? { after_sequence: query.after_sequence } : {};
+    const totalMessages = this.storage.countConversationMessages(conversation_id, historyOptions);
     const offset = Number.isInteger(query.offset)
       ? query.offset
       : Math.max(0, totalMessages - limit);
-    const messages = this.storage.listConversationMessages(conversation_id, { limit, offset });
+    const messages = this.storage.listConversationMessages(conversation_id, { limit, offset, ...historyOptions });
     // Tool calls are durable House records. Include a compact, read-only
     // projection alongside the messages so clients can reconstruct tool-use
     // notices after a reload without exposing arguments or execution results.
@@ -6881,7 +6890,9 @@ export class HouseAPI {
         });
       }
     }
-    const activeTurns = this.storage.listActiveConversationTurns(conversation_id).map(turn => ({
+    const turnHistoryOptions = Number.isSafeInteger(query.after_sequence) && query.after_sequence >= 0
+      ? { after_message_sequence: query.after_sequence } : {};
+    const activeTurns = this.storage.listActiveConversationTurns(conversation_id, turnHistoryOptions).map(turn => ({
       ...projectHouseTurnTiming(turn, snapshotNow),
       id: turn.id,
       conversation_id: turn.conversation_id,
@@ -6891,7 +6902,7 @@ export class HouseAPI {
       stream_sequence: Number(turn.stream_sequence) || 0,
     }));
     const partialTurns = typeof this.storage.listConversationPartialTurns === 'function'
-      ? this.storage.listConversationPartialTurns(conversation_id).map(turn => ({
+      ? this.storage.listConversationPartialTurns(conversation_id, 10, turnHistoryOptions).map(turn => ({
           ...projectHouseTurnTiming(turn, snapshotNow),
           id: turn.id,
           conversation_id: turn.conversation_id,
@@ -7264,7 +7275,7 @@ export class HouseAPI {
    * @param {string} resident_id - Resident ID
    * @returns {Object} List of responses
    */
-  getResponses(resident_id, query = {}) {
+  getResponses(resident_id, query = {}, principal = null) {
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
@@ -7274,7 +7285,45 @@ export class HouseAPI {
       });
     }
 
-    const conversations = this.storage.listConversations(resident_id);
+    let conversations;
+    if (!principal) {
+      // Preserve the internal legacy helper behavior; HTTP always passes an
+      // authenticated principal and takes one of the scoped paths below.
+      conversations = this.storage.listConversations(resident_id);
+    } else if (principal.kind === 'owner') {
+      conversations = this.storage.listConversations(resident_id).filter(item => {
+        const record = this.storage.getConversation(item.id);
+        return record && record.kind !== 'autonomy' &&
+          (!record.room_id || this.storage.isCanonicalHouseRoom(record.room_id));
+      });
+    } else if (principal.kind === 'user') {
+      conversations = this.storage.listConversationsForHouseUserAndResident(
+        principal.subjectId, resident_id, { limit: 200 },
+      );
+    } else if (principal.kind === 'resident' && principal.subjectId === resident_id) {
+      conversations = this.storage.listConversations(resident_id).filter(item => {
+        const record = this.storage.getConversation(item.id);
+        return record && record.kind !== 'autonomy' &&
+          this.storage.isResidentAuthorizedForConversation(resident_id, item.id);
+      });
+    } else {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found for this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (principal?.kind === 'user' &&
+        !this.storage.isHouseUserGrantedResident(principal.subjectId, resident_id) &&
+        !conversations.length) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Conversation not found for this resident',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const conversation = query.conversation_id
       ? conversations.find(item => item.id === query.conversation_id)
       : conversations[0];
@@ -7285,8 +7334,18 @@ export class HouseAPI {
         timestamp: new Date().toISOString(),
       });
     }
+
+    const historyAccess = conversation && ['user', 'resident'].includes(principal?.kind)
+      ? this.storage.getRoomConversationHistoryAccess(
+          conversation.id, principal.kind, principal.subjectId,
+        )
+      : null;
+    const messageOptions = historyAccess?.allowed && Number.isSafeInteger(historyAccess.after_sequence)
+      ? { after_sequence: historyAccess.after_sequence }
+      : {};
     const responses = conversation
-      ? this.storage.listConversationMessages(conversation.id).filter(message => message.role === 'assistant')
+      ? this.storage.listConversationMessages(conversation.id, messageOptions)
+        .filter(message => message.role === 'assistant')
       : [];
 
     return ApiResponseSchema.parse({

@@ -985,6 +985,42 @@ export class DatabaseStorage {
     ).get({ ':room_id': roomId }));
   }
 
+  isRoomAccessibleToActor(roomId, actorKind, actorId) {
+    if (!['user', 'resident'].includes(actorKind) ||
+        typeof actorId !== 'string' || !actorId.trim() ||
+        !this.getRoom(roomId)) return false;
+    if (actorKind === 'user') {
+      const user = this.getHouseUser(actorId);
+      if (!user || user.status !== 'active') return false;
+    } else {
+      const resident = this.getResident(actorId);
+      if (!resident || (resident.status && resident.status !== 'active')) return false;
+    }
+    return this.isCanonicalHouseRoom(roomId) ||
+      this.isRoomOwner(roomId, actorKind, actorId) ||
+      this.isRoomMemberForActor(roomId, actorKind, actorId);
+  }
+
+  getRoomConversationHistoryAccess(conversationId, actorKind, actorId) {
+    const conversation = this.getConversation(conversationId);
+    if (!conversation) return { allowed: false, after_sequence: null };
+    if (!conversation.room_id) {
+      return { allowed: true, history_access: 'all_history', after_sequence: null };
+    }
+    if (!this.isRoomAccessibleToActor(conversation.room_id, actorKind, actorId)) {
+      return { allowed: false, after_sequence: null };
+    }
+    const membership = this.getRoomMemberForActor(conversation.room_id, actorKind, actorId);
+    const afterSequence = membership?.history_access === 'from_acceptance'
+      ? Math.max(0, Number(membership.history_access_after_sequence) || 0)
+      : null;
+    return {
+      allowed: true,
+      history_access: membership?.history_access || 'all_history',
+      after_sequence: afterSequence,
+    };
+  }
+
   #ensureCanonicalRoom(purpose, ownerKind, ownerId, { name, type, description }) {
     const current = this.getCanonicalRoom(purpose, ownerKind, ownerId);
     if (current) return current;
@@ -1493,6 +1529,10 @@ export class DatabaseStorage {
     if (conversation.kind === 'autonomy') {
       throw new Error('Internal autonomy conversations cannot have additional participants');
     }
+    if (conversation.room_id &&
+        !this.isRoomAccessibleToActor(conversation.room_id, participantKind, participantId)) {
+      throw new Error('Conversation participants must already have access to the containing room');
+    }
     this.db.prepare(`
       INSERT INTO house_conversation_participants
         (conversation_id, participant_kind, participant_id, role)
@@ -1512,9 +1552,13 @@ export class DatabaseStorage {
     // kind directly here so valid chat conversations remain inviteable while
     // internal autonomy conversations stay excluded.
     const conversation = this.db.prepare(
-      'SELECT kind FROM conversations WHERE id = :conversation_id'
+      'SELECT kind, room_id FROM conversations WHERE id = :conversation_id'
     ).get({ ':conversation_id': conversationId });
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
+    if (conversation.room_id &&
+        !this.isRoomAccessibleToActor(conversation.room_id, 'user', inviteeUserId)) {
+      throw new Error('The invitee must first be admitted to the containing room');
+    }
     const invitee = this.getHouseUser(inviteeUserId);
     if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
     // A validated House owner may invite a user even though the owner is not
@@ -1528,7 +1572,8 @@ export class DatabaseStorage {
       WHERE conversation_id = :conversation_id
         AND participant_kind = 'resident' AND status = 'accepted'
     `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
-    if (!residentIds.length || residentIds.some(id => !this.isHouseUserGrantedResident(inviteeUserId, id))) {
+    if (!residentIds.length || (!conversation.room_id &&
+        residentIds.some(id => !this.isHouseUserGrantedResident(inviteeUserId, id)))) {
       throw new Error('Invited user must have grants for every resident in the conversation');
     }
     const existing = this.db.prepare(`
@@ -1557,11 +1602,14 @@ export class DatabaseStorage {
           WHERE conversation_id = :conversation_id AND participant_kind = 'user'
             AND participant_id = :user_id AND status = 'pending'
         `).get({ ':conversation_id': conversationId, ':user_id': userId })) return null;
+    const conversation = this.getConversation(conversationId);
+    if (conversation?.room_id && !this.isRoomAccessibleToActor(conversation.room_id, 'user', userId)) return null;
     const residentIds = this.db.prepare(`
       SELECT participant_id FROM house_conversation_participants
       WHERE conversation_id = :conversation_id AND participant_kind = 'resident'
     `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
-    if (!residentIds.length || residentIds.some(id => !this.isHouseUserGrantedResident(userId, id))) return null;
+    if (!residentIds.length || (!conversation?.room_id &&
+        residentIds.some(id => !this.isHouseUserGrantedResident(userId, id)))) return null;
     const result = this.db.prepare(`
       UPDATE house_conversation_participants
       SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
@@ -1621,6 +1669,10 @@ export class DatabaseStorage {
     if (!['user', 'resident'].includes(participantKind)) return false;
     const conversation = this.getConversation(conversationId);
     if (!conversation) return false;
+    if (conversation.room_id && !['social_direct', 'autonomy'].includes(conversation.kind) &&
+        !this.isRoomAccessibleToActor(conversation.room_id, participantKind, participantId)) {
+      return false;
+    }
     if (conversation.kind === 'autonomy') {
       return participantKind === 'resident' && conversation.resident_id === participantId;
     }
@@ -1649,6 +1701,10 @@ export class DatabaseStorage {
     return Boolean(explicit) || (participantKind === 'resident' && conversation.resident_id === participantId);
   }
 
+  isResidentAuthorizedForConversation(residentId, conversationId) {
+    return this.isConversationParticipant(conversationId, 'resident', residentId);
+  }
+
   getConversationParticipants(conversationId) {
     return this.db.prepare(`
       SELECT p.participant_kind, p.participant_id, p.role, p.status,
@@ -1674,6 +1730,16 @@ export class DatabaseStorage {
         (SELECT COUNT(*) FROM conversation_messages m
           WHERE m.conversation_id = c.id
             AND datetime(m.created_at) > COALESCE(datetime(p.last_read_at), datetime(c.created_at))
+            AND NOT EXISTS (
+              SELECT 1 FROM house_room_members history
+              WHERE history.room_id = c.room_id AND history.member_kind = 'user'
+                AND history.member_id = :user_id AND history.history_access = 'from_acceptance'
+                AND EXISTS (
+                  SELECT 1 FROM house_conversation_message_sequences message_sequence
+                  WHERE message_sequence.message_id = m.id
+                    AND message_sequence.sequence <= COALESCE(history.history_access_after_sequence, 0)
+                )
+            )
             AND NOT (
               m.role = 'user' AND json_extract(m.metadata, '$.sender.kind') = 'user'
               AND json_extract(m.metadata, '$.sender.id') = :user_id
@@ -1686,13 +1752,25 @@ export class DatabaseStorage {
        AND p.participant_id = :user_id
        AND p.status = 'accepted'
       WHERE c.kind = 'chat'
-        AND NOT EXISTS (
-          SELECT 1 FROM house_conversation_participants resident
-          WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
-            AND NOT EXISTS (
-              SELECT 1 FROM house_user_resident_access access
-              WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
-            )
+        AND (
+          c.room_id IS NULL
+          OR EXISTS (SELECT 1 FROM house_room_members member
+            WHERE member.room_id = c.room_id AND member.member_kind = 'user' AND member.member_id = :user_id)
+          OR EXISTS (SELECT 1 FROM rooms room
+            WHERE room.id = c.room_id AND room.owner_kind = 'user' AND room.owner_id = :user_id)
+          OR EXISTS (SELECT 1 FROM house_canonical_rooms canonical
+            WHERE canonical.room_id = c.room_id AND canonical.purpose = 'common')
+        )
+        AND (
+          c.room_id IS NOT NULL
+          OR NOT EXISTS (
+            SELECT 1 FROM house_conversation_participants resident
+            WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+              AND NOT EXISTS (
+                SELECT 1 FROM house_user_resident_access access
+                WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+              )
+          )
         )
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
@@ -1700,7 +1778,7 @@ export class DatabaseStorage {
   }
 
   listConversationsForHouseUserAndResident(userId, residentId, options = {}) {
-    if (!this.isHouseUserGrantedResident(userId, residentId)) return [];
+    const hasResidentGrant = this.isHouseUserGrantedResident(userId, residentId);
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
     const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     return this.db.prepare(`
@@ -1710,6 +1788,14 @@ export class DatabaseStorage {
         (SELECT COUNT(*) FROM conversation_messages m
           WHERE m.conversation_id = c.id
             AND datetime(m.created_at) > COALESCE(datetime(human.last_read_at), datetime(c.created_at))
+            AND NOT EXISTS (
+              SELECT 1 FROM house_room_members history
+              JOIN house_conversation_message_sequences history_sequence
+                ON history_sequence.message_id = m.id
+              WHERE history.room_id = c.room_id AND history.member_kind = 'user'
+                AND history.member_id = :user_id AND history.history_access = 'from_acceptance'
+                AND history_sequence.sequence <= COALESCE(history.history_access_after_sequence, 0)
+            )
             AND NOT (
               m.role = 'user' AND json_extract(m.metadata, '$.sender.kind') = 'user'
               AND json_extract(m.metadata, '$.sender.id') = :user_id
@@ -1727,20 +1813,43 @@ export class DatabaseStorage {
        AND resident.participant_id = :resident_id
        AND resident.status = 'accepted'
       WHERE c.kind = 'chat'
-        AND NOT EXISTS (
-          SELECT 1 FROM house_conversation_participants member
-          WHERE member.conversation_id = c.id AND member.participant_kind = 'resident'
-            AND NOT EXISTS (
-              SELECT 1 FROM house_user_resident_access access
-              WHERE access.user_id = :user_id AND access.resident_id = member.participant_id
-            )
+        AND (
+          (c.room_id IS NULL AND :has_resident_grant = 1)
+          OR (c.room_id IS NOT NULL AND (
+            EXISTS (SELECT 1 FROM house_room_members room_member
+              WHERE room_member.room_id = c.room_id
+                AND room_member.member_kind = 'user' AND room_member.member_id = :user_id)
+            OR EXISTS (SELECT 1 FROM rooms owned_room
+              WHERE owned_room.id = c.room_id
+                AND owned_room.owner_kind = 'user' AND owned_room.owner_id = :user_id)
+            OR EXISTS (SELECT 1 FROM house_canonical_rooms canonical
+              WHERE canonical.room_id = c.room_id AND canonical.purpose = 'common')
+          ))
+        )
+        AND (
+          c.room_id IS NOT NULL
+          OR NOT EXISTS (
+            SELECT 1 FROM house_conversation_participants member
+            WHERE member.conversation_id = c.id AND member.participant_kind = 'resident'
+              AND NOT EXISTS (
+                SELECT 1 FROM house_user_resident_access access
+                WHERE access.user_id = :user_id AND access.resident_id = member.participant_id
+              )
+          )
         )
       ORDER BY COALESCE(c.updated_at, c.created_at) DESC
       LIMIT :limit OFFSET :offset
-    `).all({ ':user_id': userId, ':resident_id': residentId, ':limit': limit, ':offset': offset });
+    `).all({
+      ':user_id': userId, ':resident_id': residentId, ':limit': limit, ':offset': offset,
+      ':has_resident_grant': hasResidentGrant ? 1 : 0,
+    });
   }
 
   isHouseUserAuthorizedForConversation(userId, conversationId) {
+    const conversation = this.getConversation(conversationId);
+    if (!conversation) return false;
+    if (conversation.room_id && !['social_direct', 'autonomy'].includes(conversation.kind) &&
+        !this.isRoomAccessibleToActor(conversation.room_id, 'user', userId)) return false;
     return Boolean(this.db.prepare(`
       SELECT 1
       FROM conversations c
@@ -1757,14 +1866,17 @@ export class DatabaseStorage {
               AND ((d.pair_first_kind = 'user' AND d.pair_first_id = :user_id)
                 OR (d.pair_second_kind = 'user' AND d.pair_second_id = :user_id))
           ))
-          OR (c.kind = 'chat' AND NOT EXISTS (
-            SELECT 1 FROM house_conversation_participants resident
-            WHERE resident.conversation_id = c.id
-              AND resident.participant_kind = 'resident'
-              AND NOT EXISTS (
-                SELECT 1 FROM house_user_resident_access access
-                WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
-              )
+          OR (c.kind = 'chat' AND (
+            c.room_id IS NOT NULL
+            OR NOT EXISTS (
+              SELECT 1 FROM house_conversation_participants resident
+              WHERE resident.conversation_id = c.id
+                AND resident.participant_kind = 'resident'
+                AND NOT EXISTS (
+                  SELECT 1 FROM house_user_resident_access access
+                  WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+                )
+            )
           ))
         )
     `).get({ ':user_id': userId, ':conversation_id': conversationId }));
@@ -1803,8 +1915,18 @@ export class DatabaseStorage {
     const conversationId = id || createId();
     const userIds = [...new Set([...(created_by_user_id ? [created_by_user_id] : []), ...participant_user_ids])];
     const residentIds = [...new Set([resident_id, ...participant_resident_ids])];
-    if (kind === 'autonomy' && (created_by_user_id || participant_user_ids.length || participant_resident_ids.length)) {
-      throw new Error('Internal autonomy conversations cannot have human or group participants');
+    if (kind === 'autonomy' &&
+        (created_by_user_id || participant_user_ids.length || participant_resident_ids.length || room_id)) {
+      throw new Error('Internal autonomy conversations cannot have human, group, or room participants');
+    }
+    if (room_id) {
+      if (!this.getRoom(room_id)) throw new Error('Conversation room was not found');
+      if (userIds.some(userId => !this.isRoomAccessibleToActor(room_id, 'user', userId))) {
+        throw new Error('Every human conversation participant must already have room access');
+      }
+      if (residentIds.some(memberId => !this.isRoomAccessibleToActor(room_id, 'resident', memberId))) {
+        throw new Error('Every resident conversation participant must already have room access');
+      }
     }
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1903,7 +2025,18 @@ export class DatabaseStorage {
       `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
        FROM conversations
        WHERE resident_id = :resident_id
-         AND (:include_autonomy = 1 OR kind = 'chat')` + cursorClause + order + pagination
+         AND (:include_autonomy = 1 OR kind = 'chat')
+         AND (
+           room_id IS NULL
+           OR EXISTS (SELECT 1 FROM house_room_members member
+             WHERE member.room_id = conversations.room_id
+               AND member.member_kind = 'resident' AND member.member_id = :resident_id)
+           OR EXISTS (SELECT 1 FROM rooms room
+             WHERE room.id = conversations.room_id
+               AND room.owner_kind = 'resident' AND room.owner_id = :resident_id)
+           OR EXISTS (SELECT 1 FROM house_canonical_rooms canonical
+             WHERE canonical.room_id = conversations.room_id AND canonical.purpose = 'common')
+         )` + cursorClause + order + pagination
     ).all(params);
     // Keep normal chat records backward-compatible while allowing internal
     // autonomy conversations to be identified by House-owned callers.
@@ -1928,10 +2061,19 @@ export class DatabaseStorage {
       if (!user || user.status !== 'active') throw new Error('Room member user was not found or is disabled');
     } else if (!this.getResident(memberId)) throw new Error('Room member resident was not found');
     this.db.prepare(`INSERT INTO house_room_members
-      (room_id, member_kind, member_id, role, history_access, joined_at)
-      VALUES (:room_id, :member_kind, :member_id, :role, :history_access, CURRENT_TIMESTAMP)
+      (room_id, member_kind, member_id, role, history_access, history_access_after_sequence, joined_at)
+      VALUES (:room_id, :member_kind, :member_id, :role, :history_access,
+        CASE WHEN :history_access = 'from_acceptance' THEN (
+          SELECT COALESCE(MAX(sequence.sequence), 0)
+          FROM conversations conversation
+          JOIN conversation_messages message ON message.conversation_id = conversation.id
+          JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+          WHERE conversation.room_id = :room_id
+        ) ELSE NULL END,
+        CURRENT_TIMESTAMP)
       ON CONFLICT(room_id, member_kind, member_id) DO UPDATE SET
-        role = excluded.role, history_access = excluded.history_access`)
+        role = excluded.role, history_access = excluded.history_access,
+        history_access_after_sequence = excluded.history_access_after_sequence`)
       .run({
         ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId,
         ':role': role, ':history_access': historyAccess,
@@ -1941,7 +2083,8 @@ export class DatabaseStorage {
 
   getRoomMemberForActor(roomId, memberKind, memberId) {
     if (!['user', 'resident'].includes(memberKind)) return null;
-    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, history_access, datetime(joined_at) as joined_at
+    return this.db.prepare(`SELECT room_id, member_kind, member_id, role, history_access,
+      history_access_after_sequence, datetime(joined_at) as joined_at
       FROM house_room_members
       WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
       .get({ ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId }) || null;
@@ -2185,9 +2328,20 @@ export class DatabaseStorage {
           this.db.exec('COMMIT'); return { outcome: 'already_member' };
         }
         this.db.prepare(`INSERT INTO house_room_members
-          (room_id, member_kind, member_id, role, history_access, joined_at)
-          VALUES (:room_id, :kind, :id, 'member', :history_access, CURRENT_TIMESTAMP)`)
-          .run({ ':room_id': invitation.room_id, ':kind': actorKind, ':id': actorId, ':history_access': invitation.history_access });
+          (room_id, member_kind, member_id, role, history_access, history_access_after_sequence, joined_at)
+          VALUES (:room_id, :kind, :id, 'member', :history_access,
+            CASE WHEN :history_access = 'from_acceptance' THEN (
+              SELECT COALESCE(MAX(sequence.sequence), 0)
+              FROM conversations conversation
+              JOIN conversation_messages message ON message.conversation_id = conversation.id
+              JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+              WHERE conversation.room_id = :room_id
+            ) ELSE NULL END,
+            CURRENT_TIMESTAMP)`)
+          .run({
+            ':room_id': invitation.room_id, ':kind': actorKind, ':id': actorId,
+            ':history_access': invitation.history_access,
+          });
       }
       const nextStatus = decision === 'accept' ? 'accepted' : 'declined';
       this.db.prepare(`UPDATE house_room_invitations SET status = :status,
@@ -2328,18 +2482,23 @@ export class DatabaseStorage {
     `).all({ ':message_id': messageId });
   }
 
-  getConversationAttachment(conversationId, messageId, attachmentId) {
+  getConversationAttachment(conversationId, messageId, attachmentId, options = {}) {
+    const afterSequence = Number.isSafeInteger(options.after_sequence) && options.after_sequence >= 0
+      ? options.after_sequence : null;
     return this.db.prepare(`
       SELECT a.id, a.message_id, a.mime_type, a.byte_size, a.data
       FROM conversation_message_attachments a
       JOIN conversation_messages m ON m.id = a.message_id
+      JOIN house_conversation_message_sequences history ON history.message_id = m.id
       WHERE a.id = :attachment_id
         AND a.message_id = :message_id
         AND m.conversation_id = :conversation_id
+        AND (:after_sequence IS NULL OR history.sequence > :after_sequence)
     `).get({
       ':attachment_id': attachmentId,
       ':message_id': messageId,
       ':conversation_id': conversationId,
+      ':after_sequence': afterSequence,
     }) || null;
   }
 
@@ -2370,6 +2529,11 @@ export class DatabaseStorage {
     const { limit = 50, offset = 0 } = options;
     const params = { ':conversation_id': conversation_id, ':limit': limit, ':offset': offset };
     const cursorClauses = [];
+    if (Number.isSafeInteger(options.after_sequence) && options.after_sequence >= 0) {
+      params[':after_sequence'] = options.after_sequence;
+      cursorClauses.push(`EXISTS (SELECT 1 FROM house_conversation_message_sequences history
+        WHERE history.message_id = conversation_messages.id AND history.sequence > :after_sequence)`);
+    }
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
       cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
@@ -2416,6 +2580,11 @@ export class DatabaseStorage {
   countConversationMessages(conversation_id, options = {}) {
     const params = { ':conversation_id': conversation_id };
     const cursorClauses = [];
+    if (Number.isSafeInteger(options.after_sequence) && options.after_sequence >= 0) {
+      params[':after_sequence'] = options.after_sequence;
+      cursorClauses.push(`EXISTS (SELECT 1 FROM house_conversation_message_sequences history
+        WHERE history.message_id = conversation_messages.id AND history.sequence > :after_sequence)`);
+    }
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
       cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
@@ -2979,7 +3148,9 @@ export class DatabaseStorage {
     }).map(mapConversationTurnRow);
   }
 
-  listActiveConversationTurns(conversation_id) {
+  listActiveConversationTurns(conversation_id, options = {}) {
+    const afterSequence = Number.isSafeInteger(options.after_message_sequence) && options.after_message_sequence >= 0
+      ? options.after_message_sequence : null;
     return this.db.prepare(`
       SELECT turn.id, turn.resident_id, turn.conversation_id, turn.user_message_id,
              turn.assistant_message_id, turn.status, turn.error, turn.created_at,
@@ -2987,8 +3158,15 @@ export class DatabaseStorage {
              ${conversationTurnStreamChunkProjection('turn')}
       FROM conversation_turns turn
       WHERE turn.conversation_id = :conversation_id AND turn.status IN ('pending', 'running')
+        AND (:after_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages message
+          JOIN house_conversation_message_sequences history ON history.message_id = message.id
+          WHERE message.id = turn.user_message_id
+            AND message.conversation_id = turn.conversation_id
+            AND history.sequence > :after_sequence
+        ))
       ORDER BY turn.created_at ASC, turn.rowid ASC
-    `).all({ ':conversation_id': conversation_id }).map(mapConversationTurnRow);
+    `).all({ ':conversation_id': conversation_id, ':after_sequence': afterSequence }).map(mapConversationTurnRow);
   }
 
   listActiveConversationTurnsForResident(residentId) {
@@ -3805,8 +3983,10 @@ export class DatabaseStorage {
    * Return terminal turns with preserved partial output and no canonical
    * assistant message. These remain visible after a failure or server restart.
    */
-  listConversationPartialTurns(conversation_id, limit = 10) {
+  listConversationPartialTurns(conversation_id, limit = 10, options = {}) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 10;
+    const afterSequence = Number.isSafeInteger(options.after_message_sequence) && options.after_message_sequence >= 0
+      ? options.after_message_sequence : null;
     return this.db.prepare(`
       SELECT turn.id, turn.resident_id, turn.conversation_id, turn.user_message_id,
              turn.assistant_message_id, turn.status, turn.error, turn.created_at,
@@ -3816,6 +3996,13 @@ export class DatabaseStorage {
       WHERE turn.conversation_id = :conversation_id
         AND turn.status NOT IN ('pending', 'running', 'completed')
         AND turn.assistant_message_id IS NULL
+        AND (:after_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages message
+          JOIN house_conversation_message_sequences history ON history.message_id = message.id
+          WHERE message.id = turn.user_message_id
+            AND message.conversation_id = turn.conversation_id
+            AND history.sequence > :after_sequence
+        ))
         AND (
           length(turn.stream_content) > 0 OR EXISTS (
             SELECT 1 FROM conversation_turn_stream_chunks chunk
@@ -3824,7 +4011,7 @@ export class DatabaseStorage {
         )
       ORDER BY turn.updated_at DESC, turn.created_at DESC, turn.rowid DESC
       LIMIT :limit
-    `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit })
+    `).all({ ':conversation_id': conversation_id, ':limit': boundedLimit, ':after_sequence': afterSequence })
       .map(mapConversationTurnRow);
   }
 

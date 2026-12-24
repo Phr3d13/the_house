@@ -323,7 +323,7 @@ GET    /api/v1/rooms/{room_id}/membership-events
 
 A user can leave a room; a room owner cannot leave without transferring ownership. The owner or an accepted room administrator can remove a member and inspect the room's membership event journal. Removal immediately blocks future room reads.
 
-**Boundary:** The history-access choice is persisted with membership, but room conversation/message authorization is not part of this API slice. Room membership never grants access to linked conversations, work items, or resident-private context.
+**Conversation boundary:** A room member must also be an accepted participant in each room-linked conversation. Conversation participation never substitutes for room membership, and removal/leave revokes subsequent room-conversation access. The `from_acceptance` choice filters older messages, snapshots, unread counts, attachments, and turn-state projections; `all_history` permits eligible earlier room history. Room access never grants resident-private context, Social DMs, internal autonomy conversations, or work-item access.
 
 ### Memories
 
