@@ -903,10 +903,12 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(overviewAfterDecision.success, true);
   assert.equal(overviewAfterDecision.data.issues[0].latest_event_id, updatedEvent.event_id,
     'the current issue retains its latest canonical evidence reference after its event is behind the checkpoint');
-  assert.equal(overviewAfterDecision.data.decisions.length, 1);
-  assert.equal(overviewAfterDecision.data.decisions[0].id, recordedDecision.data.id);
-  assert.equal(overviewAfterDecision.data.decisions[0].verification_status, 'not_started');
-  assert.deepEqual(overviewAfterDecision.data.decisions[0].verification_history, []);
+  assert.equal(overviewAfterDecision.data.decisions.length, 2);
+  const originalDecisionOverview = overviewAfterDecision.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  assert.ok(originalDecisionOverview);
+  assert.equal(originalDecisionOverview.verification_status, 'not_started');
+  assert.deepEqual(originalDecisionOverview.verification_history, []);
 
   const resolvedEvent = {
     ...updatedEvent,
@@ -926,7 +928,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(resolvedEvent);
-  const verifiedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const verifiedDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(verifiedDecision.verification_status, 'verified');
   assert.deepEqual(verifiedDecision.verification_event_ids, [resolvedEvent.event_id]);
   const verificationHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
@@ -952,7 +955,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(regressedEvent);
-  const regressedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const regressedDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(regressedDecision.verification_status, 'failed',
     'a later active issue transition invalidates the currently verified outcome');
   const regressedHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
@@ -972,7 +976,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(unknownEvent);
-  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(inconclusiveDecision.verification_status, 'inconclusive',
     'missing telemetry cannot preserve a stale outcome verdict');
   assert.equal(
@@ -1002,9 +1007,11 @@ test('Steward briefing reads only the House issue summary from its own private a
     { agency_cycle: true, conversation_id: autonomy.id },
   );
   assert.equal(refreshedOverview.success, true);
-  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'inconclusive');
+  const originalDecisionAfterRefresh = refreshedOverview.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  assert.equal(originalDecisionAfterRefresh.verification_status, 'inconclusive');
   assert.deepEqual(
-    refreshedOverview.data.decisions[0].verification_history.map(item => item.status),
+    originalDecisionAfterRefresh.verification_history.map(item => item.status),
     ['inconclusive', 'failed', 'verified'],
   );
   assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
@@ -1047,8 +1054,8 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(staleDecision.success, false);
   assert.equal(staleDecision.not_executed, true);
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'a newer transition beyond the review checkpoint cannot receive a decision');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'a newer transition beyond the review checkpoint cannot add a third decision');
 
   const staleFollowThrough = await server.toolExecutor.executeResidentCapability(
     steward.id,
@@ -1116,15 +1123,17 @@ test('Steward briefing reads only the House issue summary from its own private a
 
   await server.storage.close();
   await server.storage.initialize();
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'role decision history survives a House database restart');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'both role decisions survive a House database restart');
   const replacement = createResident(server, 'Replacement Steward for Decision History');
   server.storage.endCurrentRoleAssignment(role.id, 'house-owner', 'decision-history-handoff');
   server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
-  assert.equal(server.storage.listRoleStewardDecisions(role.id)[0].id, recordedDecision.data.id,
+  const originalDecisionAfterHandoff = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
+  assert.ok(originalDecisionAfterHandoff,
     'the new role holder inherits the role record without inheriting the old resident identity');
   assert.equal(
-    server.storage.listRoleStewardDecisions(role.id)[0].created_by_resident_id,
+    originalDecisionAfterHandoff.created_by_resident_id,
     steward.id,
     'House preserves original authorship internally across the handoff',
   );
