@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.66.0');
+  assert.equal(SCHEMA_VERSION, '1.67.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -325,7 +325,7 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
 });
 
 test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
-  assert.equal(SCHEMA_VERSION, '1.66.0');
+  assert.equal(SCHEMA_VERSION, '1.67.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.63.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);

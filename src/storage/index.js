@@ -1618,6 +1618,23 @@ export class DatabaseStorage {
       }));
   }
 
+
+  listLibraryReaderItems(sourceRoot, { limit = 50, offset = 0 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library reader catalog query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT id, source_relative_path, format, size_bytes, source_modified_at,
+        title, creator, language, series, description, availability, curated_shelf
+      FROM house_library_items
+      WHERE source_root = :source_root AND availability = 'present'
+      ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
+      LIMIT :limit OFFSET :offset
+    `).all({ ':source_root': sourceRoot, ':limit': limit, ':offset': offset });
+  }
+
   listLibraryScans(sourceRoot, { limit = 10 } = {}) {
     if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -1913,6 +1930,150 @@ export class DatabaseStorage {
       }));
   }
 
+
+
+  // ==================== Resident-private House Library reading state ====================
+
+  getLibraryReadingProgress(residentId, itemId, sourceRoot) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim()) {
+      throw new TypeError('A resident ID, Library item ID, and current source root are required');
+    }
+    const row = this.db.prepare(`
+      SELECT progress.resident_id, progress.item_id, progress.position,
+        datetime(progress.updated_at) AS updated_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_reading_progress progress
+      JOIN house_library_items item ON item.id = progress.item_id
+      WHERE progress.resident_id = :resident_id AND progress.item_id = :item_id
+        AND item.source_root = :source_root
+    `).get({ ':resident_id': residentId, ':item_id': itemId, ':source_root': sourceRoot });
+    return row ? { ...row, position: Number(row.position) } : null;
+  }
+
+  setLibraryReadingProgress({ resident_id: residentId, item_id: itemId, source_root: sourceRoot, position } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000) {
+      throw new TypeError('Library reading progress is invalid');
+    }
+    const item = this.db.prepare(
+      "SELECT id FROM house_library_items WHERE id = :item_id AND source_root = :source_root AND availability = 'present'",
+    ).get({ ':item_id': itemId, ':source_root': sourceRoot });
+    if (!item) throw Object.assign(new Error('The requested Library item is not currently available'), {
+      code: 'LIBRARY_ITEM_NOT_FOUND',
+    });
+    this.db.prepare(`
+      INSERT INTO house_library_reading_progress (resident_id, item_id, position, updated_at)
+      VALUES (:resident_id, :item_id, :position, CURRENT_TIMESTAMP)
+      ON CONFLICT(resident_id, item_id) DO UPDATE SET
+        position = excluded.position, updated_at = CURRENT_TIMESTAMP
+    `).run({
+      ':resident_id': residentId, ':item_id': itemId, ':position': position,
+    });
+    return this.getLibraryReadingProgress(residentId, itemId, sourceRoot);
+  }
+
+  listLibraryReadingProgress(residentId, { source_root: sourceRoot, limit = 50, offset = 0 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library reading progress query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT progress.item_id, progress.position,
+        datetime(progress.updated_at) AS updated_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_reading_progress progress
+      JOIN house_library_items item ON item.id = progress.item_id
+      WHERE progress.resident_id = :resident_id AND item.source_root = :source_root
+      ORDER BY progress.updated_at DESC, progress.item_id
+      LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':source_root': sourceRoot, ':limit': limit, ':offset': offset })
+      .map(row => ({ ...row, position: Number(row.position) }));
+  }
+
+  listLibraryBookmarks(residentId, { source_root: sourceRoot, item_id: itemId = null, limit = 50, offset = 0 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        (itemId !== null && (typeof itemId !== 'string' || !itemId.trim())) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library bookmark query is invalid');
+    }
+    const filter = itemId === null ? '' : ' AND bookmark.item_id = :item_id';
+    return this.db.prepare(`
+      SELECT bookmark.id, bookmark.item_id, bookmark.position, bookmark.label,
+        datetime(bookmark.created_at) AS created_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_bookmarks bookmark
+      JOIN house_library_items item ON item.id = bookmark.item_id
+      WHERE bookmark.resident_id = :resident_id AND item.source_root = :source_root${filter}
+      ORDER BY bookmark.created_at DESC, bookmark.id
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':resident_id': residentId,
+      ':source_root': sourceRoot,
+      ...(itemId === null ? {} : { ':item_id': itemId }),
+      ':limit': limit,
+      ':offset': offset,
+    }).map(row => ({ ...row, position: Number(row.position) }));
+  }
+
+  saveLibraryBookmark({ resident_id: residentId, item_id: itemId, source_root: sourceRoot, position, label = '' } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000 ||
+        typeof label !== 'string' || label.length > 250) {
+      throw new TypeError('Library bookmark is invalid');
+    }
+    const item = this.db.prepare(
+      "SELECT id FROM house_library_items WHERE id = :item_id AND source_root = :source_root AND availability = 'present'",
+    ).get({ ':item_id': itemId, ':source_root': sourceRoot });
+    if (!item) throw Object.assign(new Error('The requested Library item is not currently available'), {
+      code: 'LIBRARY_ITEM_NOT_FOUND',
+    });
+    this.db.prepare(`
+      INSERT INTO house_library_bookmarks (id, resident_id, item_id, position, label)
+      VALUES (:id, :resident_id, :item_id, :position, :label)
+      ON CONFLICT(resident_id, item_id, position, label) DO NOTHING
+    `).run({
+      ':id': createId(), ':resident_id': residentId, ':item_id': itemId,
+      ':position': position, ':label': label,
+    });
+    const row = this.db.prepare(`
+      SELECT bookmark.id, bookmark.item_id, bookmark.position, bookmark.label,
+        datetime(bookmark.created_at) AS created_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_bookmarks bookmark
+      JOIN house_library_items item ON item.id = bookmark.item_id
+      WHERE bookmark.resident_id = :resident_id
+        AND bookmark.item_id = :item_id
+        AND bookmark.position = :position
+        AND bookmark.label = :label
+        AND item.source_root = :source_root
+    `).get({
+      ':resident_id': residentId, ':item_id': itemId, ':source_root': sourceRoot,
+      ':position': position, ':label': label,
+    });
+    return row ? { ...row, position: Number(row.position) } : null;
+  }
+
+  deleteLibraryBookmark(residentId, bookmarkId, sourceRoot) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof bookmarkId !== 'string' || !bookmarkId.trim() ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim()) {
+      throw new TypeError('A resident ID, bookmark ID, and current source root are required');
+    }
+    const result = this.db.prepare(
+      'DELETE FROM house_library_bookmarks WHERE resident_id = :resident_id AND id = :id AND item_id IN (SELECT id FROM house_library_items WHERE source_root = :source_root)',
+    ).run({ ':resident_id': residentId, ':id': bookmarkId, ':source_root': sourceRoot });
+    return { deleted: Number(result.changes) > 0 };
+  }
 
   createRoom(room) {
     const { id, name, type, description } = room;

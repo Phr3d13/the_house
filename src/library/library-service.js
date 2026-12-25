@@ -9,6 +9,7 @@ import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
@@ -20,6 +21,52 @@ const MAX_SCAN_ENTRIES = 50_000;
 const MAX_SCAN_DEPTH = 32;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const MAX_RELATIVE_PATH = 1024;
+
+const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
+const MAX_READER_CHUNK_CHARACTERS = 16_000;
+
+function readerItemProjection(item) {
+  const folderShelf = item.source_relative_path.split('/').slice(0, -1).join('/') || 'Unfiled';
+  return {
+    id: item.id,
+    title: item.title,
+    creator: item.creator,
+    language: item.language,
+    series: item.series,
+    description: item.description,
+    format: item.format,
+    size_bytes: item.size_bytes,
+    availability: item.availability,
+    shelf: item.curated_shelf || folderShelf,
+    source_modified_at: item.source_modified_at,
+  };
+}
+
+function countCodePoints(value) {
+  let count = 0;
+  for (let index = 0; index < value.length; count += 1) {
+    index += value.codePointAt(index) > 0xffff ? 2 : 1;
+  }
+  return count;
+}
+
+function sliceCodePoints(value, offset, limit) {
+  let index = 0;
+  let position = 0;
+  while (index < value.length && position < offset) {
+    index += value.codePointAt(index) > 0xffff ? 2 : 1;
+    position += 1;
+  }
+  const start = index;
+  let count = 0;
+  while (index < value.length && count < limit) {
+    index += value.codePointAt(index) > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return { text: value.slice(start, index), next_offset: position + count };
+}
+
+
 
 function isWithin(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -215,6 +262,188 @@ export class LibraryService {
   searchCatalog({ query, limit = 25, offset = 0 } = {}) {
     const source = this.#configuredSource();
     return this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+  }
+
+
+  getReaderOverview({ limit = 50, offset = 0 } = {}) {
+    const source = this.#configuredSource();
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library reader pagination is invalid');
+    }
+    const summary = this.storage.getLibrarySummary(source.root_path);
+    const items = this.storage.listLibraryReaderItems(source.root_path, { limit, offset })
+      .map(readerItemProjection);
+    return {
+      configured: true,
+      summary: { present: Number(summary.present || 0) },
+      shelves: this.storage.listLibraryShelves(source.root_path),
+      items,
+      limit,
+      offset,
+      has_more: offset + items.length < Number(summary.present || 0),
+    };
+  }
+
+  searchReaderCatalog({ query, limit = 25, offset = 0 } = {}) {
+    const result = this.searchCatalog({ query, limit, offset });
+    return {
+      ...result,
+      items: result.items
+        .filter(item => item.availability === 'present')
+        .map(readerItemProjection),
+    };
+  }
+
+  async readTextItem({ itemId, offset = 0, limit = 12_000 } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
+      throw new TypeError('Library text reading parameters are invalid');
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present') {
+      throw Object.assign(new Error('The requested Library item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.format !== 'txt') {
+      throw Object.assign(new Error('This reader slice supports plain-text TXT items; EPUB rendering is handled by a separate reader parser slice'), {
+        code: 'LIBRARY_FORMAT_NOT_SUPPORTED',
+      });
+    }
+    if (item.size_bytes > MAX_READER_TEXT_BYTES) {
+      throw Object.assign(new Error('This text item exceeds the bounded direct-reading size limit'), {
+        code: 'LIBRARY_TEXT_TOO_LARGE',
+      });
+    }
+
+    let handle = null;
+    try {
+      const canonicalRoot = await this.#validateRoot(source.root_path);
+      if (canonicalRoot !== source.root_path) {
+        throw new Error('The configured Library root changed');
+      }
+      this.#assertNoWorkspaceShareOverlap(canonicalRoot);
+      const rootRealPath = await fs.realpath(canonicalRoot);
+      const segments = item.source_relative_path.split('/');
+      if (!segments.length || segments.some(segment =>
+        !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
+        segment.startsWith('.'))) {
+        throw new Error('The catalog source path is invalid');
+      }
+      let absolutePath = canonicalRoot;
+      let expectedStat = null;
+      let resolvedPath = null;
+      for (let index = 0; index < segments.length; index += 1) {
+        absolutePath = path.join(absolutePath, segments[index]);
+        const stat = await fs.lstat(absolutePath);
+        if (stat.isSymbolicLink() ||
+            (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
+          throw new Error('The catalog source is no longer a regular file');
+        }
+        const realPath = await fs.realpath(absolutePath);
+        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
+        if (index === segments.length - 1) {
+          expectedStat = stat;
+          resolvedPath = realPath;
+        }
+      }
+      if (!expectedStat || expectedStat.size !== item.size_bytes ||
+          expectedStat.size > MAX_READER_TEXT_BYTES) {
+        throw new Error('The catalog source changed after the last scan');
+      }
+      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
+      handle = await fs.open(absolutePath, flags);
+      const openedStat = await handle.stat();
+      if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
+        throw new Error('The catalog source changed while opening');
+      }
+      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
+      let bytesRead = 0;
+      while (bytesRead < boundedBuffer.length) {
+        const result = await handle.read(
+          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
+        );
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
+      if (bytesRead !== expectedStat.size) {
+        throw new Error('The catalog source size changed while reading');
+      }
+      const bytes = boundedBuffer.subarray(0, bytesRead);
+      const afterStat = await fs.lstat(absolutePath);
+      const afterRealPath = await fs.realpath(absolutePath);
+      if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
+          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
+          createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
+        throw new Error('The catalog source changed while reading');
+      }
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+      if (text.includes('\0')) throw new Error('The catalog item is not plain UTF-8 text');
+      const totalCharacters = countCodePoints(text);
+      if (offset > totalCharacters) {
+        throw new RangeError('The requested text offset is beyond the end of this item');
+      }
+      const chunk = sliceCodePoints(text, offset, limit);
+      return {
+        item: readerItemProjection(item),
+        text: chunk.text,
+        offset,
+        next_offset: chunk.next_offset,
+        total_characters: totalCharacters,
+        done: chunk.next_offset >= totalCharacters,
+        content_trust: 'untrusted_library_text',
+      };
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+        ? error.code
+        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      throw Object.assign(new Error(
+        code === 'LIBRARY_ITEM_NOT_FOUND'
+          ? 'The requested Library item is no longer available'
+          : 'House could not safely verify and read this Library text item',
+      ), { code });
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
+  getReaderProgress(residentId, itemId) {
+    const source = this.#configuredSource();
+    return this.storage.getLibraryReadingProgress(residentId, itemId, source.root_path);
+  }
+
+  saveReaderProgress(residentId, itemId, position) {
+    return this.storage.setLibraryReadingProgress({
+      resident_id: residentId, item_id: itemId, source_root: this.#configuredSource().root_path, position,
+    });
+  }
+
+  listReaderProgress(residentId, { limit = 50, offset = 0 } = {}) {
+    return this.storage.listLibraryReadingProgress(residentId, {
+      source_root: this.#configuredSource().root_path, limit, offset,
+    });
+  }
+
+  listReaderBookmarks(residentId, { itemId = null, limit = 50, offset = 0 } = {}) {
+    return this.storage.listLibraryBookmarks(residentId, {
+      source_root: this.#configuredSource().root_path, item_id: itemId, limit, offset,
+    });
+  }
+
+  saveReaderBookmark(residentId, itemId, position, label = '') {
+    return this.storage.saveLibraryBookmark({
+      resident_id: residentId, item_id: itemId, source_root: this.#configuredSource().root_path, position, label,
+    });
+  }
+
+  deleteReaderBookmark(residentId, bookmarkId) {
+    return this.storage.deleteLibraryBookmark(
+      residentId, bookmarkId, this.#configuredSource().root_path,
+    );
   }
 
   inspectCatalogItem(itemId) {
