@@ -5974,6 +5974,11 @@ export class HouseAPI {
             target: { kind: 'resident', id: inviteeResidentId },
           },
         };
+        // Journal the invitation before notifying autonomy. The event bus
+        // appends the same stable event ID idempotently before delivering it
+        // to subscribers, so a missing/unavailable bus cannot lose the durable
+        // admission source that startup reconciliation uses.
+        this.storage.appendHouseRuntimeEvent(event);
         if (typeof this.eventBus?.publish === 'function') {
           void this.eventBus.publish(event).catch(error => {
             houseDebug.log('room_conversations', 'resident_invitation_event_publish_failed', {
