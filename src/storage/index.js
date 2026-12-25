@@ -5561,7 +5561,7 @@ export class DatabaseStorage {
             issue.status === 'resolved' && issue.observed_status === 'healthy') {
           status = 'verified';
           summary = 'House recorded a durable healthy resolution for the linked issue after this Steward decision. This verifies the issue outcome, not execution of the planned action.';
-        } else if (issue.observed_status === 'unknown') {
+        } else if (issue.observed_status === 'unknown' || issue.last_observed_status === 'unknown') {
           status = 'inconclusive';
           summary = 'The latest canonical assessment is unknown, so House cannot currently confirm the linked issue outcome.';
         } else if (hadHealthyResolution) {
@@ -5597,8 +5597,8 @@ export class DatabaseStorage {
           ':event_cursor': cursor,
           ':issue_revision': revision,
           ':issue_status': String(issue.status || 'unknown').slice(0, 80),
-          ':observed_status': typeof issue.observed_status === 'string'
-            ? issue.observed_status.slice(0, 80) : null,
+          ':observed_status': (issue.last_observed_status === 'unknown'
+            ? 'unknown' : issue.observed_status)?.slice(0, 80) || null,
         });
         appended.push({
           id: verificationId, decision_id: decision.id, status, summary,
