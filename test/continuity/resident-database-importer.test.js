@@ -167,6 +167,11 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  const roleReviewCheckpointMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.59.0'
+  );
+  versionDb.exec(roleReviewCheckpointMigration.down);
+  versionDb.prepare("DELETE FROM schema_version WHERE version = '1.59.0'").run();
   const residentRoomDiscussionMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.58.0'
   );
