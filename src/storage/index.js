@@ -5718,7 +5718,7 @@ export class DatabaseStorage {
         ORDER BY event_cursor ASC LIMIT 1
       `).get({ ':follow_through_id': receipt.id });
       if (eventRow.event_type === 'maintenance.runbook.started') {
-        if (started && started.run_id !== runId) {
+        if (started) {
           throw Object.assign(new Error('A Steward follow-through receipt cannot start more than one runbook invocation'), {
             code: 'STEWARD_FOLLOW_THROUGH_RUN_CONFLICT',
           });
