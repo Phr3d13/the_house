@@ -5255,6 +5255,71 @@ export class HouseAPI {
     return ApiResponseSchema.parse({ success: true, data: conversations, timestamp });
   }
 
+  /**
+   * Select the canonical main conversation for a room. This is room metadata,
+   * not a transcript grant; ordinary participant checks remain unchanged.
+   */
+  setRoomPrimaryConversation(roomId, body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'An authenticated House actor is required to manage a room primary conversation',
+        code: 'AUTHENTICATION_REQUIRED',
+        timestamp,
+      });
+    }
+
+    const conversationId = typeof body.conversation_id === 'string' ? body.conversation_id.trim() : '';
+    if (!conversationId) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'conversation_id is required', code: 'INVALID_CONVERSATION_ID', timestamp,
+      });
+    }
+
+    const room = this.storage.getRoom(roomId);
+    const actor = principal.kind === 'user'
+      ? this.storage.getHouseUser(principal.subjectId)
+      : principal.kind === 'resident'
+        ? this.storage.getResident(principal.subjectId)
+        : null;
+    const canAccess = principal.kind === 'owner'
+      ? this.storage.isCanonicalHouseRoom(roomId)
+      : Boolean(actor && actor.status === 'active' &&
+        this.storage.isRoomAccessibleToActor(roomId, principal.kind, principal.subjectId));
+    if (!room || !canAccess) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room not found', code: 'ROOM_NOT_FOUND', timestamp,
+      });
+    }
+
+    const canManage = principal.kind === 'owner'
+      ? this.storage.isCanonicalHouseRoom(roomId)
+      : this.storage.canManageRoomForActor(roomId, principal.kind, principal.subjectId) ||
+        isResidentRoomHost(this.storage, roomId, principal);
+    if (!canManage) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Room owner or administrator membership is required',
+        code: 'ROOM_MANAGE_REQUIRED',
+        timestamp,
+      });
+    }
+
+    const data = this.storage.setRoomPrimaryConversation(
+      roomId, conversationId, principal.kind, principal.subjectId,
+    );
+    if (!data) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Room conversation not found',
+        code: 'CONVERSATION_NOT_FOUND',
+        timestamp,
+      });
+    }
+    return ApiResponseSchema.parse({ success: true, data, timestamp });
+  }
+
   // ==================== Resident Experience Timeline API ====================
 
   /**
