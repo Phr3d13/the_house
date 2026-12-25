@@ -1478,7 +1478,7 @@ export class ToolExecutor {
           });
           beginEffect();
           try {
-            data = this.storage.recordRoleStewardDecision(role.id, residentId, {
+            const savedDecision = this.storage.recordRoleStewardDecision(role.id, residentId, {
               issue_id: args.issue_id,
               issue_revision: args.issue_revision,
               source_event_ids: args.source_event_ids,
@@ -1489,6 +1489,10 @@ export class ToolExecutor {
               turn_id: provenance.turn_id,
               call_id: provenance.call_id,
             });
+            data = {
+              ...projectDecision(savedDecision),
+              duplicate: savedDecision.duplicate === true,
+            };
           } catch (error) {
             // The storage transaction either commits the whole institutional
             // decision or proves it did not. No action is dispatched here.
