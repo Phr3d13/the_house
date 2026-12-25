@@ -586,6 +586,7 @@ export class HouseServer {
       getResourceDecision: () => this.resourceGovernor?.getDecision?.() || null,
     });
     // Steward reads the canonical issue manager through the same bounded executor boundary.
+    this.api.issueManager = this.issueManager;
     this.toolExecutor.issueManager = this.issueManager;
     this.toolExecutor.maintenanceRunbooks = this.maintenanceRunbooks;
     // The HUD is a read-only view over existing diagnostics and runtime state.
@@ -4814,6 +4815,36 @@ export class HouseServer {
         }
       }
 
+
+      // Owner-only stewardship digest and durable intervention summons.
+      {
+        let match;
+        if (path === 'owner/stewardship/digest' && method === 'GET') {
+          const result = this.api.getOwnerStewardshipDigest(principal);
+          return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 500, body: result };
+        }
+        if (path === 'owner/summons' && method === 'GET') {
+          const result = this.api.listOwnerSummons(principal, query);
+          return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 400, body: result };
+        }
+        match = path.match(/^owner\/summons\/([^/]+)\/acknowledge$/);
+        if (match && method === 'POST') {
+          const result = this.api.acknowledgeOwnerSummon(decodeURIComponent(match[1]), principal);
+          return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 404, body: result };
+        }
+        match = path.match(/^owner\/summons\/([^/]+)\/resolve$/);
+        if (match && method === 'POST') {
+          const result = this.api.resolveOwnerSummon(decodeURIComponent(match[1]), body || {}, principal);
+          const statusCode = result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403
+            : result.code === 'OWNER_SUMMON_NOT_FOUND' ? 404 : 400;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^owner\/summons\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const result = this.api.getOwnerSummon(decodeURIComponent(match[1]), principal);
+          return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 404, body: result };
+        }
+      }
 
       // Durable roles and appointments are owner-governed House records.
       // Office membership is scoped to the role's private room and grants no
