@@ -1364,18 +1364,23 @@ export class ToolExecutor {
                 checkpoint.reviewed_through_cursor,
                 5000,
               );
-              const lastBatchEvent = batchEvents.at(-1) || null;
-              const batchCursor = lastBatchEvent
-                ? Number(lastBatchEvent.stream_cursor)
+              const requestedThroughEvent = batchEvents.find(event =>
+                Number(event.stream_cursor) === args.reviewed_through_cursor
+              ) || null;
+              const batchCursor = requestedThroughEvent
+                ? Number(requestedThroughEvent.stream_cursor)
                 : checkpoint.reviewed_through_cursor;
-              const batchEventId = lastBatchEvent?.event_id ||
+              const batchEventId = requestedThroughEvent?.event_id ||
                 checkpoint.reviewed_through_event_id;
               if (args.reviewed_through_cursor !== batchCursor ||
                   (args.reviewed_through_event_id ?? null) !== batchEventId) {
-                throw new Error('This is not the current bounded Steward review batch; reload the overview and review the exact returned batch');
+                throw new Error('This is not a verified prefix of the current bounded Steward review batch; reload the overview and review the exact returned batch');
               }
               const batchIssueEventIds = batchEvents
-                .filter(event => STEWARD_ISSUE_EVENT_TYPES.has(event?.type))
+                .filter(event =>
+                  Number(event.stream_cursor) <= args.reviewed_through_cursor &&
+                  STEWARD_ISSUE_EVENT_TYPES.has(event?.type)
+                )
                 .map(event => event.event_id)
                 .filter(id => typeof id === 'string' && id.trim())
                 .sort();
