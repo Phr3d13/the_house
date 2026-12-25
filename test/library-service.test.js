@@ -318,6 +318,17 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.equal(server.libraryService.deleteReaderBookmark(readerTwo.id, bookmark.id).deleted, false);
   assert.equal(server.libraryService.listReaderBookmarks(readerOne.id)[0].id, bookmark.id);
 
+  const librarianOverview = server.libraryService.getLibrarianOverview();
+  assert.ok(!JSON.stringify(librarianOverview).includes('First launch'));
+  assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
+
+  await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
+  await assert.rejects(
+    server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE' &&
+      !error.message.includes(root),
+  );
+
   const previousRoot = root;
   const replacementRoot = join(fixtures, 'replacement-collection');
   await mkdir(replacementRoot);
@@ -332,16 +343,5 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
     error => error.code === 'LIBRARY_ITEM_NOT_FOUND',
   );
   assert.ok(previousRoot !== replacementRoot);
-
-  const librarianOverview = server.libraryService.getLibrarianOverview();
-  assert.ok(!JSON.stringify(librarianOverview).includes('First launch'));
-  assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
-
-  await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
-  await assert.rejects(
-    server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE' &&
-      !error.message.includes(root),
-  );
 });
 
