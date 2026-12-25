@@ -100,6 +100,8 @@ Schema 1.53 adds durable House-owned role records, persistent role-owned private
 
 Schema 1.54 adds one canonical primary chat conversation per room. The earliest existing room chat stream is migrated as primary; the first newly created room stream becomes primary automatically. Room owners and administrators can promote another stream. Lists place the primary stream first for actors who can see it, and designation never overrides conversation participation or history boundaries.
 
+Schema 1.55 adds optional display titles, explicit archive state, and an actor-attributed lifecycle journal. Archived conversations remain readable to already-authorized participants but are read-only; new messages, invitations, and pending-invitation acceptance are blocked. Archiving is rejected while a conversation turn is pending or running. Archiving a primary stream promotes the earliest-created remaining active stream; restoration does not displace an existing primary and fills the primary slot only when none exists. Title/archive metadata and lifecycle events remain House-local rather than portable resident records.
+
 Resident-owned Resident Room host controls are available through the explicitly owner-granted `house_resident_room` capability. House resolves the canonical home from the trusted resident identity, limiting invitations, invitation withdrawal, guest removal, roster, and membership-event inspection to that resident's own room. This uses the existing typed invitation lifecycle and does not grant HTTP access or expose conversation transcripts/private resident context.
 
 ## 4. Membership, invitation, and history rules
