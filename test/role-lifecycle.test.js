@@ -712,6 +712,23 @@ test('Steward briefing reads only the House issue summary from its own private a
   server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
   assert.equal(server.storage.listRoleStewardDecisions(role.id)[0].id, recordedDecision.data.id,
     'the new role holder inherits the role record without inheriting the old resident identity');
+  assert.equal(
+    server.storage.listRoleStewardDecisions(role.id)[0].created_by_resident_id,
+    steward.id,
+    'House preserves original authorship internally across the handoff',
+  );
+  assert.throws(() => server.storage.recordRoleStewardDecision(role.id, steward.id, {
+    issue_id: 'health:storage',
+    issue_revision: 2,
+    source_event_ids: [openedEvent.event_id, updatedEvent.event_id],
+    decision: 'maintain_safe_hold',
+    rationale: decisionArgs.rationale,
+    authority_basis: decisionArgs.authority_basis,
+    planned_action: decisionArgs.planned_action,
+    turn_id: 'steward-after-handoff',
+    call_id: 'steward-after-handoff-call',
+  }), error => error.code === 'STEWARD_HOLDER_REQUIRED',
+  'the former holder cannot create new role decisions after the handoff');
 });
 
 test('Steward review checkpoint is durable, monotonic, and compare-and-swap guarded', async t => {
