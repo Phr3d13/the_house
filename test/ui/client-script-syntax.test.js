@@ -14,7 +14,7 @@ test('browser client and owner-admin modules parse before the UI attempts startu
       encoding: 'utf8',
     });
 
-    const diagnostic = [result.stdout, result.stderr].filter(Boolean).join('\\n').trim();
+    const diagnostic = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
     assert.equal(result.error, undefined, diagnostic || result.error?.message);
     assert.equal(result.status, 0, diagnostic || (modulePath + ' failed its syntax check.'));
   }
