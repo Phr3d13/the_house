@@ -1407,3 +1407,189 @@ test('followed room attention coalesces human messages and ignores resident-auth
   assert.notEqual(refollowed.follow_id, followed.data.follow_id);
   assert.equal(server.storage.listPendingRoomConversationAttention(reader.id).length, 0);
 });
+
+
+test('accepted room residents can contribute with exact turn attribution and idempotent delivery', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-contribution-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Contribution room');
+  const host = server.storage.createResident({
+    id: 'room-contribution-host', name: 'Conversation Host', system_prompt: 'Host prompt.', state: {},
+  });
+  const sender = server.storage.createResident({
+    id: 'room-contribution-sender', name: 'Room Contributor', system_prompt: 'Private sender prompt.', state: {},
+  });
+  const watcher = server.storage.createResident({
+    id: 'room-contribution-watcher', name: 'Room Watcher', system_prompt: 'Private watcher prompt.', state: {},
+  });
+  for (const resident of [host, sender, watcher]) {
+    server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+  }
+
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Contribution thread' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+  const capability = 'house_room_conversations';
+
+  for (const resident of [sender, watcher]) {
+    server.storage.setResidentCapabilityEnabled(resident.id, capability, true);
+    const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+      method: 'POST', headers, body: JSON.stringify({ resident_id: resident.id }),
+    });
+    assert.equal(invitationResponse.status, 201);
+    const invitation = (await invitationResponse.json()).data;
+    const accepted = await server.toolExecutor.executeResidentCapability(
+      resident.id, capability,
+      { action: 'accept_invitation', invitation_id: invitation.invitation_id },
+      createResidentPrincipal(resident.id),
+    );
+    assert.equal(accepted.success, true);
+    const followed = await server.toolExecutor.executeResidentCapability(
+      resident.id, capability,
+      { action: 'follow_conversation', conversation_id: conversation.id },
+      createResidentPrincipal(resident.id),
+    );
+    assert.equal(followed.success, true);
+  }
+
+  const originConversation = server.storage.createConversation({
+    id: 'room-contribution-sender-autonomy', resident_id: sender.id, kind: 'autonomy',
+  });
+  const origin = server.storage.createConversationTurn({
+    resident_id: sender.id,
+    conversation_id: originConversation.id,
+    idempotency_key: 'room-contribution-origin-turn-key',
+    user_message: {
+      id: 'room-contribution-origin-turn',
+      content: 'Review the conversation and decide whether you have something useful to add.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(origin.turn.id).started, true);
+  const provenance = {
+    conversation_id: originConversation.id,
+    turn_id: origin.turn.id,
+    call_id: 'call-room-contribution-once',
+    source_message_id: origin.user_message.id,
+    lifecycle_work_item: {
+      id: 'room-conversation-attention:sender-follow:1',
+      type: 'room_conversation_attention',
+    },
+    agency_cycle: true,
+  };
+  const args = {
+    action: 'send_message',
+    conversation_id: conversation.id,
+    content: 'I can take responsibility for checking the references before we settle on an approach.',
+  };
+
+  const sent = await server.toolExecutor.executeResidentCapability(
+    sender.id, capability, args, createResidentPrincipal(sender.id), null, provenance,
+  );
+  assert.equal(sent.success, true);
+  assert.equal(sent.data.created, true);
+  assert.equal(sent.data.message.role, 'assistant');
+  assert.equal(sent.data.message.content, args.content);
+  assert.deepEqual(sent.data.message.metadata.sender, {
+    kind: 'resident', id: sender.id, display_name: sender.name,
+  });
+  assert.equal(sent.data.message.metadata.source, 'house_room_conversation_contribution');
+  assert.equal(sent.data.message.metadata.origin.kind, 'resident_turn_tool_call');
+  assert.equal(sent.data.message.metadata.origin.turn_id, origin.turn.id);
+  assert.equal(sent.data.message.metadata.origin.call_id, provenance.call_id);
+  assert.equal(sent.data.message.metadata.origin.agency_cycle, true);
+
+  assert.equal(server.storage.completeConversationTurn(origin.turn.id, {
+    id: 'room-contribution-origin-assistant',
+    content: 'I added a useful contribution to the room.',
+    metadata: { source: 'house_runtime' },
+  }).turn.status, 'completed');
+
+  const retried = await server.toolExecutor.executeResidentCapability(
+    sender.id, capability, args, createResidentPrincipal(sender.id), null, provenance,
+  );
+  assert.equal(retried.success, true);
+  assert.equal(retried.data.created, false);
+  assert.equal(retried.data.message.id, sent.data.message.id,
+    'replaying the same turn/tool call returns the original room message');
+  const conflictingRetry = await server.toolExecutor.executeResidentCapability(
+    sender.id, capability, { ...args, content: 'A different body for the same call.' },
+    createResidentPrincipal(sender.id), null, provenance,
+  );
+  assert.equal(conflictingRetry.success, false);
+  assert.equal(conflictingRetry.not_executed, true);
+
+  const transcript = server.storage.readResidentRoomConversationMessages(sender.id, conversation.id);
+  assert.equal(transcript.messages.filter(message => message.id === sent.data.message.id).length, 1);
+  const roomTurns = server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
+  ).get(conversation.id);
+  assert.equal(Number(roomTurns.count), 0,
+    'a resident contribution is a room message, not a nested inference turn');
+  assert.equal(server.storage.listPendingRoomConversationAttention(sender.id).length, 0);
+  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id).length, 0,
+    'resident contributions do not fan out attention to other followers');
+});
+
+test('room membership alone does not authorize a resident to contribute to a conversation', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-contribution-authorization-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Contribution authorization room');
+  const host = server.storage.createResident({
+    id: 'room-contribution-authorization-host', name: 'Thread Host', system_prompt: 'Host prompt.', state: {},
+  });
+  const outsider = server.storage.createResident({
+    id: 'room-contribution-authorization-outsider', name: 'Room Member Only', system_prompt: 'Outsider prompt.', state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
+  server.storage.addRoomMemberForActor(room.id, 'resident', outsider.id, 'member');
+  server.storage.setResidentCapabilityEnabled(outsider.id, 'house_room_conversations', true);
+
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Accepted participants only' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+
+  const originConversation = server.storage.createConversation({
+    id: 'room-contribution-outsider-autonomy', resident_id: outsider.id, kind: 'autonomy',
+  });
+  const origin = server.storage.createConversationTurn({
+    resident_id: outsider.id,
+    conversation_id: originConversation.id,
+    idempotency_key: 'room-contribution-outsider-turn-key',
+    user_message: {
+      id: 'room-contribution-outsider-turn',
+      content: 'I want to contribute to a room I can access.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(origin.turn.id).started, true);
+  const rejected = await server.toolExecutor.executeResidentCapability(
+    outsider.id, 'house_room_conversations',
+    { action: 'send_message', conversation_id: conversation.id, content: 'I have something to add.' },
+    createResidentPrincipal(outsider.id),
+    null,
+    {
+      conversation_id: originConversation.id,
+      turn_id: origin.turn.id,
+      call_id: 'call-room-contribution-not-a-participant',
+      source_message_id: origin.user_message.id,
+      agency_cycle: true,
+    },
+  );
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.not_executed, true);
+  assert.equal(server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = ?',
+  ).get(conversation.id).count, 0);
+  assert.equal(server.storage.completeConversationTurn(origin.turn.id, {
+    id: 'room-contribution-outsider-assistant',
+    content: 'I did not contribute because I had not accepted this conversation.',
+    metadata: { source: 'test' },
+  }).turn.status, 'completed');
+});

@@ -2962,7 +2962,7 @@ export class ToolExecutor {
         const actions = new Set([
           'list_invitations', 'accept_invitation', 'decline_invitation',
           'list_conversations', 'list_follows', 'read_conversation',
-          'follow_conversation', 'unfollow_conversation',
+          'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
         if (args.action === 'list_invitations') {
@@ -2995,6 +2995,46 @@ export class ToolExecutor {
               ? this.storage.followRoomConversation(residentId, args.conversation_id)
               : this.storage.unfollowRoomConversation(residentId, args.conversation_id);
             if (!data) throw markNotExecuted(new Error('That conversation is not currently available to you'));
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
+        } else if (args.action === 'send_message') {
+          if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
+            throw markNotExecuted(new Error('A specific accepted room conversation_id is required'));
+          }
+          if (typeof args.content !== 'string' || !args.content.trim() || args.content.length > 8000) {
+            throw markNotExecuted(new Error('Room contribution content must contain 1 to 8000 characters'));
+          }
+          if (typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+              typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+              typeof provenance.conversation_id !== 'string' || !provenance.conversation_id.trim() ||
+              typeof provenance.source_message_id !== 'string' || !provenance.source_message_id.trim()) {
+            throw markNotExecuted(new Error('Room contributions require the exact originating House turn and native tool-call provenance'));
+          }
+          if (provenance.conversation_id === args.conversation_id) {
+            throw markNotExecuted(new Error('Use the regular assistant response for the conversation hosting this turn; send_message is for a different accepted room conversation'));
+          }
+          if (typeof this.storage.createResidentRoomConversationMessage !== 'function') {
+            throw markNotExecuted(new Error('Durable resident room contribution storage is unavailable'));
+          }
+          const messageId = 'house-room-contribution:' + createHash('sha256')
+            .update(provenance.turn_id + '\\0' + provenance.call_id)
+            .digest('hex');
+          beginEffect();
+          try {
+            data = this.storage.createResidentRoomConversationMessage(residentId, args.conversation_id, {
+              id: messageId,
+              content: args.content,
+              originating_turn_id: provenance.turn_id,
+              originating_call_id: provenance.call_id,
+              originating_conversation_id: provenance.conversation_id,
+              originating_message_id: provenance.source_message_id,
+              agency_cycle: provenance.agency_cycle === true,
+            });
+            if (!data) {
+              throw markNotExecuted(new Error('You can contribute only to an active room conversation where you currently have accepted participation and the owner-granted capability is enabled'));
+            }
           } catch (error) {
             if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
             throw error;
@@ -3854,15 +3894,16 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read only participant-visible messages. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read participant-visible messages. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity from the current House turn, records the exact originating turn and tool call, and is idempotent for that same call; it does not create a user prompt, start another inference turn, grant access, or notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
             'list_conversations', 'list_follows', 'read_conversation',
-            'follow_conversation', 'unfollow_conversation',
+            'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
           conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          content: { type: 'string', minLength: 1, maxLength: 8000 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],

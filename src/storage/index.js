@@ -1864,6 +1864,143 @@ export class DatabaseStorage {
   }
 
 
+  /**
+   * Persist one resident-authored contribution to an accepted room chat.
+   * The contribution is attached to the exact running House turn/tool call
+   * that produced it; it is not a new user prompt or a nested inference turn.
+   */
+  createResidentRoomConversationMessage(residentId, conversationId, input = {}) {
+    const resident = this.getResident(residentId);
+    const {
+      id, content, originating_turn_id: turnId,
+      originating_call_id: callId,
+      originating_conversation_id: sourceConversationId,
+      originating_message_id: sourceMessageId,
+      agency_cycle: agencyCycle = false,
+    } = input;
+
+    if (typeof id !== 'string' || !id.trim() || id.length > 200 ||
+        typeof content !== 'string' || !content.trim() || content.length > 8000 ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200 ||
+        typeof sourceConversationId !== 'string' || !sourceConversationId.trim() ||
+        typeof sourceMessageId !== 'string' || !sourceMessageId.trim()) {
+      throw new TypeError('A bounded message and exact originating House turn/tool-call provenance are required');
+    }
+    if (!resident || (resident.status && resident.status !== 'active')) return null;
+
+    let transactionOpen = false;
+    try {
+      this.db.exec('BEGIN IMMEDIATE');
+      transactionOpen = true;
+      const currentResident = this.getResident(residentId);
+      if (!currentResident || (currentResident.status && currentResident.status !== 'active') ||
+          this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+      const conversation = this.db.prepare(`
+        SELECT id, room_id, kind, archived_at
+        FROM conversations WHERE id = :conversation_id
+      `).get({ ':conversation_id': conversationId });
+      if (!conversation || conversation.kind !== 'chat' || !conversation.room_id ||
+          conversation.archived_at ||
+          !this.isResidentAuthorizedForConversation(residentId, conversationId)) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      const originTurn = this.db.prepare(`
+        SELECT id, resident_id, conversation_id, user_message_id, status
+        FROM conversation_turns WHERE id = :turn_id
+      `).get({ ':turn_id': turnId });
+      if (!originTurn || originTurn.resident_id !== residentId ||
+          originTurn.conversation_id !== sourceConversationId ||
+          sourceConversationId === conversationId ||
+          originTurn.user_message_id !== sourceMessageId) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      // Do not publish private source-conversation/message IDs into the shared
+      // room transcript. The exact turn/call pair is sufficient attribution.
+      const metadata = {
+        source: 'house_room_conversation_contribution',
+        sender: {
+          kind: 'resident',
+          id: residentId,
+          display_name: currentResident.name || 'House resident',
+        },
+        origin: {
+          kind: 'resident_turn_tool_call',
+          turn_id: turnId,
+          call_id: callId,
+          agency_cycle: agencyCycle === true,
+        },
+      };
+
+      const existing = this.db.prepare(`
+        SELECT id, conversation_id, role, content, metadata
+        FROM conversation_messages WHERE id = :id
+      `).get({ ':id': id });
+      if (existing) {
+        let existingMetadata = null;
+        try {
+          existingMetadata = typeof existing.metadata === 'string'
+            ? JSON.parse(existing.metadata) : existing.metadata;
+        } catch { existingMetadata = null; }
+        const existingOrigin = existingMetadata?.origin;
+        const sameCall = existing.conversation_id === conversationId &&
+          existing.role === 'assistant' && existing.content === content &&
+          existingMetadata?.source === metadata.source &&
+          existingMetadata?.sender?.kind === 'resident' &&
+          existingMetadata?.sender?.id === residentId &&
+          existingOrigin?.kind === 'resident_turn_tool_call' &&
+          existingOrigin?.turn_id === turnId &&
+          existingOrigin?.call_id === callId &&
+          existingOrigin?.agency_cycle === (agencyCycle === true);
+        if (!sameCall) {
+          throw new Error('This room contribution ID is already used by a different message or originating tool call');
+        }
+        const message = this.getConversationMessage(id);
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return { created: false, message };
+      }
+
+      // New writes must originate from the resident's current executing turn.
+      // A completed/interrupted turn may only retrieve its exact prior write.
+      if (originTurn.status !== 'running') {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'assistant', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': id,
+        ':conversation_id': conversationId,
+        ':content': content,
+        ':metadata': JSON.stringify(metadata),
+      });
+      this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+        .run({ ':id': conversationId });
+      const message = this.getConversationMessage(id);
+      this.db.exec('COMMIT');
+      transactionOpen = false;
+      return { created: true, message };
+    } catch (error) {
+      if (transactionOpen) this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   setRoomPrimaryConversation(roomId, conversationId, actorKind, actorId) {
     const canManage = actorKind === 'owner'
       ? this.isCanonicalHouseRoom(roomId)
