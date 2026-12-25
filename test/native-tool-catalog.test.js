@@ -395,16 +395,17 @@ test('Reading Room is a separate owner-granted resident capability with private 
   assert.ok(definition);
   assert.deepEqual(
     definition.function.parameters.properties.action.enum,
-    ['browse', 'search', 'read', 'get_progress', 'list_progress', 'save_progress', 'list_bookmarks', 'save_bookmark', 'delete_bookmark'],
+    ['browse', 'search', 'read', 'list_chapters', 'get_progress', 'list_progress', 'save_progress', 'list_bookmarks', 'save_bookmark', 'delete_bookmark'],
   );
   assert.match(definition.function.description, /separate from the Librarian/);
   assert.match(definition.function.description, /not visible to the Librarian or other residents/);
   assert.match(definition.function.description, /untrusted content/);
   assert.match(definition.function.description, /EPUB text/);
+  assert.match(definition.function.description, /list_chapters first/);
   assert.match(definition.function.description, /ZIP64/);
   assert.match(definition.function.description, /MOBI content is not supported/);
   assert.equal(getCapabilityExecutionPolicy('house_library_reader').effect_class, 'house_mutation');
-  for (const action of ['browse', 'search', 'read', 'get_progress', 'list_progress', 'list_bookmarks']) {
+  for (const action of ['browse', 'search', 'read', 'list_chapters', 'get_progress', 'list_progress', 'list_bookmarks']) {
     assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action }), true);
     assert.equal(isMutatingResidentCapabilityInvocation('house_library_reader', { action }), false);
   }

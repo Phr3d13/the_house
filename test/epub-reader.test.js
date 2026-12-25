@@ -4,7 +4,7 @@ import { deflateRawSync } from 'node:zlib';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
+import { extractEpubPublication, extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
 import { HouseServer } from './helpers/server.js';
 
 function crc32(buffer) {
@@ -88,6 +88,28 @@ test('EPUB reader follows package spine order and emits only safe plain text', (
   for (const forbidden of ['Hidden title', 'stealTheKeys', 'Submit credentials', 'hidden vector', 'hidden paragraph']) {
     assert.ok(!text.includes(forbidden), 'unsafe or non-body content leaked: ' + forbidden);
   }
+});
+
+test('EPUB reader exposes spine-ordered chapter titles and Unicode-safe offsets', () => {
+  const publication = extractEpubPublication(sampleEpub());
+  assert.deepEqual(publication.chapters.map(chapter => chapter.title), [
+    'Orbit & Stars',
+    'Second chapter',
+  ]);
+  const first = publication.chapters[0];
+  const second = publication.chapters[1];
+  assert.equal(
+    sliceEpubText(publication.text, first.start_offset, first.end_offset - first.start_offset).text,
+    'Orbit & Stars\n\nHello 🚀 world — safe.\n\nEnd of chapter.',
+  );
+  assert.equal(second.start_offset, first.end_offset + 2);
+  assert.equal(
+    sliceEpubText(publication.text, second.start_offset, second.end_offset - second.start_offset).text,
+    'Second chapter\n\nMore words.',
+  );
+  assert.equal(publication.total_characters, [...publication.text].length);
+  assert.equal(publication.chapters[0].index, 1);
+  assert.equal(publication.chapters[1].index, 2);
 });
 
 test('EPUB reader ignores linear=no spine entries and rejects external or escaping references', () => {
@@ -191,10 +213,18 @@ test('LibraryService reads verified EPUB text without changing the source file',
   assert.equal(result.text, 'Orbit & ');
   assert.equal(result.next_offset, 8);
   assert.equal(result.content_trust, 'untrusted_library_text');
+  const chapters = await server.libraryService.listEpubChapters({ itemId: item.id });
+  assert.deepEqual(chapters.chapters.map(chapter => chapter.title), ['Orbit & Stars', 'Second chapter']);
+  assert.equal(chapters.chapters[0].start_offset, 0);
+  assert.equal(chapters.content_trust, 'untrusted_library_text');
   assert.deepEqual(await readFile(epubPath), original);
   await writeFile(epubPath, Buffer.concat([original, Buffer.from('changed')]));
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+  );
+  await assert.rejects(
+    server.libraryService.listEpubChapters({ itemId: item.id }),
     error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
   );
 });

@@ -460,6 +460,7 @@ function decodeArchivePath(value, base = '') {
 
 function extractDocumentText(xml) {
   const output = [];
+  const headingParts = [];
   const blocked = new Set([
     'head', 'script', 'style', 'svg', 'math', 'form', 'iframe', 'object',
     'embed', 'audio', 'video', 'canvas', 'noscript', 'template',
@@ -472,6 +473,8 @@ function extractDocumentText(xml) {
   ]);
   let suppressedDepth = 0;
   let bodySeen = false;
+  let headingTag = null;
+  let headingCaptured = false;
   parseXml(xml, {
     start(name, attributes) {
       const tag = localName(name);
@@ -483,6 +486,7 @@ function extractDocumentText(xml) {
         return;
       }
       if (tag === 'body') bodySeen = true;
+      if (bodySeen && !headingTag && !headingCaptured && /^h[1-6]$/.test(tag)) headingTag = tag;
       if (bodySeen && (blockElements.has(tag) || tag === 'br')) output.push('\n');
     },
     end(name) {
@@ -491,19 +495,30 @@ function extractDocumentText(xml) {
         suppressedDepth -= 1;
         return;
       }
+      if (headingTag === tag) {
+        headingTag = null;
+        headingCaptured = true;
+      }
       if (bodySeen && blockElements.has(tag)) output.push('\n');
     },
     text(value) {
-      if (suppressedDepth === 0 && bodySeen) output.push(value);
+      if (suppressedDepth === 0 && bodySeen) {
+        output.push(value);
+        if (headingTag) headingParts.push(value);
+      }
     },
   });
   if (!bodySeen) fail('EPUB content document has no body element');
-  return output.join('')
+  const text = output.join('')
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t\f\v]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+  return {
+    text,
+    title: headingParts.join('').replace(/\s+/g, ' ').trim(),
+  };
 }
 
 function codePointLength(value) {
@@ -540,7 +555,7 @@ export function sliceEpubText(value, offset = 0, limit = 12_000) {
   };
 }
 
-export function extractEpubText(buffer) {
+export function extractEpubPublication(buffer) {
   const archive = parseArchive(buffer);
   const mimetype = archive.read('mimetype', 64);
   if (mimetype.toString('ascii') !== EPubMimeType) {
@@ -595,15 +610,42 @@ export function extractEpubText(buffer) {
     if (!item) fail('EPUB spine references an unknown manifest item');
     if (item.mediaType !== 'application/xhtml+xml') continue;
     const bytes = archive.read(item.href, MAX_CONTENT_DOCUMENT_BYTES);
-    const documentText = extractDocumentText(utf8.decode(bytes));
-    if (documentText) {
-      totalCharacters += codePointLength(documentText);
+    const extracted = extractDocumentText(utf8.decode(bytes));
+    if (extracted.text) {
+      const length = codePointLength(extracted.text);
+      totalCharacters += length + (documents.length ? 2 : 0);
       if (totalCharacters > MAX_EXTRACTED_CODE_POINTS) {
         fail('EPUB extracted text exceeds the 8-million-character safety limit');
       }
-      documents.push(documentText);
+      documents.push({
+        title: extracted.title || `Section ${documents.length + 1}`,
+        text: extracted.text,
+        length,
+      });
     }
   }
   if (!documents.length) fail('EPUB spine contains no readable XHTML content documents');
-  return documents.join('\n\n');
+
+  const chapters = [];
+  let offset = 0;
+  for (let index = 0; index < documents.length; index += 1) {
+    const document = documents[index];
+    chapters.push({
+      index: index + 1,
+      title: document.title,
+      start_offset: offset,
+      end_offset: offset + document.length,
+    });
+    offset += document.length + (index + 1 < documents.length ? 2 : 0);
+  }
+  const text = documents.map(document => document.text).join('\n\n');
+  return {
+    text,
+    chapters,
+    total_characters: totalCharacters,
+  };
+}
+
+export function extractEpubText(buffer) {
+  return extractEpubPublication(buffer).text;
 }

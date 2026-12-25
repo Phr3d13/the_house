@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
-import { extractEpubText, sliceEpubText } from './epub-reader.js';
+import { extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -419,6 +419,45 @@ export class LibraryService {
         code === 'LIBRARY_ITEM_NOT_FOUND'
           ? 'The requested Library item is no longer available'
           : 'House could not safely verify and read this Library text item',
+      ), { code });
+    }
+  }
+
+  async listEpubChapters({ itemId } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim()) {
+      throw new TypeError('A Library item ID is required to list EPUB chapters');
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present' || item.format !== 'epub') {
+      throw Object.assign(new Error('The requested EPUB item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.size_bytes > MAX_READER_EPUB_BYTES) {
+      throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
+        code: 'LIBRARY_EPUB_TOO_LARGE',
+      });
+    }
+
+    try {
+      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      const publication = extractEpubPublication(bytes);
+      return {
+        item: readerItemProjection(item),
+        chapters: publication.chapters,
+        total_characters: publication.total_characters,
+        content_trust: 'untrusted_library_text',
+      };
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+        ? error.code
+        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      throw Object.assign(new Error(
+        code === 'LIBRARY_ITEM_NOT_FOUND'
+          ? 'The requested Library EPUB is no longer available'
+          : 'House could not safely verify, unpack, and inspect this EPUB item',
       ), { code });
     }
   }
