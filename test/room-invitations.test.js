@@ -10,6 +10,8 @@ import { createUserApiKey } from '../src/security/user-api-key.js';
 import { createResidentPrincipal, createUserPrincipal } from '../src/security/authorization.js';
 import { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
+import { isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
+import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-invitations-'));
@@ -1868,4 +1870,12 @@ test('resident discussion creation requires a current autonomy turn and prior ro
   );
   assert.equal(deniedTurn.success, false);
   assert.equal(deniedTurn.not_executed, true);
+});
+
+
+test('resident room discovery is read-only while starting a discussion consumes a mutation action', () => {
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_rooms' }), true);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_rooms' }), false);
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'create_conversation' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'create_conversation' }), true);
 });
