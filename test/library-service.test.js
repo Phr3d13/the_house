@@ -72,6 +72,7 @@ test('Library source is owner-only and scans supported files without exposing ab
   assert.equal(scan.status, 200);
   assert.equal(scan.body.success, true);
   assert.equal(scan.body.data.summary.epub, 1);
+  assert.equal(scan.body.data.summary.epub_metadata_unavailable, 1);
   assert.equal(scan.body.data.summary.txt, 1);
   assert.equal(scan.body.data.summary.mobi, 1);
   assert.equal(scan.body.data.summary.skipped_hidden, 1);
