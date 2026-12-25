@@ -193,6 +193,11 @@ function parseArchive(buffer) {
     const nameLength = buffer.readUInt16LE(local + 26);
     const extraLength = buffer.readUInt16LE(local + 28);
     const dataOffset = local + 30 + nameLength + extraLength;
+    if (entry.name === 'mimetype' &&
+        (method !== 0 || extraLength !== 0 || (flags & 0x0008) !== 0 ||
+          entry.compressedSize !== entry.uncompressedSize)) {
+      fail('EPUB mimetype must be first, stored, and have no ZIP extra field');
+    }
     if (flags !== entry.flags || method !== entry.method ||
         dataOffset + entry.compressedSize > centralOffset) {
       fail('EPUB local ZIP headers do not match the central directory');
