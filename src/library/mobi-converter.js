@@ -108,14 +108,17 @@ export class MobiConverter {
 
   async getStatus({ refresh = false } = {}) {
     if (!refresh && this.statusCache &&
-        this.now() - this.statusCache.checked_at < STATUS_CACHE_MS) {
+        this.now() - Date.parse(this.statusCache.checked_at) < STATUS_CACHE_MS) {
       return { ...this.statusCache };
     }
     if (this.statusPromise) return this.statusPromise;
 
     this.statusPromise = (async () => {
       const result = await this.#run(['--version'], PROBE_TIMEOUT_MS);
-      const version = (result.stdout || result.stderr).split(/\r?\n/, 1)[0].trim().slice(0, 200);
+      const version = (result.stdout + '\n' + result.stderr)
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .find(Boolean)?.slice(0, 200) || '';
       const status = {
         available: result.code === 0 && !result.timedOut && !result.spawnError && Boolean(version),
         version: result.code === 0 && !result.timedOut && !result.spawnError
