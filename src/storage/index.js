@@ -1914,6 +1914,128 @@ export class DatabaseStorage {
   }
 
 
+
+  // ==================== Resident-private House Library reading state ====================
+
+  getLibraryReadingProgress(residentId, itemId) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim()) {
+      throw new TypeError('A resident ID and Library item ID are required');
+    }
+    const row = this.db.prepare(`
+      SELECT progress.resident_id, progress.item_id, progress.position,
+        datetime(progress.updated_at) AS updated_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_reading_progress progress
+      JOIN house_library_items item ON item.id = progress.item_id
+      WHERE progress.resident_id = :resident_id AND progress.item_id = :item_id
+    `).get({ ':resident_id': residentId, ':item_id': itemId });
+    return row ? { ...row, position: Number(row.position) } : null;
+  }
+
+  setLibraryReadingProgress({ resident_id: residentId, item_id: itemId, position } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000) {
+      throw new TypeError('Library reading progress is invalid');
+    }
+    const item = this.db.prepare(
+      "SELECT id FROM house_library_items WHERE id = :item_id AND availability = 'present'",
+    ).get({ ':item_id': itemId });
+    if (!item) throw Object.assign(new Error('The requested Library item is not currently available'), {
+      code: 'LIBRARY_ITEM_NOT_FOUND',
+    });
+    this.db.prepare(`
+      INSERT INTO house_library_reading_progress (resident_id, item_id, position, updated_at)
+      VALUES (:resident_id, :item_id, :position, CURRENT_TIMESTAMP)
+      ON CONFLICT(resident_id, item_id) DO UPDATE SET
+        position = excluded.position, updated_at = CURRENT_TIMESTAMP
+    `).run({
+      ':resident_id': residentId, ':item_id': itemId, ':position': position,
+    });
+    return this.getLibraryReadingProgress(residentId, itemId);
+  }
+
+  listLibraryReadingProgress(residentId, { limit = 50, offset = 0 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library reading progress query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT progress.item_id, progress.position,
+        datetime(progress.updated_at) AS updated_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_reading_progress progress
+      JOIN house_library_items item ON item.id = progress.item_id
+      WHERE progress.resident_id = :resident_id
+      ORDER BY progress.updated_at DESC, progress.item_id
+      LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
+      .map(row => ({ ...row, position: Number(row.position) }));
+  }
+
+  listLibraryBookmarks(residentId, { item_id: itemId = null, limit = 50, offset = 0 } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        (itemId !== null && (typeof itemId !== 'string' || !itemId.trim())) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library bookmark query is invalid');
+    }
+    const filter = itemId === null ? '' : ' AND bookmark.item_id = :item_id';
+    return this.db.prepare(`
+      SELECT bookmark.id, bookmark.item_id, bookmark.position, bookmark.label,
+        datetime(bookmark.created_at) AS created_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_bookmarks bookmark
+      JOIN house_library_items item ON item.id = bookmark.item_id
+      WHERE bookmark.resident_id = :resident_id${filter}
+      ORDER BY bookmark.created_at DESC, bookmark.id
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':resident_id': residentId,
+      ...(itemId === null ? {} : { ':item_id': itemId }),
+      ':limit': limit,
+      ':offset': offset,
+    }).map(row => ({ ...row, position: Number(row.position) }));
+  }
+
+  saveLibraryBookmark({ resident_id: residentId, item_id: itemId, position, label = '' } = {}) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000 ||
+        typeof label !== 'string' || label.length > 250) {
+      throw new TypeError('Library bookmark is invalid');
+    }
+    const item = this.db.prepare(
+      "SELECT id FROM house_library_items WHERE id = :item_id AND availability = 'present'",
+    ).get({ ':item_id': itemId });
+    if (!item) throw Object.assign(new Error('The requested Library item is not currently available'), {
+      code: 'LIBRARY_ITEM_NOT_FOUND',
+    });
+    this.db.prepare(`
+      INSERT INTO house_library_bookmarks (id, resident_id, item_id, position, label)
+      VALUES (:id, :resident_id, :item_id, :position, :label)
+      ON CONFLICT(resident_id, item_id, position, label) DO NOTHING
+    `).run({
+      ':id': createId(), ':resident_id': residentId, ':item_id': itemId,
+      ':position': position, ':label': label,
+    });
+    return this.listLibraryBookmarks(residentId, { item_id: itemId, limit: 100 })
+      .find(bookmark => bookmark.position === position && bookmark.label === label) || null;
+  }
+
+  deleteLibraryBookmark(residentId, bookmarkId) {
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        typeof bookmarkId !== 'string' || !bookmarkId.trim()) {
+      throw new TypeError('A resident ID and bookmark ID are required');
+    }
+    const result = this.db.prepare(
+      'DELETE FROM house_library_bookmarks WHERE resident_id = :resident_id AND id = :id',
+    ).run({ ':resident_id': residentId, ':id': bookmarkId });
+    return { deleted: Number(result.changes) > 0 };
+  }
+
   createRoom(room) {
     const { id, name, type, description } = room;
     const ownerKind = room.owner_kind || 'house';
