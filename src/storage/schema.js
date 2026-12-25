@@ -2479,6 +2479,7 @@ export const DATABASE_MIGRATIONS = [
         source_work_item_id TEXT,
         source_work_item_type TEXT,
         trigger_type TEXT NOT NULL CHECK(trigger_type = 'autonomy_opportunity'),
+        invitation_ids_json TEXT NOT NULL CHECK(json_valid(invitation_ids_json)),
         payload_hash TEXT NOT NULL CHECK(length(payload_hash) = 64),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
