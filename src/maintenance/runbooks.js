@@ -122,7 +122,11 @@ export class MaintenanceRunbooks {
           startedEventPersisted = true;
           // Persist the Steward-specific start receipt before touching scratch.
           // If this fails, the cleanup path is never entered.
-          this.storage?.recordRoleStewardFollowThroughMaintenanceEvent?.(startedEvent.event_id);
+          const startReceipt = this.storage?.recordRoleStewardFollowThroughMaintenanceEvent?.(startedEvent.event_id);
+          if (/^steward-[a-f0-9]{32}$/.test(source) &&
+              (!Array.isArray(startReceipt) || startReceipt.length !== 1)) {
+            throw new Error('House could not persist the Steward runbook start receipt; cleanup was not started');
+          }
         }
 
         const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
