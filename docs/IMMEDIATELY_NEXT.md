@@ -70,6 +70,8 @@ This is a House-wide capability, not a special behavior implemented only for the
 
 **Goal:** Pilot a dedicated resident as House's autonomous Steward, with a separate Doctor resident role for confidential diagnosis and independent review.
 
+**Implemented first step:** `house_steward` provides an explicitly granted, read-only summary of House-level issues from the canonical issue manager. It is hidden unless the resident holds the active Steward appointment and is callable only from that resident's own private autonomy work turn. It deliberately adds no repair authority or resident-private diagnostics; the ongoing work below remains the target architecture.
+
 The first pilot should use a currently unused/test resident. The Steward is a resident with a continuing appointment, not a new system daemon or a special LLM process.
 
 ### Steward responsibilities and authority
