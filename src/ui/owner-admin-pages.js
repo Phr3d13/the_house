@@ -407,7 +407,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 kind: "decision",
                 at: decision.created_at,
                 title: titleCase(decision.decision),
-                summary: decision.rationale || decision.planned_action || "Steward decision recorded.",
+                summary: decision.verification_summary || decision.rationale || decision.planned_action || "Steward decision recorded.",
                 status: decision.verification_status,
                 issue: decision.issue_id,
             });
@@ -790,7 +790,11 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             stewardshipLoadRevision += 1;
             roleLoadRevision += 1;
             if (badgeHost) badgeHost.hidden = true;
+            return;
         }
+        // Populate the small request count as soon as the owner session is
+        // established, without requiring the owner to open Stewardship first.
+        void loadStewardship();
     }
 
     stewardshipHost.append(emptyState("Stewardship", "Open this page to load the current owner digest."));
