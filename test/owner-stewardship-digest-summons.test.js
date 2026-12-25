@@ -93,6 +93,7 @@ function issueEvent(issueId, revision, eventType, overrides = {}) {
 test('owner stewardship inbox deduplicates canonical issues and preserves owner acknowledgment across replay', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const { storage, eventBus, issueManager } = server;
+  await issueManager.start();
 
   const opened = issueEvent('health:storage', 1, 'house.issue.opened', {
     private_sentinel: 'do-not-leak',
