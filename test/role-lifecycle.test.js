@@ -325,7 +325,7 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
 });
 
 test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
-  assert.equal(SCHEMA_VERSION, '1.63.0');
+  assert.equal(SCHEMA_VERSION, '1.64.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.63.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
