@@ -381,6 +381,13 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
     data: { issue: { issue_id: 'health:storage', revision: 1 } },
   };
   const cursor = server.storage.appendHouseRuntimeEvent(event);
+  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor,
+    reviewed_through_event_id: event.event_id,
+    reviewed_event_ids: [],
+    expected_revision: 0,
+  }), error => error.code === 'REVIEW_CHECKPOINT_INCOMPLETE');
+
   const advanced = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor,
     reviewed_through_event_id: event.event_id,
@@ -410,6 +417,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor,
     reviewed_through_event_id: event.event_id,
+    reviewed_event_ids: [event.event_id],
     expected_revision: 0,
   }), error => error.code === 'REVIEW_CHECKPOINT_CONFLICT');
 
@@ -441,6 +449,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   const resumed = server.storage.advanceRoleReviewCheckpoint(role.id, replacement.id, {
     reviewed_through_cursor: nextCursor,
     reviewed_through_event_id: nextEvent.event_id,
+    reviewed_event_ids: [nextEvent.event_id],
     expected_revision: 1,
   });
   assert.equal(resumed.revision, 2);
