@@ -81,3 +81,54 @@ test("room-primary migration backfills one stable chat stream per room", () => {
     db.close();
   }
 });
+
+
+test("room conversation lifecycle migration adds titles, archive state, and attributed events", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.55.0");
+  assert.ok(migration, "room conversation lifecycle migration exists");
+  assert.equal(migration.transactional, true);
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        room_id TEXT,
+        summary TEXT,
+        kind TEXT NOT NULL,
+        is_primary INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO rooms (id) VALUES ('room-a');
+      INSERT INTO conversations (id, resident_id, room_id, summary, kind, is_primary)
+        VALUES ('conversation-a', 'resident-a', 'room-a', 'Context summary', 'chat', 1);
+    `);
+    db.exec(migration.up);
+    const columns = new Set(db.prepare("PRAGMA table_info(conversations)").all().map(row => row.name));
+    for (const column of ["title", "archived_at", "archived_by_kind", "archived_by_id"]) {
+      assert.ok(columns.has(column), "missing conversation lifecycle column " + column);
+    }
+    db.prepare(`
+      INSERT INTO house_room_conversation_events
+        (id, room_id, conversation_id, event_type, actor_kind, actor_id, previous_title, title)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("event-a", "room-a", "conversation-a", "renamed", "user", "user-a", null, "Main room chat");
+    assert.deepEqual(
+      { ...db.prepare("SELECT event_type, actor_kind, actor_id, title FROM house_room_conversation_events WHERE id = ?").get("event-a") },
+      { event_type: "renamed", actor_kind: "user", actor_id: "user-a", title: "Main room chat" },
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_conversation_events
+        (id, room_id, conversation_id, event_type, actor_kind, actor_id)
+      VALUES ('invalid-event', 'room-a', 'conversation-a', 'deleted', 'user', 'user-a')
+    `).run(), /CHECK constraint failed/i);
+    db.exec(migration.down);
+    const rolledBackColumns = new Set(db.prepare("PRAGMA table_info(conversations)").all().map(row => row.name));
+    for (const column of ["title", "archived_at", "archived_by_kind", "archived_by_id"]) {
+      assert.equal(rolledBackColumns.has(column), false, "rollback retained " + column);
+    }
+  } finally {
+    db.close();
+  }
+});
