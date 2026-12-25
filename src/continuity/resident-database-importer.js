@@ -6,7 +6,7 @@ import {
 } from './resident-state-contract.js';
 import { withStagedReadOnlyHouseDatabase } from './resident-database-scanner.js';
 
-const CURRENT_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0', '1.47.0', '1.48.0', '1.49.0', '1.50.0', '1.51.0', '1.52.0', '1.53.0', '1.54.0', '1.55.0', '1.56.0', '1.57.0', '1.58.0', '1.59.0']);
+const CURRENT_RESIDENT_IMPORT_SCHEMA_VERSIONS = Object.freeze(['1.44.0', '1.45.0', '1.46.0', '1.47.0', '1.48.0', '1.49.0', '1.50.0', '1.51.0', '1.52.0', '1.53.0', '1.54.0', '1.55.0', '1.56.0', '1.57.0', '1.58.0', '1.59.0', '1.60.0']);
 
 const LEGACY_1_15_REQUIRED_COLUMNS = Object.freeze({
   residents: ['id', 'name', 'system_prompt', 'state', 'created_at'],
