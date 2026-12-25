@@ -234,8 +234,16 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(coverResponse.status, 200);
   assert.equal(coverResponse.headers.get('content-type'), 'image/png');
   assert.equal(coverResponse.headers.get('x-content-type-options'), 'nosniff');
+  const coverEtag = coverResponse.headers.get('etag');
+  assert.ok(coverEtag);
   const coverBytes = Buffer.from(await coverResponse.arrayBuffer());
   assert.deepEqual(coverBytes, samplePng());
+  const conditionalCover = await fetch(
+    baseUrl + '/api/v1/' + rootPath + `/items/${epubItem.id}/cover`,
+    { headers: { 'X-API-Key': permittedUser.key, 'If-None-Match': coverEtag } },
+  );
+  assert.equal(conditionalCover.status, 304);
+  assert.equal((await conditionalCover.arrayBuffer()).byteLength, 0);
 
   const progressWrite = await request(baseUrl, rootPath + '/progress', {
     method: 'PUT',
