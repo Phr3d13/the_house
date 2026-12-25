@@ -81,7 +81,7 @@ export class MobiConverter {
         child = this.spawn(this.executable, args, {
           shell: false,
           windowsHide: true,
-          cwd: this.cacheDirectory,
+          cwd: process.cwd(),
           stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch {
