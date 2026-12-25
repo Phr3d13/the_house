@@ -577,13 +577,12 @@ export class LibraryService {
       handle = await fs.open(temporaryPath, 'wx', 0o600);
       await handle.writeFile(bytes);
       await handle.sync();
-    } finally {
-      await handle?.close().catch(() => {});
-    }
-    try {
+      await handle.close();
+      handle = null;
       await fs.rename(temporaryPath, filePath);
       await fs.chmod(filePath, 0o600);
     } catch (error) {
+      await handle?.close().catch(() => {});
       await fs.unlink(temporaryPath).catch(() => {});
       throw Object.assign(new Error('House could not write the private Library cover cache'), {
         code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
@@ -594,7 +593,8 @@ export class LibraryService {
 
   async #pruneCoverCache() {
     await this.#ensureCoverCacheDirectory();
-    const referenced = new Set(this.storage.listLibraryCoverCacheKeys());
+    const source = this.#configuredSource();
+    const referenced = new Set(this.storage.listLibraryCoverCacheKeys(source.root_path));
     const entries = await fs.readdir(this.coverCacheDirectory);
     for (const name of entries) {
       if (!COVER_CACHE_KEY_PATTERN.test(name) || referenced.has(name)) continue;
