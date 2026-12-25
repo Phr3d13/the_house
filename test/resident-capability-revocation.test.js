@@ -270,3 +270,47 @@ test('revocation does not interrupt an operation that already crossed the execut
     'revocation takes effect for subsequent calls without cancelling an operation already in progress');
   assert.equal(result.data.id, 'proposal-finished');
 });
+
+test('owner can grant and revoke the Reading Room without a role appointment', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-reading-room-grant-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const residentId = '00000000-0000-4000-8000-0000000000a1';
+  storage.createResident({
+    id: residentId, name: 'Independent Reader', system_prompt: 'Test', state: {},
+  });
+  const api = new HouseAPI(storage);
+  const executor = new ToolExecutor({ storage });
+  const initial = api.listResidentCapabilities(residentId);
+  assert.equal(initial.success, true);
+  assert.equal(
+    initial.data.find(item => item.capability === 'house_library_reader').enabled,
+    false,
+  );
+  assert.equal(
+    executor.getSDKTools(residentId).some(tool => tool.name === 'house_library_reader'),
+    false,
+  );
+
+  const granted = api.setResidentCapability(residentId, 'house_library_reader', { enabled: true });
+  assert.equal(granted.success, true);
+  assert.equal(granted.data.enabled, true);
+  const readerTool = executor.getSDKTools(residentId)
+    .find(tool => tool.name === 'house_library_reader');
+  assert.ok(readerTool, 'the owner grant exposes the reader without a Librarian appointment');
+
+  const revoked = api.setResidentCapability(residentId, 'house_library_reader', { enabled: false });
+  assert.equal(revoked.success, true);
+  assert.equal(revoked.data.enabled, false);
+  const denied = parseSDKToolResult(await readerTool.execute('reader-revoked', { action: 'browse' }));
+  assert.equal(denied.success, false);
+  assert.match(denied.error, /disabled or unavailable|revoked/i);
+  assert.equal(
+    executor.getSDKTools(residentId).some(tool => tool.name === 'house_library_reader'),
+    false,
+    'new sessions no longer receive the reader after revocation',
+  );
+});
+
