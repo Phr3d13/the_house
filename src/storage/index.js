@@ -2382,7 +2382,7 @@ export class DatabaseStorage {
     const row = this.db.prepare(`
       SELECT p.invitation_id, p.conversation_id, p.participant_id AS resident_id,
         c.room_id, c.title, room.name AS room_name,
-        COALESCE(inviter.display_name, 'House user') AS invited_by_name,
+        p.invited_by_user_id, COALESCE(inviter.display_name, 'House user') AS invited_by_name,
         datetime(p.joined_at) AS invited_at
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
@@ -2405,7 +2405,7 @@ export class DatabaseStorage {
     const rows = this.db.prepare(`
       SELECT p.invitation_id, p.conversation_id, p.participant_id AS resident_id,
         c.room_id, c.title, room.name AS room_name,
-        COALESCE(inviter.display_name, 'House user') AS invited_by_name,
+        p.invited_by_user_id, COALESCE(inviter.display_name, 'House user') AS invited_by_name,
         datetime(p.joined_at) AS invited_at
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
