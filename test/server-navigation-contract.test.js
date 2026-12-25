@@ -323,6 +323,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     for (const [buttonId, modalId] of [
         ["ownerStewardshipBtn", "ownerStewardshipModal"],
         ["rolesOfficesBtn", "rolesOfficesModal"],
+        ["houseLibraryBtn", "houseLibraryModal"],
     ]) {
         assert.ok(html.includes('id="' + buttonId + '"'), "missing owner admin destination " + buttonId);
         assert.ok(html.includes('id="' + modalId + '"'), "missing owner admin view " + modalId);
@@ -338,6 +339,10 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("decision_needed"));
     assert.ok(ownerAdminPages.includes("owner_reason"));
     assert.ok(ownerAdminPages.includes("safe_state"));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=50&offset=0")'));
+    assert.ok(ownerAdminPages.includes('api("/library/source"'));
+    assert.ok(ownerAdminPages.includes('api("/library/scan"'));
+    assert.ok(ownerAdminPages.includes("original files stay read-only"));
 
     assert.ok(ownerAdminPages.includes("/roles?include_retired=true"));
     assert.ok(ownerAdminPages.includes("/assignments/current/end"));

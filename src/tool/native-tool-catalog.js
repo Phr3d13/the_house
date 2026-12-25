@@ -67,6 +67,11 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
     description: 'Room membership, resident-originated discussions and invitations, following, participant-visible reading, and resident contributions.',
     tools: Object.freeze(['house_resident_room', 'house_room_conversations']),
   }),
+  library_knowledge: Object.freeze({
+    label: 'Library & knowledge',
+    description: 'Discover, inspect, curate, and organize the shared House Library catalog.',
+    tools: Object.freeze(['house_librarian']),
+  }),
   house_operations: Object.freeze({
     label: 'House operations',
     description: 'House status, models, recovery, diagnostics, Doctors, and capability administration.',

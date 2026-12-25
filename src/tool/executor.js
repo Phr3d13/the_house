@@ -229,6 +229,50 @@ function hasCurrentStewardAssignment(storage, residentId) {
 
 const DOCTOR_ROLE_SLUGS = new Set(['doctor', 'house-doctor']);
 
+const LIBRARIAN_ROLE_SLUGS = new Set(['librarian', 'house-librarian']);
+
+function getCurrentLibrarianRole(storage, residentId) {
+  if (typeof storage?.listRoles !== 'function') return null;
+  try {
+    return storage.listRoles().find(role =>
+      role?.status === 'active' &&
+      LIBRARIAN_ROLE_SLUGS.has(role.slug) &&
+      role.current_assignment?.resident_id === residentId &&
+      storage.getResident?.(residentId)?.status === 'active'
+    ) || null;
+  } catch {
+    return null;
+  }
+}
+
+function hasCurrentLibrarianAssignment(storage, residentId) {
+  return Boolean(getCurrentLibrarianRole(storage, residentId));
+}
+
+function isPrivateLibrarianOfficeConversation(storage, residentId, conversationId, role) {
+  const roomId = role?.office?.room_id;
+  if (typeof roomId !== 'string' || !roomId.trim() ||
+      typeof conversationId !== 'string' || !conversationId.trim()) return false;
+  try {
+    const room = storage.getRoom?.(roomId) || role.office?.room;
+    const conversation = storage.getConversation?.(conversationId);
+    const membership = storage.getRoomMemberForActor?.(roomId, 'resident', residentId);
+    return Boolean(
+      room?.id === roomId &&
+      room.type === 'private' &&
+      room.owner_kind === 'role' &&
+      room.owner_id === role.id &&
+      conversation?.resident_id === residentId &&
+      conversation.room_id === roomId &&
+      membership &&
+      storage.isResidentAuthorizedForConversation?.(residentId, conversationId) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+
 function getCurrentDoctorRole(storage, doctorRoleId, residentId) {
   const role = typeof storage?.getRole === 'function' ? storage.getRole(doctorRoleId) : null;
   if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
@@ -725,6 +769,25 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_librarian') {
+      const role = getCurrentLibrarianRole(this.storage, resident.id);
+      if (!role || this.storage.isResidentCapabilityEnabled?.(resident.id, capability) !== true) {
+        return {
+          success: false,
+          error: 'House Librarian actions require an active Librarian appointment and a separate owner-granted house_librarian capability.',
+          not_executed: true,
+        };
+      }
+      if (!isPrivateLibrarianOfficeConversation(
+        this.storage, resident.id, provenance.conversation_id, role,
+      )) {
+        return {
+          success: false,
+          error: 'House Librarian actions are available only in the appointed Librarian role’s private office.',
+          not_executed: true,
+        };
+      }
+    }
     if (capability === 'house_steward') {
       if (!hasCurrentStewardAssignment(this.storage, resident.id)) {
         return {
@@ -2042,6 +2105,95 @@ export class ToolExecutor {
           }
         } else {
           throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, dispatch_doctor_consultation, or execute_follow_through'));
+        }
+      } else if (capability === 'house_librarian') {
+        if (!this.libraryService) throw markNotExecuted(new Error('House Library service is unavailable'));
+        const action = args.action;
+        const supportedActions = new Set([
+          'overview', 'search', 'inspect', 'list_shelves',
+          'find_duplicates', 'update_metadata', 'curate_shelf',
+        ]);
+        if (!supportedActions.has(action)) {
+          throw markNotExecuted(new Error('Librarian action must be overview, search, inspect, list_shelves, find_duplicates, update_metadata, or curate_shelf'));
+        }
+        if (action === 'overview') {
+          data = this.libraryService.getLibrarianOverview();
+        } else if (action === 'search') {
+          data = this.libraryService.searchCatalog({
+            query: args.query,
+            limit: args.limit ?? 25,
+            offset: args.offset ?? 0,
+          });
+        } else if (action === 'inspect') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim()) {
+            throw markNotExecuted(new Error('item_id is required to inspect a Library catalog entry'));
+          }
+          data = this.libraryService.inspectCatalogItem(args.item_id);
+        } else if (action === 'list_shelves') {
+          data = this.libraryService.getLibrarianOverview().shelves;
+        } else if (action === 'find_duplicates') {
+          data = this.libraryService.findDuplicates({ limit: args.limit ?? 50 });
+        } else if (action === 'update_metadata') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim()) {
+            throw markNotExecuted(new Error('item_id is required to update Library metadata'));
+          }
+          const updates = {};
+          const limits = { title: 500, creator: 500, language: 64, series: 500, description: 12000 };
+          for (const [field, maxLength] of Object.entries(limits)) {
+            if (!Object.hasOwn(args, field)) continue;
+            const value = args[field];
+            if (value !== null && (typeof value !== 'string' ||
+                value.length > maxLength || (field === 'title' && !value.trim()))) {
+              throw markNotExecuted(new Error(`Librarian ${field} must be ${field === 'title' ? 'non-empty ' : ''}text no longer than ${maxLength} characters or null`));
+            }
+            updates[field] = value;
+          }
+          if (Object.hasOwn(args, 'identifiers')) {
+            if (!Array.isArray(args.identifiers) || args.identifiers.length > 20 ||
+                args.identifiers.some(value => typeof value !== 'string' || !value.trim() || value.length > 300)) {
+              throw markNotExecuted(new Error('identifiers must contain up to 20 non-empty strings of at most 300 characters'));
+            }
+            updates.identifiers = args.identifiers;
+          }
+          if (!Object.keys(updates).length) {
+            throw markNotExecuted(new Error('Provide at least one metadata field to update'));
+          }
+          beginEffect();
+          try {
+            data = this.libraryService.updateMetadata({
+              itemId: args.item_id,
+              updates,
+              actorId: residentId,
+            });
+          } catch (error) {
+            markNotExecuted(error);
+            throw error;
+          }
+          recordActivity('note', 'succeeded', 'Librarian curated House Library metadata', {
+            item_id: args.item_id,
+            updated_fields: Object.keys(updates),
+          });
+        } else if (action === 'curate_shelf') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim() ||
+              (args.shelf !== null && (typeof args.shelf !== 'string' ||
+                !args.shelf.trim() || args.shelf.length > 250))) {
+            throw markNotExecuted(new Error('curate_shelf requires item_id and a shelf name of at most 250 characters, or null to restore its source folder shelf'));
+          }
+          beginEffect();
+          try {
+            data = this.libraryService.curateShelf({
+              itemId: args.item_id,
+              shelf: args.shelf,
+              actorId: residentId,
+            });
+          } catch (error) {
+            markNotExecuted(error);
+            throw error;
+          }
+          recordActivity('note', 'succeeded', 'Librarian curated a House Library shelf assignment', {
+            item_id: args.item_id,
+            shelf: args.shelf,
+          });
         }
       } else if (capability === 'house_doctor') {
         const action = args.action;
@@ -3713,8 +3865,11 @@ export class ToolExecutor {
         data = [
           ...RESIDENT_CAPABILITIES.map(registeredCapability => {
             const enabled = this.storage.isResidentCapabilityEnabled(residentId, registeredCapability);
-            const roleRequirementMet = registeredCapability !== 'house_steward' ||
-              hasCurrentStewardAssignment(this.storage, residentId);
+            const roleRequirementMet = registeredCapability === 'house_steward'
+              ? hasCurrentStewardAssignment(this.storage, residentId)
+              : registeredCapability === 'house_librarian'
+                ? hasCurrentLibrarianAssignment(this.storage, residentId)
+                : true;
             const exposed = roleRequirementMet && (suppliedCapabilities
               ? suppliedCapabilities.has(registeredCapability)
               : enabled && (registeredCapability !== 'house_dream' ||
@@ -4730,6 +4885,24 @@ export class ToolExecutor {
         },
         required: ['action'],
       }],
+      ['house_librarian', 'The appointed House Librarian maintains the House-owned catalogue, not the source files. Available only to the active holder of the Librarian role with the owner-granted house_librarian capability, and only from that role’s private office. Use overview and search to discover titles, inspect to review metadata and its audit history, list_shelves to review the folder-derived and curated shelves, and find_duplicates to identify byte-identical source copies. update_metadata corrects catalogue fields; curate_shelf changes only the House catalogue shelf assignment (pass null to restore the source folder shelf). These operations never modify, move, rename, or delete original files; do not access book contents, resident reading progress, bookmarks, messages, memories, or personal records. The Librarian cannot grant access to books or change reader permissions.', {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['overview', 'search', 'inspect', 'list_shelves', 'find_duplicates', 'update_metadata', 'curate_shelf'] },
+          query: { type: 'string', minLength: 2, maxLength: 200, description: 'Required for search; searches catalogue metadata and relative shelf names, not book contents.' },
+          item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact catalog item ID returned by search, inspect, or duplicate review.' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Search page size or maximum duplicate groups; defaults to 25 for search and 50 for duplicate review.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Search result offset; use has_more and the total count to page through results.' },
+          title: { type: ['string', 'null'], maxLength: 500 },
+          creator: { type: ['string', 'null'], maxLength: 500 },
+          language: { type: ['string', 'null'], maxLength: 64 },
+          series: { type: ['string', 'null'], maxLength: 500 },
+          description: { type: ['string', 'null'], maxLength: 12000 },
+          identifiers: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 300 } },
+          shelf: { type: ['string', 'null'], maxLength: 250, description: 'Curated shelf name; use null to return the item to its source-folder shelf.' },
+        },
+        required: ['action'],
+      }],
       ['house_list_recovery_operations', 'Read-only inventory of your entire resident-wide unresolved recovery backlog. Returns every bounded capability outcome with its exact (turn_id, call_id) pair and every provider outcome with its exact (turn_id, request_id) pair; legacy provider dispatches explicitly have no request_id. These ID types are not interchangeable. Use this first to discover exact targets, then inspect each target before proposing a resolution. Check the truncation flags before treating the list as complete.', {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum number of capability outcomes and provider outcomes returned separately; defaults to 50.' },
@@ -5141,7 +5314,8 @@ export class ToolExecutor {
     return tools.filter(tool =>
       typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
       this.storage.isResidentCapabilityEnabled(residentId, tool.name) &&
-      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId))
+      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId)) &&
+      (tool.name !== 'house_librarian' || hasCurrentLibrarianAssignment(this.storage, residentId))
     );
   }
 
