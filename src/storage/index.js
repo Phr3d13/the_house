@@ -5224,12 +5224,16 @@ export class DatabaseStorage {
     const cursor = input.reviewed_through_cursor;
     const eventId = input.reviewed_through_event_id ?? null;
     const expectedRevision = input.expected_revision;
+    const reviewedEventIds = input.reviewed_event_ids;
     if (typeof roleId !== 'string' || !roleId.trim() ||
         typeof reviewerResidentId !== 'string' || !reviewerResidentId.trim()) {
       throw new TypeError('A role and reviewer resident are required');
     }
     if (!Number.isSafeInteger(cursor) || cursor < 0 ||
         !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+        !Array.isArray(reviewedEventIds) || reviewedEventIds.length > 5000 ||
+        reviewedEventIds.some(id => typeof id !== 'string' || !id.trim()) ||
+        new Set(reviewedEventIds).size !== reviewedEventIds.length ||
         (cursor === 0 ? eventId !== null : typeof eventId !== 'string' || !eventId.trim())) {
       throw new TypeError('A valid reviewed-through cursor, event identity, and expected revision are required');
     }
@@ -5266,6 +5270,25 @@ export class DatabaseStorage {
       ).get({ ':cursor': cursor });
       if (!event || event.event_id !== eventId) {
         throw Object.assign(new Error('The reviewed-through event does not match the canonical House journal'), { code: 'REVIEW_CHECKPOINT_EVENT_MISMATCH' });
+      }
+      const bounds = this.getHouseRuntimeEventBounds();
+      if (bounds.oldest_cursor !== null && current.reviewed_through_cursor < bounds.oldest_cursor - 1) {
+        throw Object.assign(new Error('The canonical event journal no longer contains the complete unreviewed range'), { code: 'REVIEW_CHECKPOINT_HISTORY_GAP' });
+      }
+      const requiredReviewEvents = this.db.prepare(`
+        SELECT event_id FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+          AND cursor > :after_cursor AND cursor <= :through_cursor
+        ORDER BY cursor ASC
+      `).all({
+        ':after_cursor': current.reviewed_through_cursor,
+        ':through_cursor': cursor,
+      }).map(row => row.event_id);
+      const suppliedReviewEvents = [...reviewedEventIds].sort();
+      if (requiredReviewEvents.length !== suppliedReviewEvents.length ||
+          requiredReviewEvents.some((id, index) => id !== suppliedReviewEvents[index])) {
+        throw Object.assign(new Error('Every canonical House issue transition in the review range must be accounted for before advancing'), { code: 'REVIEW_CHECKPOINT_INCOMPLETE' });
       }
 
       if (current.revision === 0) {
