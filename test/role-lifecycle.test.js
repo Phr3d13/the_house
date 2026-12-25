@@ -551,7 +551,15 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(recordedDecision.data.verification_status, 'not_started',
     'the resident cannot claim that an action was verified');
   assert.equal(recordedDecision.data.verification_summary, null);
-  assert.equal(recordedDecision.data.created_by_resident_id, steward.id);
+  assert.equal('created_by_resident_id' in recordedDecision.data, false);
+  assert.equal('originating_turn_id' in recordedDecision.data, false);
+  assert.equal(
+    server.storage.getRoleStewardDecisionByInvocation(
+      role.id, decisionProvenance.turn_id, decisionProvenance.call_id,
+    ).created_by_resident_id,
+    steward.id,
+    'House retains internal authorship for audit and recovery',
+  );
   assert.equal(
     classifyCapabilityRecoveryAttempt(uncertainDecisionCall, null, decisionRecoveryContext),
     RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
