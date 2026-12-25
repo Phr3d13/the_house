@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
-import { extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
+import { extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -21,6 +21,7 @@ const FORMAT_BY_EXTENSION = Object.freeze({
 const MAX_SCAN_ENTRIES = 50_000;
 const MAX_SCAN_DEPTH = 32;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
+const MAX_EMBEDDED_EPUB_METADATA_BYTES = 64 * 1024 * 1024;
 const MAX_RELATIVE_PATH = 1024;
 
 const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
@@ -93,7 +94,13 @@ function safeTitle(relativePath) {
     .slice(0, 500) || 'Untitled';
 }
 
-async function fingerprintFile(absolutePath, rootPath, expectedStat, maxFileBytes = MAX_FILE_BYTES) {
+async function fingerprintFile(
+  absolutePath,
+  rootPath,
+  expectedStat,
+  maxFileBytes = MAX_FILE_BYTES,
+  captureBytesLimit = 0,
+) {
   const resolved = await fs.realpath(absolutePath);
   if (!isWithin(rootPath, resolved)) {
     throw Object.assign(new Error('A Library source file resolved outside the selected root'), {
@@ -115,6 +122,9 @@ async function fingerprintFile(absolutePath, rootPath, expectedStat, maxFileByte
     }
 
     const hash = createHash('sha256');
+    const capturedChunks = captureBytesLimit > 0 && expectedStat.size <= captureBytesLimit
+      ? []
+      : null;
     let bytes = 0;
     const stream = handle.createReadStream({ autoClose: false });
     for await (const chunk of stream) {
@@ -125,6 +135,7 @@ async function fingerprintFile(absolutePath, rootPath, expectedStat, maxFileByte
         });
       }
       hash.update(chunk);
+      if (capturedChunks) capturedChunks.push(Buffer.from(chunk));
     }
 
     const afterStat = await fs.lstat(absolutePath);
@@ -136,7 +147,11 @@ async function fingerprintFile(absolutePath, rootPath, expectedStat, maxFileByte
       });
     }
 
-    return { fingerprint: hash.digest('hex'), size_bytes: bytes };
+    return {
+      fingerprint: hash.digest('hex'),
+      size_bytes: bytes,
+      captured_bytes: capturedChunks ? Buffer.concat(capturedChunks) : null,
+    };
   } finally {
     await handle.close().catch(() => {});
   }
