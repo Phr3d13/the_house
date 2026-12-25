@@ -132,3 +132,78 @@ test("room conversation lifecycle migration adds titles, archive state, and attr
     db.close();
   }
 });
+
+
+test("resident room conversation invitation migration adds consent identity and audit events", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.56.0");
+  assert.ok(migration, "resident room conversation invitation migration exists");
+  assert.equal(migration.transactional, true);
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        room_id TEXT,
+        kind TEXT NOT NULL
+      );
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        joined_at TEXT,
+        invited_by_user_id TEXT,
+        PRIMARY KEY (conversation_id, participant_kind, participant_id)
+      );
+      INSERT INTO rooms (id) VALUES ('room-a');
+      INSERT INTO conversations (id, resident_id, room_id, kind)
+        VALUES ('conversation-a', 'resident-host', 'room-a', 'chat');
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, role, status)
+        VALUES ('conversation-a', 'resident', 'resident-invitee', 'member', 'pending');
+    `);
+    db.exec(migration.up);
+    const columns = new Set(db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name));
+    assert.ok(columns.has("invitation_id"));
+    db.prepare(`
+      UPDATE house_conversation_participants SET invitation_id = ?
+      WHERE conversation_id = ? AND participant_kind = 'resident' AND participant_id = ?
+    `).run("invitation-a", "conversation-a", "resident-invitee");
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, role, status, invitation_id)
+      VALUES ('conversation-a', 'resident', 'another-resident', 'member', 'pending', 'invitation-a')
+    `).run(), /UNIQUE constraint failed/i);
+    db.prepare(`
+      INSERT INTO house_room_conversation_participant_events
+        (id, room_id, conversation_id, invitation_id, event_type,
+          actor_kind, actor_id, subject_kind, subject_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "invitation-event-a", "room-a", "conversation-a", "invitation-a",
+      "invitation_created", "user", "user-a", "resident", "resident-invitee",
+    );
+    assert.deepEqual(
+      { ...db.prepare("SELECT event_type, actor_kind, actor_id, subject_id FROM house_room_conversation_participant_events WHERE id = ?").get("invitation-event-a") },
+      { event_type: "invitation_created", actor_kind: "user", actor_id: "user-a", subject_id: "resident-invitee" },
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_conversation_participant_events
+        (id, room_id, conversation_id, invitation_id, event_type, actor_kind, actor_id, subject_kind, subject_id)
+      VALUES ('invalid-event', 'room-a', 'conversation-a', 'invitation-a', 'invitation_cancelled', 'user', 'user-a', 'resident', 'resident-invitee')
+    `).run(), /CHECK constraint failed/i);
+    db.exec(migration.down);
+    const rolledBackColumns = new Set(db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name));
+    assert.equal(rolledBackColumns.has("invitation_id"), false);
+    assert.equal(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'house_room_conversation_participant_events'").get(),
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+});
