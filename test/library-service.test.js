@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -163,10 +162,4 @@ test('Library refuses protected roots and symbolic-link roots', async t => {
   });
   assert.equal(symbolicRoot.status, 400);
   assert.equal(symbolicRoot.body.success, false);
-});
-
-test('Library catalog fingerprints use SHA-256 and omit unsupported formats', async () => {
-  const digest = createHash('sha256').update('fixture').digest('hex');
-  assert.match(digest, /^[a-f0-9]{64}$/);
-  assert.ok(randomUUID());
 });
