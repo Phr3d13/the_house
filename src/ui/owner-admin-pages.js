@@ -629,7 +629,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             if (assignment) {
                 controls.append(button("End appointment", "btn btn-secondary", async event => {
                     if (!window.confirm("End the current " + (role.name || "role") + " appointment? The resident keeps their identity and private records.")) return;
-                    event.currentTarget.disabled = true;
+                    const actionButton = event.currentTarget;
+                    actionButton.disabled = true;
                     try {
                         await api("/roles/" + encodeURIComponent(role.id) + "/assignments/current/end", {
                             method: "POST",
@@ -637,7 +638,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         });
                         await loadRoles();
                     } catch (error) {
-                        event.currentTarget.disabled = false;
+                        actionButton.disabled = false;
                         setRoleStatus("Could not end appointment: " + error.message, "error");
                     }
                 }));
@@ -706,7 +707,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             const buttons = node("div", "owner-admin-header-actions");
             for (const item of missing) {
                 buttons.append(button("Create " + item.name, "btn btn-secondary", async event => {
-                    event.currentTarget.disabled = true;
+                    const actionButton = event.currentTarget;
+                    actionButton.disabled = true;
                     try {
                         await api("/roles", {
                             method: "POST",
@@ -714,7 +716,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         });
                         await loadRoles();
                     } catch (error) {
-                        event.currentTarget.disabled = false;
+                        actionButton.disabled = false;
                         setRoleStatus("Could not create role: " + error.message, "error");
                     }
                 }));
