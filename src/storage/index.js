@@ -5438,6 +5438,37 @@ export class DatabaseStorage {
     }
   }
 
+  getLatestHouseIssueTransition(issueId) {
+    if (typeof issueId !== 'string' || !issueId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT cursor, event_id, event_type, payload
+      FROM house_runtime_events
+      WHERE event_scope = 'runtime'
+        AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+        AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+      ORDER BY cursor DESC
+      LIMIT 1
+    `).get({ ':issue_id': issueId });
+    if (!row) return null;
+    let event;
+    try {
+      event = JSON.parse(row.payload);
+    } catch {
+      return null;
+    }
+    if (event?.event_id !== row.event_id || event?.type !== row.event_type ||
+        event?.data?.issue?.issue_id !== issueId) return null;
+    const revision = Number(event.data.issue.revision);
+    if (!Number.isSafeInteger(revision) || revision < 1) return null;
+    return {
+      cursor: Number(row.cursor),
+      event_id: row.event_id,
+      event_type: row.event_type,
+      issue_revision: revision,
+      occurred_at: event.timestamp || null,
+    };
+  }
+
   getRoleReviewCheckpoint(roleId) {
     if (typeof roleId !== 'string' || !roleId.trim()) return null;
     const row = this.db.prepare(
