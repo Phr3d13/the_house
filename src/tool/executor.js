@@ -898,6 +898,13 @@ export class ToolExecutor {
         not_executed: true,
       };
     }
+    if (doctorWorkItem?.type === 'steward_doctor_response' && capability !== 'house_steward') {
+      return {
+        success: false,
+        error: 'A Steward Doctor-response notice may only perform the Steward role’s bounded review and decision operations; it is not a Doctor maintenance context.',
+        not_executed: true,
+      };
+    }
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',
