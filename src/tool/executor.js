@@ -1245,6 +1245,17 @@ export class ToolExecutor {
           revision: Number(issue.revision) || 0,
           journal_state: issue.journal_state || null,
         });
+        const projectCurrentIssue = issue => {
+          const latestEvent = this.storage.getLatestHouseIssueTransition?.(issue.issue_id) || null;
+          return {
+            ...projectIssue(issue),
+            latest_event_id: latestEvent?.event_id || null,
+            latest_event_cursor: latestEvent?.cursor ?? null,
+            latest_event_type: latestEvent?.event_type || null,
+            latest_event_revision: latestEvent?.issue_revision ?? null,
+            latest_event_at: latestEvent?.occurred_at || null,
+          };
+        };
         const projectDecision = decision => ({
           id: decision.id,
           issue_id: decision.issue_id,
@@ -1303,9 +1314,9 @@ export class ToolExecutor {
             latest_assessment_at: snapshot.latest_assessment_at || null,
             active_issue_count: Number(snapshot.active_issue_count) || 0,
             owner_action_required_count: Number(snapshot.owner_action_required_count) || 0,
-            issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectIssue),
+            issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectCurrentIssue),
             recently_resolved: (Array.isArray(snapshot.recently_resolved)
-              ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
+              ? snapshot.recently_resolved : []).slice(0, 20).map(projectCurrentIssue),
             coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
             decisions: (this.storage.listRoleStewardDecisions?.(role.id, { limit: 20, offset: 0 }) || [])
               .map(projectDecision),
@@ -4020,7 +4031,7 @@ export class ToolExecutor {
             items: { type: 'string', minLength: 1, maxLength: 200 },
             minItems: 1,
             maxItems: 8,
-            description: 'One to eight canonical house.issue.* event IDs that support this decision, including the latest reviewed transition for the issue.',
+            description: 'One to eight canonical house.issue.* event IDs that support this decision, including issue.latest_event_id from the current issue projection. House verifies that the latest canonical transition is behind the role checkpoint.',
           },
           decision: { type: 'string', enum: ['continue_investigation', 'maintain_safe_hold', 'request_doctor_review', 'no_action'] },
           rationale: { type: 'string', minLength: 1, maxLength: 2000, description: 'Why this course follows from the cited House evidence.' },
