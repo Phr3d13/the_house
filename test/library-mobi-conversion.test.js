@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { MobiConverter } from '../src/library/mobi-converter.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -122,7 +123,7 @@ function fakeCalibreSpawn(epubBytes, calls) {
     };
     queueMicrotask(async () => {
       if (args.length === 1 && args[0] === '--version') {
-        child.stdout.emit('data', Buffer.from('ebook-convert (calibre 8.2.1)\\n'));
+        child.stdout.emit('data', Buffer.from('ebook-convert (calibre 8.2.1)\n'));
         child.emit('close', 0, null);
         return;
       }
@@ -155,6 +156,23 @@ test('owner can explicitly convert MOBI to a validated cached EPUB and read it',
     executable: 'fake-ebook-convert',
     spawn: fakeCalibreSpawn(sampleEpub(), calls),
   });
+
+  const reader = server.storage.createHouseUser({
+    login_name: 'mobi-reader',
+    display_name: 'MOBI Reader',
+  });
+  const userCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: reader.id,
+    key_hash: userCredential.key_hash,
+    key_prefix: userCredential.key_prefix,
+  });
+  const denied = await request(baseUrl, 'library/items/' + encodeURIComponent(item.id) + '/convert', {
+    method: 'POST',
+    body: {},
+    apiKey: userCredential.key,
+  });
+  assert.equal(denied.status, 403);
 
   const availability = await request(baseUrl, 'library');
   assert.equal(availability.body.data.converter.available, true);
