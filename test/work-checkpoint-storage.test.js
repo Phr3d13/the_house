@@ -562,6 +562,11 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
+  const lifecycleMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.55.0'
+  );
+  storage.db.exec(lifecycleMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.55.0');
   const primaryConversationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.54.0'
   );
@@ -1082,6 +1087,11 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
+  const lifecycleMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.55.0'
+  );
+  storage.db.exec(lifecycleMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.55.0');
   const primaryConversationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.54.0'
   );

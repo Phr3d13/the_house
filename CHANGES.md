@@ -1,3 +1,11 @@
+## 2026-12-24 - Room conversation lifecycle
+
+- Added schema 1.55.0 with optional room-conversation display titles, archive metadata, and an actor-attributed lifecycle event journal.
+- Added rename, archive, and restore APIs. Archived conversations remain readable to existing authorized participants but reject new messages, invitations, and invitation acceptance.
+- Archiving is blocked while a pending/running turn exists. Archiving the primary stream promotes the earliest remaining active stream; restoring fills the primary slot only if none exists.
+- Management is limited to accepted conversation owners and authorized room managers/hosts. Responses do not disclose transcript metadata to a manager who is not already a participant.
+- Resident export/import now recognizes schema 1.55.0 while keeping room-local title/archive metadata out of portable resident records.
+
 # Changes
 
 ## 2026-12-24 - Primary conversations within rooms

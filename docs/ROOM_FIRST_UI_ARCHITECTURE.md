@@ -84,7 +84,7 @@ Authorized people and residents may create additional invite-only rooms for ongo
 - Leaving, removal, blocking, and access revocation have explicit effects. A client cannot retain access by keeping a previously loaded view open.
 - Room membership does not automatically make every narrower conversation or linked work item visible.
 
-### Current server foundation (schema 1.54.0)
+### Current server foundation (schema 1.55.0)
 
 Schema 1.49 adds `owner_kind` / `owner_id` to room records and a canonical `house_room_members` table with typed human and resident members. Existing rooms remain `legacy` with unresolved ownership; existing resident memberships are copied without changing room IDs, roles, and join times. Authenticated human users can create private/shared rooms owned by themselves. The `commons` room type is House-wide. Room directory, metadata, and roster reads use one actor-scoped policy for the owner, active human users, and trusted resident principals: actors see only the Common Room, rooms they own, and rooms where they are current members. Inaccessible room metadata and rosters return the same not-found result. Role offices are House-owned records attached to durable roles; access follows active appointment or independent room membership.
 
@@ -99,6 +99,8 @@ Schema 1.52 makes the boundary enforceable: room membership is required before a
 Schema 1.53 adds durable House-owned role records, persistent role-owned private offices, and retained resident appointment history. Each role has one current holder; assignment changes preserve the office identity and role-scoped conversations. The active holder receives office membership and institutional access to office conversations. Ending an appointment removes only membership added by the appointment, preserving any independent invitation or membership. Role and office records remain House-local and are not portable resident data.
 
 Schema 1.54 adds one canonical primary chat conversation per room. The earliest existing room chat stream is migrated as primary; the first newly created room stream becomes primary automatically. Room owners and administrators can promote another stream. Lists place the primary stream first for actors who can see it, and designation never overrides conversation participation or history boundaries.
+
+Schema 1.55 adds optional display titles, explicit archive state, and an actor-attributed lifecycle journal. Archived conversations remain readable to already-authorized participants but are read-only; new messages, invitations, and pending-invitation acceptance are blocked. Archiving is rejected while a conversation turn is pending or running. Archiving a primary stream promotes the earliest-created remaining active stream; restoration does not displace an existing primary and fills the primary slot only when none exists. Title/archive metadata and lifecycle events remain House-local rather than portable resident records.
 
 Resident-owned Resident Room host controls are available through the explicitly owner-granted `house_resident_room` capability. House resolves the canonical home from the trusted resident identity, limiting invitations, invitation withdrawal, guest removal, roster, and membership-event inspection to that resident's own room. This uses the existing typed invitation lifecycle and does not grant HTTP access or expose conversation transcripts/private resident context.
 

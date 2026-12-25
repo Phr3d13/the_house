@@ -1366,6 +1366,8 @@ export class HouseServer {
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/conversations$/.test(path) && ['GET', 'POST'].includes(req.method) ||
+              /^rooms\/[^/]+\/conversations\/[^/]+$/.test(path) && req.method === 'PATCH' ||
+              /^rooms\/[^/]+\/conversations\/[^/]+\/(archive|restore)$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/primary-conversation$/.test(path) && req.method === 'PUT' ||
               /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
@@ -4925,6 +4927,28 @@ export class HouseServer {
           const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
           return { statusCode, body: result };
         }
+        const updateMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)$/);
+        if (updateMatch && method === 'PATCH') {
+          const result = this.api.updateRoomConversation(
+            updateMatch[1], updateMatch[2], body || {}, principal,
+          );
+          const statusCode = result.success ? 200
+            : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403
+              : ['ROOM_NOT_FOUND', 'CONVERSATION_NOT_FOUND'].includes(result.code) ? 404
+                : result.code === 'CONVERSATION_ARCHIVED' ? 409 : 400;
+          return { statusCode, body: result };
+        }
+        const actionMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)\/(archive|restore)$/);
+        if (actionMatch && method === 'POST') {
+          const result = actionMatch[3] === 'archive'
+            ? this.api.archiveRoomConversation(actionMatch[1], actionMatch[2], principal)
+            : this.api.restoreRoomConversation(actionMatch[1], actionMatch[2], principal);
+          const statusCode = result.success ? 200
+            : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403
+              : ['ROOM_NOT_FOUND', 'CONVERSATION_NOT_FOUND'].includes(result.code) ? 404
+                : result.code === 'CONVERSATION_ACTIVE_TURN' ? 409 : 400;
+          return { statusCode, body: result };
+        }
         const primaryMatch = path.match(/^rooms\/([^/]+)\/primary-conversation$/);
         if (primaryMatch && method === 'PUT') {
           const result = this.api.setRoomPrimaryConversation(primaryMatch[1], body || {}, principal);
@@ -5248,7 +5272,8 @@ export class HouseServer {
             targetResidentId: body?.target_resident_id || null,
           });
           return {
-            statusCode: result.success ? 201 : result.code === 'PROVIDER_OUTCOME_UNCERTAIN' ? 409 : 400,
+            statusCode: result.success ? 201
+              : ['PROVIDER_OUTCOME_UNCERTAIN', 'CONVERSATION_ARCHIVED'].includes(result.code) ? 409 : 400,
             body: result,
           };
         }

@@ -1481,7 +1481,8 @@ export class DatabaseStorage {
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
     const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     return this.db.prepare(`
-      SELECT c.id, c.resident_id, c.room_id, c.summary, c.is_primary,
+      SELECT c.id, c.resident_id, c.room_id, c.summary, c.title, c.is_primary,
+        datetime(c.archived_at) AS archived_at,
         datetime(c.created_at) AS created_at,
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
         CASE WHEN :actor_kind = 'user' THEN (
@@ -1518,6 +1519,7 @@ export class DatabaseStorage {
        AND actor_participant.status = 'accepted'
       WHERE c.room_id = :room_id
         AND c.kind = 'chat'
+        AND (:include_archived = 1 OR c.archived_at IS NULL)
         AND (
           :owner_mode = 1
           OR actor_participant.conversation_id IS NOT NULL
@@ -1550,11 +1552,13 @@ export class DatabaseStorage {
       ':actor_kind': actorKind,
       ':actor_id': actorId || '',
       ':owner_mode': ownerMode ? 1 : 0,
+      ':include_archived': options.includeArchived === true ? 1 : 0,
       ':limit': limit,
       ':offset': offset,
     }).map(conversation => ({
       ...conversation,
       is_primary: Number(conversation.is_primary) === 1,
+      is_archived: Boolean(conversation.archived_at),
     }));
   }
 
@@ -1573,6 +1577,7 @@ export class DatabaseStorage {
       const target = this.db.prepare(`
         SELECT id FROM conversations
         WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+          AND archived_at IS NULL
       `).get({ ':conversation_id': conversationId, ':room_id': roomId });
       if (!target) {
         this.db.exec('COMMIT');
@@ -1591,6 +1596,158 @@ export class DatabaseStorage {
 
       this.db.exec('COMMIT');
       return { room_id: roomId, conversation_id: conversationId, is_primary: true };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  _recordRoomConversationEvent({ roomId, conversationId, eventType, actorKind, actorId, previousTitle = null, title = null }) {
+    this.db.prepare(`
+      INSERT INTO house_room_conversation_events
+        (id, room_id, conversation_id, event_type, actor_kind, actor_id, previous_title, title)
+      VALUES (:id, :room_id, :conversation_id, :event_type, :actor_kind, :actor_id, :previous_title, :title)
+    `).run({
+      ':id': createId(), ':room_id': roomId, ':conversation_id': conversationId,
+      ':event_type': eventType, ':actor_kind': actorKind, ':actor_id': actorId,
+      ':previous_title': previousTitle, ':title': title,
+    });
+  }
+
+  renameRoomConversation(roomId, conversationId, title, actorKind, actorId) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = this.db.prepare(`
+        SELECT id, title, archived_at FROM conversations
+        WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+      `).get({ ':conversation_id': conversationId, ':room_id': roomId });
+      if (!target) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (target.archived_at) {
+        this.db.exec('COMMIT');
+        return { outcome: 'archived', conversation: this.getConversation(conversationId) };
+      }
+      if (target.title === title) {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', conversation: this.getConversation(conversationId) };
+      }
+      this.db.prepare(`
+        UPDATE conversations SET title = :title, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :conversation_id
+      `).run({ ':title': title, ':conversation_id': conversationId });
+      this._recordRoomConversationEvent({
+        roomId, conversationId, eventType: 'renamed', actorKind, actorId,
+        previousTitle: target.title, title,
+      });
+      this.db.exec('COMMIT');
+      return { outcome: 'renamed', conversation: this.getConversation(conversationId) };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  archiveRoomConversation(roomId, conversationId, actorKind, actorId) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = this.db.prepare(`
+        SELECT id, title, is_primary, archived_at FROM conversations
+        WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+      `).get({ ':conversation_id': conversationId, ':room_id': roomId });
+      if (!target) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (target.archived_at) {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', conversation: this.getConversation(conversationId) };
+      }
+      const activeTurn = this.db.prepare(`
+        SELECT id FROM conversation_turns
+        WHERE conversation_id = :conversation_id AND status IN ('pending','running')
+        LIMIT 1
+      `).get({ ':conversation_id': conversationId });
+      if (activeTurn) {
+        this.db.exec('COMMIT');
+        return { outcome: 'active_turns', active_turn_id: activeTurn.id };
+      }
+
+      this.db.prepare(`
+        UPDATE conversations
+        SET archived_at = CURRENT_TIMESTAMP, archived_by_kind = :actor_kind,
+            archived_by_id = :actor_id, is_primary = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = :conversation_id
+      `).run({
+        ':actor_kind': actorKind, ':actor_id': actorId, ':conversation_id': conversationId,
+      });
+      let primaryConversationId = null;
+      if (Number(target.is_primary) === 1) {
+        const replacement = this.db.prepare(`
+          SELECT id FROM conversations
+          WHERE room_id = :room_id AND kind = 'chat' AND archived_at IS NULL
+            AND id != :conversation_id
+          ORDER BY datetime(created_at), id
+          LIMIT 1
+        `).get({ ':room_id': roomId, ':conversation_id': conversationId });
+        if (replacement) {
+          this.db.prepare('UPDATE conversations SET is_primary = 1 WHERE id = :id')
+            .run({ ':id': replacement.id });
+          primaryConversationId = replacement.id;
+        }
+      }
+      this._recordRoomConversationEvent({
+        roomId, conversationId, eventType: 'archived', actorKind, actorId,
+        previousTitle: target.title, title: target.title,
+      });
+      this.db.exec('COMMIT');
+      return {
+        outcome: 'archived',
+        conversation: this.getConversation(conversationId),
+        primary_conversation_id: primaryConversationId,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  restoreRoomConversation(roomId, conversationId, actorKind, actorId) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = this.db.prepare(`
+        SELECT id, title, archived_at FROM conversations
+        WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+      `).get({ ':conversation_id': conversationId, ':room_id': roomId });
+      if (!target) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (!target.archived_at) {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', conversation: this.getConversation(conversationId) };
+      }
+      this.db.prepare(`
+        UPDATE conversations
+        SET archived_at = NULL, archived_by_kind = NULL, archived_by_id = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = :conversation_id
+      `).run({ ':conversation_id': conversationId });
+      const hasPrimary = this.db.prepare(`
+        SELECT 1 FROM conversations
+        WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1 AND archived_at IS NULL
+      `).get({ ':room_id': roomId });
+      if (!hasPrimary) {
+        this.db.prepare('UPDATE conversations SET is_primary = 1 WHERE id = :id')
+          .run({ ':id': conversationId });
+      }
+      this._recordRoomConversationEvent({
+        roomId, conversationId, eventType: 'restored', actorKind, actorId,
+        previousTitle: target.title, title: target.title,
+      });
+      this.db.exec('COMMIT');
+      return { outcome: 'restored', conversation: this.getConversation(conversationId) };
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
@@ -1941,6 +2098,7 @@ export class DatabaseStorage {
     if (conversation.kind === 'autonomy') {
       throw new Error('Internal autonomy conversations cannot have additional participants');
     }
+    if (conversation.is_archived) throw new Error('Archived conversations cannot accept new participants');
     if (conversation.room_id &&
         !this.isRoomAccessibleToActor(conversation.room_id, participantKind, participantId)) {
       throw new Error('Conversation participants must already have access to the containing room');
@@ -1964,9 +2122,10 @@ export class DatabaseStorage {
     // kind directly here so valid chat conversations remain inviteable while
     // internal autonomy conversations stay excluded.
     const conversation = this.db.prepare(
-      'SELECT kind, room_id FROM conversations WHERE id = :conversation_id'
+      'SELECT kind, room_id, archived_at FROM conversations WHERE id = :conversation_id'
     ).get({ ':conversation_id': conversationId });
     if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
+    if (conversation.archived_at) throw new Error('Archived conversations cannot accept new invitations');
     if (conversation.room_id &&
         !this.isRoomAccessibleToActor(conversation.room_id, 'user', inviteeUserId)) {
       throw new Error('The invitee must first be admitted to the containing room');
@@ -2015,6 +2174,7 @@ export class DatabaseStorage {
             AND participant_id = :user_id AND status = 'pending'
         `).get({ ':conversation_id': conversationId, ':user_id': userId })) return null;
     const conversation = this.getConversation(conversationId);
+    if (conversation?.is_archived) return null;
     if (conversation?.room_id && !this.isRoomAccessibleToActor(conversation.room_id, 'user', userId)) return null;
     const residentIds = this.db.prepare(`
       SELECT participant_id FROM house_conversation_participants
@@ -2407,15 +2567,16 @@ export class DatabaseStorage {
     try {
       const isPrimary = Boolean(room_id && kind === 'chat' && !this.db.prepare(
         `SELECT 1 FROM conversations
-         WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1`
+         WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1 AND archived_at IS NULL`
       ).get({ ':room_id': room_id }));
       this.db.prepare(
         `INSERT INTO conversations
-          (id, resident_id, room_id, summary, kind, created_by_user_id, is_primary, created_at, updated_at)
-         VALUES (:id, :resident_id, :room_id, :summary, :kind, :created_by_user_id, :is_primary, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+          (id, resident_id, room_id, summary, kind, created_by_user_id, title, is_primary, created_at, updated_at)
+         VALUES (:id, :resident_id, :room_id, :summary, :kind, :created_by_user_id, :title, :is_primary, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run({
         ':id': conversationId, ':resident_id': resident_id, ':room_id': room_id || null,
         ':summary': summary || null, ':kind': kind, ':created_by_user_id': created_by_user_id,
+        ':title': typeof conversation.title === 'string' && conversation.title.trim() ? conversation.title.trim() : null,
         ':is_primary': isPrimary ? 1 : 0,
       });
       if (kind === 'chat') {
@@ -2457,7 +2618,8 @@ export class DatabaseStorage {
    */
   getConversation(id) {
     const row = this.db.prepare(
-      `SELECT id, resident_id, room_id, summary, kind, datetime(created_at) as created_at
+      `SELECT id, resident_id, room_id, summary, title, kind, is_primary,
+         datetime(archived_at) as archived_at, datetime(created_at) as created_at
        FROM conversations WHERE id = :id`
     ).get({ ':id': id });
 
@@ -2465,7 +2627,11 @@ export class DatabaseStorage {
     // Preserve the historical chat object shape for existing callers.
     if (row.kind === 'chat') {
       const { kind, ...conversation } = row;
-      return conversation;
+      return {
+        ...conversation,
+        is_primary: Number(conversation.is_primary) === 1,
+        is_archived: Boolean(conversation.archived_at),
+      };
     }
     return row;
   }
@@ -2974,6 +3140,8 @@ export class DatabaseStorage {
    */
   createConversationMessage(message) {
     const { id, conversation_id, role, content, metadata } = message;
+    const conversation = this.getConversation(conversation_id);
+    if (conversation?.is_archived) throw new Error('Archived conversations are read-only');
 
     // Generate ID if not provided
     const messageId = id || createId();
@@ -3765,6 +3933,12 @@ export class DatabaseStorage {
         }
         this.db.exec('COMMIT');
         return { created: false, turn: existing, user_message: originalMessage };
+      }
+      const currentConversation = this.db.prepare(
+        'SELECT archived_at FROM conversations WHERE id = :conversation_id'
+      ).get({ ':conversation_id': conversation_id });
+      if (!currentConversation || currentConversation.archived_at) {
+        throw new Error('Archived conversations are read-only');
       }
 
       this.db.prepare(`
