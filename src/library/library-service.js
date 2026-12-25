@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
+import { extractEpubText, sliceEpubText } from './epub-reader.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -23,6 +24,7 @@ const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const MAX_RELATIVE_PATH = 1024;
 
 const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
+const MAX_READER_EPUB_BYTES = 64 * 1024 * 1024;
 const MAX_READER_CHUNK_CHARACTERS = 16_000;
 
 function readerItemProjection(item) {
@@ -308,8 +310,11 @@ export class LibraryService {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
+    if (item.format === 'epub') {
+      return this.readEpubItem({ itemId, offset, limit });
+    }
     if (item.format !== 'txt') {
-      throw Object.assign(new Error('This reader slice supports plain-text TXT items; EPUB rendering is handled by a separate reader parser slice'), {
+      throw Object.assign(new Error('This reader slice supports TXT and EPUB text; MOBI content is not supported'), {
         code: 'LIBRARY_FORMAT_NOT_SUPPORTED',
       });
     }
@@ -405,6 +410,112 @@ export class LibraryService {
         code === 'LIBRARY_ITEM_NOT_FOUND'
           ? 'The requested Library item is no longer available'
           : 'House could not safely verify and read this Library text item',
+      ), { code });
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
+  async readEpubItem({ itemId, offset = 0, limit = 12_000 } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
+      throw new TypeError('Library EPUB reading parameters are invalid');
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present' || item.format !== 'epub') {
+      throw Object.assign(new Error('The requested EPUB item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.size_bytes > MAX_READER_EPUB_BYTES) {
+      throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
+        code: 'LIBRARY_EPUB_TOO_LARGE',
+      });
+    }
+
+    let handle = null;
+    try {
+      const canonicalRoot = await this.#validateRoot(source.root_path);
+      if (canonicalRoot !== source.root_path) {
+        throw new Error('The configured Library root changed');
+      }
+      this.#assertNoWorkspaceShareOverlap(canonicalRoot);
+      const rootRealPath = await fs.realpath(canonicalRoot);
+      const segments = item.source_relative_path.split('/');
+      if (!segments.length || segments.some(segment =>
+        !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
+        segment.startsWith('.'))) {
+        throw new Error('The catalog source path is invalid');
+      }
+      let absolutePath = canonicalRoot;
+      let expectedStat = null;
+      let resolvedPath = null;
+      for (let index = 0; index < segments.length; index += 1) {
+        absolutePath = path.join(absolutePath, segments[index]);
+        const stat = await fs.lstat(absolutePath);
+        if (stat.isSymbolicLink() ||
+            (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
+          throw new Error('The catalog source is no longer a regular file');
+        }
+        const realPath = await fs.realpath(absolutePath);
+        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
+        if (index === segments.length - 1) {
+          expectedStat = stat;
+          resolvedPath = realPath;
+        }
+      }
+      if (!expectedStat || expectedStat.size !== item.size_bytes ||
+          expectedStat.size > MAX_READER_EPUB_BYTES) {
+        throw new Error('The catalog source changed after the last scan');
+      }
+      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
+      handle = await fs.open(absolutePath, flags);
+      const openedStat = await handle.stat();
+      if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
+        throw new Error('The catalog source changed while opening');
+      }
+      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
+      let bytesRead = 0;
+      while (bytesRead < boundedBuffer.length) {
+        const result = await handle.read(
+          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
+        );
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
+      if (bytesRead !== expectedStat.size) {
+        throw new Error('The catalog source size changed while reading');
+      }
+      const bytes = boundedBuffer.subarray(0, bytesRead);
+      const afterStat = await fs.lstat(absolutePath);
+      const afterRealPath = await fs.realpath(absolutePath);
+      if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
+          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
+          createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
+        throw new Error('The catalog source changed while reading');
+      }
+      const text = extractEpubText(bytes);
+      const chunk = sliceEpubText(text, offset, limit);
+      return {
+        item: readerItemProjection(item),
+        text: chunk.text,
+        offset,
+        next_offset: chunk.next_offset,
+        total_characters: chunk.total_characters,
+        done: chunk.next_offset >= chunk.total_characters,
+        content_trust: 'untrusted_library_text',
+      };
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+        ? error.code
+        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      throw Object.assign(new Error(
+        code === 'LIBRARY_ITEM_NOT_FOUND'
+          ? 'The requested Library EPUB is no longer available'
+          : 'House could not safely verify, unpack, and read this EPUB item',
       ), { code });
     } finally {
       await handle?.close().catch(() => {});
