@@ -255,7 +255,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         row.append(
                             badge(titleCase(event.event_type), statusState(event.event_type)),
                             node("span", "", formatDate(event.created_at)),
-                            node("p", "", event.note || event.resolution_note || event.reason || "")
+                            node("p", "", event.event_data?.resolution_note || event.event_data?.reason || event.event_data?.note || "")
                         );
                         history.append(row);
                     }
@@ -283,16 +283,21 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             [item.subsystem, item.severity, item.issue_revision ? "Revision " + item.issue_revision : null]
                 .filter(Boolean).map(titleCase).join(" · "));
         card.append(metadata);
-        if (item.summary) card.append(node("p", "owner-admin-request-summary", item.summary));
-        const explanation = item.decision_needed || item.owner_action;
+        if (item.owner_reason) card.append(node("p", "owner-admin-request-summary", item.owner_reason));
+        if (item.safe_state) {
+            const safe = node("div", "owner-admin-safe-state");
+            safe.append(node("strong", "", "What House is keeping safe"), node("p", "", item.safe_state));
+            card.append(safe);
+        }
+        const explanation = item.decision_needed;
         if (explanation) {
             const action = node("div", "owner-admin-decision-needed");
             action.append(node("strong", "", "What House needs from you"), node("p", "", explanation));
             card.append(action);
         }
         const timestamps = node("p", "owner-admin-muted owner-admin-timestamp");
-        timestamps.textContent = "First seen " + formatDate(item.first_seen_at || item.created_at) +
-            " · Updated " + formatDate(item.last_seen_at || item.updated_at || item.created_at);
+        timestamps.textContent = "Episode began " + formatDate(item.episode_started_at || item.created_at) +
+            " · Updated " + formatDate(item.updated_at || item.created_at);
         card.append(timestamps);
         if (!compact && ["open", "acknowledged"].includes(item.status)) {
             const actions = node("div", "owner-admin-card-actions");
@@ -502,6 +507,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     function openStewardship() {
         if (!isOwner()) return;
+        stewardshipRoot.classList.remove("hidden");
         activeStewardshipView = "overview";
         renderStewardship();
         void loadStewardship();
@@ -771,6 +777,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     function openRoles() {
         if (!isOwner()) return;
+        rolesRoot.classList.remove("hidden");
         renderRoles();
         void loadRoles();
     }
