@@ -297,6 +297,74 @@ export class LibraryService {
     };
   }
 
+  async #readVerifiedSourceBytes(source, item, maxBytes) {
+    let handle = null;
+    try {
+      const canonicalRoot = await this.#validateRoot(source.root_path);
+      if (canonicalRoot !== source.root_path) {
+        throw new Error('The configured Library root changed');
+      }
+      this.#assertNoWorkspaceShareOverlap(canonicalRoot);
+      const rootRealPath = await fs.realpath(canonicalRoot);
+      const segments = item.source_relative_path.split('/');
+      if (!segments.length || segments.some(segment =>
+        !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
+        segment.startsWith('.'))) {
+        throw new Error('The catalog source path is invalid');
+      }
+      let absolutePath = canonicalRoot;
+      let expectedStat = null;
+      let resolvedPath = null;
+      for (let index = 0; index < segments.length; index += 1) {
+        absolutePath = path.join(absolutePath, segments[index]);
+        const stat = await fs.lstat(absolutePath);
+        if (stat.isSymbolicLink() ||
+            (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
+          throw new Error('The catalog source is no longer a regular file');
+        }
+        const realPath = await fs.realpath(absolutePath);
+        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
+        if (index === segments.length - 1) {
+          expectedStat = stat;
+          resolvedPath = realPath;
+        }
+      }
+      if (!expectedStat || expectedStat.size !== item.size_bytes ||
+          expectedStat.size > maxBytes) {
+        throw new Error('The catalog source changed after the last scan');
+      }
+      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
+      handle = await fs.open(absolutePath, flags);
+      const openedStat = await handle.stat();
+      if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
+        throw new Error('The catalog source changed while opening');
+      }
+      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
+      let bytesRead = 0;
+      while (bytesRead < boundedBuffer.length) {
+        const result = await handle.read(
+          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
+        );
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
+      if (bytesRead !== expectedStat.size) {
+        throw new Error('The catalog source size changed while reading');
+      }
+      const bytes = boundedBuffer.subarray(0, bytesRead);
+      const afterStat = await fs.lstat(absolutePath);
+      const afterRealPath = await fs.realpath(absolutePath);
+      if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
+          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
+          createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
+        throw new Error('The catalog source changed while reading');
+      }
+      return bytes;
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
   async readTextItem({ itemId, offset = 0, limit = 12_000 } = {}) {
     if (typeof itemId !== 'string' || !itemId.trim() ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
@@ -324,67 +392,8 @@ export class LibraryService {
       });
     }
 
-    let handle = null;
     try {
-      const canonicalRoot = await this.#validateRoot(source.root_path);
-      if (canonicalRoot !== source.root_path) {
-        throw new Error('The configured Library root changed');
-      }
-      this.#assertNoWorkspaceShareOverlap(canonicalRoot);
-      const rootRealPath = await fs.realpath(canonicalRoot);
-      const segments = item.source_relative_path.split('/');
-      if (!segments.length || segments.some(segment =>
-        !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
-        segment.startsWith('.'))) {
-        throw new Error('The catalog source path is invalid');
-      }
-      let absolutePath = canonicalRoot;
-      let expectedStat = null;
-      let resolvedPath = null;
-      for (let index = 0; index < segments.length; index += 1) {
-        absolutePath = path.join(absolutePath, segments[index]);
-        const stat = await fs.lstat(absolutePath);
-        if (stat.isSymbolicLink() ||
-            (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
-          throw new Error('The catalog source is no longer a regular file');
-        }
-        const realPath = await fs.realpath(absolutePath);
-        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
-        if (index === segments.length - 1) {
-          expectedStat = stat;
-          resolvedPath = realPath;
-        }
-      }
-      if (!expectedStat || expectedStat.size !== item.size_bytes ||
-          expectedStat.size > MAX_READER_TEXT_BYTES) {
-        throw new Error('The catalog source changed after the last scan');
-      }
-      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
-      handle = await fs.open(absolutePath, flags);
-      const openedStat = await handle.stat();
-      if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
-        throw new Error('The catalog source changed while opening');
-      }
-      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
-      let bytesRead = 0;
-      while (bytesRead < boundedBuffer.length) {
-        const result = await handle.read(
-          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
-        );
-        if (result.bytesRead === 0) break;
-        bytesRead += result.bytesRead;
-      }
-      if (bytesRead !== expectedStat.size) {
-        throw new Error('The catalog source size changed while reading');
-      }
-      const bytes = boundedBuffer.subarray(0, bytesRead);
-      const afterStat = await fs.lstat(absolutePath);
-      const afterRealPath = await fs.realpath(absolutePath);
-      if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
-          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
-          createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
-        throw new Error('The catalog source changed while reading');
-      }
+      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_TEXT_BYTES);
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
       if (text.includes('\0')) throw new Error('The catalog item is not plain UTF-8 text');
       const totalCharacters = countCodePoints(text);
@@ -411,8 +420,6 @@ export class LibraryService {
           ? 'The requested Library item is no longer available'
           : 'House could not safely verify and read this Library text item',
       ), { code });
-    } finally {
-      await handle?.close().catch(() => {});
     }
   }
 
@@ -435,67 +442,8 @@ export class LibraryService {
       });
     }
 
-    let handle = null;
     try {
-      const canonicalRoot = await this.#validateRoot(source.root_path);
-      if (canonicalRoot !== source.root_path) {
-        throw new Error('The configured Library root changed');
-      }
-      this.#assertNoWorkspaceShareOverlap(canonicalRoot);
-      const rootRealPath = await fs.realpath(canonicalRoot);
-      const segments = item.source_relative_path.split('/');
-      if (!segments.length || segments.some(segment =>
-        !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
-        segment.startsWith('.'))) {
-        throw new Error('The catalog source path is invalid');
-      }
-      let absolutePath = canonicalRoot;
-      let expectedStat = null;
-      let resolvedPath = null;
-      for (let index = 0; index < segments.length; index += 1) {
-        absolutePath = path.join(absolutePath, segments[index]);
-        const stat = await fs.lstat(absolutePath);
-        if (stat.isSymbolicLink() ||
-            (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
-          throw new Error('The catalog source is no longer a regular file');
-        }
-        const realPath = await fs.realpath(absolutePath);
-        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
-        if (index === segments.length - 1) {
-          expectedStat = stat;
-          resolvedPath = realPath;
-        }
-      }
-      if (!expectedStat || expectedStat.size !== item.size_bytes ||
-          expectedStat.size > MAX_READER_EPUB_BYTES) {
-        throw new Error('The catalog source changed after the last scan');
-      }
-      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
-      handle = await fs.open(absolutePath, flags);
-      const openedStat = await handle.stat();
-      if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
-        throw new Error('The catalog source changed while opening');
-      }
-      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
-      let bytesRead = 0;
-      while (bytesRead < boundedBuffer.length) {
-        const result = await handle.read(
-          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
-        );
-        if (result.bytesRead === 0) break;
-        bytesRead += result.bytesRead;
-      }
-      if (bytesRead !== expectedStat.size) {
-        throw new Error('The catalog source size changed while reading');
-      }
-      const bytes = boundedBuffer.subarray(0, bytesRead);
-      const afterStat = await fs.lstat(absolutePath);
-      const afterRealPath = await fs.realpath(absolutePath);
-      if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
-          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
-          createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
-        throw new Error('The catalog source changed while reading');
-      }
+      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
       const text = extractEpubText(bytes);
       const chunk = sliceEpubText(text, offset, limit);
       return {
@@ -517,8 +465,6 @@ export class LibraryService {
           ? 'The requested Library EPUB is no longer available'
           : 'House could not safely verify, unpack, and read this EPUB item',
       ), { code });
-    } finally {
-      await handle?.close().catch(() => {});
     }
   }
 
