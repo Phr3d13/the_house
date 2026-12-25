@@ -4977,19 +4977,19 @@ export class HouseServer {
           });
 
           if (!suffix && method === 'GET') {
-            return respond(this.api.getLibraryReadingRoom(residentId, principal, query));
+            return respond(await this.api.getLibraryReadingRoom(residentId, principal, query));
           }
           if (suffix === 'search' && method === 'GET') {
-            return respond(this.api.searchLibraryReadingRoom(residentId, principal, query));
+            return respond(await this.api.searchLibraryReadingRoom(residentId, principal, query));
           }
           if (suffix === 'progress' && method === 'GET') {
-            return respond(this.api.getLibraryReadingRoomProgress(residentId, principal, query));
+            return respond(await this.api.getLibraryReadingRoomProgress(residentId, principal, query));
           }
           if (suffix === 'progress' && method === 'PUT') {
-            return respond(this.api.saveLibraryReadingRoomProgress(residentId, body || {}, principal));
+            return respond(await this.api.saveLibraryReadingRoomProgress(residentId, body || {}, principal));
           }
           if (suffix === 'bookmarks' && method === 'GET') {
-            return respond(this.api.getLibraryReadingRoomBookmarks(residentId, principal, query));
+            return respond(await this.api.getLibraryReadingRoomBookmarks(residentId, principal, query));
           }
 
           let match = suffix.match(/^items\/([^/]+)\/(chapters|content|cover|bookmarks)$/);
@@ -5003,17 +5003,17 @@ export class HouseServer {
             switch (match[2]) {
               case 'chapters':
                 if (method === 'GET') {
-                  return respond(this.api.getLibraryReadingRoomChapters(residentId, itemId, principal));
+                  return respond(await this.api.getLibraryReadingRoomChapters(residentId, itemId, principal));
                 }
                 break;
               case 'content':
                 if (method === 'GET') {
-                  return respond(this.api.readLibraryReadingRoomItem(residentId, itemId, principal, query));
+                  return respond(await this.api.readLibraryReadingRoomItem(residentId, itemId, principal, query));
                 }
                 break;
               case 'bookmarks':
                 if (method === 'POST') {
-                  return respond(this.api.saveLibraryReadingRoomBookmark(
+                  return respond(await this.api.saveLibraryReadingRoomBookmark(
                     residentId, itemId, body || {}, principal,
                   ));
                 }
@@ -5047,7 +5047,7 @@ export class HouseServer {
             } catch {
               return { statusCode: 400, body: { success: false, error: 'Invalid bookmark ID' } };
             }
-            return respond(this.api.deleteLibraryReadingRoomBookmark(
+            return respond(await this.api.deleteLibraryReadingRoomBookmark(
               residentId, bookmarkId, principal,
             ));
           }
