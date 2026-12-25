@@ -342,7 +342,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes('api("/library?limit=50&offset=0")'));
     assert.ok(ownerAdminPages.includes('api("/library/source"'));
     assert.ok(ownerAdminPages.includes('api("/library/scan"'));
-    assert.ok(ownerAdminPages.includes("original files stay read-only"));
+    assert.ok(ownerAdminPages.includes("Original files stay read-only"));
 
     assert.ok(ownerAdminPages.includes("/roles?include_retired=true"));
     assert.ok(ownerAdminPages.includes("/assignments/current/end"));
