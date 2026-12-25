@@ -146,6 +146,7 @@ test('EPUB chunks use Unicode code-point offsets', () => {
 
 test('LibraryService reads verified EPUB text without changing the source file', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-epub-service-'));
+  const collectionDirectory = await mkdtemp(join(tmpdir(), 'house-epub-collection-'));
   const server = new HouseServer({ dataDir: directory });
   server.port = 0;
   server.initialize = async function initializeForEpubTest() {
@@ -155,7 +156,7 @@ test('LibraryService reads verified EPUB text without changing the source file',
     this.isInitialized = true;
   };
   await server.start();
-  const libraryRoot = join(directory, 'books');
+  const libraryRoot = join(collectionDirectory, 'books');
   const shelf = join(libraryRoot, 'Science Fiction');
   await mkdir(shelf, { recursive: true });
   const epubPath = join(shelf, 'Quiet Orbit.epub');
@@ -164,6 +165,7 @@ test('LibraryService reads verified EPUB text without changing the source file',
   t.after(async () => {
     await server.stop();
     await rm(directory, { recursive: true, force: true });
+    await rm(collectionDirectory, { recursive: true, force: true });
   });
   await server.libraryService.configureSource({ path: libraryRoot });
   const scan = await server.libraryService.scan();
