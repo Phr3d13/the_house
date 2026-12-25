@@ -1626,25 +1626,13 @@ export class DatabaseStorage {
       throw new TypeError('Library reader catalog query is invalid');
     }
     return this.db.prepare(`
-      SELECT id, source_relative_path, source_fingerprint, format, size_bytes,
-        source_modified_at, title, creator, language, series, description,
-        identifiers_json, metadata_origin, metadata_provenance_json,
-        availability, conversion_status, cover_cache_key, curated_shelf,
-        datetime(first_seen_at) AS first_seen_at,
-        datetime(last_seen_at) AS last_seen_at,
-        datetime(updated_at) AS updated_at
+      SELECT id, source_relative_path, format, size_bytes, source_modified_at,
+        title, creator, language, series, description, availability, curated_shelf
       FROM house_library_items
       WHERE source_root = :source_root AND availability = 'present'
       ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
       LIMIT :limit OFFSET :offset
-    `).all({ ':source_root': sourceRoot, ':limit': limit, ':offset': offset })
-      .map(item => ({
-        ...item,
-        identifiers: JSON.parse(item.identifiers_json),
-        metadata_provenance: JSON.parse(item.metadata_provenance_json),
-        identifiers_json: undefined,
-        metadata_provenance_json: undefined,
-      }));
+    `).all({ ':source_root': sourceRoot, ':limit': limit, ':offset': offset });
   }
 
   listLibraryScans(sourceRoot, { limit = 10 } = {}) {
