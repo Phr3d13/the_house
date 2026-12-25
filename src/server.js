@@ -528,6 +528,7 @@ export class HouseServer {
         );
       },
     });
+    this.toolExecutor.libraryService = this.libraryService;
     this.api.toolExecutor = this.toolExecutor;
     this.scheduleRegistry = new ScheduleRegistry();
     this.actionScheduler = new ActionScheduler({
