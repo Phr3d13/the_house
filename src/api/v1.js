@@ -5700,6 +5700,15 @@ export class HouseAPI {
       participant_user_ids = [], participant_resident_ids = [],
     } = body;
 
+    if (title !== undefined && title !== null &&
+        (typeof title !== 'string' || !title.trim() || title.trim().length > 100)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        code: 'INVALID_CONVERSATION_TITLE',
+        error: 'title must contain between 1 and 100 characters',
+        timestamp: new Date().toISOString(),
+      });
+    }
     const resident = this.storage.getResident(resident_id);
     if (!resident) {
       return ApiResponseSchema.parse({
