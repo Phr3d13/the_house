@@ -79,7 +79,7 @@ test('schema 1.61 stores immutable canonical Steward verification observations',
   assert.ok(migration);
   assert.equal(migration.transactional, true);
   assert.match(migration.up, /CREATE TABLE house_role_steward_decision_verifications/);
-  assert.match(migration.up, /UNIQUE\\(decision_id, event_id\\)/);
+  assert.match(migration.up, /UNIQUE\(decision_id, event_id\)/);
   assert.match(migration.up, /house_role_steward_verifications_no_update/);
   assert.match(migration.up, /house_role_steward_verifications_no_delete/);
 });
@@ -677,6 +677,32 @@ test('Steward briefing reads only the House issue summary from its own private a
   const regressedHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
   assert.deepEqual(regressedHistory.map(item => item.status), ['failed', 'verified']);
   assert.deepEqual(regressedDecision.verification_event_ids, [regressedEvent.event_id]);
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_decision_verifications SET summary = ? WHERE id = ?',
+    ).run('resident-edited verification', verificationHistory[0].id),
+    /append-only/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_decision_verifications WHERE id = ?',
+    ).run(verificationHistory[0].id),
+    /append-only/,
+  );
+  const refreshedOverview = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(refreshedOverview.success, true);
+  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'failed');
+  assert.deepEqual(
+    refreshedOverview.data.decisions[0].verification_history.map(item => item.status),
+    ['failed', 'verified'],
+  );
   assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
     'role decision history does not expose the private identity of its author');
 
