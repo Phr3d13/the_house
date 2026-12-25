@@ -719,6 +719,13 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(durableFollowThroughReceipt.execution.state, 'settled');
   assert.equal(server.storage.listRoleStewardFollowThrough(role.id).length, 1);
+  assert.equal(
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent(
+      'maintenance-steward-follow-through-completed',
+    )[0].duplicate,
+    true,
+    'replaying the same canonical runbook event does not duplicate its immutable receipt',
+  );
   assert.throws(
     () => server.storage.db.prepare(
       'UPDATE house_role_steward_follow_through SET runbook_id = ? WHERE id = ?',
