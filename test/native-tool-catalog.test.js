@@ -285,6 +285,8 @@ test('Steward briefing is discoverable only with an active appointment and expli
   assert.ok(definition);
   assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review', 'record_decision', 'execute_follow_through']);
   assert.equal(definition.function.parameters.properties.reviewed_event_ids.maxItems, 100);
+  assert.deepEqual(definition.function.parameters.properties.runbook_id.enum, ['prune_expired_disposable_space_scratch']);
+  assert.equal(definition.function.parameters.properties.decision_id.minLength, 1);
   assert.match(definition.function.description, /private autonomy work turn/);
   assert.match(definition.function.description, /complete_review/);
   assert.match(definition.function.description, /record_decision/);
@@ -323,6 +325,49 @@ test('Steward briefing is discoverable only with an active appointment and expli
     arguments: { action: 'execute_follow_through' },
     status: 'failed',
   }), RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN);
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_steward',
+    arguments: {
+      action: 'execute_follow_through',
+      role_id: 'role-steward',
+      decision_id: 'decision-steward',
+      runbook_id: 'prune_expired_disposable_space_scratch',
+    },
+    call_id: 'follow-through-call',
+    status: 'uncertain',
+  }, null, {
+    storage: {
+      getRoleStewardFollowThroughByInvocation: () => ({
+        decision_id: 'decision-steward',
+        runbook_id: 'prune_expired_disposable_space_scratch',
+        source: 'steward-0123456789abcdef0123456789abcdef',
+      }),
+      getHouseMaintenanceRunBySource: () => ({ state: 'outcome_unknown' }),
+    },
+    turn: { id: 'follow-through-turn', resident_id: 'resident-steward' },
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+  'a started runbook without a terminal event is never safe to replay');
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_steward',
+    arguments: {
+      action: 'execute_follow_through',
+      role_id: 'role-steward',
+      decision_id: 'decision-steward',
+      runbook_id: 'prune_expired_disposable_space_scratch',
+    },
+    call_id: 'follow-through-call',
+    status: 'uncertain',
+  }, null, {
+    storage: {
+      getRoleStewardFollowThroughByInvocation: () => ({
+        decision_id: 'decision-steward',
+        runbook_id: 'prune_expired_disposable_space_scratch',
+        source: 'steward-0123456789abcdef0123456789abcdef',
+      }),
+      getHouseMaintenanceRunBySource: () => ({ state: 'not_started' }),
+    },
+    turn: { id: 'follow-through-turn', resident_id: 'resident-steward' },
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED);
   assert.equal(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_steward'), true);
   appointed = false;
   assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
