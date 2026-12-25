@@ -124,7 +124,7 @@ test('owner stewardship inbox deduplicates canonical issues and preserves owner 
   });
   storage.assignResidentToRole(stewardRole.id, steward.id, 'house-owner');
   const latestTransition = storage.getLatestHouseIssueTransition('health:storage');
-  const reviewedEventIds = storage.listHouseRuntimeEventsAfter(0, 5000).events
+  const reviewedEventIds = storage.listHouseRuntimeEventsAfter(0, 5000)
     .filter(event => [
       'house.issue.opened', 'house.issue.updated', 'house.issue.resolved',
     ].includes(event.type) && event.stream_cursor <= latestTransition.cursor)
