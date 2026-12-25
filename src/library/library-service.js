@@ -361,7 +361,14 @@ export class LibraryService {
         throw new Error('The catalog source changed while opening');
       }
       const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
-      const { bytesRead } = await handle.read(boundedBuffer, 0, boundedBuffer.length, 0);
+      let bytesRead = 0;
+      while (bytesRead < boundedBuffer.length) {
+        const result = await handle.read(
+          boundedBuffer, bytesRead, boundedBuffer.length - bytesRead, bytesRead,
+        );
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
       if (bytesRead !== expectedStat.size) {
         throw new Error('The catalog source size changed while reading');
       }
