@@ -262,6 +262,13 @@ export class HouseIssueManager {
       // failure in logs; startup replay will retry on the next restart.
       console.warn('[House Steward verification] Reconciliation failed:', error?.message || error);
     }
+    try {
+      this.storage?.syncHouseOwnerSummonFromIssueEvent?.(event.event_id);
+    } catch (error) {
+      // Owner inbox reconciliation is a projection of the canonical issue
+      // journal. Do not interrupt health observation; replay retries on restart.
+      console.warn('[House owner summons] Reconciliation failed:', error?.message || error);
+    }
     if (event.type === ISSUE_EVENT_RESOLVED || issue.status === 'resolved') {
       this.activeIssues.delete(issue.issue_id);
       this.recentResolved = [clone(issue), ...this.recentResolved.filter(item => item.issue_id !== issue.issue_id)]
