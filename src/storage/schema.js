@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.60.0';
+export const SCHEMA_VERSION = '1.61.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2580,6 +2580,52 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_steward_decisions_issue;
       DROP INDEX IF EXISTS idx_role_steward_decisions_recent;
       DROP TABLE IF EXISTS house_role_steward_decisions;
+    `,
+  },
+  {
+    version: '1.61.0',
+    transactional: true,
+    up: `
+      -- Verification is an append-only projection of later canonical House issue
+      -- transitions. It never records a resident-authored verification claim.
+      CREATE TABLE house_role_steward_decision_verifications (
+        id TEXT PRIMARY KEY NOT NULL,
+        decision_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        status TEXT NOT NULL CHECK(status IN ('pending','verified','failed','inconclusive')),
+        summary TEXT NOT NULL CHECK(length(trim(summary)) BETWEEN 1 AND 1000),
+        event_id TEXT NOT NULL,
+        event_cursor INTEGER NOT NULL CHECK(event_cursor >= 1),
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        issue_status TEXT NOT NULL CHECK(length(trim(issue_status)) BETWEEN 1 AND 80),
+        observed_status TEXT CHECK(observed_status IS NULL OR length(observed_status) <= 80),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (decision_id) REFERENCES house_role_steward_decisions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        UNIQUE(decision_id, event_id)
+      );
+      CREATE INDEX idx_role_steward_verifications_recent
+        ON house_role_steward_decision_verifications(decision_id, event_cursor DESC);
+      CREATE INDEX idx_role_steward_verifications_role
+        ON house_role_steward_decision_verifications(role_id, created_at DESC);
+      CREATE TRIGGER house_role_steward_verifications_no_update
+      BEFORE UPDATE ON house_role_steward_decision_verifications
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward verification records are append-only');
+      END;
+      CREATE TRIGGER house_role_steward_verifications_no_delete
+      BEFORE DELETE ON house_role_steward_decision_verifications
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward verification records are append-only');
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_verifications_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_verifications_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_verifications_role;
+      DROP INDEX IF EXISTS idx_role_steward_verifications_recent;
+      DROP TABLE IF EXISTS house_role_steward_decision_verifications;
     `,
   },
 ];
