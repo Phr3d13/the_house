@@ -2004,7 +2004,7 @@ export class DatabaseStorage {
       WHERE progress.resident_id = :resident_id AND item.source_root = :source_root
       ORDER BY progress.updated_at DESC, progress.item_id
       LIMIT :limit OFFSET :offset
-    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset })
+    `).all({ ':resident_id': residentId, ':source_root': sourceRoot, ':limit': limit, ':offset': offset })
       .map(row => ({ ...row, position: Number(row.position) }));
   }
 
