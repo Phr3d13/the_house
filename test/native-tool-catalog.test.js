@@ -11,6 +11,7 @@ import {
   searchNativeToolDefinitions,
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy, isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
 import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
@@ -285,6 +286,76 @@ test('Librarian curation tools require an active appointment and a separate owne
     assert.equal(isReadOnlyCapabilityAction('house_librarian', { action }), false);
     assert.equal(isMutatingResidentCapabilityInvocation('house_librarian', { action }), true);
   }
+});
+
+
+test('Librarian tools execute only from the appointed role private office', async () => {
+  const residentId = 'resident-librarian-office-test';
+  const role = {
+    id: 'role-librarian-office-test',
+    slug: 'house-librarian',
+    status: 'active',
+    current_assignment: { resident_id: residentId },
+    office: {
+      room_id: 'room-librarian-office',
+      room: { id: 'room-librarian-office', type: 'private', owner_kind: 'role', owner_id: 'role-librarian-office-test' },
+    },
+  };
+  let overviewCalls = 0;
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    listRoles: () => [role],
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_librarian',
+    getRoom: () => role.office.room,
+    getRoomMemberForActor: () => ({ role: 'admin' }),
+    getConversation: id => ({
+      id,
+      resident_id: residentId,
+      room_id: 'another-room',
+      kind: 'private',
+    }),
+    isResidentAuthorizedForConversation: () => true,
+    addAgencyActivity: () => ({}),
+  };
+  const executor = new ToolExecutor({
+    storage,
+    libraryService: {
+      getLibrarianOverview: () => {
+        overviewCalls += 1;
+        return { configured: true };
+      },
+    },
+  });
+  const blocked = await executor.executeResidentCapability(
+    residentId,
+    'house_librarian',
+    { action: 'overview' },
+    createResidentPrincipal(residentId),
+    undefined,
+    { conversation_id: 'conversation-outside-office' },
+  );
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.not_executed, true);
+  assert.match(blocked.error, /private office/);
+  assert.equal(overviewCalls, 0);
+
+  storage.getConversation = id => ({
+    id,
+    resident_id: residentId,
+    room_id: 'room-librarian-office',
+    kind: 'private',
+  });
+  const allowed = await executor.executeResidentCapability(
+    residentId,
+    'house_librarian',
+    { action: 'overview' },
+    createResidentPrincipal(residentId),
+    undefined,
+    { conversation_id: 'conversation-in-office' },
+  );
+  assert.equal(allowed.success, true);
+  assert.deepEqual(allowed.data, { configured: true });
+  assert.equal(overviewCalls, 1);
 });
 
 test('catalog resolves exact capability identifiers before broad relevance scoring', () => {
