@@ -1675,10 +1675,13 @@ export class DatabaseStorage {
     return this.getLibraryItem(sourceRoot, itemId);
   }
 
-  listLibraryCoverCacheKeys() {
+  listLibraryCoverCacheKeys(sourceRoot) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() || sourceRoot.length > 4096) {
+      throw new TypeError('A Library source root is required to list cover cache references');
+    }
     return this.db.prepare(
-      'SELECT cover_cache_key FROM house_library_items WHERE cover_cache_key IS NOT NULL',
-    ).all().map(row => row.cover_cache_key)
+      'SELECT cover_cache_key FROM house_library_items WHERE source_root = :source_root AND cover_cache_key IS NOT NULL',
+    ).all({ ':source_root': sourceRoot }).map(row => row.cover_cache_key)
       .filter(value => typeof value === 'string' && /^[a-f0-9]{64}\.[a-f0-9]{64}\.(?:jpg|png)$/.test(value));
   }
 
