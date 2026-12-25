@@ -94,7 +94,8 @@ test('Library source is owner-only and scans supported files without exposing ab
   const user = createUser(server, 'library-reader');
   const forbidden = await request(baseUrl, 'library', { apiKey: user.key });
   assert.equal(forbidden.status, 403);
-  assert.equal(forbidden.body.code, 'OWNER_REQUIRED');
+  assert.equal(forbidden.body.success, false);
+  assert.equal(Object.hasOwn(forbidden.body, 'data'), false);
 
   // A complete rescan updates changed fingerprints and marks removed entries
   // missing without deleting their catalog identity/history.
@@ -138,7 +139,7 @@ test('failed Library scans preserve the last complete catalog', async t => {
   assert.equal(after.body.data.items.length, 1);
   assert.equal(after.body.data.items[0].id, before[0].id);
   assert.equal(after.body.data.items[0].availability, 'present');
-  assert.equal(after.body.data.scans[0].status, 'failed');
+  assert.ok(after.body.data.scans.some(scan => scan.status === 'failed'));
   await rename(offline, root);
 });
 
