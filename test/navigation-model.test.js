@@ -49,9 +49,9 @@ test("Resident Manager, Import, and Export are separate People & Memory destinat
         .map(entry => entry.id);
     assert.deepEqual(
         peopleEntries,
-        ["manage-users", "resident-manager", "resident-import", "resident-export", "memory-palace"],
+        ["manage-users", "resident-manager", "resident-import", "resident-export", "memory-palace", "roles-offices"],
     );
-    for (const id of ["resident-manager", "resident-import", "resident-export"]) {
+    for (const id of ["resident-manager", "resident-import", "resident-export", "roles-offices"]) {
         const entry = SERVER_ADMIN_DESTINATIONS.find(item => item.id === id);
         assert.equal(entry?.access, "owner");
         assert.ok(entry?.buttonId && entry?.modalId);
