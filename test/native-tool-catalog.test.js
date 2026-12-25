@@ -288,7 +288,7 @@ test('Steward briefing is discoverable only with an active appointment and expli
   assert.match(definition.function.description, /private autonomy work turn/);
   assert.match(definition.function.description, /complete_review/);
   assert.match(definition.function.description, /record_decision/);
-  assert.match(definition.function.description, /recording it does not execute it/i);
+  assert.match(definition.function.description, /does not execute the planned action/i);
   assert.match(definition.function.description, /no repair, recovery, scheduling, or permission authority/);
   assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'house_mutation');
   assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'overview' }), true);
