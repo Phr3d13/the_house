@@ -179,6 +179,77 @@ export class LibraryService {
     };
   }
 
+
+  #configuredSource() {
+    const source = this.storage.getLibrarySource();
+    if (!source) {
+      throw Object.assign(new Error('The owner has not configured the House Library folder'), {
+        code: 'LIBRARY_NOT_CONFIGURED',
+      });
+    }
+    return source;
+  }
+
+  getLibrarianOverview() {
+    const source = this.#configuredSource();
+    const summary = this.storage.getLibrarySummary(source.root_path);
+    const duplicates = this.storage.listLibraryDuplicateGroups(source.root_path, { limit: 100 });
+    return {
+      configured: true,
+      summary,
+      shelves: this.storage.listLibraryShelves(source.root_path),
+      recent_scans: this.storage.listLibraryScans(source.root_path, { limit: 5 }),
+      duplicate_group_count: duplicates.length,
+      duplicate_groups_truncated: duplicates.length === 100,
+    };
+  }
+
+  searchCatalog({ query, limit = 25, offset = 0 } = {}) {
+    const source = this.#configuredSource();
+    return this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+  }
+
+  inspectCatalogItem(itemId) {
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item) {
+      throw Object.assign(new Error('The requested Library catalog item was not found'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    return {
+      item,
+      metadata_history: this.storage.listLibraryMetadataEvents(source.root_path, itemId, { limit: 25 }),
+    };
+  }
+
+  findDuplicates({ limit = 50 } = {}) {
+    const source = this.#configuredSource();
+    return this.storage.listLibraryDuplicateGroups(source.root_path, { limit });
+  }
+
+  updateMetadata({ itemId, updates, actorId } = {}) {
+    const source = this.#configuredSource();
+    return this.storage.updateLibraryItemMetadata({
+      source_root: source.root_path,
+      item_id: itemId,
+      updates,
+      actor_kind: 'resident',
+      actor_id: actorId,
+    });
+  }
+
+  curateShelf({ itemId, shelf, actorId } = {}) {
+    const source = this.#configuredSource();
+    return this.storage.curateLibraryItemShelf({
+      source_root: source.root_path,
+      item_id: itemId,
+      curated_shelf: shelf,
+      actor_kind: 'resident',
+      actor_id: actorId,
+    });
+  }
+
   async configureSource({ path: requestedPath, actorId = 'house-owner' } = {}) {
     if (this.activeScan) {
       throw Object.assign(new Error('Wait for the active Library scan to finish before changing its source folder'), {
