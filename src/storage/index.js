@@ -1466,6 +1466,95 @@ export class DatabaseStorage {
       ORDER BY created_at DESC`).all(params);
   }
 
+  /**
+   * List independent chat streams inside a room for an actor who has both
+   * room access and accepted participation in each returned conversation.
+   * Room membership alone never reveals conversation membership.
+   */
+  listRoomConversations(roomId, actorKind, actorId, options = {}) {
+    const ownerMode = actorKind === 'owner' && this.isCanonicalHouseRoom(roomId);
+    if (!ownerMode && (
+      !['user', 'resident'].includes(actorKind) ||
+      !this.isRoomAccessibleToActor(roomId, actorKind, actorId)
+    )) return null;
+
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    return this.db.prepare(`
+      SELECT c.id, c.resident_id, c.room_id, c.summary,
+        datetime(c.created_at) AS created_at,
+        datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
+        CASE WHEN :actor_kind = 'user' THEN (
+          SELECT COUNT(*)
+          FROM conversation_messages message
+          WHERE message.conversation_id = c.id
+            AND datetime(message.created_at) >
+              COALESCE(datetime(actor_participant.last_read_at), datetime(c.created_at))
+            AND NOT EXISTS (
+              SELECT 1
+              FROM house_room_members history
+              WHERE history.room_id = c.room_id
+                AND history.member_kind = 'user'
+                AND history.member_id = :actor_id
+                AND history.history_access = 'from_acceptance'
+                AND EXISTS (
+                  SELECT 1
+                  FROM house_conversation_message_sequences sequence
+                  WHERE sequence.message_id = message.id
+                    AND sequence.sequence <= COALESCE(history.history_access_after_sequence, 0)
+                )
+            )
+            AND NOT (
+              message.role = 'user'
+              AND json_extract(message.metadata, '$.sender.kind') = 'user'
+              AND json_extract(message.metadata, '$.sender.id') = :actor_id
+            )
+        ) ELSE 0 END AS unread_count
+      FROM conversations c
+      LEFT JOIN house_conversation_participants actor_participant
+        ON actor_participant.conversation_id = c.id
+       AND actor_participant.participant_kind = :actor_kind
+       AND actor_participant.participant_id = :actor_id
+       AND actor_participant.status = 'accepted'
+      WHERE c.room_id = :room_id
+        AND c.kind = 'chat'
+        AND (
+          :owner_mode = 1
+          OR actor_participant.conversation_id IS NOT NULL
+          OR (
+            :actor_kind = 'resident'
+            AND (
+              c.resident_id = :actor_id
+              OR EXISTS (
+                SELECT 1
+                FROM house_role_assignments assignment
+                JOIN house_role_offices office ON office.role_id = assignment.role_id
+                WHERE assignment.resident_id = :actor_id
+                  AND assignment.ended_at IS NULL
+                  AND office.room_id = c.room_id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM house_conversation_participants prior
+                    WHERE prior.conversation_id = c.id
+                      AND prior.participant_kind = 'resident'
+                      AND prior.participant_id = :actor_id
+                  )
+              )
+            )
+          )
+        )
+      ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':room_id': roomId,
+      ':actor_kind': actorKind,
+      ':actor_id': actorId || '',
+      ':owner_mode': ownerMode ? 1 : 0,
+      ':limit': limit,
+      ':offset': offset,
+    });
+  }
+
   isRoomOwner(roomId, ownerKind, ownerId) {
     if (!['user', 'resident'].includes(ownerKind) || typeof ownerId !== 'string') return false;
     return Boolean(this.db.prepare(
@@ -1913,20 +2002,44 @@ export class DatabaseStorage {
 
   listPendingConversationInvitations(userId) {
     return this.db.prepare(`
-      SELECT c.id AS conversation_id, c.resident_id, c.summary,
+      SELECT c.id AS conversation_id, c.resident_id, c.room_id, c.summary,
         datetime(c.created_at) AS created_at, COALESCE(inviter.display_name, 'House owner') AS invited_by_name
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
       WHERE p.participant_kind = 'user' AND p.participant_id = :user_id
         AND p.status = 'pending' AND c.kind = 'chat'
-        AND NOT EXISTS (
-          SELECT 1 FROM house_conversation_participants resident
-          WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
-            AND NOT EXISTS (
-              SELECT 1 FROM house_user_resident_access access
-              WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+        AND (
+          (
+            c.room_id IS NOT NULL
+            AND (
+              EXISTS (
+                SELECT 1 FROM house_room_members member
+                WHERE member.room_id = c.room_id
+                  AND member.member_kind = 'user' AND member.member_id = :user_id
+              )
+              OR EXISTS (
+                SELECT 1 FROM rooms room
+                WHERE room.id = c.room_id
+                  AND room.owner_kind = 'user' AND room.owner_id = :user_id
+              )
+              OR EXISTS (
+                SELECT 1 FROM house_canonical_rooms canonical
+                WHERE canonical.room_id = c.room_id AND canonical.purpose = 'common'
+              )
             )
+          )
+          OR (
+            c.room_id IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM house_conversation_participants resident
+              WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+                AND NOT EXISTS (
+                  SELECT 1 FROM house_user_resident_access access
+                  WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+                )
+            )
+          )
         )
       ORDER BY c.created_at DESC
     `).all({ ':user_id': userId });
