@@ -737,19 +737,6 @@ test('Steward briefing reads only the House issue summary from its own private a
     ).run(durableFollowThroughReceipt.id),
     /immutable/,
   );
-  server.storage.db.prepare(
-    'DELETE FROM house_runtime_events WHERE event_id IN (?, ?)',
-  ).run(
-    'maintenance-steward-follow-through-started',
-    'maintenance-steward-follow-through-completed',
-  );
-  assert.equal(
-    server.storage.getRoleStewardFollowThroughByInvocation(
-      role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
-    ).execution.state,
-    'settled',
-    'the bounded runtime journal may prune old events without erasing the durable follow-through receipt',
-  );
   assert.equal(
     classifyCapabilityRecoveryAttempt(followThroughCall, null, followThroughRecoveryContext),
     RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
@@ -1140,6 +1127,20 @@ test('Steward briefing reads only the House issue summary from its own private a
     call_id: 'steward-after-handoff-call',
   }), error => error.code === 'STEWARD_HOLDER_REQUIRED',
   'the former holder cannot create new role decisions after the handoff');
+
+  server.storage.db.prepare(
+    'DELETE FROM house_runtime_events WHERE event_id IN (?, ?)',
+  ).run(
+    'maintenance-steward-follow-through-started',
+    'maintenance-steward-follow-through-completed',
+  );
+  assert.equal(
+    server.storage.getRoleStewardFollowThroughByInvocation(
+      role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
+    ).execution.state,
+    'settled',
+    'the bounded runtime journal may prune old events without erasing the durable follow-through receipt',
+  );
 });
 
 test('Steward review checkpoint is durable, monotonic, and compare-and-swap guarded', async t => {
