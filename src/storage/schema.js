@@ -2582,7 +2582,9 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_role_steward_decisions;
     `,
   },
-];\n\nexport const INITIAL_DATA = [
+];
+
+export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
