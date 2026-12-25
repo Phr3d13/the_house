@@ -156,7 +156,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
   ['house_manage_intention', new Set(['list'])],
   ['house_manage_desire', new Set(['list'])],
   ['house_manage_interrupted_work', new Set(['list'])],
-  ['house_doctor', new Set(['overview', 'inspect'])],
+  ['house_doctor', new Set(['overview', 'inspect', 'consultation'])],
   ['house_steward', new Set(['overview'])],
   ['house_manage_memory_tags', new Set(['list'])],
   ['house_social_profile', new Set(['get', 'discover'])],
