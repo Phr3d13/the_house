@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
 import { DATABASE_MIGRATIONS, SCHEMA_VERSION } from '../src/storage/schema.js';
 
 async function startIsolatedServer(t) {
@@ -234,4 +235,121 @@ test('deleting a resident ends the appointment but retains its historical record
   assert.equal(server.storage.getRoom(role.office.room_id).id, role.office.room_id);
   const events = server.storage.listRoleEvents(role.id);
   assert.ok(events.some(event => event.event_type === 'assignment_ended' && event.actor_kind === 'system'));
+});
+
+test('Steward briefing reads only the House issue summary from its own private autonomy turn', async t => {
+  const { server } = await startIsolatedServer(t);
+  const steward = createResident(server, 'Steward Briefing Pilot');
+  const role = server.storage.createRole({
+    slug: 'house-steward',
+    name: 'House Steward',
+    description: 'Coordinates House operational continuity.',
+    charter: 'Review House issue summaries and preserve safe continuity.',
+  });
+  server.storage.assignResidentToRole(role.id, steward.id, 'house-owner');
+
+  assert.equal(server.api.listResidentCapabilities(steward.id).data
+    .find(item => item.capability === 'house_steward').enabled, false,
+  'an appointment must not implicitly grant capabilities');
+  const grant = server.api.setResidentCapability(steward.id, 'house_steward', { enabled: true });
+  assert.equal(grant.success, true);
+  assert.strictEqual(server.toolExecutor.issueManager, server.issueManager,
+    'the executor receives the canonical House issue manager');
+
+  server.issueManager.getSnapshot = () => ({
+    status: 'owner_action_required',
+    journal_available: true,
+    history_complete: true,
+    latest_assessment_at: '2026-12-25T12:00:00.000Z',
+    active_issue_count: 1,
+    owner_action_required_count: 1,
+    issues: [{
+      issue_id: 'health:storage',
+      source: 'host_health',
+      subsystem: 'storage',
+      title: 'Storage capacity',
+      summary: 'Available storage is below the configured threshold.',
+      status: 'owner_action_required',
+      observed_status: 'degraded',
+      severity: 'critical',
+      owner_action_required: true,
+      owner_action: 'Add or free physical storage.',
+      first_seen_at: '2026-12-25T11:00:00.000Z',
+      last_seen_at: '2026-12-25T12:00:00.000Z',
+      evidence: { available_ratio: 0.02 },
+      resource_policy: { optional_work_admission: 'restricted' },
+      remediation: { runbook_id: 'prune_expired_disposable_space_scratch', status: 'completed', deleted_count: 3, bytes_reclaimed: 4096 },
+      revision: 2,
+      journal_state: 'durable',
+    }],
+    recently_resolved: [],
+    recent_runtime_failures: [{
+      resident_id: 'private-resident-id',
+      error: 'private traceback content must not be disclosed',
+    }],
+    coverage: { event_journal: true },
+  });
+
+  const autonomy = server.storage.createConversation({
+    resident_id: steward.id,
+    kind: 'autonomy',
+    summary: 'Private Steward work context',
+  });
+  const result = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'owner_action_required');
+  assert.equal(result.data.active_issue_count, 1);
+  assert.equal(result.data.issues[0].issue_id, 'health:storage');
+  assert.deepEqual(result.data.issues[0].remediation, {
+    runbook_id: 'prune_expired_disposable_space_scratch',
+    status: 'completed',
+    started_at: null,
+    completed_at: null,
+    deleted_count: 3,
+    bytes_reclaimed: 4096,
+    review_required_count: 0,
+    skipped_count: 0,
+    failed_count: 0,
+    result_status: null,
+  });
+  assert.equal('recent_runtime_failures' in result.data, false);
+  assert.equal(JSON.stringify(result.data).includes('private-resident-id'), false);
+  assert.equal(JSON.stringify(result.data).includes('private traceback content'), false);
+
+  const shared = server.storage.createConversation({
+    resident_id: steward.id,
+    kind: 'chat',
+    summary: 'Shared chat context',
+  });
+  const sharedResult = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: shared.id },
+  );
+  assert.equal(sharedResult.success, false);
+  assert.equal(sharedResult.not_executed, true);
+
+  const unappointed = createResident(server, 'Unappointed Resident');
+  server.api.setResidentCapability(unappointed.id, 'house_steward', { enabled: true });
+  assert.deepEqual(server.toolExecutor.getNativeToolDefinitions(unappointed.id, ['house_steward']), []);
+  const unappointedResult = await server.toolExecutor.executeResidentCapability(
+    unappointed.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(unappointed.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(unappointedResult.success, false);
+  assert.equal(unappointedResult.not_executed, true);
 });
