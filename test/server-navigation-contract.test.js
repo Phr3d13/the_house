@@ -314,6 +314,10 @@ test("built-in WebUI keeps the chat composer pinned while only message history s
     assert.ok(controller.includes("new ResizeObserver(updateComposerOffset)"));
 });
 
+test("sidebar menu preserves interactions when a dynamic admin view rerenders", () => {
+    assert.match(controller, /event\\.composedPath\\(\\)\\.some\\([\\s\\S]*?sidebar-menu-view-host/);
+});
+
 test("owner Stewardship and Roles & Offices are wired into the built-in Admin menu", () => {
     for (const [buttonId, modalId] of [
         ["ownerStewardshipBtn", "ownerStewardshipModal"],
