@@ -137,7 +137,9 @@ function fakeCalibreSpawn(epubBytes, calls) {
 
 test('owner can explicitly convert MOBI to a validated cached EPUB and read it', async t => {
   const { server, baseUrl, directory } = await startIsolatedServer(t);
-  const sourceRoot = join(directory, 'books');
+  const sourceDirectory = await mkdtemp(join(tmpdir(), 'house-library-mobi-source-'));
+  t.after(async () => { await rm(sourceDirectory, { recursive: true, force: true }); });
+  const sourceRoot = join(sourceDirectory, 'books');
   await mkdir(sourceRoot);
   const sourcePath = join(sourceRoot, 'Old voyage.mobi');
   const sourceBytes = Buffer.from('test-only MOBI input; the fake converter reads only its staged copy');
@@ -228,7 +230,7 @@ test('owner can explicitly convert MOBI to a validated cached EPUB and read it',
   );
 });
 
-test('MobiConverter reports an unavailable optional Calibre executable cleanly', async () => {
+test('MobiConverter reports an unavailable optional Calibre executable cleanly', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'house-library-no-calibre-'));
   t.after(async () => { await rm(directory, { recursive: true, force: true }); });
   const converter = new MobiConverter({
