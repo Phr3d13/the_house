@@ -6097,7 +6097,7 @@ export class HouseAPI {
         timestamp,
       });
     }
-    if (conversation.is_archived) {
+    if (conversation.is_archived && role !== 'user') {
       return ApiResponseSchema.parse({
         success: false, code: 'CONVERSATION_ARCHIVED',
         error: 'Archived conversations are read-only', timestamp,
@@ -6383,6 +6383,8 @@ export class HouseAPI {
     } catch (error) {
       return ApiResponseSchema.parse({
         success: false,
+        ...(error?.message === 'Archived conversations are read-only'
+          ? { code: 'CONVERSATION_ARCHIVED' } : {}),
         error: error.message || 'Unable to persist conversation turn',
         timestamp: new Date().toISOString(),
       });
