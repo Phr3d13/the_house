@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { hasDoctorConfidentiality } from '../src/security/doctor-confidentiality.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-steward-doctor-dispatch-'));
@@ -196,6 +197,17 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
     lifecycle_work_item: claimedDoctorPage,
   };
 
+  const privateChatCannotReadPacket = await toolExecutor.executeResidentCapability(
+    doctor.id, 'house_doctor',
+    { action: 'consultation', consultation_id: consultationId },
+    createResidentPrincipal(doctor.id), null, {
+      ...doctorProvenance,
+      lifecycle_work_item: null,
+    },
+  );
+  assert.equal(privateChatCannotReadPacket.success, false);
+  assert.equal(privateChatCannotReadPacket.not_executed, true);
+
   const wrongPacket = await toolExecutor.executeResidentCapability(
     doctor.id, 'house_doctor',
     { action: 'consultation', consultation_id: 'another-consultation' },
@@ -216,6 +228,14 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
   assert.equal(JSON.stringify(packetResult.data).includes('must-not-enter-the-Doctor-packet'), false);
   assert.equal(JSON.stringify(packetResult.data).includes(steward.id), false);
   assert.equal(JSON.stringify(packetResult.data).includes(doctor.id), false);
+
+  const unrelatedDoctorAction = await toolExecutor.executeResidentCapability(
+    doctor.id, 'house_doctor',
+    { action: 'inspect', resident_id: steward.id },
+    createResidentPrincipal(doctor.id), null, doctorProvenance,
+  );
+  assert.equal(unrelatedDoctorAction.success, false);
+  assert.equal(unrelatedDoctorAction.not_executed, true);
 
   const unrelatedCapability = await toolExecutor.executeResidentCapability(
     doctor.id, 'house_save_memory',
@@ -292,4 +312,8 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
   );
   assert.equal(retryDispatch.success, true, retryDispatch.error);
   assert.equal(retryDispatch.data.dispatch_status, 'already_queued');
+
+  storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', false);
+  assert.equal(hasDoctorConfidentiality(storage, doctor.id), true,
+    'confidentiality remains after grant revocation while consultation records/work remain');
 });
