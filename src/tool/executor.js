@@ -1363,7 +1363,7 @@ export class ToolExecutor {
               }
               const batchEvents = this.storage.listHouseRuntimeEventsAfter(
                 checkpoint.reviewed_through_cursor,
-                5000,
+                STEWARD_REVIEW_BATCH_LIMIT,
               );
               const requestedThroughEvent = batchEvents.find(event =>
                 Number(event.stream_cursor) === args.reviewed_through_cursor
