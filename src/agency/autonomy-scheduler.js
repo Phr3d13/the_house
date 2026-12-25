@@ -2372,6 +2372,10 @@ export class AutonomyScheduler {
             return this.#inspectRoomConversationInvitationWorkItem(resident.id, item) !== null &&
               this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_room_conversations') === true;
           }
+          if (item.type === 'room_conversation_attention') {
+            return this.#inspectRoomConversationAttentionWorkItem(resident.id, item) !== null &&
+              this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_room_conversations') === true;
+          }
           return true;
         };
         let moreWork = !residentPaused && !residentChoseRest && afterDream.items.some(item =>
@@ -2397,6 +2401,22 @@ export class AutonomyScheduler {
           workRunIdFor(item) === workRun.id && item.type === 'work_run' &&
           item.status === 'pending'
         );
+        // After a successful slice, distinguish genuinely runnable follow-up
+        // work from items the resource governor still blocks. Otherwise the
+        // generic work_pending status masks the active resource deferral.
+        const duePendingAfterCycle = !isWorkRunSlice ? afterDream.items.filter(item =>
+          admittedWorkItem(item) && item.status === 'pending' &&
+          (!item.available_at || Date.parse(item.available_at) <= afterCycleNow)
+        ) : [];
+        const resourceDeferredPendingWork = duePendingAfterCycle.filter(item =>
+          this.#shouldDeferWorkItem(item));
+        const hasRunnablePendingAfterCycle = duePendingAfterCycle.some(item =>
+          !this.#shouldDeferWorkItem(item));
+        const onlyResourceDeferredWorkRemains = moreWork &&
+          !isWorkRunSlice &&
+          resourceDeferredPendingWork.length > 0 &&
+          !hasRunnablePendingAfterCycle &&
+          pendingInterjections.length === 0;
         if (!residentPaused && !residentChoseRest && !moreWork && !pendingIntentionWork &&
             !pendingWorkRunSlice && cycleStatus === 'completed') {
           // An active durable intention is the resident's own declaration that
@@ -2506,6 +2526,10 @@ export class AutonomyScheduler {
             last_status: 'resident_resting',
             last_error: null,
           });
+        } else if (onlyResourceDeferredWorkRemains && !workRunControlStopsContinuation) {
+          this.#recordResourceDeferral(
+            resident.id, resourceDeferredPendingWork[0]?.type || 'background_work',
+          );
         } else if (moreWork && !workRunControlStopsContinuation) {
           const current = this.storage.getResidentAutonomySettings(resident.id);
           this.storage.updateResidentAutonomySettings(resident.id, {
