@@ -5197,6 +5197,64 @@ export class HouseAPI {
     });
   }
 
+  /**
+   * List the independent chat streams within a room. Room access and accepted
+   * participation in each conversation are both required.
+   */
+  listRoomConversations(roomId, principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal)) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'An authenticated House actor is required to list room conversations',
+        code: 'AUTHENTICATION_REQUIRED',
+        timestamp,
+      });
+    }
+
+    if (principal.kind === 'owner') {
+      if (!this.storage.isCanonicalHouseRoom(roomId)) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Room not found',
+          code: 'ROOM_NOT_FOUND',
+          timestamp,
+        });
+      }
+    } else {
+      const actor = principal.kind === 'user'
+        ? this.storage.getHouseUser(principal.subjectId)
+        : principal.kind === 'resident'
+          ? this.storage.getResident(principal.subjectId)
+          : null;
+      if (!actor || actor.status !== 'active' ||
+          !this.storage.isRoomAccessibleToActor(roomId, principal.kind, principal.subjectId)) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Room not found',
+          code: 'ROOM_NOT_FOUND',
+          timestamp,
+        });
+      }
+    }
+
+    const conversations = this.storage.listRoomConversations(
+      roomId, principal.kind, principal.subjectId, {
+        limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 200),
+        offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+      },
+    );
+    if (conversations === null) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'Room not found',
+        code: 'ROOM_NOT_FOUND',
+        timestamp,
+      });
+    }
+    return ApiResponseSchema.parse({ success: true, data: conversations, timestamp });
+  }
+
   // ==================== Resident Experience Timeline API ====================
 
   /**
@@ -5465,8 +5523,20 @@ export class HouseAPI {
   createUserConversation(userId, body = {}) {
     const timestamp = new Date().toISOString();
     const residentId = typeof body.resident_id === 'string' ? body.resident_id : '';
-    const residentIds = [...new Set([residentId, ...(Array.isArray(body.resident_ids) ? body.resident_ids : [])])];
-    const invitedUserIds = [...new Set(Array.isArray(body.user_ids) ? body.user_ids : [])];
+    const roomId = typeof body.room_id === 'string' && body.room_id.trim() ? body.room_id.trim() : null;
+    if (body.resident_ids !== undefined && !Array.isArray(body.resident_ids)) {
+      return ApiResponseSchema.parse({ success: false, error: 'resident_ids must be an array', timestamp });
+    }
+    if (body.user_ids !== undefined && !Array.isArray(body.user_ids)) {
+      return ApiResponseSchema.parse({ success: false, error: 'user_ids must be an array', timestamp });
+    }
+    const residentIds = [...new Set([residentId, ...(body.resident_ids || [])])];
+    const invitedUserIds = [...new Set(body.user_ids || [])];
+    if (roomId && !this.storage.isRoomAccessibleToActor(roomId, 'user', userId)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room not found', code: 'ROOM_NOT_FOUND', timestamp,
+      });
+    }
     if (!residentId || !this.storage.getResident(residentId)) {
       return ApiResponseSchema.parse({ success: false, error: 'A valid primary resident is required', timestamp });
     }
@@ -5481,8 +5551,17 @@ export class HouseAPI {
       if (!resident || (resident.status && resident.status !== 'active')) {
         return ApiResponseSchema.parse({ success: false, error: 'Every conversation resident must be active', timestamp });
       }
-      if (!this.storage.isHouseUserGrantedResident(userId, memberResidentId)) {
-        return ApiResponseSchema.parse({ success: false, error: 'You do not have access to every requested resident', timestamp });
+      const hasAccess = roomId
+        ? this.storage.isRoomAccessibleToActor(roomId, 'resident', memberResidentId)
+        : this.storage.isHouseUserGrantedResident(userId, memberResidentId);
+      if (!hasAccess) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: roomId
+            ? 'Every conversation resident must already have access to the containing room'
+            : 'You do not have access to every requested resident',
+          timestamp,
+        });
       }
     }
     for (const inviteeId of invitedUserIds) {
@@ -5490,14 +5569,24 @@ export class HouseAPI {
       if (!invitee || invitee.status !== 'active') {
         return ApiResponseSchema.parse({ success: false, error: 'Every invited user must be active', timestamp });
       }
-      if (residentIds.some(id => !this.storage.isHouseUserGrantedResident(inviteeId, id))) {
-        return ApiResponseSchema.parse({ success: false, error: 'Every invited user must already have access to all residents in this group', timestamp });
+      const inviteeHasAccess = roomId
+        ? this.storage.isRoomAccessibleToActor(roomId, 'user', inviteeId)
+        : residentIds.every(id => this.storage.isHouseUserGrantedResident(inviteeId, id));
+      if (!inviteeHasAccess) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: roomId
+            ? 'Every invited user must already have access to the containing room'
+            : 'Every invited user must already have access to all residents in this group',
+          timestamp,
+        });
       }
     }
     try {
       const conversation = this.storage.createConversation({
         id: body.id,
         resident_id: residentId,
+        room_id: roomId,
         summary: typeof body.summary === 'string' ? body.summary.slice(0, 160) : 'Conversation',
         created_by_user_id: userId,
         participant_user_ids: invitedUserIds,
