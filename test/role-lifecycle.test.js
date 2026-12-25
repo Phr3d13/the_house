@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.61.0');
+  assert.equal(SCHEMA_VERSION, '1.62.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -82,6 +82,16 @@ test('schema 1.61 stores immutable canonical Steward verification observations',
   assert.match(migration.up, /UNIQUE\(decision_id, event_id\)/);
   assert.match(migration.up, /house_role_steward_verifications_no_update/);
   assert.match(migration.up, /house_role_steward_verifications_no_delete/);
+});
+
+test('schema 1.62 stores immutable decision-linked Steward follow-through receipts', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.62.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_follow_through/);
+  assert.match(migration.up, /runbook_id TEXT NOT NULL CHECK\\(runbook_id = 'prune_expired_disposable_space_scratch'\\)/);
+  assert.match(migration.up, /UNIQUE\\(decision_id, runbook_id\\)/);
+  assert.match(migration.up, /Steward follow-through receipts are immutable/);
 });
 
 test('role lifecycle provisions a stable office and restores independent membership on appointment end', async t => {
