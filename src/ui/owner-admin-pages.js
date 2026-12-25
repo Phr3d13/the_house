@@ -909,7 +909,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const section = node("section", "owner-admin-section");
         section.append(node("h3", "", "Reading Room access"));
         section.append(node("p", "owner-admin-muted",
-            "Grant residents permission to browse the Library and read supported books. This is an owner-controlled access grant, independent of role appointments and the Librarian capability. Revoking access does not erase private reading progress or bookmarks."));
+            "Grant residents permission to browse the Library and read TXT books. EPUB and MOBI reading are not enabled yet. This is an owner-controlled access grant, independent of role appointments and the Librarian capability. Revoking access does not erase private reading progress or bookmarks."));
         if (readerAccessLoading && !Array.isArray(readerResidents)) {
             section.append(emptyState("Loading resident access…", "House is retrieving each resident’s Reading Room grant."));
             return section;
@@ -959,6 +959,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                     readerAccessBusy.delete(resident.id);
                     renderLibrary();
                 }
+            }, {
+                "aria-label": (granted ? "Revoke" : "Grant") + " Reading Room access for " + (resident.name || "resident"),
             }));
             const toggle = controls.lastElementChild;
             toggle.disabled = readerAccessBusy.has(resident.id) || readerAccessLoading;
