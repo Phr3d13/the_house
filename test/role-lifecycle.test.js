@@ -831,7 +831,13 @@ test('Steward briefing reads only the House issue summary from its own private a
     { agency_cycle: true, conversation_id: autonomy.id },
   );
   assert.equal(decisionWithFollowThrough.success, true);
-  assert.equal(decisionWithFollowThrough.data.decisions[0].follow_through.execution.state, 'settled');
+  assert.equal(decisionWithFollowThrough.data.decisions.length, 2);
+  const firstDecisionOverview = decisionWithFollowThrough.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  const secondDecisionOverview = decisionWithFollowThrough.data.decisions
+    .find(item => item.id === secondDecision.data.id);
+  assert.equal(firstDecisionOverview.follow_through.execution.state, 'settled');
+  assert.equal(secondDecisionOverview.follow_through.execution.state, 'outcome_unknown');
 
 
   const conflictingDuplicate = await server.toolExecutor.executeResidentCapability(
