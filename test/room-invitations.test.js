@@ -1587,4 +1587,9 @@ test('room membership alone does not authorize a resident to contribute to a con
   assert.equal(server.storage.db.prepare(
     'SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = ?',
   ).get(conversation.id).count, 0);
+  assert.equal(server.storage.completeConversationTurn(origin.turn.id, {
+    id: 'room-contribution-outsider-assistant',
+    content: 'I did not contribute because I had not accepted this conversation.',
+    metadata: { source: 'test' },
+  }).turn.status, 'completed');
 });
