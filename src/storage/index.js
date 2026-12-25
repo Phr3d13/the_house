@@ -1481,7 +1481,7 @@ export class DatabaseStorage {
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
     const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     return this.db.prepare(`
-      SELECT c.id, c.resident_id, c.room_id, c.summary,
+      SELECT c.id, c.resident_id, c.room_id, c.summary, c.is_primary,
         datetime(c.created_at) AS created_at,
         datetime(COALESCE(c.updated_at, c.created_at)) AS updated_at,
         CASE WHEN :actor_kind = 'user' THEN (
@@ -1510,7 +1510,54 @@ export class DatabaseStorage {
               AND json_extract(message.metadata, '$.sender.id') = :actor_id
             )
         ) ELSE 0 END AS unread_count
-      FROM conversations c
+      LEFT JOIN house_conversation_participants actor_participant
+        ON actor_participant.conversation_id = c.id
+       AND actor_participant.participant_kind = :actor_kind
+       AND actor_participant.participant_id = :actor_id
+       AND actor_participant.status = 'accepted'
+      WHERE c.room_id = :room_id
+        AND c.kind = 'chat'
+        AND (
+          :owner_mode = 1
+          OR actor_participant.conversation_id IS NOT NULL
+          OR (
+            :actor_kind = 'resident'
+            AND (
+              c.resident_id = :actor_id
+              OR EXISTS (
+                SELECT 1
+                FROM house_role_assignments assignment
+                JOIN house_role_offices office ON office.role_id = assignment.role_id
+                WHERE assignment.resident_id = :actor_id
+                  AND assignment.ended_at IS NULL
+                  AND office.room_id = c.room_id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM house_conversation_participants prior
+                    WHERE prior.conversation_id = c.id
+                      AND prior.participant_kind = 'resident'
+                      AND prior.participant_id = :actor_id
+                  )
+              )
+            )
+          )
+        )
+      ORDER BY c.is_primary DESC, COALESCE(c.updated_at, c.created_at) DESC, c.id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':room_id': roomId,
+      ':actor_kind': actorKind,
+      ':actor_id': actorId || '',
+      ':owner_mode': ownerMode ? 1 : 0,
+      ':limit': limit,
+      ':offset': offset,
+    }).map(conversation => ({
+      ...conversation,
+      is_primary: Number(conversation.is_primary) === 1,
+    }));
+  }
+
+  
       LEFT JOIN house_conversation_participants actor_participant
         ON actor_participant.conversation_id = c.id
        AND actor_participant.participant_kind = :actor_kind
@@ -1553,6 +1600,45 @@ export class DatabaseStorage {
       ':limit': limit,
       ':offset': offset,
     });
+  }
+
+  /**
+   * Promote a room chat stream to the room's primary conversation.
+   * This changes room metadata only; conversation participation remains separate.
+   */
+  setRoomPrimaryConversation(roomId, conversationId, actorKind, actorId) {
+    const canManage = actorKind === 'owner'
+      ? this.isCanonicalHouseRoom(roomId)
+      : this.canManageRoomForActor(roomId, actorKind, actorId);
+    if (!canManage) return null;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = this.db.prepare(`
+        SELECT id FROM conversations
+        WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+      `).get({ ':conversation_id': conversationId, ':room_id': roomId });
+      if (!target) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+
+      this.db.prepare(`
+        UPDATE conversations SET is_primary = 0
+        WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1
+      `).run({ ':room_id': roomId });
+      const changed = this.db.prepare(`
+        UPDATE conversations SET is_primary = 1
+        WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+      `).run({ ':conversation_id': conversationId, ':room_id': roomId });
+      if (Number(changed.changes) !== 1) throw new Error('Primary room conversation could not be updated');
+
+      this.db.exec('COMMIT');
+      return { room_id: roomId, conversation_id: conversationId, is_primary: true };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   isRoomOwner(roomId, ownerKind, ownerId) {
@@ -2363,13 +2449,18 @@ export class DatabaseStorage {
     }
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const isPrimary = Boolean(room_id && kind === 'chat' && !this.db.prepare(
+        `SELECT 1 FROM conversations
+         WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1`
+      ).get({ ':room_id': room_id }));
       this.db.prepare(
         `INSERT INTO conversations
-          (id, resident_id, room_id, summary, kind, created_by_user_id, created_at, updated_at)
-         VALUES (:id, :resident_id, :room_id, :summary, :kind, :created_by_user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+          (id, resident_id, room_id, summary, kind, created_by_user_id, is_primary, created_at, updated_at)
+         VALUES (:id, :resident_id, :room_id, :summary, :kind, :created_by_user_id, :is_primary, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run({
         ':id': conversationId, ':resident_id': resident_id, ':room_id': room_id || null,
         ':summary': summary || null, ':kind': kind, ':created_by_user_id': created_by_user_id,
+        ':is_primary': isPrimary ? 1 : 0,
       });
       if (kind === 'chat') {
         const addParticipant = this.db.prepare(`
