@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
 import { extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
+import { MobiConverter } from './mobi-converter.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -22,6 +23,7 @@ const MAX_SCAN_ENTRIES = 50_000;
 const MAX_SCAN_DEPTH = 32;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const MAX_EMBEDDED_EPUB_METADATA_BYTES = 64 * 1024 * 1024;
+const MAX_MOBI_CONVERSION_INPUT_BYTES = 128 * 1024 * 1024;
 const MAX_RELATIVE_PATH = 1024;
 
 const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
@@ -42,6 +44,9 @@ function readerItemProjection(item) {
     availability: item.availability,
     shelf: item.curated_shelf || folderShelf,
     source_modified_at: item.source_modified_at,
+    readable_format: item.format === 'mobi' && item.conversion_status === 'ready'
+      ? 'epub' : item.format,
+    conversion_status: item.conversion_status,
   };
 }
 
@@ -165,6 +170,9 @@ export class LibraryService {
     maxDepth = MAX_SCAN_DEPTH,
     maxFileBytes = MAX_FILE_BYTES,
     now = () => Date.now(),
+    dataDir = './data',
+    ebookConvertPath,
+    converter = null,
   } = {}) {
     if (!storage) throw new TypeError('LibraryService requires House storage');
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > MAX_SCAN_ENTRIES) {
@@ -182,7 +190,17 @@ export class LibraryService {
     this.maxDepth = maxDepth;
     this.maxFileBytes = maxFileBytes;
     this.now = now;
+    this.converter = converter || new MobiConverter({
+      cacheDirectory: path.resolve(dataDir, 'library-cache', 'converted'),
+      executable: ebookConvertPath || undefined,
+      now,
+    });
+    if (!this.converter || typeof this.converter.getStatus !== 'function' ||
+        typeof this.converter.convert !== 'function' || typeof this.converter.read !== 'function') {
+      throw new TypeError('Library converter must provide status, convert, and read operations');
+    }
     this.activeScan = null;
+    this.activeConversions = new Map();
   }
 
   async #validateRoot(input) {
@@ -279,6 +297,87 @@ export class LibraryService {
   searchCatalog({ query, limit = 25, offset = 0 } = {}) {
     const source = this.#configuredSource();
     return this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+  }
+
+  getConversionToolStatus({ refresh = false } = {}) {
+    return this.converter.getStatus({ refresh });
+  }
+
+  async convertMobiItem(itemId) {
+    if (typeof itemId !== 'string' || !itemId.trim() || itemId.length > 100) {
+      throw new TypeError('A Library item ID is required for MOBI conversion');
+    }
+    if (this.activeScan) {
+      throw Object.assign(new Error('Wait for the active Library scan to finish before converting a book'), {
+        code: 'LIBRARY_SCAN_IN_PROGRESS',
+      });
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present') {
+      throw Object.assign(new Error('The requested Library item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.format !== 'mobi') {
+      throw Object.assign(new Error('Only inventoried MOBI books can be converted by this operation'), {
+        code: 'LIBRARY_FORMAT_NOT_SUPPORTED',
+      });
+    }
+    if (item.size_bytes > MAX_MOBI_CONVERSION_INPUT_BYTES) {
+      throw Object.assign(new Error('This MOBI exceeds the bounded 128 MiB conversion input limit'), {
+        code: 'LIBRARY_CONVERSION_INPUT_INVALID',
+      });
+    }
+    if (this.activeConversions.has(itemId)) return this.activeConversions.get(itemId);
+
+    const pending = (async () => {
+      try {
+        const sourceBytes = await this.#readVerifiedSourceBytes(
+          source, item, MAX_MOBI_CONVERSION_INPUT_BYTES,
+        );
+        const result = await this.converter.convert({
+          sourceBytes,
+          sourceFingerprint: item.source_fingerprint,
+        });
+        // Recheck the original after conversion. A replacement during the
+        // subprocess run must never publish a derivative for a stale catalog row.
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+        const current = this.storage.getLibraryItem(source.root_path, itemId);
+        if (!current || current.availability !== 'present' ||
+            current.source_fingerprint !== item.source_fingerprint) {
+          throw Object.assign(new Error('The MOBI source changed during conversion; scan the Library again'), {
+            code: 'LIBRARY_SOURCE_CHANGED',
+          });
+        }
+        const updated = this.storage.setLibraryConversionStatus({
+          source_root: source.root_path,
+          item_id: itemId,
+          source_fingerprint: item.source_fingerprint,
+          status: 'ready',
+        });
+        return {
+          item: readerItemProjection(updated),
+          conversion: { status: 'ready', tool_version: result.tool_version, cached: result.cached },
+        };
+      } catch (error) {
+        if (!['LIBRARY_CONVERTER_UNAVAILABLE', 'LIBRARY_SOURCE_CHANGED', 'LIBRARY_ITEM_UNAVAILABLE'].includes(error?.code)) {
+          this.storage.setLibraryConversionStatus({
+            source_root: source.root_path,
+            item_id: itemId,
+            source_fingerprint: item.source_fingerprint,
+            status: 'failed',
+          });
+        }
+        throw error;
+      }
+    })();
+    this.activeConversions.set(itemId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.activeConversions.get(itemId) === pending) this.activeConversions.delete(itemId);
+    }
   }
 
 
@@ -393,7 +492,8 @@ export class LibraryService {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
-    if (item.format === 'epub') {
+    if (item.format === 'epub' ||
+        (item.format === 'mobi' && item.conversion_status === 'ready')) {
       return this.readEpubItem({ itemId, offset, limit });
     }
     if (item.format !== 'txt') {
@@ -444,19 +544,27 @@ export class LibraryService {
     }
     const source = this.#configuredSource();
     const item = this.storage.getLibraryItem(source.root_path, itemId);
-    if (!item || item.availability !== 'present' || item.format !== 'epub') {
+    const convertedMobi = item?.format === 'mobi' && item.conversion_status === 'ready';
+    if (!item || item.availability !== 'present' || (item.format !== 'epub' && !convertedMobi)) {
       throw Object.assign(new Error('The requested EPUB item is not currently available'), {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
-    if (item.size_bytes > MAX_READER_EPUB_BYTES) {
+    if (!convertedMobi && item.size_bytes > MAX_READER_EPUB_BYTES) {
       throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
         code: 'LIBRARY_EPUB_TOO_LARGE',
       });
     }
 
     try {
-      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      if (convertedMobi) {
+        // Cached derivatives remain usable only while the read-only source
+        // still matches the fingerprint from the completed Library scan.
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+      }
+      const bytes = convertedMobi
+        ? await this.converter.read(item.source_fingerprint)
+        : await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
       const publication = extractEpubPublication(bytes);
       return {
         item: readerItemProjection(item),
@@ -485,19 +593,25 @@ export class LibraryService {
     }
     const source = this.#configuredSource();
     const item = this.storage.getLibraryItem(source.root_path, itemId);
-    if (!item || item.availability !== 'present' || item.format !== 'epub') {
+    const convertedMobi = item?.format === 'mobi' && item.conversion_status === 'ready';
+    if (!item || item.availability !== 'present' || (item.format !== 'epub' && !convertedMobi)) {
       throw Object.assign(new Error('The requested EPUB item is not currently available'), {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
-    if (item.size_bytes > MAX_READER_EPUB_BYTES) {
+    if (!convertedMobi && item.size_bytes > MAX_READER_EPUB_BYTES) {
       throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
         code: 'LIBRARY_EPUB_TOO_LARGE',
       });
     }
 
     try {
-      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      if (convertedMobi) {
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+      }
+      const bytes = convertedMobi
+        ? await this.converter.read(item.source_fingerprint)
+        : await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
       const text = extractEpubText(bytes);
       const chunk = sliceEpubText(text, offset, limit);
       return {
@@ -604,6 +718,11 @@ export class LibraryService {
         code: 'LIBRARY_SCAN_IN_PROGRESS',
       });
     }
+    if (this.activeConversions.size > 0) {
+      throw Object.assign(new Error('Wait for active MOBI conversions to finish before changing the Library source folder'), {
+        code: 'LIBRARY_CONVERSION_IN_PROGRESS',
+      });
+    }
     const canonicalRoot = await this.#validateRoot(requestedPath);
     this.#assertNoWorkspaceShareOverlap(canonicalRoot);
     return this.storage.setLibrarySource({
@@ -613,6 +732,11 @@ export class LibraryService {
   }
 
   async scan() {
+    if (this.activeConversions.size > 0) {
+      throw Object.assign(new Error('Wait for active MOBI conversions to finish before scanning the Library'), {
+        code: 'LIBRARY_CONVERSION_IN_PROGRESS',
+      });
+    }
     if (this.activeScan) return this.activeScan;
     const pending = this.#scanNow();
     this.activeScan = pending;

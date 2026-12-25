@@ -1003,6 +1003,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             ["Present", summary?.present ?? 0],
             ["Missing", summary?.missing ?? 0],
             ["Awaiting conversion", summary?.conversion_pending ?? 0],
+            ["Conversion failed", summary?.conversion_failed ?? 0],
         ];
         for (const [label, value] of entries) {
             const item = node("div", "owner-admin-metric");
@@ -1094,6 +1095,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             }
         });
         setup.append(form);
+        const converterStatus = libraryData?.converter;
+        setup.append(node("p", "owner-admin-muted", converterStatus?.available
+            ? "Optional Calibre conversion is available (" + converterStatus.version + "). Convert individual MOBI books on demand; House never changes the originals."
+            : "Optional Calibre conversion is not available. Install it separately or set HOUSE_LIBRARY_EBOOK_CONVERT to its executable path; House never installs system packages."));
         page.append(setup);
         page.append(renderReaderAccess());
 
@@ -1134,7 +1139,39 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         badge(item.availability === "present" ? "Present" : "Missing",
                             item.availability === "present" ? "good" : "muted")
                     );
-                    row.append(title, metadata);
+                    if (item.format === "mobi") {
+                        const conversionState = item.conversion_status || "pending";
+                        metadata.append(badge("Conversion: " + titleCase(conversionState),
+                            conversionState === "ready" ? "good" : conversionState === "failed" ? "danger" : "muted"));
+                        if (item.availability === "present" && libraryData.converter?.available) {
+                            const actions = node("div", "owner-admin-header-actions");
+                            const convert = button(
+                                conversionState === "ready" ? "Rebuild EPUB" : "Convert to EPUB",
+                                "btn btn-secondary", async event => {
+                                const actionButton = event.currentTarget;
+                                actionButton.disabled = true;
+                                setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
+                                try {
+                                    await api("library/items/" + encodeURIComponent(item.id) + "/convert", {
+                                        method: "POST",
+                                        body: "{}",
+                                    });
+                                    libraryData = await api("library?limit=50&offset=0");
+                                    renderLibrary();
+                                    setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
+                                } catch (error) {
+                                    actionButton.disabled = false;
+                                    setLibraryStatus("MOBI conversion failed: " + error.message, "error");
+                                }
+                            });
+                            actions.append(convert);
+                            row.append(title, metadata, actions);
+                        } else {
+                            row.append(title, metadata);
+                        }
+                    } else {
+                        row.append(title, metadata);
+                    }
                     list.append(row);
                 }
                 catalog.append(list);
