@@ -2535,7 +2535,7 @@ export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.59.0',
+      version: '1.58.0',
     },
   },
 ];
