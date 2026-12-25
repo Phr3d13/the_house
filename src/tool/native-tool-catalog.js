@@ -65,7 +65,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
   rooms_community: Object.freeze({
     label: 'Rooms & community',
     description: 'Resident-owned room membership and guest invitations.',
-    tools: Object.freeze(['house_resident_room']),
+    tools: Object.freeze(['house_resident_room', 'house_room_conversations']),
   }),
   house_operations: Object.freeze({
     label: 'House operations',
