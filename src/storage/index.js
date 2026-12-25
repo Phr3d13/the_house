@@ -1601,6 +1601,278 @@ export class DatabaseStorage {
     return conversations.slice(offset, offset + limit);
   }
 
+
+  listResidentAccessibleRooms(residentId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return [];
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    return this.listRoomsForActor('resident', residentId)
+      .slice(offset, offset + limit)
+      .map(room => ({
+        room_id: room.id,
+        name: room.name,
+        type: room.type,
+        owner_kind: room.owner_kind,
+        owner_id: room.owner_id,
+        canonical_purpose: room.canonical_purpose || null,
+      }));
+  }
+
+  /**
+   * Create a room discussion from the resident's own internal autonomy turn.
+   * Invitees remain pending until each resident accepts. The room origin and
+   * invitation IDs are durable, House-local, and idempotent per turn/tool call.
+   */
+  createResidentRoomConversation(residentId, input = {}) {
+    const {
+      room_id: roomId,
+      title,
+      summary = '',
+      invite_resident_ids: inviteeIds = [],
+      originating_turn_id: turnId,
+      originating_call_id: callId,
+      source_conversation_id: sourceConversationId,
+      source_message_id: sourceMessageId,
+      source_work_item_id: sourceWorkItemId = null,
+      source_work_item_type: sourceWorkItemType = null,
+    } = input;
+
+    if (typeof roomId !== 'string' || !roomId.trim() || roomId.length > 200 ||
+        typeof title !== 'string' || !title.trim() || title.trim().length > 100 ||
+        typeof summary !== 'string' || summary.length > 500 ||
+        !Array.isArray(inviteeIds) || inviteeIds.length < 1 || inviteeIds.length > 8 ||
+        inviteeIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 200) ||
+        new Set(inviteeIds).size !== inviteeIds.length ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200 ||
+        typeof sourceConversationId !== 'string' || !sourceConversationId.trim() ||
+        typeof sourceMessageId !== 'string' || !sourceMessageId.trim()) {
+      throw new TypeError('A room, title, 1-8 distinct resident invitees, and exact autonomy turn/tool-call provenance are required');
+    }
+    if (sourceWorkItemId !== null &&
+        (typeof sourceWorkItemId !== 'string' || !sourceWorkItemId.trim() || sourceWorkItemId.length > 200)) {
+      throw new TypeError('Source work item ID must be non-empty text no longer than 200 characters');
+    }
+    if (sourceWorkItemType !== null &&
+        (typeof sourceWorkItemType !== 'string' || !sourceWorkItemType.trim() || sourceWorkItemType.length > 80)) {
+      throw new TypeError('Source work item type must be non-empty text no longer than 80 characters');
+    }
+
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active')) return null;
+    const canonicalInviteeIds = [...inviteeIds].sort();
+    const payloadHash = createHash('sha256').update(JSON.stringify({
+      room_id: roomId,
+      title: title.trim(),
+      summary: summary.trim(),
+      invite_resident_ids: canonicalInviteeIds,
+    })).digest('hex');
+    const conversationId = 'resident-room-discussion:' + createHash('sha256')
+      .update(turnId + '\\0' + callId).digest('hex');
+
+    let transactionOpen = false;
+    try {
+      this.db.exec('BEGIN IMMEDIATE');
+      transactionOpen = true;
+
+      const currentResident = this.getResident(residentId);
+      if (!currentResident || (currentResident.status && currentResident.status !== 'active') ||
+          this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true ||
+          !this.isRoomAccessibleToActor(roomId, 'resident', residentId)) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      const sourceConversation = this.getConversation(sourceConversationId);
+      const sourceMessage = this.getConversationMessage(sourceMessageId);
+      const originTurn = this.db.prepare(`
+        SELECT id, resident_id, conversation_id, user_message_id, status
+        FROM conversation_turns WHERE id = :turn_id
+      `).get({ ':turn_id': turnId });
+      if (!sourceConversation || sourceConversation.kind !== 'autonomy' ||
+          sourceConversation.resident_id !== residentId ||
+          !sourceMessage || sourceMessage.conversation_id !== sourceConversationId ||
+          sourceMessage.role !== 'user' ||
+          !originTurn || originTurn.resident_id !== residentId ||
+          originTurn.conversation_id !== sourceConversationId ||
+          originTurn.user_message_id !== sourceMessageId) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      const existingOrigin = this.db.prepare(`
+        SELECT conversation_id, creator_resident_id, payload_hash, invitation_ids_json
+        FROM house_room_conversation_origins
+        WHERE originating_turn_id = :turn_id AND originating_call_id = :call_id
+      `).get({ ':turn_id': turnId, ':call_id': callId });
+      if (existingOrigin) {
+        if (existingOrigin.conversation_id !== conversationId ||
+            existingOrigin.creator_resident_id !== residentId ||
+            existingOrigin.payload_hash !== payloadHash) {
+          throw new Error('This autonomy tool call already created a different room discussion');
+        }
+        const existingConversation = this.getConversation(conversationId);
+        if (!existingConversation) throw new Error('The room discussion created by this tool call no longer exists');
+        const originalInvitations = JSON.parse(existingOrigin.invitation_ids_json);
+        const participants = this.getConversationParticipants(conversationId);
+        const invitations = originalInvitations.map(original => {
+          const participant = this.db.prepare(`
+            SELECT status, invitation_id FROM house_conversation_participants
+            WHERE conversation_id = :conversation_id
+              AND participant_kind = 'resident' AND participant_id = :resident_id
+          `).get({
+            ':conversation_id': conversationId,
+            ':resident_id': original.resident_id,
+          });
+          return {
+            invitation_id: original.invitation_id,
+            resident_id: original.resident_id,
+            status: participant?.invitation_id === original.invitation_id
+              ? participant.status : 'superseded',
+          };
+        });
+        const result = {
+          created: false, conversation: existingConversation,
+          participants, invitations,
+        };
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return result;
+      }
+      if (originTurn.status !== 'running') {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+      if (this.db.prepare('SELECT 1 FROM conversations WHERE id = :id').get({ ':id': conversationId })) {
+        throw new Error('The deterministic room discussion ID is already occupied');
+      }
+
+      const invitees = canonicalInviteeIds.map(inviteeId => {
+        const invitee = this.getResident(inviteeId);
+        if (inviteeId === residentId || !invitee ||
+            (invitee.status && invitee.status !== 'active') ||
+            !this.isRoomAccessibleToActor(roomId, 'resident', inviteeId)) {
+          return null;
+        }
+        return invitee;
+      });
+      if (invitees.some(item => !item)) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
+
+      const isPrimary = !this.db.prepare(`
+        SELECT 1 FROM conversations
+        WHERE room_id = :room_id AND kind = 'chat' AND is_primary = 1 AND archived_at IS NULL
+      `).get({ ':room_id': roomId });
+      this.db.prepare(`
+        INSERT INTO conversations
+          (id, resident_id, room_id, summary, kind, created_by_user_id, title, is_primary,
+            created_at, updated_at)
+        VALUES (:id, :resident_id, :room_id, :summary, 'chat', NULL, :title, :is_primary,
+          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': conversationId,
+        ':resident_id': residentId,
+        ':room_id': roomId,
+        ':summary': summary.trim() || null,
+        ':title': title.trim(),
+        ':is_primary': isPrimary ? 1 : 0,
+      });
+
+      this.db.prepare(`
+        INSERT INTO house_conversation_participants
+          (conversation_id, participant_kind, participant_id, role, status)
+        VALUES (:conversation_id, 'resident', :resident_id, 'owner', 'accepted')
+      `).run({ ':conversation_id': conversationId, ':resident_id': residentId });
+
+      const insertInvitee = this.db.prepare(`
+        INSERT INTO house_conversation_participants
+          (conversation_id, participant_kind, participant_id, role, status,
+            invited_by_resident_id, invitation_id)
+        VALUES (:conversation_id, 'resident', :resident_id, 'member', 'pending',
+          :inviter_id, :invitation_id)
+      `);
+      const insertInvitationEvent = this.db.prepare(`
+        INSERT INTO house_room_conversation_participant_events
+          (id, room_id, conversation_id, invitation_id, event_type,
+            actor_kind, actor_id, subject_kind, subject_id)
+        VALUES (:id, :room_id, :conversation_id, :invitation_id, 'invitation_created',
+          'resident', :actor_id, 'resident', :subject_id)
+      `);
+      const invitations = canonicalInviteeIds.map(inviteeId => {
+        const invitationId = createId();
+        insertInvitee.run({
+          ':conversation_id': conversationId,
+          ':resident_id': inviteeId,
+          ':inviter_id': residentId,
+          ':invitation_id': invitationId,
+        });
+        insertInvitationEvent.run({
+          ':id': createId(),
+          ':room_id': roomId,
+          ':conversation_id': conversationId,
+          ':invitation_id': invitationId,
+          ':actor_id': residentId,
+          ':subject_id': inviteeId,
+        });
+        return { invitation_id: invitationId, resident_id: inviteeId, status: 'pending' };
+      });
+
+      this.db.prepare(`
+        INSERT INTO house_room_conversation_origins
+          (conversation_id, room_id, creator_resident_id, originating_turn_id,
+            originating_call_id, source_conversation_id, source_message_id,
+            source_work_item_id, source_work_item_type, trigger_type,
+            invitation_ids_json, payload_hash)
+        VALUES (:conversation_id, :room_id, :creator_resident_id, :turn_id,
+            :call_id, :source_conversation_id, :source_message_id,
+            :source_work_item_id, :source_work_item_type, 'autonomy_opportunity',
+            :invitation_ids_json, :payload_hash)
+      `).run({
+        ':conversation_id': conversationId,
+        ':room_id': roomId,
+        ':creator_resident_id': residentId,
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':source_conversation_id': sourceConversationId,
+        ':source_message_id': sourceMessageId,
+        ':source_work_item_id': sourceWorkItemId,
+        ':source_work_item_type': sourceWorkItemType,
+        ':invitation_ids_json': JSON.stringify(invitations.map(item => ({
+          invitation_id: item.invitation_id, resident_id: item.resident_id,
+        }))),
+        ':payload_hash': payloadHash,
+      });
+
+      // Starting a discussion is an explicit decision to keep it on the
+      // creator's own attention agenda. Invitees make a separate follow choice
+      // after accepting; acceptance alone does not opt them into future pings.
+      this.db.prepare(`
+        INSERT INTO house_room_conversation_follows
+          (id, resident_id, conversation_id, after_sequence)
+        VALUES (:id, :resident_id, :conversation_id, 0)
+      `).run({
+        ':id': createId(), ':resident_id': residentId, ':conversation_id': conversationId,
+      });
+
+      const conversation = this.getConversation(conversationId);
+      const participants = this.getConversationParticipants(conversationId);
+      this.db.exec('COMMIT');
+      transactionOpen = false;
+      return { created: true, conversation, participants, invitations };
+    } catch (error) {
+      if (transactionOpen) this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listResidentRoomConversationFollows(residentId, options = {}) {
     const resident = this.getResident(residentId);
     if (!resident || (resident.status && resident.status !== 'active') ||
