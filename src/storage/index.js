@@ -5201,6 +5201,274 @@ export class DatabaseStorage {
       latest_cursor: row.latest_cursor === null ? 0 : Number(row.latest_cursor) };
   }
 
+  #mapRoleStewardDecision(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      role_id: row.role_id,
+      issue_id: row.issue_id,
+      issue_revision: Number(row.issue_revision),
+      source_event_ids: JSON.parse(row.source_event_ids_json),
+      decision: row.decision,
+      rationale: row.rationale,
+      authority_basis: row.authority_basis,
+      planned_action: row.planned_action,
+      review_checkpoint_cursor: Number(row.review_checkpoint_cursor),
+      review_checkpoint_revision: Number(row.review_checkpoint_revision),
+      verification_status: row.verification_status,
+      verification_summary: row.verification_summary || null,
+      verification_event_ids: JSON.parse(row.verification_event_ids_json),
+      originating_turn_id: row.originating_turn_id,
+      originating_call_id: row.originating_call_id,
+      created_by_resident_id: row.created_by_resident_id || null,
+      created_at: row.created_at,
+    };
+  }
+
+  getRoleStewardDecisionByInvocation(roleId, turnId, callId) {
+    if (![roleId, turnId, callId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_decisions
+      WHERE role_id = :role_id
+        AND originating_turn_id = :turn_id
+        AND originating_call_id = :call_id
+    `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
+    return this.#mapRoleStewardDecision(row);
+  }
+
+  listRoleStewardDecisions(roleId, { limit = 20, offset = 0, issueId = null } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 ||
+        (issueId !== null && (typeof issueId !== 'string' || !issueId.trim()))) {
+      throw new TypeError('Steward decision pagination or issue filter is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT * FROM house_role_steward_decisions
+      WHERE role_id = :role_id
+        AND (:issue_id IS NULL OR issue_id = :issue_id)
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':role_id': roleId,
+      ':issue_id': issueId,
+      ':limit': limit,
+      ':offset': offset,
+    });
+    return rows.map(row => this.#mapRoleStewardDecision(row));
+  }
+
+  recordRoleStewardDecision(roleId, residentId, input = {}) {
+    const issueId = typeof input.issue_id === 'string' ? input.issue_id.trim() : '';
+    const issueRevision = input.issue_revision;
+    const decision = input.decision;
+    const rationale = typeof input.rationale === 'string' ? input.rationale.trim() : '';
+    const authorityBasis = typeof input.authority_basis === 'string' ? input.authority_basis.trim() : '';
+    const plannedAction = typeof input.planned_action === 'string' ? input.planned_action.trim() : '';
+    const sourceEventIds = input.source_event_ids;
+    const turnId = input.turn_id;
+    const callId = input.call_id;
+    const allowedDecisions = new Set([
+      'continue_investigation', 'maintain_safe_hold',
+      'request_doctor_review', 'no_action',
+    ]);
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim() ||
+        !issueId || issueId.length > 240 ||
+        !Number.isSafeInteger(issueRevision) || issueRevision < 1 ||
+        !allowedDecisions.has(decision) ||
+        !rationale || rationale.length > 2000 ||
+        !authorityBasis || authorityBasis.length > 1000 ||
+        !plannedAction || plannedAction.length > 1200 ||
+        !Array.isArray(sourceEventIds) || sourceEventIds.length < 1 ||
+        sourceEventIds.length > 8 ||
+        sourceEventIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 200) ||
+        new Set(sourceEventIds).size !== sourceEventIds.length ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
+      throw Object.assign(new TypeError('A complete, bounded Steward decision with exact House turn/call provenance is required'), {
+        code: 'INVALID_STEWARD_DECISION',
+      });
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.getRole(roleId);
+      if (!role || role.status !== 'active' ||
+          !['steward', 'house-steward'].includes(role.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
+      }
+      if (role.current_assignment?.resident_id !== residentId) {
+        throw Object.assign(new Error('Only the current Steward may record a role decision'), { code: 'STEWARD_HOLDER_REQUIRED' });
+      }
+      const resident = this.getResident(residentId);
+      if (!resident || resident.status !== 'active') {
+        throw Object.assign(new Error('An active Steward resident is required'), { code: 'STEWARD_HOLDER_REQUIRED' });
+      }
+
+      // A response-lost retry of the exact committed turn/call is a no-op,
+      // even if the issue has since advanced or its old source events expired.
+      const existingRow = this.db.prepare(`
+        SELECT * FROM house_role_steward_decisions
+        WHERE role_id = :role_id
+          AND originating_turn_id = :turn_id
+          AND originating_call_id = :call_id
+      `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
+      if (existingRow) {
+        const existing = this.#mapRoleStewardDecision(existingRow);
+        const sameSources = existing.source_event_ids.length === sourceEventIds.length &&
+          existing.source_event_ids.every(id => sourceEventIds.includes(id));
+        const samePayload =
+          existing.created_by_resident_id === residentId &&
+          existing.issue_id === issueId &&
+          existing.issue_revision === issueRevision &&
+          sameSources &&
+          existing.decision === decision &&
+          existing.rationale === rationale &&
+          existing.authority_basis === authorityBasis &&
+          existing.planned_action === plannedAction;
+        if (!samePayload) {
+          throw Object.assign(new Error('This Steward turn/call identity already records a different decision'), {
+            code: 'STEWARD_DECISION_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...existing, duplicate: true };
+      }
+
+      const checkpoint = this.getRoleReviewCheckpoint(roleId);
+      if (checkpoint.reviewed_through_cursor < 1 || checkpoint.revision < 1) {
+        throw Object.assign(new Error('The issue must be reviewed before the Steward can record a decision'), {
+          code: 'STEWARD_REVIEW_REQUIRED',
+        });
+      }
+
+      const sourceRows = this.db.prepare(`
+        SELECT cursor, event_id, event_scope, event_type, payload
+        FROM house_runtime_events
+        WHERE event_id IN (${sourceEventIds.map(() => '?').join(',')})
+        ORDER BY cursor ASC
+      `).all(...sourceEventIds);
+      if (sourceRows.length !== sourceEventIds.length) {
+        throw Object.assign(new Error('One or more cited canonical issue events are no longer available'), {
+          code: 'STEWARD_DECISION_EVIDENCE_MISSING',
+        });
+      }
+      const sourceEvents = sourceRows.map(row => ({
+        cursor: Number(row.cursor),
+        event_id: row.event_id,
+        event_scope: row.event_scope,
+        event_type: row.event_type,
+        payload: JSON.parse(row.payload),
+      }));
+      if (sourceEvents.some(event =>
+        event.event_scope !== 'runtime' ||
+        !['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(event.event_type) ||
+        event.payload?.type !== event.event_type ||
+        event.payload?.event_id !== event.event_id ||
+        event.payload?.data?.issue?.issue_id !== issueId ||
+        !Number.isSafeInteger(Number(event.payload?.data?.issue?.revision)) ||
+        event.cursor > checkpoint.reviewed_through_cursor
+      )) {
+        throw Object.assign(new Error('Decision evidence must cite only reviewed canonical transitions for this issue'), {
+          code: 'STEWARD_DECISION_EVIDENCE_INVALID',
+        });
+      }
+
+      const latestIssueRow = this.db.prepare(`
+        SELECT cursor, event_id, payload
+        FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+          AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+        ORDER BY cursor DESC
+        LIMIT 1
+      `).get({ ':issue_id': issueId });
+      const latestIssueEvent = latestIssueRow ? JSON.parse(latestIssueRow.payload) : null;
+      const sourceIdsInJournalOrder = sourceEvents.map(event => event.event_id);
+      if (!latestIssueRow ||
+          Number(latestIssueRow.cursor) > checkpoint.reviewed_through_cursor ||
+          !sourceIdsInJournalOrder.includes(latestIssueRow.event_id) ||
+          Number(latestIssueEvent?.data?.issue?.revision) !== issueRevision) {
+        throw Object.assign(new Error('The current issue transition has not been reviewed; refresh the briefing before recording a decision'), {
+          code: 'STEWARD_REVIEW_REQUIRED',
+        });
+      }
+
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_steward_decisions (
+          id, role_id, issue_id, issue_revision, source_event_ids_json,
+          decision, rationale, authority_basis, planned_action,
+          review_checkpoint_cursor, review_checkpoint_revision,
+          verification_status, originating_turn_id, originating_call_id,
+          created_by_resident_id, created_at
+        ) VALUES (
+          :id, :role_id, :issue_id, :issue_revision, :source_event_ids_json,
+          :decision, :rationale, :authority_basis, :planned_action,
+          :review_checkpoint_cursor, :review_checkpoint_revision,
+          'not_started', :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':role_id': roleId,
+        ':issue_id': issueId,
+        ':issue_revision': issueRevision,
+        ':source_event_ids_json': JSON.stringify(sourceIdsInJournalOrder),
+        ':decision': decision,
+        ':rationale': rationale,
+        ':authority_basis': authorityBasis,
+        ':planned_action': plannedAction,
+        ':review_checkpoint_cursor': checkpoint.reviewed_through_cursor,
+        ':review_checkpoint_revision': checkpoint.revision,
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':resident_id': residentId,
+      });
+      const row = this.db.prepare('SELECT * FROM house_role_steward_decisions WHERE id = :id')
+        .get({ ':id': id });
+      const saved = this.#mapRoleStewardDecision(row);
+      this.db.exec('COMMIT');
+      return { ...saved, duplicate: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  getLatestHouseIssueTransition(issueId) {
+    if (typeof issueId !== 'string' || !issueId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT cursor, event_id, event_type, payload
+      FROM house_runtime_events
+      WHERE event_scope = 'runtime'
+        AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+        AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+      ORDER BY cursor DESC
+      LIMIT 1
+    `).get({ ':issue_id': issueId });
+    if (!row) return null;
+    let event;
+    try {
+      event = JSON.parse(row.payload);
+    } catch {
+      return null;
+    }
+    if (event?.event_id !== row.event_id || event?.type !== row.event_type ||
+        event?.data?.issue?.issue_id !== issueId) return null;
+    const revision = Number(event.data.issue.revision);
+    if (!Number.isSafeInteger(revision) || revision < 1) return null;
+    return {
+      cursor: Number(row.cursor),
+      event_id: row.event_id,
+      event_type: row.event_type,
+      issue_revision: revision,
+      occurred_at: event.timestamp || null,
+    };
+  }
+
   getRoleReviewCheckpoint(roleId) {
     if (typeof roleId !== 'string' || !roleId.trim()) return null;
     const row = this.db.prepare(

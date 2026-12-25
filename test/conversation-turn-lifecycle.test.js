@@ -1135,6 +1135,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // the append-only chunk table does not exist. Rewind later migrations first
   // so initialization replays the complete forward chain.
   // Rewind the current resident discussion and follow schemas before earlier fixtures.
+  const stewardDecisionMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.60.0'
+  );
+  storage.getDatabase().exec(stewardDecisionMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.60.0');
   const roleReviewCheckpointMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.59.0'
   );

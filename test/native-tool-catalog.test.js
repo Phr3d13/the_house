@@ -283,16 +283,21 @@ test('Steward briefing is discoverable only with an active appointment and expli
   const definition = executor.getNativeToolDefinitions(residentId, ['house_steward'])
     .find(item => item.function.name === 'house_steward');
   assert.ok(definition);
-  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review']);
+  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review', 'record_decision']);
   assert.equal(definition.function.parameters.properties.reviewed_event_ids.maxItems, 100);
   assert.match(definition.function.description, /private autonomy work turn/);
   assert.match(definition.function.description, /complete_review/);
+  assert.match(definition.function.description, /record_decision/);
+  assert.match(definition.function.description, /does not execute the planned action/i);
   assert.match(definition.function.description, /no repair, recovery, scheduling, or permission authority/);
   assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'house_mutation');
   assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'overview' }), true);
   assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'complete_review' }), false);
+  assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'record_decision' }), false);
   assert.equal(isMutatingResidentCapabilityInvocation('house_steward', { action: 'overview' }), false);
   assert.equal(isMutatingResidentCapabilityInvocation('house_steward', { action: 'complete_review' }), true);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_steward', { action: 'record_decision' }), true);
+  assert.equal(definition.function.parameters.properties.source_event_ids.maxItems, 8);
   assert.equal(classifyCapabilityRecoveryAttempt({
     capability: 'house_steward',
     arguments: { action: 'overview' },

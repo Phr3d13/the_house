@@ -119,6 +119,51 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
   }
 
+  if (call.capability === 'house_steward' && args.action === 'record_decision') {
+    if (typeof args.role_id !== 'string' || !args.role_id.trim() ||
+        typeof turn?.id !== 'string' || !turn.id.trim() ||
+        typeof call.call_id !== 'string' || !call.call_id.trim() ||
+        typeof storage.getRoleStewardDecisionByInvocation !== 'function') {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let decision;
+    try {
+      decision = storage.getRoleStewardDecisionByInvocation(
+        args.role_id, turn.id, call.call_id,
+      );
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (!decision) {
+      // The unique (role, turn, call) receipt is written in the same SQLite
+      // transaction as the decision. A successful lookup with no row proves
+      // this exact write did not commit; it does not authorize replay of any
+      // other operation from the original turn.
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+    }
+    const expected = {
+      issue_id: args.issue_id,
+      issue_revision: args.issue_revision,
+      source_event_ids: [...(Array.isArray(args.source_event_ids) ? args.source_event_ids : [])].sort(),
+      decision: args.decision,
+      rationale: typeof args.rationale === 'string' ? args.rationale.trim() : args.rationale,
+      authority_basis: typeof args.authority_basis === 'string' ? args.authority_basis.trim() : args.authority_basis,
+      planned_action: typeof args.planned_action === 'string' ? args.planned_action.trim() : args.planned_action,
+    };
+    const actual = {
+      issue_id: decision.issue_id,
+      issue_revision: decision.issue_revision,
+      source_event_ids: [...decision.source_event_ids].sort(),
+      decision: decision.decision,
+      rationale: decision.rationale,
+      authority_basis: decision.authority_basis,
+      planned_action: decision.planned_action,
+    };
+    return sameTopLevelRecord(expected, actual)
+      ? RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED
+      : RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+  }
+
   if (call.capability === 'house_manage_intention') {
     if (!['create', 'update', 'complete', 'abandon'].includes(args.action)) return null;
     const lifecycle = getResidentLifecycle(storage, turn.resident_id);

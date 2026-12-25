@@ -122,7 +122,7 @@ test('portable package scan returns the existing destination-aware preview witho
   assert.equal(result.success, true);
   assert.equal(result.data.source_file_name, 'portable-residents.house.zip');
   assert.equal(result.data.source_package_sha256, packageSha256);
-  assert.equal(result.data.source_schema_version, '1.59.0');
+  assert.equal(result.data.source_schema_version, '1.60.0');
   assert.equal(result.data.source_artifact_id.length > 0, true);
   assert.equal(result.data.import_compatibility.supported, true);
   assert.equal(result.data.resident_count, 1);
@@ -143,7 +143,7 @@ test('portable package import delegates to the transactional importer and keeps 
   assert.equal(result.success, true);
   assert.equal(result.data.imported.length, 1);
   assert.equal(result.data.source_package_sha256, packageSha256);
-  assert.equal(result.data.source_schema_version, '1.59.0');
+  assert.equal(result.data.source_schema_version, '1.60.0');
 
   const residentId = result.data.identity_map['portable-resident-a'];
   assert.ok(residentId);

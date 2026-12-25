@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.59.0';
+export const SCHEMA_VERSION = '1.60.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2527,6 +2527,59 @@ export const DATABASE_MIGRATIONS = [
     down: `
       DROP INDEX IF EXISTS idx_role_review_checkpoint_updated;
       DROP TABLE IF EXISTS house_role_review_checkpoints;
+    `,
+  },
+  {
+    version: '1.60.0',
+    transactional: true,
+    up: `
+      -- Institutional Steward decisions are role-owned audit records. They
+      -- reference the canonical issue journal and the reviewed-through state;
+      -- they do not duplicate incident state or grant operational authority.
+      CREATE TABLE house_role_steward_decisions (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        source_event_ids_json TEXT NOT NULL
+          CHECK(json_valid(source_event_ids_json) AND
+            json_type(source_event_ids_json) = 'array' AND
+            json_array_length(source_event_ids_json) BETWEEN 1 AND 8),
+        decision TEXT NOT NULL CHECK(decision IN (
+          'continue_investigation',
+          'maintain_safe_hold',
+          'request_doctor_review',
+          'no_action'
+        )),
+        rationale TEXT NOT NULL CHECK(length(trim(rationale)) BETWEEN 1 AND 2000),
+        authority_basis TEXT NOT NULL CHECK(length(trim(authority_basis)) BETWEEN 1 AND 1000),
+        planned_action TEXT NOT NULL CHECK(length(trim(planned_action)) BETWEEN 1 AND 1200),
+        review_checkpoint_cursor INTEGER NOT NULL CHECK(review_checkpoint_cursor >= 1),
+        review_checkpoint_revision INTEGER NOT NULL CHECK(review_checkpoint_revision >= 1),
+        verification_status TEXT NOT NULL DEFAULT 'not_started'
+          CHECK(verification_status IN ('not_started','pending','verified','failed','inconclusive')),
+        verification_summary TEXT,
+        verification_event_ids_json TEXT NOT NULL DEFAULT '[]'
+          CHECK(json_valid(verification_event_ids_json) AND
+            json_type(verification_event_ids_json) = 'array' AND
+            json_array_length(verification_event_ids_json) <= 8),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_decisions_recent
+        ON house_role_steward_decisions(role_id, created_at DESC, id DESC);
+      CREATE INDEX idx_role_steward_decisions_issue
+        ON house_role_steward_decisions(role_id, issue_id, issue_revision DESC, created_at DESC);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_role_steward_decisions_issue;
+      DROP INDEX IF EXISTS idx_role_steward_decisions_recent;
+      DROP TABLE IF EXISTS house_role_steward_decisions;
     `,
   },
 ];
