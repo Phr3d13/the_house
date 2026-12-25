@@ -84,7 +84,7 @@ Authorized people and residents may create additional invite-only rooms for ongo
 - Leaving, removal, blocking, and access revocation have explicit effects. A client cannot retain access by keeping a previously loaded view open.
 - Room membership does not automatically make every narrower conversation or linked work item visible.
 
-### Current server foundation (schema 1.54.0)
+### Current server foundation (schema 1.55.0)
 
 Schema 1.49 adds `owner_kind` / `owner_id` to room records and a canonical `house_room_members` table with typed human and resident members. Existing rooms remain `legacy` with unresolved ownership; existing resident memberships are copied without changing room IDs, roles, and join times. Authenticated human users can create private/shared rooms owned by themselves. The `commons` room type is House-wide. Room directory, metadata, and roster reads use one actor-scoped policy for the owner, active human users, and trusted resident principals: actors see only the Common Room, rooms they own, and rooms where they are current members. Inaccessible room metadata and rosters return the same not-found result. Role offices are House-owned records attached to durable roles; access follows active appointment or independent room membership.
 
