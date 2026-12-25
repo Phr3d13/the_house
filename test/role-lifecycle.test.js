@@ -740,6 +740,12 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.throws(
     () => server.storage.db.prepare(
+      'UPDATE house_role_steward_follow_through_events SET status = ? WHERE follow_through_id = ?',
+    ).run('forged', durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
       'DELETE FROM house_role_steward_follow_through_events WHERE follow_through_id = ?',
     ).run(durableFollowThroughReceipt.id),
     /immutable/,
