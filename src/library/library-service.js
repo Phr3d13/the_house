@@ -405,33 +405,38 @@ export class LibraryService {
   }
 
   getReaderProgress(residentId, itemId) {
-    return this.storage.getLibraryReadingProgress(residentId, itemId);
+    const source = this.#configuredSource();
+    return this.storage.getLibraryReadingProgress(residentId, itemId, source.root_path);
   }
 
   saveReaderProgress(residentId, itemId, position) {
     return this.storage.setLibraryReadingProgress({
-      resident_id: residentId, item_id: itemId, position,
+      resident_id: residentId, item_id: itemId, source_root: this.#configuredSource().root_path, position,
     });
   }
 
   listReaderProgress(residentId, { limit = 50, offset = 0 } = {}) {
-    return this.storage.listLibraryReadingProgress(residentId, { limit, offset });
+    return this.storage.listLibraryReadingProgress(residentId, {
+      source_root: this.#configuredSource().root_path, limit, offset,
+    });
   }
 
   listReaderBookmarks(residentId, { itemId = null, limit = 50, offset = 0 } = {}) {
     return this.storage.listLibraryBookmarks(residentId, {
-      item_id: itemId, limit, offset,
+      source_root: this.#configuredSource().root_path, item_id: itemId, limit, offset,
     });
   }
 
   saveReaderBookmark(residentId, itemId, position, label = '') {
     return this.storage.saveLibraryBookmark({
-      resident_id: residentId, item_id: itemId, position, label,
+      resident_id: residentId, item_id: itemId, source_root: this.#configuredSource().root_path, position, label,
     });
   }
 
   deleteReaderBookmark(residentId, bookmarkId) {
-    return this.storage.deleteLibraryBookmark(residentId, bookmarkId);
+    return this.storage.deleteLibraryBookmark(
+      residentId, bookmarkId, this.#configuredSource().root_path,
+    );
   }
 
   inspectCatalogItem(itemId) {
