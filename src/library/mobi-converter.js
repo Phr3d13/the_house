@@ -242,8 +242,15 @@ export class MobiConverter {
       const finalOutputPath = path.join(this.cacheDirectory, cacheKey + '.epub');
       const indexPath = path.join(this.cacheDirectory, sourceFingerprint + '.json');
       const temporaryIndexPath = path.join(temporaryDirectory, 'index.json');
-      await fs.rm(finalOutputPath, { force: true });
-      await fs.rename(outputPath, finalOutputPath);
+      try {
+        // POSIX rename replaces atomically; Windows may require removing the
+        // previous cache entry first.
+        await fs.rename(outputPath, finalOutputPath);
+      } catch (error) {
+        if (!['EEXIST', 'EPERM'].includes(error?.code)) throw error;
+        await fs.rm(finalOutputPath, { force: true });
+        await fs.rename(outputPath, finalOutputPath);
+      }
       await fs.writeFile(temporaryIndexPath, JSON.stringify({
         source_fingerprint: sourceFingerprint,
         tool_version: status.version,
