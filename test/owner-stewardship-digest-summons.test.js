@@ -44,6 +44,15 @@ function createUser(server, loginName) {
   return { user, key: credential.key };
 }
 
+function createResident(server, name) {
+  return server.storage.createResident({
+    id: randomUUID(),
+    name,
+    system_prompt: 'Test-only Steward role resident.',
+    state: {},
+  });
+}
+
 function issueEvent(issueId, revision, eventType, overrides = {}) {
   const timestamp = `2026-12-25T12:0${revision}:00.000Z`;
   return {
@@ -104,6 +113,34 @@ test('owner stewardship inbox deduplicates canonical issues and preserves owner 
   assert.equal(afterUpdate.summons[0].issue_revision, 2);
   assert.equal(storage.listHouseOwnerSummonEvents(summonId).length, 2);
 
+  const steward = createResident(server, 'Digest Steward');
+  const stewardRole = storage.createRole({
+    slug: 'house-steward',
+    name: 'House Steward',
+    charter: 'Owns House operational review and decisions.',
+  });
+  storage.assignResidentToRole(stewardRole.id, steward.id, 'house-owner');
+  const latestTransition = storage.getLatestHouseIssueTransition('health:storage');
+  const checkpoint = storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
+    reviewed_through_cursor: latestTransition.cursor,
+    reviewed_through_event_id: latestTransition.event_id,
+    expected_revision: 0,
+    reviewed_event_ids: [opened.event_id, 'owner-stewardship:health:storage:2'],
+  });
+  assert.equal(checkpoint.advanced, true);
+  const decision = storage.recordRoleStewardDecision(stewardRole.id, steward.id, {
+    issue_id: 'health:storage',
+    issue_revision: 2,
+    source_event_ids: ['owner-stewardship:health:storage:2'],
+    decision: 'maintain_safe_hold',
+    rationale: 'The evidence still supports preserving the current safe boundary.',
+    authority_basis: 'The Steward charter permits maintaining a safe hold while owner intervention is pending.',
+    planned_action: 'Keep the existing containment in place and await the owner decision.',
+    turn_id: 'owner-digest-test-turn',
+    call_id: 'owner-digest-test-call',
+  });
+  assert.equal(decision.duplicate, false);
+
   const ownerSummons = await request(baseUrl, 'owner/summons');
   assert.equal(ownerSummons.status, 200);
   assert.equal(ownerSummons.body.success, true);
@@ -114,6 +151,10 @@ test('owner stewardship inbox deduplicates canonical issues and preserves owner 
   assert.equal(digest.body.success, true);
   assert.equal(digest.body.data.summons.open.length, 1);
   assert.equal(digest.body.data.operational.history_complete, true);
+  assert.equal(digest.body.data.stewardship.role.id, stewardRole.id);
+  assert.equal(digest.body.data.stewardship.role.holder_name, 'Digest Steward');
+  assert.equal(digest.body.data.stewardship.decisions.length, 1);
+  assert.equal(digest.body.data.stewardship.decisions[0].id, decision.id);
   assert.equal(JSON.stringify(digest.body).includes('private_sentinel'), false);
   assert.equal(JSON.stringify(digest.body).includes('do-not-leak-either'), false);
 
