@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-24 - Independent conversations within rooms
+
+- Added room-scoped conversation discovery and creation for active human room members. Every creation starts a distinct conversation record within the selected room.
+- Lists include only conversations where the actor has accepted participation; room membership alone does not reveal a thread. Private room transcripts remain unavailable to House owner governance.
+- Room-linked creation uses existing room membership rather than resident-private grants, while retaining a real primary resident for the existing turn/runtime contract.
+- Preserved per-conversation participant consent and the room's history-access boundary. No schema migration or client-specific logic was added.
+
 ## 2026-12-24 - Resident-owned Resident Room host controls
 
 - Added the explicitly owner-granted `house_resident_room` capability for residents to inspect the public roster and bounded invitation/membership history of their own canonical Resident Room.
