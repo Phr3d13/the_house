@@ -1377,6 +1377,268 @@ export class DatabaseStorage {
     }
   }
 
+
+  // ==================== Owner-supplied House Library Catalog ====================
+
+  getLibrarySource() {
+    return this.db.prepare(
+      "SELECT id, root_path, configured_by_id, datetime(created_at) AS created_at, datetime(updated_at) AS updated_at FROM house_library_sources WHERE id = 'primary'",
+    ).get() || null;
+  }
+
+  setLibrarySource({ root_path: rootPath, configured_by_id: configuredById = 'house-owner' } = {}) {
+    if (typeof rootPath !== 'string' || !rootPath.trim() || rootPath.length > 4096) {
+      throw new TypeError('A canonical Library root path is required');
+    }
+    if (typeof configuredById !== 'string' || !configuredById.trim() || configuredById.length > 200) {
+      throw new TypeError('A Library configuration actor is required');
+    }
+    this.db.prepare(`
+      INSERT INTO house_library_sources (id, root_path, configured_by_id, created_at, updated_at)
+      VALUES ('primary', :root_path, :configured_by_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      ON CONFLICT(id) DO UPDATE SET
+        root_path = excluded.root_path,
+        configured_by_id = excluded.configured_by_id,
+        updated_at = CURRENT_TIMESTAMP
+    `).run({ ':root_path': rootPath, ':configured_by_id': configuredById });
+    return this.getLibrarySource();
+  }
+
+  getLibraryScan(scanId) {
+    const row = this.db.prepare(
+      'SELECT id, source_root, status, started_at, completed_at, item_count, summary_json, error, datetime(created_at) AS created_at FROM house_library_scans WHERE id = :id',
+    ).get({ ':id': scanId });
+    if (!row) return null;
+    return { ...row, summary: JSON.parse(row.summary_json), summary_json: undefined };
+  }
+
+  recordLibraryScan({
+    id,
+    source_root: sourceRoot,
+    status,
+    started_at: startedAt,
+    completed_at: completedAt,
+    items = [],
+    summary = {},
+    error = null,
+  } = {}) {
+    if (typeof id !== 'string' || !id.trim() || id.length > 100 ||
+        typeof sourceRoot !== 'string' || !sourceRoot.trim() || sourceRoot.length > 4096 ||
+        !['completed', 'failed'].includes(status) ||
+        typeof startedAt !== 'string' || !startedAt.trim() ||
+        typeof completedAt !== 'string' || !completedAt.trim() ||
+        !Array.isArray(items) || items.length > 50_000 ||
+        !summary || typeof summary !== 'object' || Array.isArray(summary)) {
+      throw new TypeError('Library scan record is invalid');
+    }
+    const summaryJson = JSON.stringify(summary);
+    if (summaryJson.length > 8000) throw new RangeError('Library scan summary is too large');
+    if (error !== null && (typeof error !== 'string' || error.length > 1000)) {
+      throw new TypeError('Library scan error must be at most 1000 characters');
+    }
+    if (status === 'failed' && items.length !== 0) {
+      throw new TypeError('A failed Library scan cannot publish a partial catalog');
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`
+        INSERT INTO house_library_scans (
+          id, source_root, status, started_at, completed_at, item_count,
+          summary_json, error
+        ) VALUES (
+          :id, :source_root, :status, :started_at, :completed_at, :item_count,
+          :summary_json, :error
+        )
+      `).run({
+        ':id': id,
+        ':source_root': sourceRoot,
+        ':status': status,
+        ':started_at': startedAt,
+        ':completed_at': completedAt,
+        ':item_count': items.length,
+        ':summary_json': summaryJson,
+        ':error': error,
+      });
+
+      if (status === 'completed') {
+        for (const item of items) {
+          const relativePath = item?.source_relative_path;
+          const segments = typeof relativePath === 'string' ? relativePath.split('/') : [];
+          if (typeof relativePath !== 'string' || !relativePath || relativePath.length > 1024 ||
+              relativePath.startsWith('/') || relativePath.includes('\\') ||
+              segments.some(segment => !segment || segment === '.' || segment === '..') ||
+              typeof item.source_fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(item.source_fingerprint) ||
+              !['epub', 'txt', 'mobi'].includes(item.format) ||
+              !Number.isSafeInteger(item.size_bytes) || item.size_bytes < 0 ||
+              typeof item.modified_at !== 'string' || !item.modified_at.trim() ||
+              typeof item.title !== 'string' || !item.title.trim() || item.title.length > 500) {
+            throw new TypeError('Library catalog item is invalid');
+          }
+          const existing = this.db.prepare(
+            'SELECT id, source_fingerprint, metadata_origin FROM house_library_items WHERE source_root = :source_root AND source_relative_path = :relative_path',
+          ).get({ ':source_root': sourceRoot, ':relative_path': relativePath });
+          const conversionStatus = item.format === 'mobi' ? 'pending' : 'not_required';
+          if (!existing) {
+            this.db.prepare(`
+              INSERT INTO house_library_items (
+                id, source_root, source_relative_path, source_fingerprint, format,
+                size_bytes, source_modified_at, title, metadata_origin,
+                availability, conversion_status, last_seen_scan_id,
+                first_seen_at, last_seen_at, updated_at
+              ) VALUES (
+                :id, :source_root, :relative_path, :fingerprint, :format,
+                :size_bytes, :modified_at, :title, 'filename',
+                'present', :conversion_status, :scan_id,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              )
+            `).run({
+              ':id': createId(),
+              ':source_root': sourceRoot,
+              ':relative_path': relativePath,
+              ':fingerprint': item.source_fingerprint,
+              ':format': item.format,
+              ':size_bytes': item.size_bytes,
+              ':modified_at': item.modified_at,
+              ':title': item.title,
+              ':conversion_status': conversionStatus,
+              ':scan_id': id,
+            });
+            continue;
+          }
+
+          const changed = existing.source_fingerprint !== item.source_fingerprint;
+          this.db.prepare(`
+            UPDATE house_library_items SET
+              source_fingerprint = :fingerprint,
+              format = :format,
+              size_bytes = :size_bytes,
+              source_modified_at = :modified_at,
+              title = CASE WHEN metadata_origin = 'owner' THEN title ELSE :title END,
+              availability = 'present',
+              conversion_status = CASE WHEN :changed = 1 THEN :conversion_status ELSE conversion_status END,
+              last_seen_scan_id = :scan_id,
+              last_seen_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+            WHERE id = :id
+          `).run({
+            ':id': existing.id,
+            ':fingerprint': item.source_fingerprint,
+            ':format': item.format,
+            ':size_bytes': item.size_bytes,
+            ':modified_at': item.modified_at,
+            ':title': item.title,
+            ':changed': changed ? 1 : 0,
+            ':conversion_status': conversionStatus,
+            ':scan_id': id,
+          });
+        }
+
+        // Only a fully completed traversal can declare formerly present items
+        // missing. Failed/partial scans preserve the last known-good catalog.
+        this.db.prepare(`
+          UPDATE house_library_items SET
+            availability = 'missing',
+            updated_at = CURRENT_TIMESTAMP
+          WHERE source_root = :source_root
+            AND availability = 'present'
+            AND (last_seen_scan_id IS NULL OR last_seen_scan_id <> :scan_id)
+        `).run({ ':source_root': sourceRoot, ':scan_id': id });
+      }
+
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getLibraryScan(id);
+  }
+
+  getLibrarySummary(sourceRoot) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim()) {
+      throw new TypeError('A Library source root is required');
+    }
+    const totals = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN availability = 'present' THEN 1 ELSE 0 END) AS present,
+        SUM(CASE WHEN availability = 'missing' THEN 1 ELSE 0 END) AS missing,
+        SUM(CASE WHEN conversion_status = 'pending' THEN 1 ELSE 0 END) AS conversion_pending,
+        SUM(CASE WHEN conversion_status = 'failed' THEN 1 ELSE 0 END) AS conversion_failed
+      FROM house_library_items WHERE source_root = :source_root
+    `).get({ ':source_root': sourceRoot });
+    const byFormat = this.db.prepare(`
+      SELECT format, COUNT(*) AS total,
+        SUM(CASE WHEN availability = 'present' THEN 1 ELSE 0 END) AS present,
+        SUM(CASE WHEN availability = 'missing' THEN 1 ELSE 0 END) AS missing
+      FROM house_library_items
+      WHERE source_root = :source_root
+      GROUP BY format ORDER BY format
+    `).all({ ':source_root': sourceRoot });
+    return {
+      total: Number(totals.total || 0),
+      present: Number(totals.present || 0),
+      missing: Number(totals.missing || 0),
+      conversion_pending: Number(totals.conversion_pending || 0),
+      conversion_failed: Number(totals.conversion_failed || 0),
+      by_format: byFormat.map(item => ({
+        format: item.format,
+        total: Number(item.total || 0),
+        present: Number(item.present || 0),
+        missing: Number(item.missing || 0),
+      })),
+    };
+  }
+
+  listLibraryItems(sourceRoot, { limit = 50, offset = 0 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library catalog query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT id, source_relative_path, source_fingerprint, format, size_bytes,
+        source_modified_at, title, creator, language, series, description,
+        identifiers_json, metadata_origin, metadata_provenance_json,
+        availability, conversion_status, cover_cache_key,
+        datetime(first_seen_at) AS first_seen_at,
+        datetime(last_seen_at) AS last_seen_at,
+        datetime(updated_at) AS updated_at
+      FROM house_library_items
+      WHERE source_root = :source_root
+      ORDER BY source_relative_path COLLATE NOCASE, id
+      LIMIT :limit OFFSET :offset
+    `).all({ ':source_root': sourceRoot, ':limit': limit, ':offset': offset })
+      .map(item => ({
+        ...item,
+        identifiers: JSON.parse(item.identifiers_json),
+        metadata_provenance: JSON.parse(item.metadata_provenance_json),
+        identifiers_json: undefined,
+        metadata_provenance_json: undefined,
+      }));
+  }
+
+  listLibraryScans(sourceRoot, { limit = 10 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Library scan history query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT id, status, started_at, completed_at, item_count,
+        summary_json, error, datetime(created_at) AS created_at
+      FROM house_library_scans
+      WHERE source_root = :source_root
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit
+    `).all({ ':source_root': sourceRoot, ':limit': limit })
+      .map(scan => ({
+        ...scan,
+        summary: JSON.parse(scan.summary_json),
+        summary_json: undefined,
+      }));
+  }
+
+
   createRoom(room) {
     const { id, name, type, description } = room;
     const ownerKind = room.owner_kind || 'house';
