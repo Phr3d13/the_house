@@ -211,6 +211,7 @@ function requireActiveResident(storage, residentId) {
 
 const STEWARD_ROLE_SLUGS = new Set(['steward', 'house-steward']);
 const STEWARD_ISSUE_EVENT_TYPES = new Set(['house.issue.opened', 'house.issue.updated', 'house.issue.resolved']);
+const STEWARD_REVIEW_BATCH_LIMIT = 100;
 
 function hasCurrentStewardAssignment(storage, residentId) {
   if (typeof storage?.listRoles !== 'function') return false;
@@ -1263,7 +1264,7 @@ export class ToolExecutor {
             typeof this.storage.listHouseRuntimeEventsAfter === 'function' &&
             typeof this.storage.getHouseRuntimeEventBounds === 'function';
           const journalEvents = journalAvailable
-            ? this.storage.listHouseRuntimeEventsAfter(checkpoint.reviewed_through_cursor, 5000)
+            ? this.storage.listHouseRuntimeEventsAfter(checkpoint.reviewed_through_cursor, STEWARD_REVIEW_BATCH_LIMIT)
             : [];
           const throughEvent = journalEvents.at(-1) || null;
           const throughCursor = throughEvent
@@ -1324,7 +1325,7 @@ export class ToolExecutor {
                 !Number.isSafeInteger(args.expected_revision) ||
                 args.expected_revision < 0 ||
                 !Array.isArray(args.reviewed_event_ids) ||
-                args.reviewed_event_ids.length > 5000 ||
+                args.reviewed_event_ids.length > STEWARD_REVIEW_BATCH_LIMIT ||
                 args.reviewed_event_ids.some(id =>
                   typeof id !== 'string' || !id.trim()
                 ) ||
@@ -3914,8 +3915,8 @@ export class ToolExecutor {
           reviewed_event_ids: {
             type: 'array',
             items: { type: 'string', minLength: 1, maxLength: 200 },
-            maxItems: 5000,
-            description: 'Echo every review_batch.reviewed_event_ids value exactly, in any order. Do not omit or add IDs.',
+            maxItems: 100,
+            description: 'Echo every review_batch.reviewed_event_ids value exactly, in any order. A bounded batch contains no more than 100 journal events. Do not omit or add IDs.',
           },
         },
         required: ['action'],
