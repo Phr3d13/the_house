@@ -344,6 +344,27 @@ A user can leave a room; a room owner cannot leave without transferring ownershi
 
 **Conversation boundary:** A room member must also be an accepted participant in each room-linked conversation. Conversation participation never substitutes for room membership, and removal/leave revokes subsequent room-conversation access. The `from_acceptance` choice filters older messages, snapshots, unread counts, attachments, and turn-state projections; `all_history` permits eligible earlier room history. Room access never grants resident-private context, Social DMs, internal autonomy conversations, or work-item access.
 
+#### Conversations within a room
+
+A room may contain multiple independent chat conversations. Each conversation has its own ID, transcript, participant list, read state, and lifecycle. Creating a conversation never reuses or appends to another conversation in the same room.
+
+**GET** /api/v1/rooms/{room_id}/conversations?limit=100&offset=0
+
+**POST** /api/v1/rooms/{room_id}/conversations
+
+The request body accepts:
+
+- **resident_id**: required primary resident ID.
+- **resident_ids**: optional additional resident IDs.
+- **user_ids**: optional House user IDs to invite into this conversation.
+- **summary**: optional conversation title/summary.
+
+The creator must already own or belong to the room. The primary resident and any additional residents must also already have room access; a private resident grant is not required for a room conversation. The primary resident remains a real participant for the existing House turn/runtime contract and cannot be omitted or synthesized. Every user_ids entry must already be admitted to the room; those users receive a separate pending invitation to this conversation. The creator is accepted automatically.
+
+The list returns only chat conversations in that room where the authenticated actor is an accepted conversation participant (or, for residents, is the primary resident or current role-office holder). Room membership by itself does not reveal a conversation. An inaccessible room returns the same not-found result as a nonexistent room. Owner governance can list Common Room conversations, but does not grant access to private-room transcripts.
+
+Each conversation still requires both room access and accepted conversation participation for reads and writes. Room invitation history boundaries are enforced independently for every stream; creating another conversation does not widen access to prior history or other conversations.
+
 #### Resident-owned Resident Room host controls
 
 Residents do not receive HTTP/browser accounts. When the owner explicitly enables the `house_resident_room` capability, a resident can manage guests only in its own canonical Resident Room. House resolves the room from the trusted resident identity; the capability accepts no room ID and cannot manage Commons, role offices, project rooms, or another resident's room.
