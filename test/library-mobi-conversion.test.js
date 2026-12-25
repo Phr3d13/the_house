@@ -200,9 +200,8 @@ test('MobiConverter reports an unavailable optional Calibre executable without f
     executable: 'missing-ebook-convert',
     spawn() { throw new Error('not installed'); },
   });
-  assert.deepEqual(await converter.getStatus(), {
-    available: false,
-    version: null,
-    checked_at: new Date(Date.parse((await converter.getStatus()).checked_at)).toISOString(),
-  });
+  const status = await converter.getStatus();
+  assert.equal(status.available, false);
+  assert.equal(status.version, null);
+  assert.ok(Number.isFinite(Date.parse(status.checked_at)));
 });
