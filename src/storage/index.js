@@ -1719,7 +1719,9 @@ export class DatabaseStorage {
         if (!existingConversation) throw new Error('The room discussion created by this tool call no longer exists');
         const originalInvitations = JSON.parse(existingOrigin.invitation_ids_json);
         const participants = this.getConversationParticipants(conversationId);
-        const invitations = originalInvitations.map(original => {
+        const invitations = [];
+        const events = [];
+        for (const original of originalInvitations) {
           const participant = this.db.prepare(`
             SELECT status, invitation_id FROM house_conversation_participants
             WHERE conversation_id = :conversation_id
@@ -1728,16 +1730,26 @@ export class DatabaseStorage {
             ':conversation_id': conversationId,
             ':resident_id': original.resident_id,
           });
-          return {
+          const status = participant?.invitation_id === original.invitation_id
+            ? participant.status : 'superseded';
+          invitations.push({
             invitation_id: original.invitation_id,
             resident_id: original.resident_id,
-            status: participant?.invitation_id === original.invitation_id
-              ? participant.status : 'superseded',
-          };
-        });
+            status,
+          });
+          if (status === 'pending') {
+            const eventRecord = this.db.prepare(
+              'SELECT payload FROM house_runtime_events WHERE event_id = :event_id'
+            ).get({ ':event_id': `room-conversation-invitation:${original.invitation_id}` });
+            if (!eventRecord?.payload) {
+              throw new Error('A pending resident room invitation is missing its durable House event');
+            }
+            events.push(JSON.parse(eventRecord.payload));
+          }
+        }
         const result = {
           created: false, conversation: existingConversation,
-          participants, invitations,
+          participants, invitations, events,
         };
         this.db.exec('COMMIT');
         transactionOpen = false;
@@ -1824,6 +1836,28 @@ export class DatabaseStorage {
         });
         return { invitation_id: invitationId, resident_id: inviteeId, status: 'pending' };
       });
+      const invitationEvents = invitations.map(invitation => ({
+        schema_version: 1,
+        scope: 'runtime',
+        event_id: `room-conversation-invitation:${invitation.invitation_id}`,
+        turn_id: null,
+        resident_id: invitation.resident_id,
+        conversation_id: conversationId,
+        type: 'room.conversation_invitation.created',
+        occurred_at: new Date().toISOString(),
+        source: { kind: 'house', adapter_id: 'resident-room-discussion-creation' },
+        data: {
+          invitation_id: invitation.invitation_id,
+          conversation_id: conversationId,
+          room_id: roomId,
+          actor: { kind: 'resident', id: residentId },
+          target: { kind: 'resident', id: invitation.resident_id },
+        },
+      }));
+      // Keep invitation admission durable in the same transaction as the
+      // discussion and invitation rows. A restart can now reconcile a missed
+      // live publication without relying on an API retry.
+      for (const event of invitationEvents) this.appendHouseRuntimeEvent(event);
 
       this.db.prepare(`
         INSERT INTO house_room_conversation_origins
@@ -1866,7 +1900,7 @@ export class DatabaseStorage {
       const participants = this.getConversationParticipants(conversationId);
       this.db.exec('COMMIT');
       transactionOpen = false;
-      return { created: true, conversation, participants, invitations };
+      return { created: true, conversation, participants, invitations, events: invitationEvents };
     } catch (error) {
       if (transactionOpen) this.db.exec('ROLLBACK');
       throw error;
