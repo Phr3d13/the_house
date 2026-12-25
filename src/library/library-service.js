@@ -557,6 +557,11 @@ export class LibraryService {
     }
 
     try {
+      if (convertedMobi) {
+        // Cached derivatives remain usable only while the read-only source
+        // still matches the fingerprint from the completed Library scan.
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+      }
       const bytes = convertedMobi
         ? await this.converter.read(item.source_fingerprint)
         : await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
@@ -601,6 +606,9 @@ export class LibraryService {
     }
 
     try {
+      if (convertedMobi) {
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+      }
       const bytes = convertedMobi
         ? await this.converter.read(item.source_fingerprint)
         : await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
