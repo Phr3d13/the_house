@@ -5648,61 +5648,227 @@ export class DatabaseStorage {
     };
   }
 
+  recordRoleStewardFollowThroughMaintenanceEvent(eventId) {
+    if (typeof eventId !== 'string' || !eventId.trim() || eventId.length > 200) return [];
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const eventRow = this.db.prepare(`
+        SELECT cursor, event_id, event_scope, event_type, payload
+        FROM house_runtime_events WHERE event_id = :event_id
+      `).get({ ':event_id': eventId });
+      if (!eventRow || eventRow.event_scope !== 'runtime' ||
+          ![
+            'maintenance.runbook.started',
+            'maintenance.runbook.completed',
+            'maintenance.runbook.failed',
+          ].includes(eventRow.event_type)) {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      let event;
+      try { event = JSON.parse(eventRow.payload); } catch {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      const source = event?.data?.source;
+      const runId = event?.turn_id;
+      const cursor = Number(eventRow.cursor);
+      if (event?.event_id !== eventRow.event_id ||
+          event?.type !== eventRow.event_type ||
+          event?.data?.runbook_id !== 'prune_expired_disposable_space_scratch' ||
+          typeof source !== 'string' || !/^steward-[a-f0-9]{32}$/.test(source) ||
+          typeof runId !== 'string' || !runId.trim() ||
+          !Number.isSafeInteger(cursor) || cursor < 1) {
+        this.db.exec('COMMIT');
+        return [];
+      }
+
+      const receipt = this.db.prepare(`
+        SELECT id, runbook_id FROM house_role_steward_follow_through
+        WHERE source = :source
+      `).get({ ':source': source });
+      if (!receipt || receipt.runbook_id !== 'prune_expired_disposable_space_scratch') {
+        this.db.exec('COMMIT');
+        return [];
+      }
+
+      const existing = this.db.prepare(`
+        SELECT * FROM house_role_steward_follow_through_events
+        WHERE event_id = :event_id
+      `).get({ ':event_id': eventId });
+      if (existing) {
+        const sameEvent = existing.follow_through_id === receipt.id &&
+          existing.event_type === eventRow.event_type &&
+          existing.run_id === runId &&
+          Number(existing.event_cursor) === cursor;
+        if (!sameEvent) {
+          throw Object.assign(new Error('A canonical maintenance event ID is already linked to a different follow-through receipt'), {
+            code: 'STEWARD_FOLLOW_THROUGH_EVENT_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return [{ id: existing.id, duplicate: true }];
+      }
+
+      const started = this.db.prepare(`
+        SELECT event_id, event_cursor, run_id
+        FROM house_role_steward_follow_through_events
+        WHERE follow_through_id = :follow_through_id
+          AND event_type = 'maintenance.runbook.started'
+        ORDER BY event_cursor ASC LIMIT 1
+      `).get({ ':follow_through_id': receipt.id });
+      if (eventRow.event_type === 'maintenance.runbook.started') {
+        if (started && started.run_id !== runId) {
+          throw Object.assign(new Error('A Steward follow-through receipt cannot start more than one runbook invocation'), {
+            code: 'STEWARD_FOLLOW_THROUGH_RUN_CONFLICT',
+          });
+        }
+      } else if (!started || started.run_id !== runId ||
+          cursor <= Number(started.event_cursor)) {
+        throw Object.assign(new Error('A terminal maintenance event must follow the exact durable start event'), {
+          code: 'STEWARD_FOLLOW_THROUGH_START_REQUIRED',
+        });
+      }
+
+      const status = eventRow.event_type === 'maintenance.runbook.started'
+        ? 'running'
+        : (typeof event.data.status === 'string' && event.data.status.trim()
+          ? event.data.status.trim().slice(0, 80) : 'unknown');
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_steward_follow_through_events (
+          id, follow_through_id, event_id, event_cursor, event_type, run_id,
+          status, deleted_count, bytes_reclaimed, review_required_count,
+          skipped_count, failed_count, occurred_at, created_at
+        ) VALUES (
+          :id, :follow_through_id, :event_id, :event_cursor, :event_type, :run_id,
+          :status, :deleted_count, :bytes_reclaimed, :review_required_count,
+          :skipped_count, :failed_count, :occurred_at, CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':follow_through_id': receipt.id,
+        ':event_id': eventId,
+        ':event_cursor': cursor,
+        ':event_type': eventRow.event_type,
+        ':run_id': runId,
+        ':status': status,
+        ':deleted_count': Math.max(0, Number(event.data.deleted_count) || 0),
+        ':bytes_reclaimed': Math.max(0, Number(event.data.bytes_reclaimed) || 0),
+        ':review_required_count': Math.max(0, Number(event.data.review_required_count) || 0),
+        ':skipped_count': Math.max(0, Number(event.data.skipped_count) || 0),
+        ':failed_count': Math.max(0, Number(event.data.failed_count) || 0),
+        ':occurred_at': typeof event.timestamp === 'string' ? event.timestamp.slice(0, 60) : null,
+      });
+      this.db.exec('COMMIT');
+      return [{ id, duplicate: false }];
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getHouseMaintenanceRunBySource(source) {
     if (typeof source !== 'string' || !/^steward-[a-f0-9]{32}$/.test(source)) return null;
-    const rows = this.db.prepare(`
-      SELECT cursor, event_id, event_type, payload
-      FROM house_runtime_events
-      WHERE event_scope = 'runtime'
-        AND event_type IN (
-          'maintenance.runbook.started',
-          'maintenance.runbook.completed',
-          'maintenance.runbook.failed'
-        )
-        AND json_extract(payload, '$.data.source') = :source
-      ORDER BY cursor ASC
-    `).all({ ':source': source });
-    let started = null;
-    let settled = null;
-    for (const row of rows) {
+    const receipt = this.db.prepare(`
+      SELECT id FROM house_role_steward_follow_through
+      WHERE source = :source
+    `).get({ ':source': source });
+    if (!receipt) return null;
+
+    let rows = this.db.prepare(`
+      SELECT id, event_id, event_cursor, event_type, run_id, status,
+        deleted_count, bytes_reclaimed, review_required_count, skipped_count,
+        failed_count, occurred_at
+      FROM house_role_steward_follow_through_events
+      WHERE follow_through_id = :follow_through_id
+      ORDER BY event_cursor ASC, id ASC
+    `).all({ ':follow_through_id': receipt.id });
+
+    let started = rows.find(row => row.event_type === 'maintenance.runbook.started') || null;
+    if (!started) {
+      // A durable journal start whose projection failed is still not replay-safe.
+      // MaintenanceRunbooks persists this receipt before mutating scratch files.
+      const journalStart = this.db.prepare(`
+        SELECT cursor, event_id, payload
+        FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type = 'maintenance.runbook.started'
+          AND json_extract(payload, '$.data.source') = :source
+        ORDER BY cursor ASC LIMIT 1
+      `).get({ ':source': source });
+      if (!journalStart) return { state: 'not_started', source };
       let event;
-      try { event = JSON.parse(row.payload); } catch { continue; }
-      if (event?.event_id !== row.event_id || event?.type !== row.event_type ||
-          event?.data?.source !== source ||
-          event?.data?.runbook_id !== 'prune_expired_disposable_space_scratch' ||
-          typeof event.turn_id !== 'string' || !event.turn_id.trim()) continue;
-      if (row.event_type === 'maintenance.runbook.started') {
-        if (!started) started = {
-          event_id: row.event_id,
-          cursor: Number(row.cursor),
-          run_id: event.turn_id,
-          occurred_at: event.timestamp || null,
-        };
-      } else if (started && event.turn_id === started.run_id) {
-        settled = {
-          event_id: row.event_id,
-          cursor: Number(row.cursor),
-          type: row.event_type,
-          run_id: event.turn_id,
-          status: typeof event.data.status === 'string' ? event.data.status : 'unknown',
-          occurred_at: event.timestamp || null,
-          deleted_count: Number(event.data.deleted_count) || 0,
-          bytes_reclaimed: Number(event.data.bytes_reclaimed) || 0,
-          review_required_count: Number(event.data.review_required_count) || 0,
-          skipped_count: Number(event.data.skipped_count) || 0,
-          failed_count: Number(event.data.failed_count) || 0,
-        };
+      try { event = JSON.parse(journalStart.payload); } catch { event = null; }
+      return {
+        state: 'outcome_unknown',
+        source,
+        run_id: event?.turn_id || null,
+        started_event_id: journalStart.event_id,
+        started_cursor: Number(journalStart.cursor),
+        started_at: event?.timestamp || null,
+      };
+    }
+
+    let terminals = rows.filter(row =>
+      ['maintenance.runbook.completed', 'maintenance.runbook.failed'].includes(row.event_type) &&
+      row.run_id === started.run_id &&
+      Number(row.event_cursor) > Number(started.event_cursor)
+    );
+    // If the event was committed but the small outcome projection could not
+    // be written, try to rebuild it while the canonical event is still retained.
+    if (!terminals.length) {
+      const journalTerminal = this.db.prepare(`
+        SELECT event_id, payload FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('maintenance.runbook.completed', 'maintenance.runbook.failed')
+          AND json_extract(payload, '$.data.source') = :source
+        ORDER BY cursor DESC LIMIT 1
+      `).get({ ':source': source });
+      if (journalTerminal) {
+        try {
+          const event = JSON.parse(journalTerminal.payload);
+          if (event?.turn_id === started.run_id) {
+            this.recordRoleStewardFollowThroughMaintenanceEvent(journalTerminal.event_id);
+            rows = this.db.prepare(`
+              SELECT id, event_id, event_cursor, event_type, run_id, status,
+                deleted_count, bytes_reclaimed, review_required_count, skipped_count,
+                failed_count, occurred_at
+              FROM house_role_steward_follow_through_events
+              WHERE follow_through_id = :follow_through_id
+              ORDER BY event_cursor ASC, id ASC
+            `).all({ ':follow_through_id': receipt.id });
+            terminals = rows.filter(row =>
+              ['maintenance.runbook.completed', 'maintenance.runbook.failed'].includes(row.event_type) &&
+              row.run_id === started.run_id &&
+              Number(row.event_cursor) > Number(started.event_cursor)
+            );
+          }
+        } catch {
+          // A missing or malformed terminal receipt remains unknown and is never replayed.
+        }
       }
     }
-    if (!started) return { state: 'not_started', source };
+    const terminal = terminals.at(-1) || null;
     return {
-      state: settled ? 'settled' : 'outcome_unknown',
+      state: terminal ? 'settled' : 'outcome_unknown',
       source,
       run_id: started.run_id,
       started_event_id: started.event_id,
-      started_cursor: started.cursor,
-      started_at: started.occurred_at,
-      ...(settled ? { ...settled, completed_at: settled.occurred_at } : {}),
+      started_cursor: Number(started.event_cursor),
+      started_at: started.occurred_at || null,
+      ...(terminal ? {
+        event_id: terminal.event_id,
+        cursor: Number(terminal.event_cursor),
+        type: terminal.event_type,
+        status: terminal.status,
+        completed_at: terminal.occurred_at || null,
+        deleted_count: Number(terminal.deleted_count) || 0,
+        bytes_reclaimed: Number(terminal.bytes_reclaimed) || 0,
+        review_required_count: Number(terminal.review_required_count) || 0,
+        skipped_count: Number(terminal.skipped_count) || 0,
+        failed_count: Number(terminal.failed_count) || 0,
+      } : {}),
     };
   }
 
