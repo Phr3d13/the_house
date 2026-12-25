@@ -1279,7 +1279,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_social_profiles_discovery;
     DROP TABLE IF EXISTS house_social_profiles;
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
-    DROP TABLE IF EXISTS house_social_instance;
+    -- Keep the immutable House instance identity while rewinding social features.
     DROP TABLE IF EXISTS house_social_notifications;
     -- Rewind the 1.44 human account preferences along with the migration marker.
     ALTER TABLE house_users DROP COLUMN time_zone_mode;
