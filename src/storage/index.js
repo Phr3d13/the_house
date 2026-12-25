@@ -6643,8 +6643,11 @@ export class DatabaseStorage {
       const episodeStartedAt = typeof issue?.first_seen_at === 'string' && issue.first_seen_at.trim()
         ? issue.first_seen_at : (event.occurred_at || event.timestamp || null);
       if (event?.event_id !== eventId || event?.type !== eventRow.event_type ||
+          event?.scope !== 'owner' || event?.resident_id !== 'house' ||
+          event?.source?.kind !== 'house' || event?.source?.component !== 'issue_manager' ||
           typeof issueId !== 'string' || !issueId.trim() || issueId.length > 240 ||
-          !episodeStartedAt || !Number.isSafeInteger(cursor) || cursor < 1 ||
+          typeof episodeStartedAt !== 'string' || !episodeStartedAt.trim() || episodeStartedAt.length > 60 ||
+          !Number.isSafeInteger(cursor) || cursor < 1 ||
           !Number.isSafeInteger(revision) || revision < 1) {
         this.db.exec('COMMIT');
         return null;
@@ -6660,7 +6663,9 @@ export class DatabaseStorage {
         return current;
       }
 
-      const needsOwner = issue.owner_action_required === true &&
+      const needsOwner = eventRow.event_type !== 'house.issue.resolved' &&
+        issue.status !== 'resolved' &&
+        issue.owner_action_required === true &&
         issue.status === 'owner_action_required' &&
         typeof issue.owner_action === 'string' && issue.owner_action.trim().length > 0;
       const occurredAt = typeof event.occurred_at === 'string' ? event.occurred_at
@@ -6676,7 +6681,14 @@ export class DatabaseStorage {
           ? issue.severity : 'warning';
         const subsystem = (typeof issue.subsystem === 'string' && issue.subsystem.trim()
           ? issue.subsystem.trim() : 'house').slice(0, 40);
-        const ownerReason = 'This crosses House’s current authority boundary and requires human judgment or physical/external intervention.';
+        const ownerReasons = {
+          memory: 'Uncorrectable memory hardware faults require physical diagnostics or replacement; House cannot repair host memory.',
+          storage: 'The remaining choice can affect durable data or the physical storage layer; House will not perform destructive repair or expand host resources without owner direction.',
+          gpu: 'Cooling, power, and hardware controls are outside House’s granted operating authority.',
+          inference: 'The next step may involve an external provider, credentials, or an uncertain side effect; House will not retry or change external access without owner direction.',
+          house: 'This crosses House’s current authority boundary and requires human judgment or physical/external intervention.',
+        };
+        const ownerReason = ownerReasons[subsystem] || ownerReasons.house;
         const safeStates = {
           memory: 'House continues its resource-safety policy and protects essential work; it will not attempt physical memory repair.',
           storage: 'House preserves the database, WAL, and durable data; it will not attempt destructive repair or unapproved deletion.',
