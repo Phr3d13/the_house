@@ -118,12 +118,23 @@ export class LibraryService {
     this.maxDepth = maxDepth;
     this.maxFileBytes = maxFileBytes;
     this.now = now;
+    this.activeScan = null;
   }
 
   async #validateRoot(input) {
-    const validated = await validateSharedDirectoryPath(input, {
-      protectedPaths: this.protectedPaths,
-    });
+    let validated;
+    try {
+      validated = await validateSharedDirectoryPath(input, {
+        protectedPaths: this.protectedPaths,
+      });
+    } catch (error) {
+      if (/inside House-private storage, configuration, or model storage/i.test(error?.message || '')) {
+        throw Object.assign(new Error(
+          'The Library root cannot be inside House-private, configuration, model, or workspace storage',
+        ), { code: 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH' });
+      }
+      throw error;
+    }
     if (validated.excluded_paths.length > 0) {
       throw Object.assign(new Error(
         'The Library root cannot contain House-private, configuration, model, or workspace directories',
@@ -169,6 +180,11 @@ export class LibraryService {
   }
 
   async configureSource({ path: requestedPath, actorId = 'house-owner' } = {}) {
+    if (this.activeScan) {
+      throw Object.assign(new Error('Wait for the active Library scan to finish before changing its source folder'), {
+        code: 'LIBRARY_SCAN_IN_PROGRESS',
+      });
+    }
     const canonicalRoot = await this.#validateRoot(requestedPath);
     this.#assertNoWorkspaceShareOverlap(canonicalRoot);
     return this.storage.setLibrarySource({
@@ -178,6 +194,17 @@ export class LibraryService {
   }
 
   async scan() {
+    if (this.activeScan) return this.activeScan;
+    const pending = this.#scanNow();
+    this.activeScan = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.activeScan === pending) this.activeScan = null;
+    }
+  }
+
+  async #scanNow() {
     const source = this.storage.getLibrarySource();
     if (!source) {
       throw Object.assign(new Error('Configure the owner-supplied Library folder before scanning'), {
@@ -210,6 +237,11 @@ export class LibraryService {
       });
       return { source: this.storage.getLibrarySource(), scan, summary };
     } catch (error) {
+      const normalizedError = ['ENOENT', 'ENOTDIR'].includes(error?.code)
+        ? Object.assign(new Error(
+            'The configured Library folder is no longer available. Re-select the folder in Admin before scanning.',
+          ), { code: 'LIBRARY_ROOT_INVALID' })
+        : error;
       const completedAt = new Date(this.now()).toISOString();
       this.storage.recordLibraryScan({
         id: scanId,
@@ -219,9 +251,9 @@ export class LibraryService {
         completed_at: completedAt,
         items: [],
         summary: {},
-        error: String(error?.message || error).slice(0, 1000),
+        error: String(normalizedError?.message || normalizedError).slice(0, 1000),
       });
-      throw error;
+      throw normalizedError;
     }
   }
 
