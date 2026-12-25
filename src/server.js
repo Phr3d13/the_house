@@ -572,6 +572,7 @@ export class HouseServer {
     // observation and before autonomous work is admitted.
     this.maintenanceRunbooks = options.maintenanceRunbooks || new MaintenanceRunbooks({
       spaces: this.residentSpaces,
+      storage: this.storage,
       eventBus: this.eventBus,
       intervalMs: options.maintenanceIntervalMs ??
         Number(process.env.HOUSE_MAINTENANCE_INTERVAL_MS ?? 30 * 60_000),
@@ -586,6 +587,7 @@ export class HouseServer {
     });
     // Steward reads the canonical issue manager through the same bounded executor boundary.
     this.toolExecutor.issueManager = this.issueManager;
+    this.toolExecutor.maintenanceRunbooks = this.maintenanceRunbooks;
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({

@@ -119,6 +119,47 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
     return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
   }
 
+  if (call.capability === 'house_steward' && args.action === 'execute_follow_through') {
+    if (typeof args.role_id !== 'string' || !args.role_id.trim() ||
+        typeof args.decision_id !== 'string' || !args.decision_id.trim() ||
+        args.runbook_id !== 'prune_expired_disposable_space_scratch' ||
+        typeof turn?.id !== 'string' || !turn.id.trim() ||
+        typeof call.call_id !== 'string' || !call.call_id.trim() ||
+        typeof storage.getRoleStewardFollowThroughByInvocation !== 'function' ||
+        typeof storage.getHouseMaintenanceRunBySource !== 'function') {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let receipt;
+    try {
+      receipt = storage.getRoleStewardFollowThroughByInvocation(
+        args.role_id, turn.id, call.call_id,
+      );
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (!receipt) return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+    if (receipt.decision_id !== args.decision_id || receipt.runbook_id !== args.runbook_id) {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let execution;
+    try {
+      execution = storage.getHouseMaintenanceRunBySource(receipt.source);
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (execution?.state === 'not_started') {
+      // MaintenanceRunbooks journals the start before it mutates scratch files.
+      // Without that event, the cleanup procedure provably did not begin.
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+    }
+    if (execution?.state === 'settled') {
+      // A terminal success or failure event means the operation ran. Never
+      // repeat it merely because its original tool response was lost.
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+  }
+
   if (call.capability === 'house_steward' && args.action === 'record_decision') {
     if (typeof args.role_id !== 'string' || !args.role_id.trim() ||
         typeof turn?.id !== 'string' || !turn.id.trim() ||

@@ -167,6 +167,11 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  const stewardFollowThroughMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.62.0'
+  );
+  versionDb.exec(stewardFollowThroughMigration.down);
+  versionDb.prepare("DELETE FROM schema_version WHERE version = '1.62.0'").run();
   const stewardVerificationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.61.0'
   );
@@ -569,7 +574,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.61.0',
+    'house-schema-1.15.0-to-1.62.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));

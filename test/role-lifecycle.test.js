@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.61.0');
+  assert.equal(SCHEMA_VERSION, '1.62.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -82,6 +82,16 @@ test('schema 1.61 stores immutable canonical Steward verification observations',
   assert.match(migration.up, /UNIQUE\(decision_id, event_id\)/);
   assert.match(migration.up, /house_role_steward_verifications_no_update/);
   assert.match(migration.up, /house_role_steward_verifications_no_delete/);
+});
+
+test('schema 1.62 stores immutable decision-linked Steward follow-through receipts', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.62.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_follow_through/);
+  assert.match(migration.up, /runbook_id TEXT NOT NULL CHECK\(runbook_id = 'prune_expired_disposable_space_scratch'\)/);
+  assert.match(migration.up, /UNIQUE\(decision_id, runbook_id\)/);
+  assert.match(migration.up, /Steward follow-through receipts are immutable/);
 });
 
 test('role lifecycle provisions a stable office and restores independent membership on appointment end', async t => {
@@ -297,7 +307,10 @@ test('Steward briefing reads only the House issue summary from its own private a
       owner_action: 'Add or free physical storage.',
       first_seen_at: '2026-12-25T11:00:00.000Z',
       last_seen_at: '2026-12-25T12:00:00.000Z',
-      evidence: { available_ratio: 0.02 },
+      evidence: {
+        filesystem: { status: 'degraded', available_ratio: 0.02 },
+        database_integrity: { status: 'healthy' },
+      },
       resource_policy: { optional_work_admission: 'restricted' },
       remediation: { runbook_id: 'prune_expired_disposable_space_scratch', status: 'completed', deleted_count: 3, bytes_reclaimed: 4096 },
       revision: 2,
@@ -337,6 +350,11 @@ test('Steward briefing reads only the House issue summary from its own private a
         severity: 'critical',
         owner_action_required: true,
         owner_action: 'Add or free physical storage.',
+        evidence: {
+          filesystem: { status: 'degraded', available_ratio: 0.02 },
+          database_integrity: { status: 'healthy' },
+        },
+        journal_state: 'durable',
         revision: 1,
       },
       private_resident_id: 'must-not-leak-from-event-payload',
@@ -351,6 +369,13 @@ test('Steward briefing reads only the House issue summary from its own private a
       issue: {
         ...openedEvent.data.issue,
         summary: 'Storage remains below the configured threshold.',
+        status: 'owner_action_required',
+        observed_status: 'degraded',
+        evidence: {
+          filesystem: { status: 'degraded', available_ratio: 0.02 },
+          database_integrity: { status: 'healthy' },
+        },
+        journal_state: 'durable',
         revision: 2,
       },
       private_resident_id: 'must-not-leak-from-event-payload',
@@ -598,6 +623,262 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(duplicateDecision.data.id, recordedDecision.data.id);
   assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1);
 
+  const followThroughArgs = {
+    action: 'execute_follow_through',
+    role_id: role.id,
+    decision_id: recordedDecision.data.id,
+    runbook_id: 'prune_expired_disposable_space_scratch',
+  };
+  const followThroughProvenance = {
+    agency_cycle: true,
+    conversation_id: autonomy.id,
+    house_native_runtime: true,
+    turn_id: 'steward-follow-through-turn-1',
+    call_id: 'steward-follow-through-call-1',
+  };
+  const followThroughCall = {
+    capability: 'house_steward',
+    call_id: followThroughProvenance.call_id,
+    arguments: followThroughArgs,
+    status: 'uncertain',
+  };
+  const followThroughRecoveryContext = {
+    storage: server.storage,
+    turn: { id: followThroughProvenance.turn_id, resident_id: steward.id },
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(followThroughCall, null, followThroughRecoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED,
+    'no exact follow-through receipt proves the runbook has not been requested',
+  );
+
+  const runbooks = server.maintenanceRunbooks;
+  const runbookDefinition = runbooks.listRunbooks()
+    .find(item => item.id === followThroughArgs.runbook_id);
+  assert.equal(runbookDefinition.owner_approval_required, false);
+  runbooks.inspect = async () => ({
+    status: 'ready',
+    bounded: false,
+    eligible_count: 2,
+    selected_count: 2,
+    review_required_count: 0,
+  });
+  let runbookCalls = 0;
+  runbooks.run = async (runbookId, { source }) => {
+    runbookCalls += 1;
+    assert.equal(runbookId, followThroughArgs.runbook_id);
+    const runId = 'steward-follow-through-run-1';
+    await server.eventBus.publish({
+      schema_version: 1,
+      event_id: 'maintenance-steward-follow-through-started',
+      type: 'maintenance.runbook.started',
+      turn_id: runId,
+      resident_id: 'house',
+      timestamp: '2026-12-25T12:05:00.000Z',
+      data: { runbook_id: runbookId, source, policy: { max_items: 50 } },
+    });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-started');
+    await server.eventBus.publish({
+      schema_version: 1,
+      event_id: 'maintenance-steward-follow-through-completed',
+      type: 'maintenance.runbook.completed',
+      turn_id: runId,
+      resident_id: 'house',
+      timestamp: '2026-12-25T12:05:01.000Z',
+      data: {
+        runbook_id: runbookId,
+        source,
+        status: 'completed',
+        deleted_count: 2,
+        bytes_reclaimed: 4096,
+        review_required_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+      },
+    });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-completed');
+    return { success: true, status: 'completed', run_id: runId };
+  };
+
+  const followThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    followThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    followThroughProvenance,
+  );
+  assert.equal(followThrough.success, true);
+  assert.equal(followThrough.data.execution_status, 'completed');
+  assert.equal(followThrough.data.deleted_count, 2);
+  assert.equal(followThrough.data.bytes_reclaimed, 4096);
+  assert.equal(followThrough.data.duplicate, false);
+  assert.equal(runbookCalls, 1);
+  const durableFollowThroughReceipt = server.storage.getRoleStewardFollowThroughByInvocation(
+    role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
+  );
+  assert.equal(durableFollowThroughReceipt.execution.state, 'settled');
+  assert.equal(server.storage.listRoleStewardFollowThrough(role.id).length, 1);
+  assert.equal(
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent(
+      'maintenance-steward-follow-through-completed',
+    )[0].duplicate,
+    true,
+    'replaying the same canonical runbook event does not duplicate its immutable receipt',
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_follow_through SET runbook_id = ? WHERE id = ?',
+    ).run('arbitrary_command', durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_follow_through WHERE id = ?',
+    ).run(durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_follow_through_events SET status = ? WHERE follow_through_id = ?',
+    ).run('forged', durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_follow_through_events WHERE follow_through_id = ?',
+    ).run(durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(followThroughCall, null, followThroughRecoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
+    'the durable maintenance completion event proves the exact runbook invocation settled',
+  );
+
+  const duplicateFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    followThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    followThroughProvenance,
+  );
+  assert.equal(duplicateFollowThrough.success, true);
+  assert.equal(duplicateFollowThrough.data.duplicate, true);
+  assert.equal(duplicateFollowThrough.data.run_id, followThrough.data.run_id);
+  assert.equal(runbookCalls, 1,
+    'a response-lost retry returns the durable runbook receipt without repeating cleanup');
+
+  const secondDecisionArgs = {
+    ...decisionArgs,
+    decision: 'continue_investigation',
+    rationale: 'The initial bounded cleanup was verified as an issue outcome but storage remains constrained; continue only this reviewed, non-destructive follow-through.',
+    planned_action: 'Recheck only explicitly disposable scratch after the next fresh health review.',
+  };
+  const secondDecisionProvenance = {
+    ...decisionProvenance,
+    turn_id: 'steward-decision-turn-uncertain-followthrough',
+    call_id: 'steward-decision-call-uncertain-followthrough',
+  };
+  const secondDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    secondDecisionArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    secondDecisionProvenance,
+  );
+  assert.equal(secondDecision.success, true);
+  const uncertainFollowThroughArgs = {
+    ...followThroughArgs,
+    decision_id: secondDecision.data.id,
+  };
+  const uncertainFollowThroughProvenance = {
+    ...followThroughProvenance,
+    turn_id: 'steward-follow-through-turn-uncertain',
+    call_id: 'steward-follow-through-call-uncertain',
+  };
+  let uncertainRunbookCalls = 0;
+  runbooks.run = async (runbookId, { source }) => {
+    uncertainRunbookCalls += 1;
+    await server.eventBus.publish({
+      schema_version: 1,
+      event_id: 'maintenance-steward-follow-through-uncertain-started',
+      type: 'maintenance.runbook.started',
+      turn_id: 'steward-follow-through-run-uncertain',
+      resident_id: 'house',
+      timestamp: '2026-12-25T12:06:00.000Z',
+      data: { runbook_id: runbookId, source, policy: { max_items: 50 } },
+    });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-uncertain-started');
+    return {
+      success: false,
+      status: 'outcome_unrecorded',
+      cleanup_completed_before_error: true,
+    };
+  };
+  const uncertainFollowThroughCall = {
+    capability: 'house_steward',
+    call_id: uncertainFollowThroughProvenance.call_id,
+    arguments: uncertainFollowThroughArgs,
+    status: 'uncertain',
+  };
+  const uncertainFollowThroughRecoveryContext = {
+    storage: server.storage,
+    turn: { id: uncertainFollowThroughProvenance.turn_id, resident_id: steward.id },
+  };
+  const uncertainFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    uncertainFollowThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    uncertainFollowThroughProvenance,
+  );
+  assert.equal(uncertainFollowThrough.success, true);
+  assert.equal(uncertainFollowThrough.data.outcome_uncertain, true);
+  assert.equal(uncertainFollowThrough.data.execution_status, 'outcome_unknown');
+  assert.equal(uncertainRunbookCalls, 1);
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(
+      uncertainFollowThroughCall, null, uncertainFollowThroughRecoveryContext,
+    ),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+    'a durable start without a terminal event proves execution may have occurred but is not replay-safe',
+  );
+  const uncertainFollowThroughRetry = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    uncertainFollowThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    uncertainFollowThroughProvenance,
+  );
+  assert.equal(uncertainFollowThroughRetry.success, true);
+  assert.equal(uncertainFollowThroughRetry.data.outcome_uncertain, true);
+  assert.equal(uncertainFollowThroughRetry.data.duplicate, true);
+  assert.equal(uncertainRunbookCalls, 1,
+    'a durable started-but-unsettled runbook is never replayed on a response-lost retry');
+
+  const decisionWithFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(decisionWithFollowThrough.success, true);
+  assert.equal(decisionWithFollowThrough.data.decisions.length, 2);
+  const firstDecisionOverview = decisionWithFollowThrough.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  const secondDecisionOverview = decisionWithFollowThrough.data.decisions
+    .find(item => item.id === secondDecision.data.id);
+  assert.equal(firstDecisionOverview.follow_through.execution.state, 'settled');
+  assert.equal(secondDecisionOverview.follow_through.execution.state, 'outcome_unknown');
+
+
   const conflictingDuplicate = await server.toolExecutor.executeResidentCapability(
     steward.id,
     'house_steward',
@@ -608,8 +889,8 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(conflictingDuplicate.success, false);
   assert.equal(conflictingDuplicate.not_executed, true);
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'one originating call cannot be reused for a different decision');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'a conflicting retry cannot add a third decision');
 
   const overviewAfterDecision = await server.toolExecutor.executeResidentCapability(
     steward.id,
@@ -622,10 +903,12 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(overviewAfterDecision.success, true);
   assert.equal(overviewAfterDecision.data.issues[0].latest_event_id, updatedEvent.event_id,
     'the current issue retains its latest canonical evidence reference after its event is behind the checkpoint');
-  assert.equal(overviewAfterDecision.data.decisions.length, 1);
-  assert.equal(overviewAfterDecision.data.decisions[0].id, recordedDecision.data.id);
-  assert.equal(overviewAfterDecision.data.decisions[0].verification_status, 'not_started');
-  assert.deepEqual(overviewAfterDecision.data.decisions[0].verification_history, []);
+  assert.equal(overviewAfterDecision.data.decisions.length, 2);
+  const originalDecisionOverview = overviewAfterDecision.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  assert.ok(originalDecisionOverview);
+  assert.equal(originalDecisionOverview.verification_status, 'not_started');
+  assert.deepEqual(originalDecisionOverview.verification_history, []);
 
   const resolvedEvent = {
     ...updatedEvent,
@@ -645,7 +928,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(resolvedEvent);
-  const verifiedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const verifiedDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(verifiedDecision.verification_status, 'verified');
   assert.deepEqual(verifiedDecision.verification_event_ids, [resolvedEvent.event_id]);
   const verificationHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
@@ -671,7 +955,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(regressedEvent);
-  const regressedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const regressedDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(regressedDecision.verification_status, 'failed',
     'a later active issue transition invalidates the currently verified outcome');
   const regressedHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
@@ -691,7 +976,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   await server.eventBus.publish(unknownEvent);
-  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
   assert.equal(inconclusiveDecision.verification_status, 'inconclusive',
     'missing telemetry cannot preserve a stale outcome verdict');
   assert.equal(
@@ -721,9 +1007,11 @@ test('Steward briefing reads only the House issue summary from its own private a
     { agency_cycle: true, conversation_id: autonomy.id },
   );
   assert.equal(refreshedOverview.success, true);
-  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'inconclusive');
+  const originalDecisionAfterRefresh = refreshedOverview.data.decisions
+    .find(item => item.id === recordedDecision.data.id);
+  assert.equal(originalDecisionAfterRefresh.verification_status, 'inconclusive');
   assert.deepEqual(
-    refreshedOverview.data.decisions[0].verification_history.map(item => item.status),
+    originalDecisionAfterRefresh.verification_history.map(item => item.status),
     ['inconclusive', 'failed', 'verified'],
   );
   assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
@@ -766,8 +1054,25 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(staleDecision.success, false);
   assert.equal(staleDecision.not_executed, true);
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'a newer transition beyond the review checkpoint cannot receive a decision');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'a newer transition beyond the review checkpoint cannot add a third decision');
+
+  const staleFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    followThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    {
+      ...followThroughProvenance,
+      turn_id: 'steward-follow-through-turn-stale',
+      call_id: 'steward-follow-through-call-stale',
+    },
+  );
+  assert.equal(staleFollowThrough.success, false);
+  assert.equal(staleFollowThrough.not_executed, true);
+  assert.equal(runbookCalls, 1,
+    'House refuses to execute against issue evidence that advanced after the linked decision');
 
   const shared = server.storage.createConversation({
     resident_id: steward.id,
@@ -818,15 +1123,17 @@ test('Steward briefing reads only the House issue summary from its own private a
 
   await server.storage.close();
   await server.storage.initialize();
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'role decision history survives a House database restart');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'both role decisions survive a House database restart');
   const replacement = createResident(server, 'Replacement Steward for Decision History');
   server.storage.endCurrentRoleAssignment(role.id, 'house-owner', 'decision-history-handoff');
   server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
-  assert.equal(server.storage.listRoleStewardDecisions(role.id)[0].id, recordedDecision.data.id,
+  const originalDecisionAfterHandoff = server.storage.listRoleStewardDecisions(role.id)
+    .find(item => item.id === recordedDecision.data.id);
+  assert.ok(originalDecisionAfterHandoff,
     'the new role holder inherits the role record without inheriting the old resident identity');
   assert.equal(
-    server.storage.listRoleStewardDecisions(role.id)[0].created_by_resident_id,
+    originalDecisionAfterHandoff.created_by_resident_id,
     steward.id,
     'House preserves original authorship internally across the handoff',
   );
@@ -842,6 +1149,20 @@ test('Steward briefing reads only the House issue summary from its own private a
     call_id: 'steward-after-handoff-call',
   }), error => error.code === 'STEWARD_HOLDER_REQUIRED',
   'the former holder cannot create new role decisions after the handoff');
+
+  server.storage.db.prepare(
+    'DELETE FROM house_runtime_events WHERE event_id IN (?, ?)',
+  ).run(
+    'maintenance-steward-follow-through-started',
+    'maintenance-steward-follow-through-completed',
+  );
+  assert.equal(
+    server.storage.getRoleStewardFollowThroughByInvocation(
+      role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
+    ).execution.state,
+    'settled',
+    'the bounded runtime journal may prune old events without erasing the durable follow-through receipt',
+  );
 });
 
 test('Steward review checkpoint is durable, monotonic, and compare-and-swap guarded', async t => {

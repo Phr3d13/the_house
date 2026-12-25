@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.61.0';
+export const SCHEMA_VERSION = '1.62.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2626,6 +2626,91 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_steward_verifications_role;
       DROP INDEX IF EXISTS idx_role_steward_verifications_recent;
       DROP TABLE IF EXISTS house_role_steward_decision_verifications;
+    `,
+  },
+  {
+    version: '1.62.0',
+    transactional: true,
+    up: `
+      -- A Steward follow-through receipt can request only the one explicitly
+      -- non-owner-approved House maintenance runbook. Execution outcomes are
+      -- reconciled from the canonical maintenance.runbook.* event pair.
+      CREATE TABLE house_role_steward_follow_through (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        decision_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        runbook_id TEXT NOT NULL CHECK(runbook_id = 'prune_expired_disposable_space_scratch'),
+        source TEXT NOT NULL UNIQUE CHECK(length(source) = 40),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (decision_id) REFERENCES house_role_steward_decisions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(role_id, originating_turn_id, originating_call_id),
+        UNIQUE(decision_id, runbook_id)
+      );
+      CREATE INDEX idx_role_steward_follow_through_recent
+        ON house_role_steward_follow_through(role_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_role_steward_follow_through_no_update
+      BEFORE UPDATE ON house_role_steward_follow_through
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward follow-through receipts are immutable');
+      END;
+      CREATE TRIGGER house_role_steward_follow_through_no_delete
+      BEFORE DELETE ON house_role_steward_follow_through
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward follow-through receipts are immutable');
+      END;
+      -- This small durable projection preserves runbook start/terminal receipts
+      -- beyond the bounded retention window of the general runtime event journal.
+      CREATE TABLE house_role_steward_follow_through_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        follow_through_id TEXT NOT NULL,
+        event_id TEXT NOT NULL UNIQUE,
+        event_cursor INTEGER NOT NULL CHECK(event_cursor >= 1),
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'maintenance.runbook.started',
+          'maintenance.runbook.completed',
+          'maintenance.runbook.failed'
+        )),
+        run_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(length(trim(status)) BETWEEN 1 AND 80),
+        deleted_count INTEGER NOT NULL DEFAULT 0 CHECK(deleted_count >= 0),
+        bytes_reclaimed INTEGER NOT NULL DEFAULT 0 CHECK(bytes_reclaimed >= 0),
+        review_required_count INTEGER NOT NULL DEFAULT 0 CHECK(review_required_count >= 0),
+        skipped_count INTEGER NOT NULL DEFAULT 0 CHECK(skipped_count >= 0),
+        failed_count INTEGER NOT NULL DEFAULT 0 CHECK(failed_count >= 0),
+        occurred_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (follow_through_id) REFERENCES house_role_steward_follow_through(id) ON DELETE RESTRICT,
+        UNIQUE(follow_through_id, event_id)
+      );
+      CREATE INDEX idx_role_steward_follow_through_events_recent
+        ON house_role_steward_follow_through_events(follow_through_id, event_cursor DESC);
+      CREATE TRIGGER house_role_steward_follow_through_events_no_update
+      BEFORE UPDATE ON house_role_steward_follow_through_events
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward follow-through event receipts are immutable');
+      END;
+      CREATE TRIGGER house_role_steward_follow_through_events_no_delete
+      BEFORE DELETE ON house_role_steward_follow_through_events
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward follow-through event receipts are immutable');
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_follow_through_events_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_follow_through_events_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_follow_through_events_recent;
+      DROP TABLE IF EXISTS house_role_steward_follow_through_events;
+      DROP TRIGGER IF EXISTS house_role_steward_follow_through_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_follow_through_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_follow_through_recent;
+      DROP TABLE IF EXISTS house_role_steward_follow_through;
     `,
   },
 ];
