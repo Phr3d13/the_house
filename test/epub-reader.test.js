@@ -211,7 +211,7 @@ test('LibraryService reads verified EPUB text without changing the source file',
   await mkdir(shelf, { recursive: true });
   const epubPath = join(shelf, 'Quiet Orbit.epub');
   const packageDocument = '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata><dc:title>Quiet Orbit: A Test Voyage</dc:title><dc:creator>J. Example</dc:creator><dc:language>en</dc:language><dc:identifier>urn:test:quiet-orbit</dc:identifier><dc:description>A small test publication.</dc:description><meta property="belongs-to-collection">Orbit Cycle</meta></metadata><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
-  const original = sampleEpub({ packageDocument });
+  let original = sampleEpub({ packageDocument });
   await writeFile(epubPath, original);
   t.after(async () => {
     await server.stop();
@@ -234,6 +234,16 @@ test('LibraryService reads verified EPUB text without changing the source file',
     package_path: 'OEBPS/package.opf',
     extracted_fields: ['title', 'creator', 'language', 'description', 'series', 'identifiers'],
   });
+  const replacementPackageDocument = '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata><dc:title>Quiet Orbit: Revised Edition</dc:title><dc:creator>K. Example</dc:creator><dc:language>en-GB</dc:language><dc:identifier>urn:test:quiet-orbit:revised</dc:identifier><dc:description>A revised test publication.</dc:description><meta property="belongs-to-collection">Orbit Cycle Revised</meta></metadata><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  original = sampleEpub({ packageDocument: replacementPackageDocument });
+  await writeFile(epubPath, original);
+  await server.libraryService.scan();
+  const refreshedItem = server.storage.getLibraryItem(libraryRoot, item.id);
+  assert.equal(refreshedItem.title, 'Quiet Orbit: Revised Edition');
+  assert.equal(refreshedItem.creator, 'K. Example');
+  assert.equal(refreshedItem.language, 'en-GB');
+  assert.equal(refreshedItem.series, 'Orbit Cycle Revised');
+  assert.equal(refreshedItem.metadata_origin, 'embedded');
   server.storage.updateLibraryItemMetadata({
     source_root: libraryRoot,
     item_id: item.id,
