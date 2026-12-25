@@ -2567,7 +2567,7 @@ export const DATABASE_MIGRATIONS = [
         originating_call_id TEXT NOT NULL,
         created_by_resident_id TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE CASCADE,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
         FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
         UNIQUE(role_id, originating_turn_id, originating_call_id)
       );
