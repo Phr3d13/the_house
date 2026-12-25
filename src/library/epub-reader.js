@@ -144,6 +144,9 @@ function parseArchive(buffer) {
     const { name, directory } = decodeZipName(
       buffer.subarray(offset + 46, offset + 46 + nameLength), flags,
     );
+    if (name === 'mimetype' && extraLength !== 0) {
+      fail('EPUB mimetype must not have a ZIP extra field');
+    }
     const folded = name.toLocaleLowerCase('en-US');
     if (entries.has(name) || foldedNames.has(folded)) {
       fail('EPUB archive contains duplicate or ambiguous filenames');
@@ -208,7 +211,24 @@ function parseArchive(buffer) {
     ).name;
     if (localName !== entry.name) fail('EPUB ZIP filenames disagree across directory records');
     entry.dataOffset = dataOffset;
-    ranges.push({ start: local, end: dataOffset + entry.compressedSize, name: entry.name });
+    let rangeEnd = dataOffset + entry.compressedSize;
+    if (flags & 0x0008) {
+      if (rangeEnd + 12 > centralOffset) fail('EPUB ZIP data descriptor is truncated');
+      let descriptorOffset = rangeEnd;
+      let descriptorLength = 12;
+      if (buffer.readUInt32LE(descriptorOffset) === 0x08074b50) {
+        descriptorOffset += 4;
+        descriptorLength = 16;
+      }
+      if (descriptorOffset + 12 > centralOffset ||
+          buffer.readUInt32LE(descriptorOffset) !== entry.crc ||
+          buffer.readUInt32LE(descriptorOffset + 4) !== entry.compressedSize ||
+          buffer.readUInt32LE(descriptorOffset + 8) !== entry.uncompressedSize) {
+        fail('EPUB ZIP data descriptor does not match its central directory entry');
+      }
+      rangeEnd += descriptorLength;
+    }
+    ranges.push({ start: local, end: rangeEnd, name: entry.name });
   }
   ranges.sort((left, right) => left.start - right.start);
   for (let index = 1; index < ranges.length; index += 1) {
