@@ -360,7 +360,12 @@ export class LibraryService {
       if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
         throw new Error('The catalog source changed while opening');
       }
-      const bytes = await handle.readFile();
+      const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
+      const { bytesRead } = await handle.read(boundedBuffer, 0, boundedBuffer.length, 0);
+      if (bytesRead !== expectedStat.size) {
+        throw new Error('The catalog source size changed while reading');
+      }
+      const bytes = boundedBuffer.subarray(0, bytesRead);
       const afterStat = await fs.lstat(absolutePath);
       const afterRealPath = await fs.realpath(absolutePath);
       if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
@@ -368,8 +373,8 @@ export class LibraryService {
           createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
         throw new Error('The catalog source changed while reading');
       }
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\\uFEFF/, '');
-      if (text.includes('\\0')) throw new Error('The catalog item is not plain UTF-8 text');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+      if (text.includes('\0')) throw new Error('The catalog item is not plain UTF-8 text');
       const totalCharacters = countCodePoints(text);
       if (offset > totalCharacters) {
         throw new RangeError('The requested text offset is beyond the end of this item');
