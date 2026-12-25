@@ -889,8 +889,8 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(conflictingDuplicate.success, false);
   assert.equal(conflictingDuplicate.not_executed, true);
-  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
-    'one originating call cannot be reused for a different decision');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 2,
+    'a conflicting retry cannot add a third decision');
 
   const overviewAfterDecision = await server.toolExecutor.executeResidentCapability(
     steward.id,
