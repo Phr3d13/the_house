@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
-import { extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
+import { extractEpubCover, extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
 import { MobiConverter } from './mobi-converter.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
@@ -29,6 +29,8 @@ const MAX_RELATIVE_PATH = 1024;
 const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
 const MAX_READER_EPUB_BYTES = 64 * 1024 * 1024;
 const MAX_READER_CHUNK_CHARACTERS = 16_000;
+const MAX_COVER_CACHE_IMAGE_BYTES = 8 * 1024 * 1024;
+const COVER_CACHE_KEY_PATTERN = /^([a-f0-9]{64})\.([a-f0-9]{64})\.(jpg|png)$/;
 
 function readerItemProjection(item) {
   const folderShelf = item.source_relative_path.split('/').slice(0, -1).join('/') || 'Unfiled';
@@ -47,6 +49,7 @@ function readerItemProjection(item) {
     readable_format: item.format === 'mobi' && item.conversion_status === 'ready'
       ? 'epub' : item.format,
     conversion_status: item.conversion_status,
+    cover_available: Boolean(item.cover_cache_key),
   };
 }
 
@@ -190,6 +193,7 @@ export class LibraryService {
     this.maxDepth = maxDepth;
     this.maxFileBytes = maxFileBytes;
     this.now = now;
+    this.coverCacheDirectory = path.resolve(dataDir, 'library-cache', 'covers');
     this.converter = converter || new MobiConverter({
       cacheDirectory: path.resolve(dataDir, 'library-cache', 'converted'),
       executable: ebookConvertPath || undefined,
@@ -201,6 +205,7 @@ export class LibraryService {
     }
     this.activeScan = null;
     this.activeConversions = new Map();
+    this.activeCoverReads = 0;
   }
 
   async #validateRoot(input) {
@@ -256,7 +261,11 @@ export class LibraryService {
       configured: true,
       source,
       summary: this.storage.getLibrarySummary(source.root_path),
-      items: this.storage.listLibraryItems(source.root_path, { limit, offset }),
+      items: this.storage.listLibraryItems(source.root_path, { limit, offset })
+        .map(({ cover_cache_key, ...item }) => ({
+          ...item,
+          cover_available: Boolean(cover_cache_key),
+        })),
       scans: this.storage.listLibraryScans(source.root_path, { limit: 10 }),
     };
   }
@@ -296,7 +305,14 @@ export class LibraryService {
 
   searchCatalog({ query, limit = 25, offset = 0 } = {}) {
     const source = this.#configuredSource();
-    return this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+    const result = this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+    return {
+      ...result,
+      items: result.items.map(({ cover_cache_key, ...item }) => ({
+        ...item,
+        cover_available: Boolean(cover_cache_key),
+      })),
+    };
   }
 
   getConversionToolStatus({ refresh = false } = {}) {
@@ -476,6 +492,263 @@ export class LibraryService {
       return bytes;
     } finally {
       await handle?.close().catch(() => {});
+    }
+  }
+
+
+  async #ensureCoverCacheDirectory() {
+    const parent = path.dirname(this.coverCacheDirectory);
+    await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+    const parentStat = await fs.lstat(parent);
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+      throw Object.assign(new Error('The private Library cache directory is unsafe'), {
+        code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
+      });
+    }
+    await fs.chmod(parent, 0o700);
+    await fs.mkdir(this.coverCacheDirectory, { recursive: true, mode: 0o700 });
+    const cacheStat = await fs.lstat(this.coverCacheDirectory);
+    if (cacheStat.isSymbolicLink() || !cacheStat.isDirectory()) {
+      throw Object.assign(new Error('The private Library cover cache is unsafe'), {
+        code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
+      });
+    }
+    await fs.chmod(this.coverCacheDirectory, 0o700);
+  }
+
+  async #readCoverCache(cacheKey, expectedDigest) {
+    if (typeof cacheKey !== 'string' || !COVER_CACHE_KEY_PATTERN.test(cacheKey) ||
+        typeof expectedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(expectedDigest)) {
+      return null;
+    }
+    const filePath = path.join(this.coverCacheDirectory, cacheKey);
+    let before;
+    try {
+      before = await fs.lstat(filePath);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+    if (before.isSymbolicLink() || !before.isFile()) {
+      throw Object.assign(new Error('A Library cover cache entry is not a regular file'), {
+        code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
+      });
+    }
+    if (before.size < 1 || before.size > MAX_COVER_CACHE_IMAGE_BYTES) return null;
+
+    let handle;
+    try {
+      handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+      const opened = await handle.stat();
+      if (!opened.isFile() || !sameFile(before, opened)) return null;
+      const buffer = Buffer.alloc(before.size + 1);
+      let bytesRead = 0;
+      while (bytesRead < buffer.length) {
+        const result = await handle.read(
+          buffer, bytesRead, buffer.length - bytesRead, bytesRead,
+        );
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
+      const after = await fs.lstat(filePath);
+      if (after.isSymbolicLink() || !sameFile(before, after) ||
+          bytesRead !== before.size) return null;
+      const bytes = buffer.subarray(0, bytesRead);
+      if (createHash('sha256').update(bytes).digest('hex') !== expectedDigest) return null;
+      return bytes;
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
+  async #writeCoverCache(cacheKey, bytes, digest) {
+    await this.#ensureCoverCacheDirectory();
+    const filePath = path.join(this.coverCacheDirectory, cacheKey);
+    const existing = await this.#readCoverCache(cacheKey, digest);
+    if (existing) return;
+
+    try {
+      const stat = await fs.lstat(filePath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw Object.assign(new Error('A Library cover cache target is not a regular file'), {
+          code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
+        });
+      }
+      await fs.unlink(filePath);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+
+    const temporaryPath = path.join(this.coverCacheDirectory, '.' + randomUUID() + '.tmp');
+    let handle;
+    try {
+      handle = await fs.open(temporaryPath, 'wx', 0o600);
+      await handle.writeFile(bytes);
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(temporaryPath, filePath);
+      await fs.chmod(filePath, 0o600);
+    } catch (error) {
+      await handle?.close().catch(() => {});
+      await fs.unlink(temporaryPath).catch(() => {});
+      throw Object.assign(new Error('House could not write the private Library cover cache'), {
+        code: 'LIBRARY_COVER_CACHE_UNAVAILABLE',
+        cause: error,
+      });
+    }
+  }
+
+  async #pruneCoverCache() {
+    await this.#ensureCoverCacheDirectory();
+    const source = this.#configuredSource();
+    const referenced = new Set(this.storage.listLibraryCoverCacheKeys(source.root_path));
+    const entries = await fs.readdir(this.coverCacheDirectory);
+    for (const name of entries) {
+      const isCacheEntry = COVER_CACHE_KEY_PATTERN.test(name);
+      const isAbandonedTemporary = /^\.[0-9a-f-]{36}\.tmp$/.test(name);
+      if ((!isCacheEntry || referenced.has(name)) && !isAbandonedTemporary) continue;
+      const filePath = path.join(this.coverCacheDirectory, name);
+      try {
+        const stat = await fs.lstat(filePath);
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
+        // Do not race an in-flight extraction. Temporary files older than a
+        // day are abandoned remnants from a process that did not finish.
+        if (isAbandonedTemporary && stat.mtimeMs > this.now() - 24 * 60 * 60 * 1000) continue;
+        await fs.unlink(filePath);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    }
+  }
+
+  async readCoverItem(options = {}) {
+    if (this.activeScan) {
+      throw Object.assign(new Error('Wait for the active Library scan to finish before reading a cover'), {
+        code: 'LIBRARY_SCAN_IN_PROGRESS',
+      });
+    }
+    this.activeCoverReads += 1;
+    try {
+      return await this.#readCoverItem(options);
+    } finally {
+      this.activeCoverReads -= 1;
+    }
+  }
+
+  async #readCoverItem({ itemId } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() || itemId.length > 100) {
+      throw new TypeError('A Library item ID is required to read its cover');
+    }
+    if (this.activeScan) {
+      throw Object.assign(new Error('Wait for the active Library scan to finish before reading a cover'), {
+        code: 'LIBRARY_SCAN_IN_PROGRESS',
+      });
+    }
+
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    const convertedMobi = item?.format === 'mobi' && item.conversion_status === 'ready';
+    if (!item || item.availability !== 'present' ||
+        (item.format !== 'epub' && !convertedMobi)) {
+      throw Object.assign(new Error('The requested Library cover is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (!convertedMobi && item.size_bytes > MAX_READER_EPUB_BYTES) {
+      throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
+        code: 'LIBRARY_EPUB_TOO_LARGE',
+      });
+    }
+
+    try {
+      let archiveBytes;
+      if (convertedMobi) {
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+        archiveBytes = await this.converter.read(item.source_fingerprint);
+      } else {
+        archiveBytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      }
+      const archiveDigest = createHash('sha256').update(archiveBytes).digest('hex');
+      const inputKey = createHash('sha256')
+        .update(item.source_fingerprint).update('\\0').update(archiveDigest).digest('hex');
+
+      const cachedMatch = COVER_CACHE_KEY_PATTERN.exec(item.cover_cache_key || '');
+      if (cachedMatch && cachedMatch[1] === inputKey) {
+        await this.#ensureCoverCacheDirectory();
+        const cached = await this.#readCoverCache(item.cover_cache_key, cachedMatch[2]);
+        if (cached) {
+          if (convertedMobi) {
+            await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+          } else {
+            await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+          }
+          const configuredSource = this.storage.getLibrarySource();
+          const current = this.storage.getLibraryItem(source.root_path, itemId);
+          if (!configuredSource || configuredSource.root_path !== source.root_path ||
+              !current || current.availability !== 'present' ||
+              current.source_fingerprint !== item.source_fingerprint) {
+            throw Object.assign(new Error('The Library source changed while retrieving its cached cover'), {
+              code: 'LIBRARY_SOURCE_CHANGED',
+            });
+          }
+          return {
+            bytes: cached,
+            mime_type: cachedMatch[3] === 'jpg' ? 'image/jpeg' : 'image/png',
+            etag: '"' + cachedMatch[2] + '"',
+          };
+        }
+      }
+
+      const cover = extractEpubCover(archiveBytes);
+      if (!cover) {
+        throw Object.assign(new Error('This EPUB does not contain a supported JPEG or PNG cover image'), {
+          code: 'LIBRARY_COVER_NOT_FOUND',
+        });
+      }
+      const coverDigest = createHash('sha256').update(cover.bytes).digest('hex');
+      const cacheKey = inputKey + '.' + coverDigest + '.' + cover.extension;
+      await this.#writeCoverCache(cacheKey, cover.bytes, coverDigest);
+
+      // A scan or source replacement during extraction must not publish a
+      // cache pointer for an obsolete catalogue fingerprint.
+      if (convertedMobi) {
+        await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+      } else {
+        await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      }
+      const configuredSource = this.storage.getLibrarySource();
+      if (!configuredSource || configuredSource.root_path !== source.root_path) {
+        throw Object.assign(new Error('The configured Library source changed while extracting its cover'), {
+          code: 'LIBRARY_SOURCE_CHANGED',
+        });
+      }
+      const current = this.storage.getLibraryItem(source.root_path, itemId);
+      if (!current || current.availability !== 'present' ||
+          current.source_fingerprint !== item.source_fingerprint) {
+        throw Object.assign(new Error('The Library source changed while extracting its cover'), {
+          code: 'LIBRARY_SOURCE_CHANGED',
+        });
+      }
+      this.storage.setLibraryCoverCacheKey({
+        source_root: source.root_path,
+        item_id: itemId,
+        source_fingerprint: item.source_fingerprint,
+        cover_cache_key: cacheKey,
+      });
+      return {
+        bytes: cover.bytes,
+        mime_type: cover.mime_type,
+        etag: '"' + coverDigest + '"',
+      };
+    } catch (error) {
+      if (error?.code && String(error.code).startsWith('LIBRARY_')) throw error;
+      const code = error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      throw Object.assign(new Error(
+        code === 'LIBRARY_ITEM_NOT_FOUND'
+          ? 'The requested Library cover source is no longer available'
+          : 'House could not safely verify and extract this Library cover',
+      ), { code });
     }
   }
 
@@ -679,8 +952,9 @@ export class LibraryService {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
+    const { cover_cache_key, ...catalogItem } = item;
     return {
-      item,
+      item: { ...catalogItem, cover_available: Boolean(cover_cache_key) },
       metadata_history: this.storage.listLibraryMetadataEvents(source.root_path, itemId, { limit: 25 }),
     };
   }
@@ -723,6 +997,11 @@ export class LibraryService {
         code: 'LIBRARY_CONVERSION_IN_PROGRESS',
       });
     }
+    if (this.activeCoverReads > 0) {
+      throw Object.assign(new Error('Wait for active Library cover reads to finish before changing the Library source folder'), {
+        code: 'LIBRARY_COVER_READ_IN_PROGRESS',
+      });
+    }
     const canonicalRoot = await this.#validateRoot(requestedPath);
     this.#assertNoWorkspaceShareOverlap(canonicalRoot);
     return this.storage.setLibrarySource({
@@ -732,6 +1011,11 @@ export class LibraryService {
   }
 
   async scan() {
+    if (this.activeCoverReads > 0) {
+      throw Object.assign(new Error('Wait for active Library cover reads to finish before scanning the Library'), {
+        code: 'LIBRARY_COVER_READ_IN_PROGRESS',
+      });
+    }
     if (this.activeConversions.size > 0) {
       throw Object.assign(new Error('Wait for active MOBI conversions to finish before scanning the Library'), {
         code: 'LIBRARY_CONVERSION_IN_PROGRESS',
@@ -741,7 +1025,9 @@ export class LibraryService {
     const pending = this.#scanNow();
     this.activeScan = pending;
     try {
-      return await pending;
+      const result = await pending;
+      await this.#pruneCoverCache().catch(() => {});
+      return result;
     } finally {
       if (this.activeScan === pending) this.activeScan = null;
     }

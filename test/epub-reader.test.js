@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deflateRawSync } from 'node:zlib';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { deflateRawSync, deflateSync } from 'node:zlib';
+import { lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
-import { HouseServer } from './helpers/server.js';
+import { extractEpubCover, extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
+import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -65,7 +66,7 @@ function makeZip(entries) {
   return Buffer.concat([localBytes, centralBytes, end]);
 }
 
-function sampleEpub({ chapterOne, chapterTwo, packageDocument, container } = {}) {
+function sampleEpub({ chapterOne, chapterTwo, packageDocument, container, extraEntries = [] } = {}) {
   const first = chapterOne || '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Hidden title</title></head><body><h1>Orbit &amp; Stars</h1><p>Hello &#x1F680; world &mdash; safe.</p><script>stealTheKeys()</script><form><p>Submit credentials</p></form><svg><text>hidden vector</text></svg><p hidden="hidden">hidden paragraph</p><p>End of chapter.</p></body></html>';
   const second = chapterTwo || '<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><h2>Second chapter</h2><p>More words.</p></body></html>';
   const opf = packageDocument || '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
@@ -76,6 +77,33 @@ function sampleEpub({ chapterOne, chapterTwo, packageDocument, container } = {})
     { name: 'OEBPS/package.opf', data: opf },
     { name: 'OEBPS/Text/one.xhtml', data: first },
     { name: 'OEBPS/Text/two.xhtml', data: second },
+    ...extraEntries,
+  ]);
+}
+
+function pngChunk(type, data) {
+  const name = Buffer.from(type, 'ascii');
+  const body = Buffer.concat([name, data]);
+  const chunk = Buffer.alloc(data.length + 12);
+  chunk.writeUInt32BE(data.length, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(body), data.length + 8);
+  return chunk;
+}
+
+function samplePng(red = 0, width = 1, height = 1) {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const row = Buffer.from([0, red, 0, 0, 255]);
+  return Buffer.concat([
+    signature,
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(row)),
+    pngChunk('IEND', Buffer.alloc(0)),
   ]);
 }
 
@@ -272,4 +300,166 @@ test('LibraryService reads verified EPUB text without changing the source file',
     server.libraryService.listEpubChapters({ itemId: item.id }),
     error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
   );
+});
+
+
+test('EPUB cover extraction supports EPUB 3 and EPUB 2 declarations but rejects active and remote assets', () => {
+  const png = samplePng(30);
+  const epub3 = sampleEpub({
+    packageDocument: '<package version="3.0"><metadata/><manifest><item id="cover" href="Images/cover.png" media-type="image/png" properties="cover-image"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>',
+    extraEntries: [{ name: 'OEBPS/Images/cover.png', data: png }],
+  });
+  const cover = extractEpubCover(epub3);
+  assert.deepEqual(cover, {
+    mime_type: 'image/png',
+    extension: 'png',
+    width: 1,
+    height: 1,
+    bytes: png,
+  });
+
+  const epub2 = sampleEpub({
+    packageDocument: '<package version="2.0"><metadata><meta name="cover" content="legacy-cover"/></metadata><manifest><item id="legacy-cover" href="Images/legacy.png" media-type="image/png"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>',
+    extraEntries: [{ name: 'OEBPS/Images/legacy.png', data: png }],
+  });
+  assert.equal(extractEpubCover(epub2).bytes.equals(png), true);
+
+  const svg = sampleEpub({
+    packageDocument: '<package version="3.0"><metadata/><manifest><item id="cover" href="Images/cover.svg" media-type="image/svg+xml" properties="cover-image"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>',
+    extraEntries: [{ name: 'OEBPS/Images/cover.svg', data: '<svg xmlns="http://www.w3.org/2000/svg"><script>unsafe()</script></svg>' }],
+  });
+  assert.equal(extractEpubCover(svg), null);
+
+  const remote = sampleEpub({
+    packageDocument: '<package version="3.0"><metadata/><manifest><item id="cover" href="https://example.invalid/cover.png" media-type="image/png" properties="cover-image"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>',
+  });
+  assert.throws(() => extractEpubCover(remote), /unsafe package resource path/i);
+});
+
+test('EPUB cover extraction bounds image dimensions and decompressed image size', () => {
+  const oversizedDimensions = sampleEpub({
+    packageDocument: '<package version="3.0"><metadata/><manifest><item id="cover" href="Images/cover.png" media-type="image/png" properties="cover-image"/></manifest><spine><itemref idref="one"/></spine></package>',
+    extraEntries: [{ name: 'OEBPS/Images/cover.png', data: samplePng(0, 20_000, 2) }],
+  });
+  assert.throws(() => extractEpubCover(oversizedDimensions), /dimensions exceed/i);
+
+  const tooLarge = sampleEpub({
+    packageDocument: '<package version="3.0"><metadata/><manifest><item id="cover" href="Images/cover.png" media-type="image/png" properties="cover-image"/></manifest><spine><itemref idref="one"/></spine></package>',
+    extraEntries: [{ name: 'OEBPS/Images/cover.png', data: Buffer.alloc(8 * 1024 * 1024 + 1) }],
+  });
+  assert.throws(() => extractEpubCover(tooLarge), /specific reader size limit/i);
+});
+
+test('Library cover endpoint extracts, privately caches, and invalidates source-bound covers', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-library-cover-server-'));
+  const collectionDirectory = await mkdtemp(join(tmpdir(), 'house-library-cover-source-'));
+  const server = new HouseServer({ dataDir: directory, ownerApiKey: TEST_OWNER_API_KEY });
+  server.port = 0;
+  server.initialize = async function initializeForCoverTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const baseUrl = 'http://127.0.0.1:' + server.server.address().port;
+  const root = join(collectionDirectory, 'books');
+  await mkdir(root, { recursive: true });
+  const epubPath = join(root, 'Covered voyage.epub');
+  const packageDocument = '<package version="3.0"><metadata/><manifest><item id="cover" href="Images/cover.png" media-type="image/png" properties="cover-image"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  let original = sampleEpub({
+    packageDocument,
+    extraEntries: [{ name: 'OEBPS/Images/cover.png', data: samplePng(10) }],
+  });
+  await writeFile(epubPath, original);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+    await rm(collectionDirectory, { recursive: true, force: true });
+  });
+
+  await server.libraryService.configureSource({ path: root });
+  await server.libraryService.scan();
+  const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+  assert.equal(item.cover_cache_key, null);
+
+  // A scan or source switch cannot race a cover read against another source
+  // fingerprint; both operations are rejected until the image read settles.
+  const inFlightCover = server.libraryService.readCoverItem({ itemId: item.id });
+  await assert.rejects(
+    server.libraryService.scan(),
+    error => error.code === 'LIBRARY_COVER_READ_IN_PROGRESS',
+  );
+  await assert.rejects(
+    server.libraryService.configureSource({ path: root }),
+    error => error.code === 'LIBRARY_COVER_READ_IN_PROGRESS',
+  );
+  const extractedCover = await inFlightCover;
+  assert.equal(extractedCover.mime_type, 'image/png');
+
+  const unauthorisedUser = server.storage.createHouseUser({
+    login_name: 'cover-reader',
+    display_name: 'Cover Reader',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: unauthorisedUser.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+  });
+  const denied = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(denied.status, 403);
+
+  const coverResponse = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(coverResponse.status, 200);
+  assert.equal(coverResponse.headers.get('content-type'), 'image/png');
+  assert.equal(coverResponse.headers.get('x-content-type-options'), 'nosniff');
+  const etag = coverResponse.headers.get('etag');
+  assert.ok(etag);
+  const png = Buffer.from(await coverResponse.arrayBuffer());
+  assert.deepEqual(png, samplePng(10));
+
+  const cachedItem = server.storage.getLibraryItem(root, item.id);
+  assert.match(cachedItem.cover_cache_key, /^[a-f0-9]{64}\.[a-f0-9]{64}\.png$/);
+  const cacheDirectory = join(directory, 'library-cache', 'covers');
+  const directoryStat = await lstat(cacheDirectory);
+  assert.equal(directoryStat.mode & 0o777, 0o700);
+  const cachedPath = join(cacheDirectory, cachedItem.cover_cache_key);
+  const cacheFileStat = await lstat(cachedPath);
+  assert.equal(cacheFileStat.mode & 0o777, 0o600);
+  assert.deepEqual(await readFile(cachedPath), png);
+
+  // A damaged cache entry must be detected by its digest and rebuilt from
+  // the fingerprint-verified source, never served as image bytes.
+  await writeFile(cachedPath, Buffer.from('corrupt cache data'));
+  const recovered = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(Buffer.from(await recovered.arrayBuffer()), png);
+  assert.deepEqual(await readFile(cachedPath), png);
+
+  const unchanged = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'If-None-Match': etag },
+  });
+  assert.equal(unchanged.status, 304);
+  assert.equal((await unchanged.arrayBuffer()).byteLength, 0);
+
+  const catalog = server.libraryService.getOverview({ limit: 10 });
+  assert.equal(catalog.items[0].cover_available, true);
+  assert.equal(Object.hasOwn(catalog.items[0], 'cover_cache_key'), false);
+
+  original = sampleEpub({
+    packageDocument,
+    extraEntries: [{ name: 'OEBPS/Images/cover.png', data: samplePng(90) }],
+  });
+  await writeFile(epubPath, original);
+  await server.libraryService.scan();
+  const refreshed = server.storage.getLibraryItem(root, item.id);
+  assert.equal(refreshed.cover_cache_key, null);
+  await assert.rejects(lstat(cachedPath), error => error.code === 'ENOENT');
 });

@@ -1,9 +1,10 @@
 /**
- * Bounded, text-only EPUB reader.
+ * Bounded EPUB metadata, text, and declared-cover reader.
  *
  * This deliberately does not render web content, evaluate scripts, resolve
- * external resources, or extract files to disk. Only stored/Deflate ZIP
- * entries and a strict XML subset are accepted.
+ * external resources, or extract archive files to disk. Only stored/Deflate
+ * ZIP entries and a strict XML subset are accepted; cover bytes are limited
+ * to explicitly declared, validated JPEG and PNG image resources.
  */
 import { inflateRawSync } from 'node:zlib';
 import { TextDecoder } from 'node:util';
@@ -19,6 +20,9 @@ const MAX_SPINE_ITEMS = 2_000;
 const MAX_XML_NODES = 250_000;
 const MAX_XML_DEPTH = 128;
 const MAX_EXTRACTED_CODE_POINTS = 8_000_000;
+const MAX_COVER_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_COVER_IMAGE_DIMENSION = 12_000;
+const MAX_COVER_IMAGE_PIXELS = 40_000_000;
 const EPubMimeType = 'application/epub+zip';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -736,6 +740,202 @@ export function extractEpubPublication(buffer) {
     total_characters: totalCharacters,
     metadata: extractPackageMetadata(packageBytes),
   };
+}
+
+
+function validateCoverDimensions(width, height) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 ||
+      width > MAX_COVER_IMAGE_DIMENSION || height > MAX_COVER_IMAGE_DIMENSION ||
+      width * height > MAX_COVER_IMAGE_PIXELS) {
+    fail('EPUB cover dimensions exceed the bounded image safety limits');
+  }
+  return { width, height };
+}
+
+function inspectCoverImage(bytes, mediaType) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 24 ||
+      bytes.length > MAX_COVER_IMAGE_BYTES) {
+    fail('EPUB cover image is empty or exceeds the 8 MiB image limit');
+  }
+
+  const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (mediaType === 'image/png' && bytes.subarray(0, 8).equals(pngSignature)) {
+    let offset = 8;
+    let sawHeader = false;
+    let sawData = false;
+    let sawEnd = false;
+    while (offset + 12 <= bytes.length) {
+      const length = bytes.readUInt32BE(offset);
+      const type = bytes.toString('ascii', offset + 4, offset + 8);
+      const end = offset + 12 + length;
+      if (end > bytes.length) fail('EPUB PNG cover contains a truncated chunk');
+      const chunk = bytes.subarray(offset + 4, offset + 8 + length);
+      if (crc32(chunk) !== bytes.readUInt32BE(offset + 8 + length)) {
+        fail('EPUB PNG cover contains an invalid chunk checksum');
+      }
+      if (!sawHeader) {
+        if (type !== 'IHDR' || length !== 13) {
+          fail('EPUB PNG cover does not begin with a valid image header');
+        }
+        const bitDepth = bytes[offset + 16];
+        const colorType = bytes[offset + 17];
+        const compressionMethod = bytes[offset + 18];
+        const filterMethod = bytes[offset + 19];
+        const interlaceMethod = bytes[offset + 20];
+        const supportedDepths = {
+          0: [1, 2, 4, 8, 16],
+          2: [8, 16],
+          3: [1, 2, 4, 8],
+          4: [8, 16],
+          6: [8, 16],
+        };
+        if (!supportedDepths[colorType]?.includes(bitDepth) ||
+            compressionMethod !== 0 || filterMethod !== 0 ||
+            ![0, 1].includes(interlaceMethod)) {
+          fail('EPUB PNG cover contains unsupported image header settings');
+        }
+        sawHeader = true;
+      } else if (type === 'IHDR') {
+        fail('EPUB PNG cover contains multiple image headers');
+      }
+      if (type === 'IDAT') sawData = true;
+      if (type === 'IEND') {
+        if (length !== 0) fail('EPUB PNG cover has an invalid end chunk');
+        sawEnd = true;
+        offset = end;
+        break;
+      }
+      const isCritical = (type.charCodeAt(0) & 0x20) === 0;
+      if (isCritical && !['IHDR', 'PLTE', 'IDAT', 'IEND'].includes(type)) {
+        fail('EPUB PNG cover uses an unsupported critical chunk');
+      }
+      offset = end;
+    }
+    if (!sawHeader || !sawData || !sawEnd || offset !== bytes.length) {
+      fail('EPUB PNG cover is incomplete');
+    }
+    return {
+      mime_type: 'image/png',
+      extension: 'png',
+      ...validateCoverDimensions(bytes.readUInt32BE(16), bytes.readUInt32BE(20)),
+    };
+  }
+
+  if (mediaType === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    const startOfFrame = new Set([
+      0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
+      0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+    ]);
+    let offset = 2;
+    while (offset < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        fail('EPUB JPEG cover contains a malformed marker');
+      }
+      while (bytes[offset] === 0xff) offset += 1;
+      if (offset >= bytes.length) break;
+      const marker = bytes[offset++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (offset + 2 > bytes.length) break;
+      const segmentLength = bytes.readUInt16BE(offset);
+      if (segmentLength < 2 || offset + segmentLength > bytes.length) {
+        fail('EPUB JPEG cover contains a truncated segment');
+      }
+      if (startOfFrame.has(marker)) {
+        if (segmentLength < 11) fail('EPUB JPEG cover has an invalid frame header');
+        const components = bytes[offset + 7];
+        const precision = bytes[offset + 2];
+        if (![1, 3, 4].includes(components) ||
+            segmentLength !== 8 + components * 3 ||
+            ![8, 12, 16].includes(precision)) {
+          fail('EPUB JPEG cover has unsupported frame settings');
+        }
+        return {
+          mime_type: 'image/jpeg',
+          extension: 'jpg',
+          ...validateCoverDimensions(
+            bytes.readUInt16BE(offset + 5),
+            bytes.readUInt16BE(offset + 3),
+          ),
+        };
+      }
+      offset += segmentLength;
+    }
+    fail('EPUB JPEG cover does not contain a supported image frame');
+  }
+
+  fail('EPUB cover must be a validated JPEG or PNG image');
+}
+
+/**
+ * Extracts only an explicitly declared EPUB cover image. SVG, remote URLs,
+ * scripts, and other active or unsupported resources are never returned.
+ */
+export function extractEpubCover(buffer) {
+  const { archive, packagePath, packageBytes } = resolveEpubPackage(buffer);
+  const manifest = new Map();
+  let metadataDepth = null;
+  let manifestDepth = null;
+  let depth = 0;
+  let legacyCoverId = null;
+  let epub3CoverId = null;
+
+  parseXml(utf8.decode(packageBytes), {
+    start(name, attributes) {
+      depth += 1;
+      const tag = localName(name);
+      if (tag === 'metadata' && metadataDepth === null) metadataDepth = depth;
+      if (tag === 'manifest' && manifestDepth === null) manifestDepth = depth;
+
+      if (metadataDepth !== null && tag === 'meta' &&
+          String(attributes.name || '').trim().toLowerCase() === 'cover') {
+        const id = String(attributes.content || '').trim();
+        if (id) {
+          if (legacyCoverId && legacyCoverId !== id) {
+            fail('EPUB metadata declares ambiguous legacy cover references');
+          }
+          legacyCoverId = id;
+        }
+      }
+
+      if (manifestDepth !== null && tag === 'item') {
+        const id = String(attributes.id || '').trim();
+        if (!id) return;
+        if (manifest.has(id)) fail('EPUB package manifest contains a duplicate item ID');
+        const properties = String(attributes.properties || '').trim().split(/\s+/).filter(Boolean);
+        manifest.set(id, {
+          href: attributes.href || '',
+          mediaType: String(attributes['media-type'] || '').trim().toLowerCase(),
+        });
+        if (properties.includes('cover-image')) {
+          if (epub3CoverId && epub3CoverId !== id) {
+            fail('EPUB manifest declares multiple cover images');
+          }
+          epub3CoverId = id;
+        }
+      }
+    },
+    end(name) {
+      const tag = localName(name);
+      if (metadataDepth === depth && tag === 'metadata') metadataDepth = null;
+      if (manifestDepth === depth && tag === 'manifest') manifestDepth = null;
+      depth -= 1;
+    },
+  });
+
+  const coverId = epub3CoverId || legacyCoverId;
+  if (!coverId) return null;
+  const item = manifest.get(coverId);
+  if (!item || !item.href || !item.mediaType) {
+    fail('EPUB cover reference does not identify a manifest image');
+  }
+  if (!['image/jpeg', 'image/png'].includes(item.mediaType)) return null;
+
+  const resourcePath = decodeArchivePath(item.href, packagePath);
+  const bytes = archive.read(resourcePath, MAX_COVER_IMAGE_BYTES);
+  const image = inspectCoverImage(bytes, item.mediaType);
+  return { ...image, bytes };
 }
 
 export function extractEpubText(buffer) {

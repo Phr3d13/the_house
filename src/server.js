@@ -4946,7 +4946,8 @@ export class HouseServer {
           if ([
             'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
             'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SCAN_IN_PROGRESS',
-            'LIBRARY_CONVERSION_IN_PROGRESS', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
+            'LIBRARY_COVER_READ_IN_PROGRESS', 'LIBRARY_CONVERSION_IN_PROGRESS',
+            'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
             'LIBRARY_SCAN_LIMIT_REACHED', 'LIBRARY_SOURCE_CHANGED',
           ].includes(result.code)) return 409;
           if (result.code === 'LIBRARY_ITEM_NOT_FOUND') return 404;
@@ -4967,6 +4968,64 @@ export class HouseServer {
           const result = await this.api.scanLibrary(principal);
           return { statusCode: result.success ? 200 : libraryStatus(result), body: result };
         }
+
+        const coverMatch = path.match(/^library\/items\/([^/]+)\/cover$/);
+        if (coverMatch && method === 'GET') {
+          if (principal?.kind !== 'owner') {
+            return {
+              statusCode: 403,
+              body: { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to retrieve Library cover images' },
+            };
+          }
+          if (!this.libraryService) {
+            return {
+              statusCode: 503,
+              body: { success: false, code: 'LIBRARY_UNAVAILABLE', error: 'The House Library service is unavailable' },
+            };
+          }
+          let itemId;
+          try {
+            itemId = decodeURIComponent(coverMatch[1]);
+          } catch {
+            return { statusCode: 404, body: { success: false, error: 'Library cover not found' } };
+          }
+          try {
+            const cover = await this.libraryService.readCoverItem({ itemId });
+            const responseHeaders = {
+              'Content-Type': cover.mime_type,
+              'Cache-Control': 'private, no-cache',
+              'X-Content-Type-Options': 'nosniff',
+              'Content-Security-Policy': "default-src 'none'; sandbox",
+              ETag: cover.etag,
+            };
+            const ifNoneMatch = String(headers?.['if-none-match'] || '');
+            if (ifNoneMatch.split(/,\s*/).includes(cover.etag)) {
+              return { statusCode: 304, headers: responseHeaders, body: Buffer.alloc(0) };
+            }
+            return { statusCode: 200, headers: responseHeaders, body: cover.bytes };
+          } catch (error) {
+            const statusCode = [
+              'LIBRARY_ITEM_NOT_FOUND', 'LIBRARY_COVER_NOT_FOUND',
+            ].includes(error?.code) ? 404
+              : [
+                'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
+                'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SCAN_IN_PROGRESS',
+                'LIBRARY_SOURCE_CHANGED',
+              ].includes(error?.code) ? 409
+                : error?.code === 'LIBRARY_EPUB_TOO_LARGE' ? 413
+                  : error?.code === 'LIBRARY_COVER_CACHE_UNAVAILABLE' ? 503
+                    : error?.code === 'LIBRARY_EPUB_INVALID' ? 422 : 400;
+            return {
+              statusCode,
+              body: {
+                success: false,
+                code: error?.code || 'LIBRARY_COVER_READ_FAILED',
+                error: error?.message || 'House could not retrieve this Library cover',
+              },
+            };
+          }
+        }
+
         const conversionMatch = path.match(/^library\/items\/([^/]+)\/convert$/);
         if (conversionMatch && method === 'POST') {
           const result = await this.api.convertLibraryItem(

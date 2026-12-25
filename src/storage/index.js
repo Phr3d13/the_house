@@ -1558,6 +1558,7 @@ export class DatabaseStorage {
               metadata_provenance_json = CASE WHEN metadata_origin = 'owner' THEN metadata_provenance_json ELSE :metadata_provenance END,
               availability = 'present',
               conversion_status = CASE WHEN :changed = 1 THEN :conversion_status ELSE conversion_status END,
+              cover_cache_key = CASE WHEN :changed = 1 THEN NULL ELSE cover_cache_key END,
               last_seen_scan_id = :scan_id,
               last_seen_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
@@ -1587,6 +1588,7 @@ export class DatabaseStorage {
         this.db.prepare(`
           UPDATE house_library_items SET
             availability = 'missing',
+            cover_cache_key = NULL,
             updated_at = CURRENT_TIMESTAMP
           WHERE source_root = :source_root
             AND availability = 'present'
@@ -1638,6 +1640,51 @@ export class DatabaseStorage {
     };
   }
 
+
+  setLibraryCoverCacheKey({
+    source_root: sourceRoot,
+    item_id: itemId,
+    source_fingerprint: sourceFingerprint,
+    cover_cache_key: coverCacheKey,
+  } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        typeof sourceFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(sourceFingerprint) ||
+        typeof coverCacheKey !== 'string' ||
+        !/^[a-f0-9]{64}\.[a-f0-9]{64}\.(?:jpg|png)$/.test(coverCacheKey)) {
+      throw new TypeError('Library cover cache reference is invalid');
+    }
+    const result = this.db.prepare(`
+      UPDATE house_library_items SET
+        cover_cache_key = :cover_cache_key,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE source_root = :source_root AND id = :item_id
+        AND source_fingerprint = :source_fingerprint
+        AND format IN ('epub','mobi') AND availability = 'present'
+    `).run({
+      ':cover_cache_key': coverCacheKey,
+      ':source_root': sourceRoot,
+      ':item_id': itemId,
+      ':source_fingerprint': sourceFingerprint,
+    });
+    if (result.changes !== 1) {
+      throw Object.assign(new Error('The Library source changed before its cover cache reference could be recorded'), {
+        code: 'LIBRARY_SOURCE_CHANGED',
+      });
+    }
+    return this.getLibraryItem(sourceRoot, itemId);
+  }
+
+  listLibraryCoverCacheKeys(sourceRoot) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() || sourceRoot.length > 4096) {
+      throw new TypeError('A Library source root is required to list cover cache references');
+    }
+    return this.db.prepare(
+      'SELECT cover_cache_key FROM house_library_items WHERE source_root = :source_root AND cover_cache_key IS NOT NULL',
+    ).all({ ':source_root': sourceRoot }).map(row => row.cover_cache_key)
+      .filter(value => typeof value === 'string' && /^[a-f0-9]{64}\.[a-f0-9]{64}\.(?:jpg|png)$/.test(value));
+  }
+
   listLibraryItems(sourceRoot, { limit = 50, offset = 0 } = {}) {
     if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
@@ -1675,7 +1722,8 @@ export class DatabaseStorage {
     }
     return this.db.prepare(`
       SELECT id, source_relative_path, format, size_bytes, source_modified_at,
-        title, creator, language, series, description, availability, conversion_status, curated_shelf
+        title, creator, language, series, description, availability, conversion_status,
+        cover_cache_key, curated_shelf
       FROM house_library_items
       WHERE source_root = :source_root AND availability = 'present'
       ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id

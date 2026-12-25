@@ -80,7 +80,7 @@ See [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for the detailed collaborati
 
 ## 5. Owner-supplied Library and reading experience
 
-**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, EPUB/TXT reader APIs, resident-private progress/bookmarks, and owner access controls are implemented. Optional MOBI conversion is available when Calibre is installed; cover extraction/caching and the resident-facing Reading Room UI remain.**
+**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, EPUB/TXT reader APIs, resident-private progress/bookmarks, owner access controls, optional Calibre MOBI conversion, and bounded EPUB cover extraction/private caching are implemented. The resident-facing Reading Room UI and its dedicated authenticated HTTP reader API remain.**
 
 The first Library is a collection supplied and curated by the House owner. It is separate from Personal Space, House Space, Memory, and resident-published documents.
 
@@ -107,6 +107,7 @@ The first Library is a collection supplied and curated by the House owner. It is
 ### Catalog, conversion, and reading
 
 - Extract available metadata such as title, creator, language, series, description, identifiers, and cover; retain the source of extracted metadata and allow owner corrections.
+- Extract only explicitly declared EPUB JPEG/PNG covers within strict byte and pixel limits; store private House-owned derivatives keyed to the source and converted-publication fingerprints, and prune stale cache entries after complete scans.
 - Keep original files untouched. Converted EPUBs, extracted text, and other derivatives live in a rebuildable House cache, keyed to source fingerprints and conversion version.
 - Use EPUB as the common reflowable reading format, with a dedicated TXT reading mode.
 - Provide shelf browsing, catalog search, book details, chapter navigation, adjustable typography, and responsive reading.
