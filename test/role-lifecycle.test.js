@@ -615,6 +615,13 @@ test('Steward briefing reads only the House issue summary from its own private a
     },
   };
   server.storage.appendHouseRuntimeEvent(unreviewedIssueEvent);
+  const previousIssueSnapshot = server.issueManager.getSnapshot();
+  server.issueManager.getSnapshot = () => ({
+    ...previousIssueSnapshot,
+    issues: previousIssueSnapshot.issues.map(issue => issue.issue_id === 'health:storage'
+      ? { ...issue, revision: 3, summary: 'A newer issue revision has not yet been reviewed.' }
+      : issue),
+  });
   const staleDecision = await server.toolExecutor.executeResidentCapability(
     steward.id,
     'house_steward',
