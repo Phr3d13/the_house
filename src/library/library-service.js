@@ -304,7 +304,14 @@ export class LibraryService {
 
   searchCatalog({ query, limit = 25, offset = 0 } = {}) {
     const source = this.#configuredSource();
-    return this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+    const result = this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
+    return {
+      ...result,
+      items: result.items.map(({ cover_cache_key, ...item }) => ({
+        ...item,
+        cover_available: Boolean(cover_cache_key),
+      })),
+    };
   }
 
   getConversionToolStatus({ refresh = false } = {}) {
@@ -904,8 +911,9 @@ export class LibraryService {
         code: 'LIBRARY_ITEM_NOT_FOUND',
       });
     }
+    const { cover_cache_key, ...catalogItem } = item;
     return {
-      item,
+      item: { ...catalogItem, cover_available: Boolean(cover_cache_key) },
       metadata_history: this.storage.listLibraryMetadataEvents(source.root_path, itemId, { limit: 25 }),
     };
   }
