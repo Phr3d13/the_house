@@ -170,8 +170,8 @@ async function createSourceHouse(t, {
   const stewardDoctorConsultationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.63.0'
   );
-  storage.db.exec(stewardDoctorConsultationMigration.down);
-  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.63.0');
+  versionDb.exec(stewardDoctorConsultationMigration.down);
+  versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.63.0');
   const stewardFollowThroughMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.62.0'
   );
