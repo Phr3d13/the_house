@@ -35,6 +35,7 @@ import { ResourceGovernor } from './health/resource-governor.js';
 import { MaintenanceRunbooks } from './maintenance/runbooks.js';
 import { createWorkspaceTools } from './tool/workspace.js';
 import { DirectoryAccessManager } from './tool/directory-access.js';
+import { LibraryService } from './library/library-service.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
@@ -360,6 +361,17 @@ export class HouseServer {
         process.env.HOUSE_MODEL_STORE_TRIAGE_DIRECTORY,
       ].filter(value => typeof value === 'string' && value.trim()),
     });
+    this.libraryService = new LibraryService({
+      storage: this.storage,
+      protectedPaths: [
+        resolve(this.dataDir),
+        houseConfiguration.directoryPath,
+        this.workspaceRoot,
+        this.modelSpaceRuntimeRoot,
+        process.env.OLLAMA_MODELS,
+        process.env.HOUSE_MODEL_STORE_TRIAGE_DIRECTORY,
+      ].filter(value => typeof value === 'string' && value.trim()),
+    });
     this.humanInteractionRegistry = new HumanInteractionRegistry();
     this.api = new HouseAPI(this.storage, {
       runtime: null,
@@ -368,6 +380,7 @@ export class HouseServer {
       operationalSettings: houseConfiguration.settingsStore,
       secretSettings: houseConfiguration.secretStore,
     }); // Runtime will be set in initialize()
+    this.api.libraryService = this.libraryService;
     this.server = null;
     this.listenerClosePromise = null;
     this.isInitialized = false;
@@ -4917,6 +4930,34 @@ export class HouseServer {
         if (match && method === 'PATCH') {
           const result = this.api.updateRole(decodeURIComponent(match[1]), body || {}, principal);
           return { statusCode: roleStatus(result), body: result };
+        }
+      }
+
+      // Owner-only Library source and catalog management. Residents receive
+      // catalog/content projections through separate APIs, never host paths.
+      {
+        const libraryStatus = result => {
+          if (result.success) return 200;
+          if (result.code === 'OWNER_REQUIRED') return 403;
+          if ([
+            'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED',
+            'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH',
+            'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
+            'LIBRARY_SCAN_LIMIT_REACHED', 'LIBRARY_SOURCE_CHANGED',
+          ].includes(result.code)) return 409;
+          return result.code === 'LIBRARY_UNAVAILABLE' ? 503 : 400;
+        };
+        if (path === 'library' && method === 'GET') {
+          const result = this.api.getLibrary(principal, query);
+          return { statusCode: libraryStatus(result), body: result };
+        }
+        if (path === 'library/source' && method === 'PUT') {
+          const result = await this.api.setLibrarySource(body || {}, principal);
+          return { statusCode: libraryStatus(result), body: result };
+        }
+        if (path === 'library/scan' && method === 'POST') {
+          const result = await this.api.scanLibrary(principal);
+          return { statusCode: result.success ? 200 : libraryStatus(result), body: result };
         }
       }
 
