@@ -2831,6 +2831,7 @@ export const DATABASE_MIGRATIONS = [
         episode_started_at TEXT NOT NULL,
         issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
         source_event_id TEXT NOT NULL,
+        source_event_cursor INTEGER NOT NULL CHECK(source_event_cursor >= 1),
         subsystem TEXT NOT NULL CHECK(length(trim(subsystem)) BETWEEN 1 AND 40),
         title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
         severity TEXT NOT NULL CHECK(severity IN ('critical','high','warning')),
