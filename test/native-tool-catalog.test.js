@@ -164,7 +164,7 @@ test('opt-in Doctor role is discoverable only through its owner-granted capabili
   assert.ok(definition);
   assert.deepEqual(
     definition.function.parameters.properties.action.enum,
-    ['overview', 'inspect', 'report', 'reconcile_stale_work'],
+    ['overview', 'inspect', 'report', 'reconcile_stale_work', 'consultation', 'respond_consultation'],
   );
   assert.match(definition.function.description, /disabled by default/);
   assert.match(definition.function.description, /does not grant access to patient conversations/);
@@ -283,7 +283,7 @@ test('Steward briefing is discoverable only with an active appointment and expli
   const definition = executor.getNativeToolDefinitions(residentId, ['house_steward'])
     .find(item => item.function.name === 'house_steward');
   assert.ok(definition);
-  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review', 'record_decision', 'execute_follow_through']);
+  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review', 'record_decision', 'dispatch_doctor_consultation', 'dispatch_doctor_responses', 'execute_follow_through']);
   assert.equal(definition.function.parameters.properties.reviewed_event_ids.maxItems, 100);
   assert.deepEqual(definition.function.parameters.properties.runbook_id.enum, ['prune_expired_disposable_space_scratch']);
   assert.equal(definition.function.parameters.properties.decision_id.minLength, 1);
