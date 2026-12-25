@@ -5,7 +5,8 @@ import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from "../src/storag
 
 test("House schema version tracks the final migration and initial fallback marker", () => {
   assert.equal(DATABASE_MIGRATIONS.at(-1)?.version, SCHEMA_VERSION);
-  assert.equal(INITIAL_DATA.find(item => item.table === "schema_version")?.data?.version, SCHEMA_VERSION);
+  assert.equal(INITIAL_DATA.find(item => item.table === "schema_version")?.data?.version, '1.58.0',
+    'fresh databases start at the last pre-bootstrap version so the final migration runs');
 });
 
 test("migration registry contains no sparse entries", () => {
