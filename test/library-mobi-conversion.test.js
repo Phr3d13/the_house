@@ -208,9 +208,22 @@ test('owner can explicitly convert MOBI to a validated cached EPUB and read it',
   assert.equal(calls.filter(call => call.args.length === 2).length, 1);
   assert.ok(calls.every(call => call.options.shell === false));
   assert.ok(calls.every(call => !call.args.some(argument => argument === sourcePath)));
+
+  await writeFile(sourcePath, Buffer.concat([sourceBytes, Buffer.from(' changed')]));
+  await assert.rejects(
+    server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+  );
+  const rescanned = await request(baseUrl, 'library/scan', { method: 'POST' });
+  assert.equal(rescanned.status, 200);
+  const afterChange = await request(baseUrl, 'library');
+  assert.equal(
+    afterChange.body.data.items.find(candidate => candidate.id === item.id).conversion_status,
+    'pending',
+  );
 });
 
-test('MobiConverter reports an unavailable optional Calibre executable without failing House startup', async t => {
+test('MobiConverter reports an unavailable optional Calibre executable cleanly', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'house-library-no-calibre-'));
   t.after(async () => { await rm(directory, { recursive: true, force: true }); });
   const converter = new MobiConverter({
