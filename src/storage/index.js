@@ -5284,6 +5284,442 @@ export class DatabaseStorage {
     return rows.map(row => this.#mapRoleStewardDecision(row));
   }
 
+
+  #mapRoleStewardDoctorConsultation(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      steward_role_id: row.steward_role_id,
+      doctor_role_id: row.doctor_role_id,
+      decision_id: row.decision_id,
+      issue_id: row.issue_id,
+      issue_revision: Number(row.issue_revision),
+      question: row.question,
+      source_event_ids: JSON.parse(row.source_event_ids_json),
+      case_packet: JSON.parse(row.case_packet_json),
+      case_packet_sha256: row.case_packet_sha256,
+      originating_turn_id: row.originating_turn_id,
+      originating_call_id: row.originating_call_id,
+      created_by_resident_id: row.created_by_resident_id || null,
+      created_at: row.created_at,
+      response: this.getRoleDoctorConsultationResponse(row.id),
+    };
+  }
+
+  #mapRoleDoctorConsultationResponse(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      consultation_id: row.consultation_id,
+      doctor_role_id: row.doctor_role_id,
+      responded_by_resident_id: row.responded_by_resident_id || null,
+      response_type: row.response_type,
+      assessment: row.assessment,
+      recommendation: row.recommendation || null,
+      confidence: row.confidence,
+      evidence_event_ids: JSON.parse(row.evidence_event_ids_json),
+      risk_notes: JSON.parse(row.risk_notes_json),
+      originating_turn_id: row.originating_turn_id,
+      originating_call_id: row.originating_call_id,
+      created_at: row.created_at,
+    };
+  }
+
+  getRoleStewardDoctorConsultationByInvocation(stewardRoleId, turnId, callId) {
+    if (![stewardRoleId, turnId, callId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_doctor_consultations
+      WHERE steward_role_id = :role_id
+        AND originating_turn_id = :turn_id
+        AND originating_call_id = :call_id
+    `).get({ ':role_id': stewardRoleId, ':turn_id': turnId, ':call_id': callId });
+    return this.#mapRoleStewardDoctorConsultation(row);
+  }
+
+  getRoleStewardDoctorConsultation(consultationId, stewardRoleId = null) {
+    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_doctor_consultations
+      WHERE id = :id AND (:role_id IS NULL OR steward_role_id = :role_id)
+    `).get({ ':id': consultationId, ':role_id': stewardRoleId });
+    return this.#mapRoleStewardDoctorConsultation(row);
+  }
+
+  getRoleDoctorConsultation(consultationId, doctorRoleId = null) {
+    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_doctor_consultations
+      WHERE id = :id AND (:role_id IS NULL OR doctor_role_id = :role_id)
+    `).get({ ':id': consultationId, ':role_id': doctorRoleId });
+    return this.#mapRoleStewardDoctorConsultation(row);
+  }
+
+  listRoleStewardDoctorConsultations(stewardRoleId, { limit = 20, offset = 0 } = {}) {
+    if (!this.getRole(stewardRoleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Steward Doctor consultation pagination is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT * FROM house_role_steward_doctor_consultations
+      WHERE steward_role_id = :role_id
+      ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
+    `).all({ ':role_id': stewardRoleId, ':limit': limit, ':offset': offset });
+    return rows.map(row => this.#mapRoleStewardDoctorConsultation(row));
+  }
+
+  listRoleDoctorConsultations(doctorRoleId, { limit = 20, offset = 0, status = 'pending' } = {}) {
+    if (!this.getRole(doctorRoleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 ||
+        !['pending', 'answered', 'all'].includes(status)) {
+      throw new TypeError('Doctor consultation pagination or status is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT c.*
+      FROM house_role_steward_doctor_consultations c
+      LEFT JOIN house_role_doctor_consultation_responses r ON r.consultation_id = c.id
+      WHERE c.doctor_role_id = :role_id
+        AND (:status = 'all' OR
+          (:status = 'pending' AND r.id IS NULL) OR
+          (:status = 'answered' AND r.id IS NOT NULL))
+      ORDER BY c.created_at DESC, c.id DESC LIMIT :limit OFFSET :offset
+    `).all({ ':role_id': doctorRoleId, ':status': status, ':limit': limit, ':offset': offset });
+    return rows.map(row => this.#mapRoleStewardDoctorConsultation(row));
+  }
+
+  getRoleDoctorConsultationResponse(consultationId) {
+    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_doctor_consultation_responses
+      WHERE consultation_id = :consultation_id
+    `).get({ ':consultation_id': consultationId });
+    return this.#mapRoleDoctorConsultationResponse(row);
+  }
+
+  recordRoleStewardDoctorConsultation(stewardRoleId, residentId, input = {}) {
+    const decisionId = input.decision_id;
+    const doctorRoleId = input.doctor_role_id;
+    const question = typeof input.question === 'string' ? input.question.trim() : '';
+    const turnId = input.turn_id;
+    const callId = input.call_id;
+    if (typeof stewardRoleId !== 'string' || !stewardRoleId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim() ||
+        typeof decisionId !== 'string' || !decisionId.trim() ||
+        typeof doctorRoleId !== 'string' || !doctorRoleId.trim() ||
+        !question || question.length > 1200 ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
+      throw Object.assign(new TypeError('A bounded Doctor consultation request with exact Steward turn/call provenance is required'), {
+        code: 'INVALID_STEWARD_DOCTOR_CONSULTATION',
+      });
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const stewardRole = this.getRole(stewardRoleId);
+      if (!stewardRole || stewardRole.status !== 'active' ||
+          !['steward', 'house-steward'].includes(stewardRole.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
+      }
+      if (stewardRole.current_assignment?.resident_id !== residentId ||
+          this.getResident(residentId)?.status !== 'active') {
+        throw Object.assign(new Error('Only the active Steward holder may request Doctor consultation'), {
+          code: 'STEWARD_HOLDER_REQUIRED',
+        });
+      }
+      const doctorRole = this.getRole(doctorRoleId);
+      const doctorResidentId = doctorRole?.current_assignment?.resident_id;
+      if (!doctorRole || doctorRole.status !== 'active' ||
+          !['doctor', 'house-doctor'].includes(doctorRole.slug) ||
+          !doctorResidentId || doctorResidentId === residentId ||
+          this.getResident(doctorResidentId)?.status !== 'active' ||
+          this.isResidentCapabilityEnabled(doctorResidentId, 'house_doctor') !== true) {
+        throw Object.assign(new Error('An active, separately appointed Doctor with the explicit house_doctor grant is required'), {
+          code: 'DOCTOR_HOLDER_REQUIRED',
+        });
+      }
+
+      const prior = this.getRoleStewardDoctorConsultationByInvocation(stewardRoleId, turnId, callId);
+      if (prior) {
+        if (prior.created_by_resident_id !== residentId ||
+            prior.decision_id !== decisionId ||
+            prior.doctor_role_id !== doctorRoleId ||
+            prior.question !== question) {
+          throw Object.assign(new Error('This Steward turn/call identity already records a different Doctor consultation'), {
+            code: 'STEWARD_DOCTOR_CONSULTATION_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...prior, duplicate: true };
+      }
+
+      const decisionRow = this.db.prepare(`
+        SELECT * FROM house_role_steward_decisions
+        WHERE id = :id AND role_id = :role_id
+      `).get({ ':id': decisionId, ':role_id': stewardRoleId });
+      if (!decisionRow || decisionRow.decision !== 'request_doctor_review') {
+        throw Object.assign(new Error('Doctor consultation must reference this Steward role\'s exact request_doctor_review decision'), {
+          code: 'STEWARD_DOCTOR_DECISION_REQUIRED',
+        });
+      }
+      const existingForDecision = this.db.prepare(`
+        SELECT id FROM house_role_steward_doctor_consultations
+        WHERE decision_id = :decision_id
+      `).get({ ':decision_id': decisionId });
+      if (existingForDecision) {
+        throw Object.assign(new Error('This Steward decision already has a Doctor consultation; record a new decision for another review'), {
+          code: 'STEWARD_DOCTOR_CONSULTATION_EXISTS',
+        });
+      }
+
+      const sourceEventIds = JSON.parse(decisionRow.source_event_ids_json);
+      const sourceRows = this.db.prepare(`
+        SELECT cursor, event_id, event_scope, event_type, payload
+        FROM house_runtime_events
+        WHERE event_id IN (${sourceEventIds.map(() => '?').join(',')})
+        ORDER BY cursor ASC
+      `).all(...sourceEventIds);
+      if (sourceRows.length !== sourceEventIds.length) {
+        throw Object.assign(new Error('The canonical evidence for this Doctor consultation is no longer available'), {
+          code: 'STEWARD_DOCTOR_EVIDENCE_MISSING',
+        });
+      }
+      const sourceEvents = sourceRows.map(row => ({
+        cursor: Number(row.cursor),
+        event_id: row.event_id,
+        event_scope: row.event_scope,
+        event_type: row.event_type,
+        payload: JSON.parse(row.payload),
+      }));
+      const validEvents = sourceEvents.every(event =>
+        event.event_scope === 'runtime' &&
+        ['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(event.event_type) &&
+        event.payload?.type === event.event_type &&
+        event.payload?.event_id === event.event_id &&
+        event.payload?.data?.issue?.issue_id === decisionRow.issue_id &&
+        Number.isSafeInteger(Number(event.payload?.data?.issue?.revision))
+      );
+      const latestIssueRow = this.db.prepare(`
+        SELECT cursor, event_id, payload FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+          AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+        ORDER BY cursor DESC LIMIT 1
+      `).get({ ':issue_id': decisionRow.issue_id });
+      const latestIssue = latestIssueRow ? JSON.parse(latestIssueRow.payload) : null;
+      if (!validEvents || !latestIssueRow ||
+          !sourceEventIds.includes(latestIssueRow.event_id) ||
+          Number(latestIssue?.data?.issue?.revision) !== Number(decisionRow.issue_revision)) {
+        throw Object.assign(new Error('Doctor consultation requires the exact current canonical issue revision cited by the reviewed Steward decision'), {
+          code: 'STEWARD_DOCTOR_EVIDENCE_STALE',
+        });
+      }
+
+      const boundedText = (value, max) => typeof value === 'string' && value.trim()
+        ? value.trim().slice(0, max) : null;
+      const projectIssue = issue => ({
+        issue_id: issue.issue_id,
+        revision: Number(issue.revision),
+        title: boundedText(issue.title, 240),
+        summary: boundedText(issue.summary, 1200),
+        status: boundedText(issue.status, 80),
+        observed_status: boundedText(issue.observed_status, 80),
+        severity: boundedText(issue.severity, 40),
+        owner_action_required: issue.owner_action_required === true,
+        owner_action: boundedText(issue.owner_action, 700),
+        first_seen_at: boundedText(issue.first_seen_at, 80),
+        last_seen_at: boundedText(issue.last_seen_at, 80),
+        last_updated_at: boundedText(issue.last_updated_at, 80),
+      });
+      const packet = {
+        schema_version: 1,
+        scope: 'house_operational_issue',
+        privacy_boundary: 'This packet contains only bounded House operational issue metadata and the linked Steward decision. It excludes resident conversations, messages, memories, prompts, personal files, attachments, Social content, raw logs, and stack traces.',
+        question,
+        issue: projectIssue(latestIssue.data.issue),
+        decision: {
+          decision: decisionRow.decision,
+          rationale: boundedText(decisionRow.rationale, 2000),
+          authority_basis: boundedText(decisionRow.authority_basis, 1000),
+          planned_action: boundedText(decisionRow.planned_action, 1200),
+        },
+        evidence: sourceEvents.map(event => ({
+          event_id: event.event_id,
+          event_type: event.event_type,
+          occurred_at: boundedText(event.payload.timestamp, 80),
+          issue: projectIssue(event.payload.data.issue),
+        })),
+      };
+      const packetJson = JSON.stringify(packet);
+      if (packetJson.length > 20000) {
+        throw Object.assign(new Error('The bounded Doctor consultation packet exceeds its storage limit'), {
+          code: 'STEWARD_DOCTOR_PACKET_TOO_LARGE',
+        });
+      }
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_steward_doctor_consultations (
+          id, steward_role_id, doctor_role_id, decision_id, issue_id, issue_revision,
+          question, source_event_ids_json, case_packet_json, case_packet_sha256,
+          originating_turn_id, originating_call_id, created_by_resident_id, created_at
+        ) VALUES (
+          :id, :steward_role_id, :doctor_role_id, :decision_id, :issue_id, :issue_revision,
+          :question, :source_event_ids_json, :case_packet_json, :case_packet_sha256,
+          :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':steward_role_id': stewardRoleId,
+        ':doctor_role_id': doctorRoleId,
+        ':decision_id': decisionId,
+        ':issue_id': decisionRow.issue_id,
+        ':issue_revision': Number(decisionRow.issue_revision),
+        ':question': question,
+        ':source_event_ids_json': JSON.stringify(sourceEventIds),
+        ':case_packet_json': packetJson,
+        ':case_packet_sha256': createHash('sha256').update(packetJson).digest('hex'),
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':resident_id': residentId,
+      });
+      const saved = this.getRoleStewardDoctorConsultationByInvocation(stewardRoleId, turnId, callId);
+      this.db.exec('COMMIT');
+      return { ...saved, duplicate: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  recordRoleDoctorConsultationResponse(doctorRoleId, residentId, input = {}) {
+    const consultationId = input.consultation_id;
+    const responseType = input.response_type;
+    const assessment = typeof input.assessment === 'string' ? input.assessment.trim() : '';
+    const recommendation = typeof input.recommendation === 'string' ? input.recommendation.trim() : '';
+    const confidence = input.confidence;
+    const evidenceEventIds = input.evidence_event_ids ?? [];
+    const riskNotes = input.risk_notes ?? [];
+    const turnId = input.turn_id;
+    const callId = input.call_id;
+    const allowedTypes = new Set(['recommendation', 'challenge', 'needs_more_evidence', 'declined']);
+    if (typeof doctorRoleId !== 'string' || !doctorRoleId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim() ||
+        typeof consultationId !== 'string' || !consultationId.trim() ||
+        !allowedTypes.has(responseType) ||
+        !assessment || assessment.length > 2000 ||
+        recommendation.length > 2000 ||
+        !['low', 'medium', 'high', 'unknown'].includes(confidence) ||
+        !Array.isArray(evidenceEventIds) || evidenceEventIds.length > 8 ||
+        evidenceEventIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 200) ||
+        new Set(evidenceEventIds).size !== evidenceEventIds.length ||
+        !Array.isArray(riskNotes) || riskNotes.length > 8 ||
+        riskNotes.some(note => typeof note !== 'string' || !note.trim() || note.length > 500) ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
+      throw Object.assign(new TypeError('A bounded Doctor consultation response with exact turn/call provenance is required'), {
+        code: 'INVALID_DOCTOR_CONSULTATION_RESPONSE',
+      });
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const doctorRole = this.getRole(doctorRoleId);
+      if (!doctorRole || doctorRole.status !== 'active' ||
+          !['doctor', 'house-doctor'].includes(doctorRole.slug) ||
+          doctorRole.current_assignment?.resident_id !== residentId ||
+          this.getResident(residentId)?.status !== 'active' ||
+          this.isResidentCapabilityEnabled(residentId, 'house_doctor') !== true) {
+        throw Object.assign(new Error('Only the active, explicitly authorized Doctor role holder may respond'), {
+          code: 'DOCTOR_HOLDER_REQUIRED',
+        });
+      }
+      const priorByInvocation = this.db.prepare(`
+        SELECT * FROM house_role_doctor_consultation_responses
+        WHERE doctor_role_id = :role_id
+          AND originating_turn_id = :turn_id
+          AND originating_call_id = :call_id
+      `).get({ ':role_id': doctorRoleId, ':turn_id': turnId, ':call_id': callId });
+      if (priorByInvocation) {
+        const prior = this.#mapRoleDoctorConsultationResponse(priorByInvocation);
+        const same = prior.consultation_id === consultationId &&
+          prior.responded_by_resident_id === residentId &&
+          prior.response_type === responseType &&
+          prior.assessment === assessment &&
+          prior.recommendation === (recommendation || null) &&
+          prior.confidence === confidence &&
+          JSON.stringify(prior.evidence_event_ids) === JSON.stringify(evidenceEventIds) &&
+          JSON.stringify(prior.risk_notes) === JSON.stringify(riskNotes);
+        if (!same) {
+          throw Object.assign(new Error('This Doctor turn/call identity already records a different consultation response'), {
+            code: 'DOCTOR_CONSULTATION_RESPONSE_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...prior, duplicate: true };
+      }
+      const consultationRow = this.db.prepare(`
+        SELECT * FROM house_role_steward_doctor_consultations
+        WHERE id = :id AND doctor_role_id = :role_id
+      `).get({ ':id': consultationId, ':role_id': doctorRoleId });
+      if (!consultationRow) {
+        throw Object.assign(new Error('Doctor consultation not found for this role'), {
+          code: 'DOCTOR_CONSULTATION_NOT_FOUND',
+        });
+      }
+      const packet = JSON.parse(consultationRow.case_packet_json);
+      const allowedEvidence = new Set((Array.isArray(packet.evidence) ? packet.evidence : [])
+        .map(event => event?.event_id).filter(id => typeof id === 'string'));
+      if (evidenceEventIds.some(id => !allowedEvidence.has(id))) {
+        throw Object.assign(new Error('Doctor response may cite only evidence included in this exact consultation packet'), {
+          code: 'DOCTOR_CONSULTATION_EVIDENCE_INVALID',
+        });
+      }
+      const priorResponse = this.db.prepare(`
+        SELECT id FROM house_role_doctor_consultation_responses
+        WHERE consultation_id = :consultation_id
+      `).get({ ':consultation_id': consultationId });
+      if (priorResponse) {
+        throw Object.assign(new Error('This consultation already has its one immutable Doctor response'), {
+          code: 'DOCTOR_CONSULTATION_ALREADY_ANSWERED',
+        });
+      }
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_doctor_consultation_responses (
+          id, consultation_id, doctor_role_id, responded_by_resident_id,
+          response_type, assessment, recommendation, confidence,
+          evidence_event_ids_json, risk_notes_json, originating_turn_id,
+          originating_call_id, created_at
+        ) VALUES (
+          :id, :consultation_id, :doctor_role_id, :resident_id,
+          :response_type, :assessment, :recommendation, :confidence,
+          :evidence_event_ids_json, :risk_notes_json, :turn_id,
+          :call_id, CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':consultation_id': consultationId,
+        ':doctor_role_id': doctorRoleId,
+        ':resident_id': residentId,
+        ':response_type': responseType,
+        ':assessment': assessment,
+        ':recommendation': recommendation || null,
+        ':confidence': confidence,
+        ':evidence_event_ids_json': JSON.stringify(evidenceEventIds),
+        ':risk_notes_json': JSON.stringify(riskNotes),
+        ':turn_id': turnId,
+        ':call_id': callId,
+      });
+      const saved = this.getRoleDoctorConsultationResponse(consultationId);
+      this.db.exec('COMMIT');
+      return { ...saved, duplicate: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   recordRoleStewardDecision(roleId, residentId, input = {}) {
     const issueId = typeof input.issue_id === 'string' ? input.issue_id.trim() : '';
     const issueRevision = input.issue_revision;
