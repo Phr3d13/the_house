@@ -604,11 +604,17 @@ export class LibraryService {
     const referenced = new Set(this.storage.listLibraryCoverCacheKeys(source.root_path));
     const entries = await fs.readdir(this.coverCacheDirectory);
     for (const name of entries) {
-      if (!COVER_CACHE_KEY_PATTERN.test(name) || referenced.has(name)) continue;
+      const isCacheEntry = COVER_CACHE_KEY_PATTERN.test(name);
+      const isAbandonedTemporary = /^\.[0-9a-f-]{36}\.tmp$/.test(name);
+      if ((!isCacheEntry || referenced.has(name)) && !isAbandonedTemporary) continue;
       const filePath = path.join(this.coverCacheDirectory, name);
       try {
         const stat = await fs.lstat(filePath);
-        if (!stat.isSymbolicLink() && stat.isFile()) await fs.unlink(filePath);
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
+        // Do not race an in-flight extraction. Temporary files older than a
+        // day are abandoned remnants from a process that did not finish.
+        if (isAbandonedTemporary && stat.mtimeMs > this.now() - 24 * 60 * 60 * 1000) continue;
+        await fs.unlink(filePath);
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error;
       }
@@ -681,6 +687,12 @@ export class LibraryService {
         await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
       } else {
         await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      }
+      const configuredSource = this.storage.getLibrarySource();
+      if (!configuredSource || configuredSource.root_path !== source.root_path) {
+        throw Object.assign(new Error('The configured Library source changed while extracting its cover'), {
+          code: 'LIBRARY_SOURCE_CHANGED',
+        });
       }
       const current = this.storage.getLibraryItem(source.root_path, itemId);
       if (!current || current.availability !== 'present' ||
