@@ -4041,7 +4041,7 @@ export class HouseAPI {
               'Assess only the evidence and question in that exact packet. Do not look up resident conversations, messages, memories, prompts, personal files, attachments, Social content, raw logs, or stack traces. Do not save case-specific findings to memory, scratch, documents, workspace, or shared conversations.',
               'Submit one answer using house_doctor action=respond_consultation with the exact consultation_id, response_type (recommendation, challenge, needs_more_evidence, or declined), a bounded assessment, confidence, and only packet event IDs in evidence_event_ids. Your answer is independent advice, not permission, execution authority, or a command for the Steward to follow.',
               'House stores your response once and routes an identifier-only follow-up to the Steward. Do not contact the Steward directly or copy the response into another channel. Report only the result House confirms.',
-            ].join('\\n')
+            ].join('\n')
           : workItem.type === 'doctor_page'
             ? [
               'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of a House-enforced system safety hold. The hold may still be active or may since have been resolved. Establish and report the current operational state; do not mistake a historical hold for a current one.',
@@ -4076,7 +4076,7 @@ export class HouseAPI {
                 'This notification contains identifiers only, never the Doctor response itself. Use house_steward action=overview and find the exact decision and doctor_consultation entry matching the CONSULTATION ID. Review its assessment, recommendation, confidence, cited evidence, and risk notes.',
                 'The Doctor provides advice and an independent challenge; the Doctor does not own your issue or authorize an operation. You retain the decision and may accept, reject, or investigate the advice. If the issue has advanced, use the current canonical issue evidence and a fresh decision rather than acting on a stale packet.',
                 'Do not treat a Doctor recommendation as House verification, a successful operation, or permission to perform a protected action. Record any changed Steward decision with the exact reviewed issue revision and source events. No response is also valid when the advice does not change your assessment.',
-              ].join('\\n')
+              ].join('\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
               'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not yet accepted conversation participation, not a message, and not an instruction to reply.',
