@@ -1734,6 +1734,19 @@ test('room conversation invitation work is metadata-only, respects rest, and req
   const eventBus = new HouseEventBus({ storage });
   const social = new HouseSocialService(storage, { eventBus });
   const stack = new ResidentWorkStack({ storage });
+  const invitationEnqueues = [];
+  const originalEnqueue = stack.enqueue.bind(stack);
+  stack.enqueue = async (residentId, input) => {
+    invitationEnqueues.push({ residentId, input });
+    return originalEnqueue(residentId, input);
+  };
+  const invitationPublications = [];
+  const originalPublish = eventBus.publish.bind(eventBus);
+  eventBus.publish = async event => {
+    const result = await originalPublish(event);
+    invitationPublications.push({ event, result });
+    return result;
+  };
   enableSocialAutonomy(storage, invitee.id);
   await stack.setMode(invitee.id, 'asleep', 'resident_rest', {
     allowPending: true, residentChoice: true,
@@ -1751,11 +1764,25 @@ test('room conversation invitation work is metadata-only, respects rest, and req
   const sent = api.inviteResidentToConversation(inviter.id, conversation.id, invitee.id);
   assert.equal(sent.success, true);
   assert.equal(sent.data.invited, true);
+  const pendingRecord = storage.getPendingRoomConversationInvitation(
+    sent.data.invitation_id, invitee.id,
+  );
+  await waitForSocialCondition(
+    () => invitationPublications.some(item =>
+      item.event.type === 'room.conversation_invitation.created' &&
+      item.event.data?.invitation_id === sent.data.invitation_id),
+    'The resident invitation event should reach the event bus',
+  );
   await waitForSocialCondition(
     () => stack.list(invitee.id).items.some(item =>
       item.type === 'room_conversation_invitation' &&
       item.payload.invitation_id === sent.data.invitation_id),
-    'The durable invitation event should create resident work',
+    'The resident invitation event should create resident work; diagnostics: ' + JSON.stringify({
+      pendingRecord,
+      subscriberCount: eventBus.subscriberCount,
+      publications: invitationPublications.map(item => ({ event: item.event, result: item.result })),
+      enqueues: invitationEnqueues,
+    }),
   );
 
   const pending = stack.list(invitee.id);
