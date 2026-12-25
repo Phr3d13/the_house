@@ -1329,8 +1329,47 @@ export class ToolExecutor {
                     !args.reviewed_through_event_id.trim())) {
               throw new Error('A complete Steward review batch cursor, event identity, expected revision, and event ID list are required');
             }
-            if (typeof this.storage.advanceRoleReviewCheckpoint !== 'function') {
+            if (typeof this.storage.advanceRoleReviewCheckpoint !== 'function' ||
+                typeof this.storage.getHouseRuntimeEventBounds !== 'function' ||
+                typeof this.storage.listHouseRuntimeEventsAfter !== 'function') {
               throw new Error('Durable Steward review completion is unavailable');
+            }
+            const checkpoint = this.storage.getRoleReviewCheckpoint(role.id);
+            const bounds = this.storage.getHouseRuntimeEventBounds();
+            const historyGap = checkpoint.reviewed_through_cursor > bounds.latest_cursor ||
+              (bounds.oldest_cursor !== null &&
+                checkpoint.reviewed_through_cursor < bounds.oldest_cursor - 1);
+            const snapshot = this.issueManager?.getSnapshot?.();
+            if (!snapshot || snapshot.journal_available !== true ||
+                snapshot.history_complete !== true || historyGap) {
+              throw new Error('The canonical issue history is incomplete; reload the Steward overview before acknowledging a review');
+            }
+            if (checkpoint.revision !== args.expected_revision) {
+              throw new Error('The Steward review checkpoint changed; reload the overview before acknowledging this batch');
+            }
+            const batchEvents = this.storage.listHouseRuntimeEventsAfter(
+              checkpoint.reviewed_through_cursor,
+              5000,
+            );
+            const lastBatchEvent = batchEvents.at(-1) || null;
+            const batchCursor = lastBatchEvent
+              ? Number(lastBatchEvent.stream_cursor)
+              : checkpoint.reviewed_through_cursor;
+            const batchEventId = lastBatchEvent?.event_id ||
+              checkpoint.reviewed_through_event_id;
+            if (args.reviewed_through_cursor !== batchCursor ||
+                (args.reviewed_through_event_id ?? null) !== batchEventId) {
+              throw new Error('This is not the current bounded Steward review batch; reload the overview and review the exact returned batch');
+            }
+            const batchIssueEventIds = batchEvents
+              .filter(event => STEWARD_ISSUE_EVENT_TYPES.has(event?.type))
+              .map(event => event.event_id)
+              .filter(id => typeof id === 'string' && id.trim())
+              .sort();
+            const suppliedIssueEventIds = [...args.reviewed_event_ids].sort();
+            if (batchIssueEventIds.length !== suppliedIssueEventIds.length ||
+                batchIssueEventIds.some((id, index) => id !== suppliedIssueEventIds[index])) {
+              throw new Error('The acknowledged issue event IDs do not exactly match the current review batch');
             }
           });
           beginEffect();
