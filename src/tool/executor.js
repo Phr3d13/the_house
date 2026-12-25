@@ -3000,7 +3000,7 @@ export class ToolExecutor {
               args.invite_resident_ids.length < 1 || args.invite_resident_ids.length > 8 ||
               args.invite_resident_ids.some(id => typeof id !== 'string' || !id.trim()) ||
               new Set(args.invite_resident_ids).size !== args.invite_resident_ids.length) {
-            throw markNotExecuted(new Error('Invite 1 to 8 distinct resident IDs that you can see in this room'));
+            throw markNotExecuted(new Error('Invite 1 to 8 distinct other active resident IDs from this room roster; do not include your own ID'));
           }
           if (provenance.agency_cycle !== true ||
               typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
@@ -3952,7 +3952,7 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 active resident room members returned by that room roster; each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
@@ -3966,7 +3966,7 @@ export class ToolExecutor {
           summary: { type: 'string', maxLength: 500 },
           invite_resident_ids: {
             type: 'array',
-            items: { type: 'string', minLength: 1, maxLength: 200 },
+            items: { type: 'string', minLength: 1, maxLength: 200, description: 'ID of another active resident in this room; exclude your own resident ID.' },
             minItems: 1, maxItems: 8,
             uniqueItems: true,
           },
