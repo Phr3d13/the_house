@@ -1412,6 +1412,7 @@ export class HouseServer {
               /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/responses$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/reading-room(?:\/search|\/progress|\/bookmarks(?:\/[^/]+)?|\/items\/[^/]+\/(?:chapters|content|cover|bookmarks))?$/.test(path) && ['GET', 'POST', 'PUT', 'DELETE'].includes(req.method) ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
