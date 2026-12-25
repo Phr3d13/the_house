@@ -70,13 +70,17 @@ function statusState(value) {
 export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     const stewardshipRoot = byId("ownerStewardshipModal");
     const rolesRoot = byId("rolesOfficesModal");
+    const libraryRoot = byId("houseLibraryModal");
     const stewardshipButton = byId("ownerStewardshipBtn");
     const rolesButton = byId("rolesOfficesBtn");
+    const libraryButton = byId("houseLibraryBtn");
     const badgeHost = byId("ownerStewardshipBadge");
     const stewardshipHost = stewardshipRoot?.querySelector("[data-owner-admin-content]");
     const rolesHost = rolesRoot?.querySelector("[data-owner-admin-content]");
+    const libraryHost = libraryRoot?.querySelector("[data-owner-admin-content]");
 
-    if (!stewardshipRoot || !rolesRoot || !stewardshipHost || !rolesHost) {
+    if (!stewardshipRoot || !rolesRoot || !libraryRoot ||
+        !stewardshipHost || !rolesHost || !libraryHost) {
         return Object.freeze({ setAccessRole() {}, refresh() {} });
     }
 
@@ -853,14 +857,250 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         void loadRoles();
     }
 
+
+    // -------------------------------- Library --------------------------------
+
+    let libraryData = null;
+    let libraryStatus = null;
+    let libraryLoadRevision = 0;
+    let libraryLoading = false;
+    let libraryScanning = false;
+
+    function libraryHeader() {
+        const header = node("header", "modal-header owner-admin-page-header");
+        const copy = node("div");
+        copy.append(
+            node("p", "owner-admin-eyebrow", "Operations"),
+            node("h2", "", "House Library"),
+            node("p", "owner-admin-intro", "Choose the existing books folder House should catalogue. Original files stay read-only.")
+        );
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button("Refresh", "btn btn-secondary", () => void loadLibrary()));
+        actions.append(button("×", "close-btn", () => libraryRoot.classList.add("hidden"), {
+            "aria-label": "Close House Library",
+        }));
+        header.append(copy, actions);
+        return header;
+    }
+
+    function setLibraryStatus(message, state = "info") {
+        if (!libraryStatus) return;
+        libraryStatus.textContent = message;
+        libraryStatus.dataset.state = state;
+    }
+
+    function libraryMetrics(summary) {
+        const metrics = node("div", "owner-admin-metric-grid");
+        const entries = [
+            ["Catalogued", summary?.total ?? 0],
+            ["Present", summary?.present ?? 0],
+            ["Missing", summary?.missing ?? 0],
+            ["Awaiting conversion", summary?.conversion_pending ?? 0],
+        ];
+        for (const [label, value] of entries) {
+            const item = node("div", "owner-admin-metric");
+            item.append(
+                node("span", "owner-admin-metric-label", label),
+                node("strong", "owner-admin-metric-value", value)
+            );
+            metrics.append(item);
+        }
+        return metrics;
+    }
+
+    function renderLibrary() {
+        libraryHost.replaceChildren();
+        const page = node("div", "owner-admin-page");
+        page.append(libraryHeader());
+        libraryStatus = node("p", "owner-admin-page-status");
+        libraryStatus.setAttribute("role", "status");
+        libraryStatus.setAttribute("aria-live", "polite");
+        page.append(libraryStatus);
+
+        const source = libraryData?.source || null;
+        const setup = node("section", "owner-admin-section");
+        setup.append(node("h3", "", "Library source folder"));
+        setup.append(node("p", "owner-admin-muted",
+            "Enter an absolute path on the House host. House inventories EPUB, TXT, and MOBI files; hidden files, symbolic links, PDFs, and unsupported formats are skipped. The source folder is never modified."));
+        const form = node("form", "owner-admin-appoint-form");
+        const label = node("label", "", "Absolute folder path");
+        const input = node("input", "form-input");
+        input.type = "text";
+        input.name = "library-root";
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.placeholder = "/path/to/your/books";
+        input.value = source?.root_path || "";
+        input.required = true;
+        input.maxLength = 4096;
+        label.append(input);
+        const actions = node("div", "owner-admin-header-actions");
+        const save = node("button", "btn btn-primary", source ? "Update source folder" : "Connect folder");
+        save.type = "submit";
+        save.disabled = libraryLoading || libraryScanning;
+        actions.append(save);
+        const scan = button(libraryScanning ? "Scanning…" : "Scan now",
+            "btn btn-secondary", async event => {
+                if (!libraryData?.configured || libraryScanning) return;
+                const actionButton = event.currentTarget;
+                libraryScanning = true;
+                renderLibrary();
+                setLibraryStatus("Scanning the selected folder read-only…");
+                try {
+                    const result = await api("/library/scan", { method: "POST", body: "{}" });
+                    libraryData = await api("/library?limit=50&offset=0");
+                    renderLibrary();
+                    setLibraryStatus("Scan complete. " + (result.summary?.visited_entries ?? 0) +
+                        " entries visited; " + (result.summary?.epub ?? 0) + " EPUB, " +
+                        (result.summary?.txt ?? 0) + " TXT, and " +
+                        (result.summary?.mobi ?? 0) + " MOBI files catalogued.");
+                } catch (error) {
+                    setLibraryStatus("Library scan failed: " + error.message, "error");
+                } finally {
+                    libraryScanning = false;
+                    if (!libraryRoot.classList.contains("hidden")) await loadLibrary();
+                }
+            });
+        scan.disabled = !libraryData?.configured || libraryScanning || libraryLoading;
+        actions.append(scan);
+        form.append(label, actions);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            const requestedPath = input.value.trim();
+            if (!requestedPath || libraryLoading || libraryScanning) return;
+            save.disabled = true;
+            try {
+                await api("/library/source", {
+                    method: "PUT",
+                    body: JSON.stringify({ path: requestedPath }),
+                });
+                libraryData = await api("/library?limit=50&offset=0");
+                renderLibrary();
+                setLibraryStatus("Library source folder saved. Run a scan to refresh its catalogue.");
+            } catch (error) {
+                save.disabled = false;
+                setLibraryStatus("Could not save the Library folder: " + error.message, "error");
+            }
+        });
+        setup.append(form);
+        page.append(setup);
+
+        if (libraryData?.configured) {
+            const catalog = node("section", "owner-admin-section");
+            const heading = node("div", "owner-admin-section-heading");
+            heading.append(node("h3", "", "Catalog inventory"));
+            heading.append(badge("Read-only source", "good"));
+            catalog.append(heading, libraryMetrics(libraryData.summary));
+
+            const formats = node("div", "owner-admin-muted");
+            const byFormat = Array.isArray(libraryData.summary?.by_format)
+                ? libraryData.summary.by_format : [];
+            formats.textContent = byFormat.length
+                ? byFormat.map(item => item.format.toUpperCase() + ": " + item.present +
+                    " present / " + item.total + " total").join(" · ")
+                : "No supported book files have been catalogued yet.";
+            catalog.append(formats);
+
+            const headingItems = node("div", "owner-admin-section-heading");
+            headingItems.append(node("h4", "", "Books"));
+            catalog.append(headingItems);
+            const items = Array.isArray(libraryData.items) ? libraryData.items : [];
+            if (!items.length) {
+                catalog.append(emptyState("No books catalogued yet", "Run a scan after connecting your Library folder."));
+            } else {
+                const list = node("div", "owner-admin-assignment-history");
+                for (const item of items) {
+                    const row = node("div", "owner-admin-assignment-row");
+                    const title = node("div");
+                    title.append(
+                        node("strong", "", item.title || "Untitled"),
+                        node("span", "owner-admin-muted", item.source_relative_path || "")
+                    );
+                    const metadata = node("div");
+                    metadata.append(
+                        badge(String(item.format || "unknown").toUpperCase(), "neutral"),
+                        badge(item.availability === "present" ? "Present" : "Missing",
+                            item.availability === "present" ? "good" : "muted")
+                    );
+                    row.append(title, metadata);
+                    list.append(row);
+                }
+                catalog.append(list);
+                if (Number(libraryData.summary?.total || 0) > items.length) {
+                    catalog.append(node("p", "owner-admin-muted",
+                        "Showing the first " + items.length + " of " + libraryData.summary.total +
+                        " catalogue entries."));
+                }
+            }
+            page.append(catalog);
+
+            const scans = node("section", "owner-admin-section");
+            scans.append(node("h3", "", "Recent scans"));
+            if (!Array.isArray(libraryData.scans) || !libraryData.scans.length) {
+                scans.append(emptyState("No scans recorded", "The first completed scan will appear here."));
+            } else {
+                const history = node("div", "owner-admin-assignment-history");
+                for (const scanRecord of libraryData.scans) {
+                    const row = node("div", "owner-admin-assignment-row");
+                    row.append(
+                        node("strong", "", titleCase(scanRecord.status)),
+                        node("span", "owner-admin-muted",
+                            formatDate(scanRecord.completed_at) + " · " + scanRecord.item_count + " catalogue entries")
+                    );
+                    if (scanRecord.error) row.append(node("p", "owner-admin-muted", scanRecord.error));
+                    history.append(row);
+                }
+                scans.append(history);
+            }
+            page.append(scans);
+        } else {
+            page.append(emptyState("House Library is not connected",
+                "Choose the folder on the House host where your existing EPUB, TXT, and MOBI books live."));
+        }
+
+        libraryHost.append(page);
+    }
+
+    async function loadLibrary() {
+        if (!isOwner() || libraryLoading) return;
+        const revision = ++libraryLoadRevision;
+        libraryLoading = true;
+        try {
+            libraryData = await api("/library?limit=50&offset=0");
+            if (revision !== libraryLoadRevision || !isOwner()) return;
+            renderLibrary();
+            setLibraryStatus(libraryData.configured
+                ? "Loaded " + (libraryData.summary?.total ?? 0) + " catalogue entries."
+                : "Connect an existing folder to begin.");
+        } catch (error) {
+            if (revision !== libraryLoadRevision) return;
+            libraryData = null;
+            renderLibrary();
+            setLibraryStatus("House Library is unavailable: " + error.message, "error");
+        } finally {
+            libraryLoading = false;
+        }
+    }
+
+    function openLibrary() {
+        if (!isOwner()) return;
+        libraryRoot.classList.remove("hidden");
+        libraryHost.replaceChildren(emptyState("Loading House Library…",
+            "House is retrieving the configured source and the latest catalogue inventory."));
+        void loadLibrary();
+    }
+
     stewardshipButton?.addEventListener("click", openStewardship);
     rolesButton?.addEventListener("click", openRoles);
+    libraryButton?.addEventListener("click", openLibrary);
 
     function setAccessRole(role) {
         if (role !== "owner") {
             stewardshipLoadRevision += 1;
             roleLoadRevision += 1;
+            libraryLoadRevision += 1;
             if (badgeHost) badgeHost.hidden = true;
+            libraryRoot.classList.add("hidden");
             return;
         }
         // Populate the small request count as soon as the owner session is
@@ -870,10 +1110,12 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     stewardshipHost.append(emptyState("Stewardship", "Open this page to load the current owner digest."));
     rolesHost.append(emptyState("Roles & Offices", "Open this page to load House roles and appointments."));
+    libraryHost.append(emptyState("House Library", "Connect an existing folder to load its catalogue."));
 
     return Object.freeze({
         setAccessRole,
         refresh: loadStewardship,
         refreshRoles: loadRoles,
+        refreshLibrary: loadLibrary,
     });
 }
