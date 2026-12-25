@@ -3047,7 +3047,8 @@ export class DatabaseStorage {
           CURRENT_TIMESTAMP, :inviter_id, :invitation_id)
         ON CONFLICT(conversation_id, participant_kind, participant_id)
         DO UPDATE SET role = 'member', status = 'pending', joined_at = CURRENT_TIMESTAMP,
-          invited_by_user_id = excluded.invited_by_user_id, invitation_id = excluded.invitation_id
+          invited_by_user_id = excluded.invited_by_user_id, invited_by_resident_id = NULL,
+          invitation_id = excluded.invitation_id
         WHERE house_conversation_participants.status = 'declined'
       `).run({
         ':conversation_id': conversationId, ':resident_id': inviteeResidentId,
@@ -3089,12 +3090,16 @@ export class DatabaseStorage {
     const row = this.db.prepare(`
       SELECT p.invitation_id, p.conversation_id, p.participant_id AS resident_id,
         c.room_id, c.title, room.name AS room_name,
-        p.invited_by_user_id, COALESCE(inviter.display_name, 'House user') AS invited_by_name,
+        p.invited_by_user_id, p.invited_by_resident_id,
+        CASE WHEN p.invited_by_resident_id IS NOT NULL THEN 'resident'
+          WHEN p.invited_by_user_id IS NOT NULL THEN 'user' ELSE 'house' END AS invited_by_kind,
+        COALESCE(inviter.display_name, resident_inviter.name, 'House user') AS invited_by_name,
         datetime(p.joined_at) AS invited_at
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
       JOIN rooms room ON room.id = c.room_id
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
+      LEFT JOIN residents resident_inviter ON resident_inviter.id = p.invited_by_resident_id
       WHERE p.invitation_id = :invitation_id
         AND p.participant_kind = 'resident' AND p.participant_id = :resident_id
         AND p.status = 'pending' AND c.kind = 'chat' AND c.archived_at IS NULL
@@ -3112,12 +3117,16 @@ export class DatabaseStorage {
     const rows = this.db.prepare(`
       SELECT p.invitation_id, p.conversation_id, p.participant_id AS resident_id,
         c.room_id, c.title, room.name AS room_name,
-        p.invited_by_user_id, COALESCE(inviter.display_name, 'House user') AS invited_by_name,
+        p.invited_by_user_id, p.invited_by_resident_id,
+        CASE WHEN p.invited_by_resident_id IS NOT NULL THEN 'resident'
+          WHEN p.invited_by_user_id IS NOT NULL THEN 'user' ELSE 'house' END AS invited_by_kind,
+        COALESCE(inviter.display_name, resident_inviter.name, 'House user') AS invited_by_name,
         datetime(p.joined_at) AS invited_at
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
       JOIN rooms room ON room.id = c.room_id
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
+      LEFT JOIN residents resident_inviter ON resident_inviter.id = p.invited_by_resident_id
       WHERE p.participant_kind = 'resident' AND p.participant_id = :resident_id
         AND p.status = 'pending' AND p.invitation_id IS NOT NULL
         AND c.kind = 'chat' AND c.archived_at IS NULL
