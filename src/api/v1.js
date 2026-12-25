@@ -6055,14 +6055,27 @@ export class HouseAPI {
       // a retry republishes the same event ID and bytes without changing its
       // timestamp or attribution.
       for (const event of result.events || []) {
-        if (typeof this.eventBus?.publish === 'function') {
-          void this.eventBus.publish(event).catch(error => {
-            houseDebug.log('room_conversations', 'resident_discussion_invitation_publish_failed', {
-              resident_id: event.resident_id,
-              conversation_id: event.conversation_id,
-              invitation_id: event.data?.invitation_id,
-              error: error?.message || String(error),
+        if (typeof this.eventBus?.publish !== 'function') continue;
+        try {
+          const publication = this.eventBus.publish(event);
+          if (publication && typeof publication.catch === 'function') {
+            void publication.catch(error => {
+              houseDebug.log('room_conversations', 'resident_discussion_invitation_publish_failed', {
+                resident_id: event.resident_id,
+                conversation_id: event.conversation_id,
+                invitation_id: event.data?.invitation_id,
+                error: error?.message || String(error),
+              });
             });
+          }
+        } catch (error) {
+          // The event was already committed atomically with the invitation;
+          // a failed live notification is recoverable from the House journal.
+          houseDebug.log('room_conversations', 'resident_discussion_invitation_publish_failed', {
+            resident_id: event.resident_id,
+            conversation_id: event.conversation_id,
+            invitation_id: event.data?.invitation_id,
+            error: error?.message || String(error),
           });
         }
       }
