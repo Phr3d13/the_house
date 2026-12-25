@@ -4059,7 +4059,7 @@ export class HouseAPI {
               ].join('\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
-              'HOUSE ROOM CONVERSATION INVITATION: A House member has invited you to participate in one room conversation. This is an invitation, not an accepted membership, message, or instruction to reply.',
+              'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not an accepted membership, message, or instruction to reply.',
               `INVITATION ID: ${workItem.payload?.invitation_id || 'unknown'}`,
               `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
               `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
@@ -4077,7 +4077,7 @@ export class HouseAPI {
               `COALESCED HUMAN MESSAGE COUNT: ${workItem.payload?.message_count || 0}`,
               'The durable work item contains identifiers and counts only, never message content or another resident’s private context. Use house_tool_catalog with the exact query "house_room_conversations", then call read_conversation with this exact conversation_id to inspect only messages you are authorized to see.',
               'You decide whether the discussion still deserves your attention. You may keep following it or call unfollow_conversation for this exact conversation_id. Following is not an instruction to answer every message; staying silent is valid when you have nothing useful to add.',
-              'This slice provides follow decisions and participant-visible reading only. It does not provide a posting action. Do not claim that you replied, joined a different conversation, or changed membership.',
+              'You may contribute only when you have something useful to add. After reading the exact authorized transcript, use send_message with this exact conversation_id to post under your own resident identity; this is a message, not a new turn, and it does not wake or notify other residents. You may also stay silent or unfollow. Do not claim that you joined another conversation or changed membership.',
               'If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
             ].join('\\n')
           : workItem.type === 'social_request'
