@@ -778,6 +778,23 @@ function inspectCoverImage(bytes, mediaType) {
         if (type !== 'IHDR' || length !== 13) {
           fail('EPUB PNG cover does not begin with a valid image header');
         }
+        const bitDepth = bytes[offset + 16];
+        const colorType = bytes[offset + 17];
+        const compressionMethod = bytes[offset + 18];
+        const filterMethod = bytes[offset + 19];
+        const interlaceMethod = bytes[offset + 20];
+        const supportedDepths = {
+          0: [1, 2, 4, 8, 16],
+          2: [8, 16],
+          3: [1, 2, 4, 8],
+          4: [8, 16],
+          6: [8, 16],
+        };
+        if (!supportedDepths[colorType]?.includes(bitDepth) ||
+            compressionMethod !== 0 || filterMethod !== 0 ||
+            ![0, 1].includes(interlaceMethod)) {
+          fail('EPUB PNG cover contains unsupported image header settings');
+        }
         sawHeader = true;
       } else if (type === 'IHDR') {
         fail('EPUB PNG cover contains multiple image headers');
@@ -826,7 +843,14 @@ function inspectCoverImage(bytes, mediaType) {
         fail('EPUB JPEG cover contains a truncated segment');
       }
       if (startOfFrame.has(marker)) {
-        if (segmentLength < 7) fail('EPUB JPEG cover has an invalid frame header');
+        if (segmentLength < 11) fail('EPUB JPEG cover has an invalid frame header');
+        const components = bytes[offset + 7];
+        const precision = bytes[offset + 2];
+        if (![1, 3, 4].includes(components) ||
+            segmentLength !== 8 + components * 3 ||
+            ![8, 12, 16].includes(precision)) {
+          fail('EPUB JPEG cover has unsupported frame settings');
+        }
         return {
           mime_type: 'image/jpeg',
           extension: 'jpg',
