@@ -414,12 +414,14 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
     expected_revision: 1,
   }), error => error.code === 'REVIEW_CHECKPOINT_EVENT_MISMATCH');
 
-  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+  const staleDuplicate = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor,
     reviewed_through_event_id: event.event_id,
     reviewed_event_ids: [event.event_id],
     expected_revision: 0,
-  }), error => error.code === 'REVIEW_CHECKPOINT_CONFLICT');
+  });
+  assert.equal(staleDuplicate.already_current, true);
+  assert.equal(staleDuplicate.revision, 1);
 
   const nextEvent = { ...event, event_id: 'steward-review-test:event-2', type: 'house.issue.updated' };
   const nextCursor = server.storage.appendHouseRuntimeEvent(nextEvent);
