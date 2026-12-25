@@ -5918,6 +5918,71 @@ export class HouseAPI {
     }
   }
 
+  inviteResidentToConversation(userId, conversationId, inviteeResidentId) {
+    const timestamp = new Date().toISOString();
+    if (typeof userId !== 'string' || !userId ||
+        typeof inviteeResidentId !== 'string' || !inviteeResidentId) {
+      return ApiResponseSchema.parse({ success: false, error: 'A human inviter and resident ID are required', code: 'INVALID_INVITEE', timestamp });
+    }
+    const conversation = this.storage.getConversation(conversationId);
+    if (!conversation?.room_id) return ApiResponseSchema.parse({
+      success: false, error: 'Room conversation not found', code: 'CONVERSATION_NOT_FOUND', timestamp,
+    });
+    const principal = createUserPrincipal(userId);
+    const denied = roomConversationManagementError(
+      this.storage, conversation.room_id, conversationId, principal,
+    );
+    if (denied) return ApiResponseSchema.parse({
+      success: false,
+      error: denied === 'CONVERSATION_MANAGE_REQUIRED'
+        ? 'Conversation owner or room manager membership is required'
+        : 'Room conversation not found',
+      code: denied,
+      timestamp,
+    });
+
+    try {
+      const result = this.storage.inviteResidentToRoomConversation(
+        conversationId, userId, inviteeResidentId,
+      );
+      if (result.invited) {
+        const event = {
+          schema_version: 1,
+          scope: 'runtime',
+          event_id: createId(),
+          turn_id: null,
+          resident_id: inviteeResidentId,
+          conversation_id: conversationId,
+          type: 'room.conversation_invitation.created',
+          occurred_at: timestamp,
+          source: { kind: 'house', adapter_id: 'room-conversation-invitations' },
+          data: {
+            invitation_id: result.invitation_id,
+            room_id: result.room_id,
+            actor: { kind: 'user', id: userId },
+            target: { kind: 'resident', id: inviteeResidentId },
+          },
+        };
+        if (typeof this.eventBus?.publish === 'function') {
+          void this.eventBus.publish(event).catch(error => {
+            houseDebug.log('room_conversations', 'resident_invitation_event_publish_failed', {
+              resident_id: inviteeResidentId, conversation_id: conversationId,
+              invitation_id: result.invitation_id, error: error?.message || String(error),
+            });
+          });
+        }
+      }
+      return ApiResponseSchema.parse({ success: true, data: result, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error?.message || 'Resident conversation invitation could not be created',
+        code: error?.code || 'INVALID_CONVERSATION_INVITATION',
+        timestamp,
+      });
+    }
+  }
+
   inviteOwnerToConversation(conversationId, inviteeUserId) {
     const timestamp = new Date().toISOString();
     if (typeof inviteeUserId !== 'string' || !inviteeUserId) {
