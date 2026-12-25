@@ -1245,6 +1245,22 @@ export class ToolExecutor {
           revision: Number(issue.revision) || 0,
           journal_state: issue.journal_state || null,
         });
+        const projectDecision = decision => ({
+          id: decision.id,
+          issue_id: decision.issue_id,
+          issue_revision: decision.issue_revision,
+          source_event_ids: [...decision.source_event_ids],
+          decision: decision.decision,
+          rationale: decision.rationale,
+          authority_basis: decision.authority_basis,
+          planned_action: decision.planned_action,
+          review_checkpoint_cursor: decision.review_checkpoint_cursor,
+          review_checkpoint_revision: decision.review_checkpoint_revision,
+          verification_status: decision.verification_status,
+          verification_summary: decision.verification_summary,
+          verification_event_ids: [...decision.verification_event_ids],
+          created_at: decision.created_at,
+        });
 
         if (args.action === 'overview') {
           const snapshot = this.issueManager?.getSnapshot?.();
@@ -1291,6 +1307,8 @@ export class ToolExecutor {
             recently_resolved: (Array.isArray(snapshot.recently_resolved)
               ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
             coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
+            decisions: (this.storage.listRoleStewardDecisions?.(role.id, { limit: 20, offset: 0 }) || [])
+              .map(projectDecision),
             review_checkpoint: {
               role_id: checkpoint.role_id,
               reviewed_through_cursor: checkpoint.reviewed_through_cursor,
@@ -1413,8 +1431,74 @@ export class ToolExecutor {
             issue_event_count: args.reviewed_event_ids.length,
             advanced: data.advanced === true,
           });
+        } else if (args.action === 'record_decision') {
+          let snapshot = null;
+          let currentIssue = null;
+          validateBeforeExecution(() => {
+            if (args.role_id !== role.id ||
+                typeof args.issue_id !== 'string' || !args.issue_id.trim() ||
+                !Number.isSafeInteger(args.issue_revision) || args.issue_revision < 1 ||
+                !Array.isArray(args.source_event_ids) ||
+                args.source_event_ids.length < 1 || args.source_event_ids.length > 8 ||
+                args.source_event_ids.some(id => typeof id !== 'string' || !id.trim()) ||
+                new Set(args.source_event_ids).size !== args.source_event_ids.length ||
+                !['continue_investigation', 'maintain_safe_hold', 'request_doctor_review', 'no_action'].includes(args.decision) ||
+                typeof args.rationale !== 'string' || !args.rationale.trim() || args.rationale.length > 2000 ||
+                typeof args.authority_basis !== 'string' || !args.authority_basis.trim() || args.authority_basis.length > 1000 ||
+                typeof args.planned_action !== 'string' || !args.planned_action.trim() || args.planned_action.length > 1200) {
+              throw new Error('A complete, bounded Steward decision for the exact role and issue revision is required');
+            }
+            if (provenance.house_native_runtime !== true ||
+                typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+                typeof provenance.call_id !== 'string' || !provenance.call_id.trim()) {
+              throw new Error('Steward decisions require durable native turn/call provenance');
+            }
+            if (typeof this.storage.recordRoleStewardDecision !== 'function' ||
+                typeof this.storage.listRoleStewardDecisions !== 'function') {
+              throw new Error('Durable Steward decision storage is unavailable');
+            }
+            snapshot = this.issueManager?.getSnapshot?.();
+            if (!snapshot || snapshot.journal_available !== true ||
+                snapshot.history_complete !== true) {
+              throw new Error('The canonical issue history is incomplete; House cannot accept a new Steward decision');
+            }
+            currentIssue = [
+              ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
+              ...(Array.isArray(snapshot.recently_resolved) ? snapshot.recently_resolved : []),
+            ].find(issue => issue?.issue_id === args.issue_id) || null;
+            if (!currentIssue || Number(currentIssue.revision) !== args.issue_revision) {
+              throw new Error('The issue is no longer at the reviewed revision; reload the Steward overview before recording a decision');
+            }
+          });
+          beginEffect();
+          try {
+            data = this.storage.recordRoleStewardDecision(role.id, residentId, {
+              issue_id: args.issue_id,
+              issue_revision: args.issue_revision,
+              source_event_ids: args.source_event_ids,
+              decision: args.decision,
+              rationale: args.rationale,
+              authority_basis: args.authority_basis,
+              planned_action: args.planned_action,
+              turn_id: provenance.turn_id,
+              call_id: provenance.call_id,
+            });
+          } catch (error) {
+            // The storage transaction either commits the whole institutional
+            // decision or proves it did not. No action is dispatched here.
+            throw markNotExecuted(error);
+          }
+          recordActivity('decision', 'recorded', 'Steward recorded an evidence-linked operational decision', {
+            role_id: role.id,
+            decision_id: data.id,
+            issue_id: data.issue_id,
+            issue_revision: data.issue_revision,
+            decision: data.decision,
+            verification_status: data.verification_status,
+            duplicate: data.duplicate === true,
+          });
         } else {
-          throw markNotExecuted(new Error('Steward action must be overview or complete_review'));
+          throw markNotExecuted(new Error('Steward action must be overview, complete_review, or record_decision'));
         }
       } else if (capability === 'house_doctor') {
         const action = args.action;
@@ -3904,11 +3988,11 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_steward', 'Review the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from your own private autonomy work turn. action=overview returns a privacy-filtered House-level health summary plus a bounded review_batch containing canonical issue transitions after the durable role checkpoint. Review every issue_events entry in that batch before action=complete_review. Complete the exact batch by echoing review_checkpoint.role_id, through_cursor, through_event_id, expected_revision, and reviewed_event_ids. House verifies that the IDs exactly cover every canonical issue transition in that interval and atomically advances the role-owned checkpoint. This records your explicit review acknowledgement, not operational repair or a claim that an issue is resolved. It grants no repair, recovery, scheduling, or permission authority and does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
+      ['house_steward', 'Review House-level operational issues, then preserve your decisions as durable institutional records. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from your own private autonomy work turn. action=overview returns the privacy-filtered issue summary, prior role-owned decisions, and a bounded canonical review_batch. Review every issue_events entry before action=complete_review; acknowledge the exact reviewed-through cursor, event ID, revision and event IDs. Only after those source events are behind the reviewed-through checkpoint may action=record_decision append a decision for the exact current issue revision, with its source event IDs, rationale, authority basis and planned next action. House records verification_status as not_started; resident-authored text cannot claim verification. record_decision is an audit record only and does not execute the planned action, summon the owner, or consult the Doctor. This capability grants no repair, recovery, scheduling, or permission authority and does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'complete_review'] },
-          role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_checkpoint.role_id returned by overview; required for complete_review.' },
+          action: { type: 'string', enum: ['overview', 'complete_review', 'record_decision'] },
+          role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_checkpoint.role_id returned by overview; required for complete_review and record_decision.' },
           reviewed_through_cursor: { type: 'integer', minimum: 0, description: 'Exact review_batch.through_cursor returned by overview.' },
           reviewed_through_event_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_batch.through_event_id returned by overview; omit only when the cursor is zero.' },
           expected_revision: { type: 'integer', minimum: 0, description: 'Exact review_batch.expected_revision returned by overview.' },
@@ -3918,6 +4002,19 @@ export class ToolExecutor {
             maxItems: 100,
             description: 'Echo every review_batch.reviewed_event_ids value exactly, in any order. A bounded batch contains no more than 100 journal events. Do not omit or add IDs.',
           },
+          issue_id: { type: 'string', minLength: 1, maxLength: 240, description: 'Exact issue_id from the House briefing.' },
+          issue_revision: { type: 'integer', minimum: 1, description: 'Exact current issue revision from the House briefing.' },
+          source_event_ids: {
+            type: 'array',
+            items: { type: 'string', minLength: 1, maxLength: 200 },
+            minItems: 1,
+            maxItems: 8,
+            description: 'One to eight canonical house.issue.* event IDs that support this decision, including the latest reviewed transition for the issue.',
+          },
+          decision: { type: 'string', enum: ['continue_investigation', 'maintain_safe_hold', 'request_doctor_review', 'no_action'] },
+          rationale: { type: 'string', minLength: 1, maxLength: 2000, description: 'Why this course follows from the cited House evidence.' },
+          authority_basis: { type: 'string', minLength: 1, maxLength: 1000, description: 'The existing role charter or House policy that bounds this decision. This text does not grant new authority.' },
+          planned_action: { type: 'string', minLength: 1, maxLength: 1200, description: 'The intended next step. Recording it does not execute it.' },
         },
         required: ['action'],
       }],
