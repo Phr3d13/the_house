@@ -1600,7 +1600,7 @@ export class DatabaseStorage {
       SELECT id, source_relative_path, source_fingerprint, format, size_bytes,
         source_modified_at, title, creator, language, series, description,
         identifiers_json, metadata_origin, metadata_provenance_json,
-        availability, conversion_status, cover_cache_key,
+        availability, conversion_status, cover_cache_key, curated_shelf,
         datetime(first_seen_at) AS first_seen_at,
         datetime(last_seen_at) AS last_seen_at,
         datetime(updated_at) AS updated_at
@@ -1635,6 +1635,281 @@ export class DatabaseStorage {
         ...scan,
         summary: JSON.parse(scan.summary_json),
         summary_json: undefined,
+      }));
+  }
+
+
+  getLibraryItem(sourceRoot, itemId) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof itemId !== 'string' || !itemId.trim()) {
+      throw new TypeError('Library source root and item ID are required');
+    }
+    const item = this.db.prepare(`
+      SELECT id, source_relative_path, source_fingerprint, format, size_bytes,
+        source_modified_at, title, creator, language, series, description,
+        identifiers_json, metadata_origin, metadata_provenance_json,
+        availability, conversion_status, cover_cache_key, curated_shelf,
+        datetime(first_seen_at) AS first_seen_at,
+        datetime(last_seen_at) AS last_seen_at,
+        datetime(updated_at) AS updated_at
+      FROM house_library_items
+      WHERE source_root = :source_root AND id = :id
+    `).get({ ':source_root': sourceRoot, ':id': itemId });
+    if (!item) return null;
+    return {
+      ...item,
+      identifiers: JSON.parse(item.identifiers_json),
+      metadata_provenance: JSON.parse(item.metadata_provenance_json),
+      identifiers_json: undefined,
+      metadata_provenance_json: undefined,
+    };
+  }
+
+  searchLibraryItems(sourceRoot, { query, limit = 25, offset = 0 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof query !== 'string' || query.trim().length < 2 || query.length > 200 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library search parameters are invalid');
+    }
+    const term = query.trim().toLocaleLowerCase('en-US');
+    const where = `
+      source_root = :source_root AND availability = 'present' AND (
+        instr(lower(title), :term) > 0 OR
+        instr(lower(coalesce(creator, '')), :term) > 0 OR
+        instr(lower(coalesce(series, '')), :term) > 0 OR
+        instr(lower(coalesce(description, '')), :term) > 0 OR
+        instr(lower(source_relative_path), :term) > 0 OR
+        instr(lower(coalesce(curated_shelf, '')), :term) > 0
+      )
+    `;
+    const total = this.db.prepare(
+      'SELECT COUNT(*) AS total FROM house_library_items WHERE ' + where,
+    ).get({ ':source_root': sourceRoot, ':term': term }).total;
+    const items = this.db.prepare(`
+      SELECT id, source_relative_path, source_fingerprint, format, size_bytes,
+        source_modified_at, title, creator, language, series, description,
+        identifiers_json, metadata_origin, metadata_provenance_json,
+        availability, conversion_status, cover_cache_key, curated_shelf,
+        datetime(first_seen_at) AS first_seen_at,
+        datetime(last_seen_at) AS last_seen_at,
+        datetime(updated_at) AS updated_at
+      FROM house_library_items WHERE ${where}
+      ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':source_root': sourceRoot, ':term': term, ':limit': limit, ':offset': offset,
+    }).map(item => ({
+      ...item,
+      identifiers: JSON.parse(item.identifiers_json),
+      metadata_provenance: JSON.parse(item.metadata_provenance_json),
+      identifiers_json: undefined,
+      metadata_provenance_json: undefined,
+    }));
+    return { query: query.trim(), total, items, limit, offset, has_more: offset + items.length < total };
+  }
+
+  listLibraryShelves(sourceRoot) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim()) {
+      throw new TypeError('A Library source root is required');
+    }
+    const rows = this.db.prepare(`
+      SELECT source_relative_path, curated_shelf, availability
+      FROM house_library_items WHERE source_root = :source_root
+    `).all({ ':source_root': sourceRoot });
+    const shelves = new Map();
+    for (const row of rows) {
+      if (row.availability !== 'present') continue;
+      const folderShelf = row.source_relative_path.split('/').slice(0, -1).join('/') || 'Unfiled';
+      const name = row.curated_shelf || folderShelf;
+      const current = shelves.get(name) || { name, present_count: 0 };
+      current.present_count += 1;
+      shelves.set(name, current);
+    }
+    return [...shelves.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  listLibraryDuplicateGroups(sourceRoot, { limit = 50 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Library duplicate query is invalid');
+    }
+    const groups = this.db.prepare(`
+      SELECT source_fingerprint, COUNT(*) AS item_count
+      FROM house_library_items
+      WHERE source_root = :source_root AND availability = 'present'
+      GROUP BY source_fingerprint HAVING COUNT(*) > 1
+      ORDER BY item_count DESC, source_fingerprint
+      LIMIT :limit
+    `).all({ ':source_root': sourceRoot, ':limit': limit });
+    return groups.map(group => ({
+      source_fingerprint: group.source_fingerprint,
+      item_count: Number(group.item_count),
+      items: this.db.prepare(`
+        SELECT id, source_relative_path, format, size_bytes, title
+        FROM house_library_items
+        WHERE source_root = :source_root
+          AND availability = 'present'
+          AND source_fingerprint = :fingerprint
+        ORDER BY source_relative_path COLLATE NOCASE, id
+      `).all({
+        ':source_root': sourceRoot, ':fingerprint': group.source_fingerprint,
+      }),
+    }));
+  }
+
+  updateLibraryItemMetadata({
+    source_root: sourceRoot,
+    item_id: itemId,
+    updates = {},
+    actor_kind: actorKind = 'resident',
+    actor_id: actorId,
+  } = {}) {
+    const allowed = new Set(['title', 'creator', 'language', 'series', 'description', 'identifiers']);
+    if (!sourceRoot || !itemId || !updates || typeof updates !== 'object' ||
+        Array.isArray(updates) || !Object.keys(updates).length ||
+        Object.keys(updates).some(key => !allowed.has(key)) ||
+        !['owner', 'resident'].includes(actorKind) ||
+        typeof actorId !== 'string' || !actorId.trim() || actorId.length > 200) {
+      throw new TypeError('Library metadata update is invalid');
+    }
+    const stringLimits = {
+      title: 500, creator: 500, language: 64, series: 500, description: 12000,
+    };
+    const normalized = {};
+    for (const [key, value] of Object.entries(updates)) {
+      if (key === 'identifiers') {
+        if (!Array.isArray(value) || value.length > 20 ||
+            value.some(item => typeof item !== 'string' || !item.trim() || item.length > 300)) {
+          throw new TypeError('Library identifiers must be up to 20 non-empty strings of at most 300 characters');
+        }
+        normalized.identifiers_json = JSON.stringify([...new Set(value.map(item => item.trim()))]);
+      } else {
+        if (value !== null && (typeof value !== 'string' ||
+            value.length > stringLimits[key] || (key === 'title' && !value.trim()))) {
+          throw new TypeError(`Library ${key} metadata is invalid`);
+        }
+        normalized[key] = value === null ? null : value.trim();
+      }
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getLibraryItem(sourceRoot, itemId);
+      if (!existing) throw Object.assign(new Error('Library catalog item was not found'), { code: 'LIBRARY_ITEM_NOT_FOUND' });
+      const columns = Object.keys(normalized);
+      const assignments = columns.map(key => `${key === 'identifiers_json' ? key : key} = :${key}`).join(', ');
+      const params = { ':source_root': sourceRoot, ':id': itemId };
+      for (const [key, value] of Object.entries(normalized)) params[':' + key] = value;
+
+      const previousProvenance = existing.metadata_provenance || {};
+      const provenance = {
+        ...previousProvenance,
+        actor_kind: actorKind,
+        actor_id: actorId,
+        updated_fields: columns.map(key => key === 'identifiers_json' ? 'identifiers' : key),
+        updated_at: new Date().toISOString(),
+      };
+      const updateSql = `
+        UPDATE house_library_items SET
+          ${assignments},
+          metadata_origin = 'owner',
+          metadata_provenance_json = :provenance,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE source_root = :source_root AND id = :id
+      `;
+      params[':provenance'] = JSON.stringify(provenance);
+      this.db.prepare(updateSql).run(params);
+      this.db.prepare(`
+        INSERT INTO house_library_metadata_events (
+          id, item_id, source_root, event_type, actor_kind, actor_id, event_data_json
+        ) VALUES (:id, :item_id, :source_root, 'metadata_updated', :actor_kind, :actor_id, :event_data)
+      `).run({
+        ':id': createId(), ':item_id': itemId, ':source_root': sourceRoot,
+        ':actor_kind': actorKind, ':actor_id': actorId,
+        ':event_data': JSON.stringify({ updated_fields: provenance.updated_fields, values: normalized }),
+      });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getLibraryItem(sourceRoot, itemId);
+  }
+
+  curateLibraryItemShelf({
+    source_root: sourceRoot,
+    item_id: itemId,
+    curated_shelf: curatedShelf,
+    actor_kind: actorKind = 'resident',
+    actor_id: actorId,
+  } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        (curatedShelf !== null && (typeof curatedShelf !== 'string' ||
+          !curatedShelf.trim() || curatedShelf.length > 250)) ||
+        !['owner', 'resident'].includes(actorKind) ||
+        typeof actorId !== 'string' || !actorId.trim() || actorId.length > 200) {
+      throw new TypeError('Library shelf curation is invalid');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getLibraryItem(sourceRoot, itemId);
+      if (!existing) throw Object.assign(new Error('Library catalog item was not found'), { code: 'LIBRARY_ITEM_NOT_FOUND' });
+      const shelf = curatedShelf === null ? null : curatedShelf.trim();
+      const prior = existing.metadata_provenance || {};
+      const provenance = {
+        ...prior,
+        actor_kind: actorKind,
+        actor_id: actorId,
+        shelf_curated_at: new Date().toISOString(),
+      };
+      this.db.prepare(`
+        UPDATE house_library_items SET
+          curated_shelf = :shelf,
+          metadata_origin = 'owner',
+          metadata_provenance_json = :provenance,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE source_root = :source_root AND id = :id
+      `).run({
+        ':shelf': shelf, ':provenance': JSON.stringify(provenance),
+        ':source_root': sourceRoot, ':id': itemId,
+      });
+      this.db.prepare(`
+        INSERT INTO house_library_metadata_events (
+          id, item_id, source_root, event_type, actor_kind, actor_id, event_data_json
+        ) VALUES (:id, :item_id, :source_root, 'shelf_curated', :actor_kind, :actor_id, :event_data)
+      `).run({
+        ':id': createId(), ':item_id': itemId, ':source_root': sourceRoot,
+        ':actor_kind': actorKind, ':actor_id': actorId,
+        ':event_data': JSON.stringify({ curated_shelf: shelf }),
+      });
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.getLibraryItem(sourceRoot, itemId);
+  }
+
+  listLibraryMetadataEvents(sourceRoot, itemId, { limit = 50 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Library metadata history query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT id, event_type, actor_kind, actor_id, event_data_json,
+        datetime(created_at) AS created_at
+      FROM house_library_metadata_events
+      WHERE source_root = :source_root AND item_id = :item_id
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit
+    `).all({ ':source_root': sourceRoot, ':item_id': itemId, ':limit': limit })
+      .map(event => ({
+        ...event,
+        event_data: JSON.parse(event.event_data_json),
+        event_data_json: undefined,
       }));
   }
 

@@ -163,3 +163,97 @@ test('Library refuses protected roots and symbolic-link roots', async t => {
   assert.equal(symbolicRoot.status, 400);
   assert.equal(symbolicRoot.body.success, false);
 });
+
+test('Librarian catalogue curation changes only House metadata and keeps an immutable audit trail', async t => {
+  const { server } = await startIsolatedServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-library-curation-'));
+  const root = join(fixtures, 'collection');
+  const sourceShelf = join(root, 'Unsorted');
+  await mkdir(sourceShelf, { recursive: true });
+  await writeFile(join(sourceShelf, 'Untitled One.epub'), 'identical source payload');
+  await writeFile(join(sourceShelf, 'Untitled Copy.epub'), 'identical source payload');
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  await server.libraryService.configureSource({ path: root });
+  const scanned = await server.libraryService.scan();
+  assert.equal(scanned.summary.epub, 2);
+  server.storage.recordLibraryScan({
+    id: 'failed-scan-with-host-path',
+    source_root: root,
+    status: 'failed',
+    started_at: new Date().toISOString(),
+    completed_at: new Date().toISOString(),
+    items: [],
+    summary: {},
+    error: root + '/unreadable.epub: permission denied',
+  });
+  const overview = server.libraryService.getLibrarianOverview();
+  assert.equal(overview.summary.present, 2);
+  assert.deepEqual(overview.shelves, [{ name: 'Unsorted', present_count: 2 }]);
+  assert.ok(!Object.hasOwn(overview, 'source'));
+  assert.ok(!JSON.stringify(overview).includes(root));
+  assert.ok(overview.recent_scans.every(scan => !Object.hasOwn(scan, 'error')));
+
+  const initial = server.storage.listLibraryItems(root, { limit: 10 });
+  assert.equal(initial.length, 2);
+  const target = initial[0];
+  const duplicates = server.libraryService.findDuplicates();
+  assert.equal(duplicates.length, 1);
+  assert.equal(duplicates[0].item_count, 2);
+
+  const edited = server.libraryService.updateMetadata({
+    itemId: target.id,
+    updates: {
+      title: 'A Curated Title',
+      creator: 'A. Writer',
+      language: 'en',
+      identifiers: ['ISBN:9780000000000'],
+    },
+    actorId: 'resident-librarian',
+  });
+  assert.equal(edited.title, 'A Curated Title');
+  assert.equal(edited.creator, 'A. Writer');
+  assert.equal(edited.metadata_origin, 'owner');
+  assert.equal(edited.metadata_provenance.actor_kind, 'resident');
+  assert.equal(edited.metadata_provenance.actor_id, 'resident-librarian');
+  assert.deepEqual(edited.identifiers, ['ISBN:9780000000000']);
+
+  const shelved = server.libraryService.curateShelf({
+    itemId: target.id,
+    shelf: 'Recommended Reads',
+    actorId: 'resident-librarian',
+  });
+  assert.equal(shelved.curated_shelf, 'Recommended Reads');
+  assert.deepEqual(
+    server.storage.listLibraryShelves(root),
+    [
+      { name: 'Recommended Reads', present_count: 1 },
+      { name: 'Unsorted', present_count: 1 },
+    ],
+  );
+  const search = server.libraryService.searchCatalog({ query: 'curated title' });
+  assert.equal(search.total, 1);
+  assert.equal(search.items[0].id, target.id);
+  const inspected = server.libraryService.inspectCatalogItem(target.id);
+  assert.equal(inspected.metadata_history.length, 2);
+  assert.deepEqual(
+    inspected.metadata_history.map(item => item.event_type).sort(),
+    ['metadata_updated', 'shelf_curated'],
+  );
+
+  assert.equal(await readFile(join(sourceShelf, 'Untitled One.epub'), 'utf8'), 'identical source payload');
+  assert.equal(await readFile(join(sourceShelf, 'Untitled Copy.epub'), 'utf8'), 'identical source payload');
+  const eventId = inspected.metadata_history[0].id;
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_library_metadata_events SET actor_id = ? WHERE id = ?',
+    ).run('tampered', eventId),
+    /immutable/i,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_library_metadata_events WHERE id = ?',
+    ).run(eventId),
+    /immutable/i,
+  );
+});

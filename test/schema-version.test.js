@@ -59,6 +59,49 @@ test("schema 1.65 stores owner-supplied Library source, scan history, and catalo
   }
 });
 
+
+test("schema 1.66 adds curated shelf assignments and immutable metadata audit events", () => {
+  const catalogMigration = DATABASE_MIGRATIONS.find(item => item?.version === "1.65.0");
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.66.0");
+  assert.ok(catalogMigration);
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /ALTER TABLE house_library_items ADD COLUMN curated_shelf/);
+  assert.match(migration.up, /CREATE TABLE house_library_metadata_events/);
+  assert.match(migration.up, /metadata_updated','shelf_curated/);
+  assert.match(migration.up, /house_library_metadata_events_no_update/);
+  assert.match(migration.up, /house_library_metadata_events_no_delete/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(catalogMigration.up);
+    db.exec(migration.up);
+    db.prepare("INSERT INTO house_library_scans (id, source_root, status, started_at, completed_at, item_count) VALUES ('scan-1', '/books', 'completed', 'start', 'end', 1)").run();
+    db.prepare(`
+      INSERT INTO house_library_items (
+        id, source_root, source_relative_path, source_fingerprint, format,
+        size_bytes, source_modified_at, title, last_seen_scan_id, curated_shelf
+      ) VALUES ('book-1', '/books', 'Shelf/Book.epub', ?, 'epub', 12, 'modified', 'Book', 'scan-1', 'Favourites')
+    `).run("a".repeat(64));
+    db.prepare(`
+      INSERT INTO house_library_metadata_events (
+        id, item_id, source_root, event_type, actor_kind, actor_id, event_data_json
+      ) VALUES ('event-1', 'book-1', '/books', 'shelf_curated', 'resident', 'librarian', '{"curated_shelf":"Favourites"}')
+    `).run();
+    assert.throws(
+      () => db.prepare("UPDATE house_library_metadata_events SET actor_id = 'changed' WHERE id = 'event-1'").run(),
+      /immutable/i,
+    );
+    assert.throws(
+      () => db.prepare("DELETE FROM house_library_metadata_events WHERE id = 'event-1'").run(),
+      /immutable/i,
+    );
+    assert.equal(db.prepare("SELECT curated_shelf FROM house_library_items WHERE id = 'book-1'").get().curated_shelf, 'Favourites');
+  } finally {
+    db.close();
+  }
+});
+
 test("migration registry contains no sparse entries", () => {
   assert.equal(
     Object.keys(DATABASE_MIGRATIONS).length,

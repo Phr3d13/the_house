@@ -2046,6 +2046,7 @@ html, body { height: 100%; min-height: 0; }
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="terminalConfiguratorBtn" type="button" data-sidebar-menu-entry="terminalConfiguratorBtn">Terminal Configurator</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="toolProposalsBtn" type="button" data-sidebar-menu-entry="toolProposalsBtn">Tool Proposals</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="ownerStewardshipBtn" type="button" data-sidebar-menu-entry="ownerStewardshipBtn">Stewardship <span class="owner-admin-count" id="ownerStewardshipBadge" hidden></span></button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="houseLibraryBtn" type="button" data-sidebar-menu-entry="houseLibraryBtn">Library</button>
                             </div>
                             <div class="sidebar-menu-view-host" data-sidebar-menu-view-host="operations"></div>
                         </section>
@@ -2733,6 +2734,11 @@ html, body { height: 100%; min-height: 0; }
     </div>
 
     <div class="modal hidden" id="ownerStewardshipModal" aria-label="Owner stewardship">
+        <div class="modal-content owner-admin-modal-content">
+            <div data-owner-admin-content></div>
+        </div>
+    </div>
+    <div class="modal hidden" id="houseLibraryModal" aria-label="House Library administration">
         <div class="modal-content owner-admin-modal-content">
             <div data-owner-admin-content></div>
         </div>
