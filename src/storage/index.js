@@ -2050,8 +2050,21 @@ export class DatabaseStorage {
       ':id': createId(), ':resident_id': residentId, ':item_id': itemId,
       ':position': position, ':label': label,
     });
-    return this.listLibraryBookmarks(residentId, { item_id: itemId, limit: 100 })
-      .find(bookmark => bookmark.position === position && bookmark.label === label) || null;
+    const row = this.db.prepare(`
+      SELECT bookmark.id, bookmark.item_id, bookmark.position, bookmark.label,
+        datetime(bookmark.created_at) AS created_at,
+        item.title, item.creator, item.format, item.availability, item.curated_shelf
+      FROM house_library_bookmarks bookmark
+      JOIN house_library_items item ON item.id = bookmark.item_id
+      WHERE bookmark.resident_id = :resident_id
+        AND bookmark.item_id = :item_id
+        AND bookmark.position = :position
+        AND bookmark.label = :label
+    `).get({
+      ':resident_id': residentId, ':item_id': itemId,
+      ':position': position, ':label': label,
+    });
+    return row ? { ...row, position: Number(row.position) } : null;
   }
 
   deleteLibraryBookmark(residentId, bookmarkId) {
