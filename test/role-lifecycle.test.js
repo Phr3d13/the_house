@@ -677,6 +677,7 @@ test('Steward briefing reads only the House issue summary from its own private a
       timestamp: '2026-12-25T12:05:00.000Z',
       data: { runbook_id: runbookId, source, policy: { max_items: 50 } },
     });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-started');
     await server.eventBus.publish({
       schema_version: 1,
       event_id: 'maintenance-steward-follow-through-completed',
@@ -695,6 +696,7 @@ test('Steward briefing reads only the House issue summary from its own private a
         failed_count: 0,
       },
     });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-completed');
     return { success: true, status: 'completed', run_id: runId };
   };
 
@@ -712,6 +714,29 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(followThrough.data.bytes_reclaimed, 4096);
   assert.equal(followThrough.data.duplicate, false);
   assert.equal(runbookCalls, 1);
+  const durableFollowThroughReceipt = server.storage.getRoleStewardFollowThroughByInvocation(
+    role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
+  );
+  assert.equal(durableFollowThroughReceipt.execution.state, 'settled');
+  assert.equal(server.storage.listRoleStewardFollowThrough(role.id).length, 1);
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_follow_through SET runbook_id = ? WHERE id = ?',
+    ).run('arbitrary_command', durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_follow_through WHERE id = ?',
+    ).run(durableFollowThroughReceipt.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_follow_through_events WHERE follow_through_id = ?',
+    ).run(durableFollowThroughReceipt.id),
+    /immutable/,
+  );
   assert.equal(
     classifyCapabilityRecoveryAttempt(followThroughCall, null, followThroughRecoveryContext),
     RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
@@ -773,6 +798,7 @@ test('Steward briefing reads only the House issue summary from its own private a
       timestamp: '2026-12-25T12:06:00.000Z',
       data: { runbook_id: runbookId, source, policy: { max_items: 50 } },
     });
+    server.storage.recordRoleStewardFollowThroughMaintenanceEvent('maintenance-steward-follow-through-uncertain-started');
     return {
       success: false,
       status: 'outcome_unrecorded',
