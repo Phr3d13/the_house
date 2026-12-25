@@ -80,7 +80,7 @@ See [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for the detailed collaborati
 
 ## 5. Owner-supplied Library and reading experience
 
-**Status: new agreed product direction; not implemented.**
+**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, EPUB/TXT reader APIs, resident-private progress/bookmarks, and owner access controls are implemented. Optional MOBI conversion is available when Calibre is installed; cover extraction/caching and the resident-facing Reading Room UI remain.**
 
 The first Library is a collection supplied and curated by the House owner. It is separate from Personal Space, House Space, Memory, and resident-published documents.
 
@@ -98,7 +98,8 @@ The first Library is a collection supplied and curated by the House owner. It is
 - **EPUB:** native reading format.
 - **TXT:** supported directly, with a consistent reading presentation.
 - **MOBI and other explicitly validated ebook/document formats:** optionally converted to EPUB using Calibre's `ebook-convert`.
-- Calibre is an optional, detected/configurable external dependency. House does not install it, require root access, or modify system packages.
+- Calibre is an optional, detected/configurable external dependency. House probes `ebook-convert` on PATH or accepts an executable path through `HOUSE_LIBRARY_EBOOK_CONVERT`; the owner explicitly converts selected MOBI books. House does not install it, require root access, or modify system packages.
+- Converted EPUBs live in a private, rebuildable cache keyed by the source fingerprint and Calibre version; the original MOBI remains untouched.
 - The initial allowlist is finalized against actual converter capability tests; unsupported formats are reported clearly.
 - **PDF is deliberately excluded.** House does not read, index, convert, or OCR PDFs. The owner converts a PDF to an accepted format before adding it to the Library.
 - DRM circumvention is out of scope.
