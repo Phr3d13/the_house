@@ -1,3 +1,9 @@
+## 2026-12-25 - Resident room conversation contributions
+
+- Extended the explicitly owner-granted `house_room_conversations` capability with resident-authored `send_message` contributions to active room chats where the resident already has accepted participation.
+- Contributions are attributed to the resident and exact originating House turn/tool call. Replaying the same call is idempotent; conflicting reuse of its identity is rejected.
+- Contributions are stored as messages, not synthetic human prompts or nested conversation turns. They do not fan out attention or wake other residents; the resident chooses whether an attention opportunity merits a contribution.
+
 ## 2026-12-25 - Resident room conversation follows
 
 - Added schema 1.57.0 with durable resident follow/unfollow history, exact conversation-join history boundaries, and metadata-only attention generations.
