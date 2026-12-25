@@ -695,6 +695,7 @@ export class LibraryService {
       skipped_unsupported: 0,
       skipped_too_large: 0,
       skipped_changed: 0,
+      epub_metadata_unavailable: 0,
     };
 
     const visit = async (absoluteDirectory, relativeDirectory, depth) => {
@@ -769,14 +770,56 @@ export class LibraryService {
         }
 
         try {
-          const fingerprint = await fingerprintFile(absolutePath, rootRealPath, stat, this.maxFileBytes);
+          const fingerprint = await fingerprintFile(
+            absolutePath,
+            rootRealPath,
+            stat,
+            this.maxFileBytes,
+            format === 'epub' ? MAX_EMBEDDED_EPUB_METADATA_BYTES : 0,
+          );
+          const catalogMetadata = {
+            title: safeTitle(relativePath),
+            creator: null,
+            language: null,
+            series: null,
+            description: null,
+            identifiers: [],
+            metadata_origin: 'filename',
+            metadata_provenance: { source: 'filename' },
+          };
+          if (format === 'epub') {
+            if (fingerprint.captured_bytes) {
+              try {
+                const embedded = extractEpubMetadata(fingerprint.captured_bytes);
+                const extractedFields = Object.keys(embedded)
+                  .filter(key => key !== 'package_path');
+                if (extractedFields.length > 0) {
+                  for (const field of extractedFields) catalogMetadata[field] = embedded[field];
+                  catalogMetadata.metadata_origin = 'embedded';
+                  catalogMetadata.metadata_provenance = {
+                    source: 'epub_opf',
+                    package_path: embedded.package_path,
+                    extracted_fields: extractedFields,
+                  };
+                } else {
+                  summary.epub_metadata_unavailable += 1;
+                }
+              } catch {
+                // A broken/unsupported package must remain catalogued by its
+                // filename; metadata extraction never makes a scan fail.
+                summary.epub_metadata_unavailable += 1;
+              }
+            } else {
+              summary.epub_metadata_unavailable += 1;
+            }
+          }
           items.push({
             source_relative_path: relativePath,
             source_fingerprint: fingerprint.fingerprint,
             format,
             size_bytes: fingerprint.size_bytes,
             modified_at: new Date(stat.mtimeMs).toISOString(),
-            title: safeTitle(relativePath),
+            ...catalogMetadata,
             conversion_status: format === 'mobi' ? 'pending' : 'not_required',
           });
           summary[format] += 1;
