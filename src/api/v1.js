@@ -335,6 +335,14 @@ function canReadRoomForPrincipal(storage, roomId, principal) {
   }).allowed;
 }
 
+function isResidentRoomHost(storage, roomId, principal) {
+  if (!isHousePrincipal(principal) || principal.kind !== 'resident' ||
+      storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_resident_room') !== true) return false;
+  const room = storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId);
+  return Boolean(room && room.id === roomId &&
+    storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
+}
+
 export class HouseAPI {
   /**
    * @param {DatabaseStorage} storage - Database storage instance
@@ -7788,7 +7796,7 @@ export class HouseAPI {
     const resident = this.storage.getResident(principal.subjectId);
     const room = this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId);
     if (!resident || (resident.status && resident.status !== 'active') ||
-        !room || !this.storage.canManageRoomForActor(room.id, 'resident', principal.subjectId)) {
+        !room || !isResidentRoomHost(this.storage, room.id, principal)) {
       return ApiResponseSchema.parse({ success: false, error: 'Resident Room not found', code: 'RESIDENT_ROOM_NOT_FOUND', timestamp });
     }
     const members = this.listRoomMembers(room.id, principal);
@@ -7813,10 +7821,7 @@ export class HouseAPI {
   createRoomInvitation(roomId, body = {}, principal = null) {
     const timestamp = new Date().toISOString();
     const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
-    const residentRoom = isHousePrincipal(principal) && principal.kind === 'resident'
-      ? this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId) : null;
-    const isResidentHost = Boolean(residentRoom && residentRoom.id === roomId &&
-      this.storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
     if (!isUserManager && !isResidentHost) {
       return ApiResponseSchema.parse({
         success: false, error: 'Room not found or room management is not permitted',
@@ -7879,10 +7884,7 @@ export class HouseAPI {
     const timestamp = new Date().toISOString();
     const validHumanManager = isHousePrincipal(principal) && ['user', 'owner'].includes(principal.kind);
     const invitation = this.storage.getRoomInvitation(invitationId);
-    const residentRoom = isHousePrincipal(principal) && principal.kind === 'resident'
-      ? this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId) : null;
-    const validResidentHost = Boolean(residentRoom && invitation?.room_id === residentRoom.id &&
-      this.storage.canManageRoomForActor(residentRoom.id, 'resident', principal.subjectId));
+    const validResidentHost = isResidentRoomHost(this.storage, invitation?.room_id, principal);
     if (!validHumanManager && !validResidentHost) {
       return ApiResponseSchema.parse({ success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp });
     }
@@ -7920,10 +7922,7 @@ export class HouseAPI {
   removeRoomMember(roomId, memberKind, memberId, principal = null) {
     const timestamp = new Date().toISOString();
     const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
-    const residentRoom = isHousePrincipal(principal) && principal.kind === 'resident'
-      ? this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId) : null;
-    const isResidentHost = Boolean(residentRoom && residentRoom.id === roomId &&
-      this.storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
     if ((!isUserManager && !isResidentHost) || !['user', 'resident'].includes(memberKind)) {
       return ApiResponseSchema.parse({ success: false, error: 'Room member not found or removal not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp });
     }
@@ -7944,10 +7943,7 @@ export class HouseAPI {
   listRoomMembershipEvents(roomId, principal = null, query = {}) {
     const timestamp = new Date().toISOString();
     const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
-    const residentRoom = isHousePrincipal(principal) && principal.kind === 'resident'
-      ? this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId) : null;
-    const isResidentHost = Boolean(residentRoom && residentRoom.id === roomId &&
-      this.storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
     if (!isUserManager && !isResidentHost) return ApiResponseSchema.parse({
       success: false, error: 'Room membership audit access is not permitted', code: 'ROOM_NOT_FOUND', timestamp,
     });
