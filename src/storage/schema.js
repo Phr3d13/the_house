@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.63.0';
+export const SCHEMA_VERSION = '1.64.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2815,6 +2815,83 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_steward_doctor_consultations_recent;
       DROP TABLE IF EXISTS house_role_steward_doctor_consultations;
       DROP INDEX IF EXISTS idx_role_steward_decisions_id_role;
+    `,
+  },
+  {
+    version: '1.64.0',
+    transactional: true,
+    up: `
+      -- Owner summons are durable requests for human intent or intervention,
+      -- not a notification mirror of every operational issue. One current
+      -- request exists per issue episode; later issue revisions update that
+      -- request without creating a notification storm.
+      CREATE TABLE house_owner_summons (
+        id TEXT PRIMARY KEY NOT NULL,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        episode_started_at TEXT NOT NULL,
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        source_event_id TEXT NOT NULL,
+        subsystem TEXT NOT NULL CHECK(length(trim(subsystem)) BETWEEN 1 AND 40),
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        severity TEXT NOT NULL CHECK(severity IN ('critical','high','warning')),
+        decision_needed TEXT NOT NULL CHECK(length(trim(decision_needed)) BETWEEN 1 AND 1000),
+        owner_reason TEXT NOT NULL CHECK(length(trim(owner_reason)) BETWEEN 1 AND 1000),
+        safe_state TEXT NOT NULL CHECK(length(trim(safe_state)) BETWEEN 1 AND 1000),
+        status TEXT NOT NULL DEFAULT 'open'
+          CHECK(status IN ('open','acknowledged','resolved','withdrawn')),
+        acknowledged_by_user_id TEXT,
+        acknowledged_at TEXT,
+        resolved_by_user_id TEXT,
+        resolved_at TEXT,
+        resolution_note TEXT CHECK(resolution_note IS NULL OR length(resolution_note) <= 1000),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(issue_id, episode_started_at)
+      );
+      CREATE INDEX idx_house_owner_summons_status_recent
+        ON house_owner_summons(status, severity, updated_at DESC, id DESC);
+      CREATE INDEX idx_house_owner_summons_issue
+        ON house_owner_summons(issue_id, episode_started_at DESC);
+
+      -- Every change to an owner request is attributable and append-only.
+      -- The payload contains only the bounded decision summary, not raw logs
+      -- or resident-private records.
+      CREATE TABLE house_owner_summon_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        summon_id TEXT NOT NULL,
+        event_id TEXT NOT NULL UNIQUE,
+        source_event_id TEXT UNIQUE,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'created','updated','acknowledged','resolved','withdrawn','reopened'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('house','owner')),
+        actor_id TEXT,
+        event_data_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(event_data_json)
+          AND json_type(event_data_json) = 'object' AND length(event_data_json) <= 4000),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (summon_id) REFERENCES house_owner_summons(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_house_owner_summon_events_recent
+        ON house_owner_summon_events(summon_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_owner_summon_events_no_update
+      BEFORE UPDATE ON house_owner_summon_events
+      BEGIN
+        SELECT RAISE(ABORT, 'Owner summon events are append-only');
+      END;
+      CREATE TRIGGER house_owner_summon_events_no_delete
+      BEFORE DELETE ON house_owner_summon_events
+      BEGIN
+        SELECT RAISE(ABORT, 'Owner summon events are append-only');
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_owner_summon_events_no_delete;
+      DROP TRIGGER IF EXISTS house_owner_summon_events_no_update;
+      DROP INDEX IF EXISTS idx_house_owner_summon_events_recent;
+      DROP TABLE IF EXISTS house_owner_summon_events;
+      DROP INDEX IF EXISTS idx_house_owner_summons_issue;
+      DROP INDEX IF EXISTS idx_house_owner_summons_status_recent;
+      DROP TABLE IF EXISTS house_owner_summons;
     `,
   },
 ];
