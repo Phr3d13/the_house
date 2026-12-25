@@ -1,0 +1,572 @@
+/**
+ * Bounded, text-only EPUB reader.
+ *
+ * This deliberately does not render web content, evaluate scripts, resolve
+ * external resources, or extract files to disk. Only stored/Deflate ZIP
+ * entries and a strict XML subset are accepted.
+ */
+import { inflateRawSync } from 'node:zlib';
+import { TextDecoder } from 'node:util';
+import path from 'node:path';
+
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_ENTRIES = 10_000;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+const MAX_XML_BYTES = 1024 * 1024;
+const MAX_CONTENT_DOCUMENT_BYTES = 8 * 1024 * 1024;
+const MAX_SPINE_ITEMS = 2_000;
+const MAX_XML_NODES = 250_000;
+const MAX_XML_DEPTH = 128;
+const MAX_EXTRACTED_CODE_POINTS = 8_000_000;
+const EPubMimeType = 'application/epub+zip';
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+function fail(message) {
+  throw Object.assign(new Error(message), { code: 'LIBRARY_EPUB_INVALID' });
+}
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function decodeZipName(bytes, flags) {
+  let name;
+  try {
+    name = utf8.decode(bytes);
+  } catch {
+    fail('EPUB archive contains a filename that is not valid UTF-8');
+  }
+  if (!(flags & 0x0800) && /[^\x00-\x7f]/.test(name)) {
+    fail('EPUB archive filenames must use the UTF-8 flag for non-ASCII names');
+  }
+  if (!name || name.includes('\0') || name.includes('\\') ||
+      name.startsWith('/') || /^[a-z]:/i.test(name) ||
+      /[\u0000-\u001f\u007f]/.test(name)) {
+    fail('EPUB archive contains an unsafe filename');
+  }
+  const directory = name.endsWith('/');
+  const segments = name.split('/');
+  if (directory) segments.pop();
+  if (!segments.length || segments.some(segment =>
+    !segment || segment === '.' || segment === '..')) {
+    fail('EPUB archive contains an unsafe path');
+  }
+  return { name, directory };
+}
+
+function findEndOfCentralDirectory(buffer) {
+  const minimum = Math.max(0, buffer.length - 65_557);
+  for (let offset = buffer.length - 22; offset >= minimum; offset -= 1) {
+    if (buffer.readUInt32LE(offset) !== 0x06054b50) continue;
+    const commentLength = buffer.readUInt16LE(offset + 20);
+    if (offset + 22 + commentLength === buffer.length) return offset;
+  }
+  fail('EPUB archive has no valid ZIP directory footer');
+}
+
+function parseExtraFields(buffer, start, length) {
+  const end = start + length;
+  if (end > buffer.length) fail('EPUB archive has a truncated ZIP extra field');
+  for (let offset = start; offset < end;) {
+    if (offset + 4 > end) fail('EPUB archive has a malformed ZIP extra field');
+    const id = buffer.readUInt16LE(offset);
+    const size = buffer.readUInt16LE(offset + 2);
+    offset += 4;
+    if (offset + size > end) fail('EPUB archive has a malformed ZIP extra field');
+    // ZIP64 values are deliberately outside this bounded reader's scope.
+    if (id === 0x0001) fail('EPUB ZIP64 entries are not supported by this reader');
+    offset += size;
+  }
+}
+
+function parseArchive(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22 ||
+      buffer.length > MAX_ARCHIVE_BYTES) {
+    fail('EPUB archive is empty or exceeds the 64 MiB reader limit');
+  }
+
+  const eocd = findEndOfCentralDirectory(buffer);
+  const diskNumber = buffer.readUInt16LE(eocd + 4);
+  const centralDisk = buffer.readUInt16LE(eocd + 6);
+  const entriesOnDisk = buffer.readUInt16LE(eocd + 8);
+  const entryCount = buffer.readUInt16LE(eocd + 10);
+  const centralSize = buffer.readUInt32LE(eocd + 12);
+  const centralOffset = buffer.readUInt32LE(eocd + 16);
+  if (diskNumber !== 0 || centralDisk !== 0 || entriesOnDisk !== entryCount ||
+      entryCount < 1 || entryCount > MAX_ENTRIES ||
+      centralOffset + centralSize !== eocd) {
+    fail('EPUB archive uses unsupported multi-disk or ZIP64 directory features');
+  }
+
+  const entries = new Map();
+  const foldedNames = new Set();
+  let offset = centralOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < entryCount; index += 1) {
+    if (offset + 46 > eocd || buffer.readUInt32LE(offset) !== 0x02014b50) {
+      fail('EPUB archive has a malformed central directory');
+    }
+    const madeBy = buffer.readUInt16LE(offset + 4);
+    const flags = buffer.readUInt16LE(offset + 8);
+    const method = buffer.readUInt16LE(offset + 10);
+    const crc = buffer.readUInt32LE(offset + 16);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const diskStart = buffer.readUInt16LE(offset + 34);
+    const externalAttributes = buffer.readUInt32LE(offset + 38);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const recordEnd = offset + 46 + nameLength + extraLength + commentLength;
+    if (!nameLength || recordEnd > eocd || diskStart !== 0 ||
+        compressedSize === 0xffffffff || uncompressedSize === 0xffffffff ||
+        localOffset === 0xffffffff) {
+      fail('EPUB archive contains unsupported ZIP64 or truncated entries');
+    }
+    if ((flags & (0x0001 | 0x0040 | 0x2000)) !== 0 ||
+        (flags & ~(0x0800 | 0x0008 | 0x0006)) !== 0) {
+      fail('EPUB archive uses encrypted or unsupported ZIP flags');
+    }
+    if (method !== 0 && method !== 8) {
+      fail('EPUB archive uses a compression method outside stored/Deflate');
+    }
+    parseExtraFields(buffer, offset + 46 + nameLength, extraLength);
+    const { name, directory } = decodeZipName(
+      buffer.subarray(offset + 46, offset + 46 + nameLength), flags,
+    );
+    const folded = name.toLocaleLowerCase('en-US');
+    if (entries.has(name) || foldedNames.has(folded)) {
+      fail('EPUB archive contains duplicate or ambiguous filenames');
+    }
+    foldedNames.add(folded);
+
+    const hostSystem = madeBy >>> 8;
+    const unixMode = externalAttributes >>> 16;
+    const fileType = unixMode & 0xf000;
+    if (hostSystem === 3 && fileType !== 0 &&
+        fileType !== 0x8000 && fileType !== 0x4000) {
+      fail('EPUB archive contains a symbolic link or special filesystem entry');
+    }
+    if (directory && uncompressedSize !== 0) {
+      fail('EPUB archive directory entries must be empty');
+    }
+    if (uncompressedSize > MAX_ENTRY_BYTES) {
+      fail('EPUB archive contains an entry larger than the 32 MiB safety limit');
+    }
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+      fail('EPUB archive exceeds the 128 MiB total expansion limit');
+    }
+
+    entries.set(name, {
+      name, directory, flags, method, crc,
+      compressedSize, uncompressedSize, localOffset,
+    });
+    offset = recordEnd;
+  }
+  if (offset !== eocd) fail('EPUB archive central directory length is inconsistent');
+
+  const localOrder = [...entries.values()].sort((left, right) =>
+    left.localOffset - right.localOffset);
+  if (localOrder[0]?.name !== 'mimetype' || localOrder[0]?.localOffset !== 0) {
+    fail('EPUB archive must begin with the uncompressed mimetype entry');
+  }
+
+  const ranges = [];
+  for (const entry of localOrder) {
+    const local = entry.localOffset;
+    if (local + 30 > centralOffset || buffer.readUInt32LE(local) !== 0x04034b50) {
+      fail('EPUB archive contains a malformed local ZIP header');
+    }
+    const flags = buffer.readUInt16LE(local + 6);
+    const method = buffer.readUInt16LE(local + 8);
+    const nameLength = buffer.readUInt16LE(local + 26);
+    const extraLength = buffer.readUInt16LE(local + 28);
+    const dataOffset = local + 30 + nameLength + extraLength;
+    if (flags !== entry.flags || method !== entry.method ||
+        dataOffset + entry.compressedSize > centralOffset) {
+      fail('EPUB local ZIP headers do not match the central directory');
+    }
+    parseExtraFields(buffer, local + 30 + nameLength, extraLength);
+    const localName = decodeZipName(
+      buffer.subarray(local + 30, local + 30 + nameLength), flags,
+    ).name;
+    if (localName !== entry.name) fail('EPUB ZIP filenames disagree across directory records');
+    entry.dataOffset = dataOffset;
+    ranges.push({ start: local, end: dataOffset + entry.compressedSize, name: entry.name });
+  }
+  ranges.sort((left, right) => left.start - right.start);
+  for (let index = 1; index < ranges.length; index += 1) {
+    if (ranges[index].start < ranges[index - 1].end) {
+      fail('EPUB archive contains overlapping ZIP entries');
+    }
+  }
+
+  return {
+    entries,
+    read(name, maxBytes) {
+      const entry = entries.get(name);
+      if (!entry || entry.directory) fail('EPUB publication references a missing resource');
+      if (!Number.isSafeInteger(maxBytes) || entry.uncompressedSize > maxBytes) {
+        fail('EPUB resource exceeds its specific reader size limit');
+      }
+      const compressed = buffer.subarray(
+        entry.dataOffset, entry.dataOffset + entry.compressedSize,
+      );
+      let output;
+      try {
+        output = entry.method === 0
+          ? Buffer.from(compressed)
+          : inflateRawSync(compressed, { maxOutputLength: maxBytes });
+      } catch {
+        fail('EPUB resource could not be safely decompressed');
+      }
+      if (output.length !== entry.uncompressedSize || crc32(output) !== entry.crc) {
+        fail('EPUB resource size or checksum is invalid');
+      }
+      return output;
+    },
+  };
+}
+
+const NAMED_XML_ENTITIES = Object.freeze({
+  nbsp: '\u00a0',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  hellip: '\u2026',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+});
+
+function decodeEntities(value) {
+  return value.replace(/&(#(?:x[0-9a-fA-F]+|[0-9]+)|[a-zA-Z][\w.-]*);/g, (match, entity) => {
+    if (entity[0] !== '#') {
+      if (Object.hasOwn(NAMED_XML_ENTITIES, entity)) return NAMED_XML_ENTITIES[entity];
+      const predefined = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+      if (Object.hasOwn(predefined, entity)) return predefined[entity];
+      fail('EPUB XML uses an unsupported named entity');
+    }
+    const hexadecimal = entity[1]?.toLowerCase() === 'x';
+    const digits = entity.slice(hexadecimal ? 2 : 1);
+    const point = Number.parseInt(digits, hexadecimal ? 16 : 10);
+    if (!Number.isInteger(point) || point < 1 || point > 0x10ffff ||
+        (point >= 0xd800 && point <= 0xdfff) ||
+        (point < 0x20 && ![0x09, 0x0a, 0x0d].includes(point))) {
+      fail('EPUB XML contains an invalid character reference');
+    }
+    return String.fromCodePoint(point);
+  });
+}
+
+function parseAttributes(source) {
+  const attributes = Object.create(null);
+  let offset = 0;
+  while (offset < source.length) {
+    while (/\s/.test(source[offset] || '')) offset += 1;
+    if (offset >= source.length) break;
+    const nameMatch = /^[A-Za-z_:][A-Za-z0-9_.:-]*/.exec(source.slice(offset));
+    if (!nameMatch) fail('EPUB XML contains a malformed attribute');
+    const name = nameMatch[0];
+    offset += name.length;
+    while (/\s/.test(source[offset] || '')) offset += 1;
+    if (source[offset] !== '=') fail('EPUB XML attributes must have values');
+    offset += 1;
+    while (/\s/.test(source[offset] || '')) offset += 1;
+    const quote = source[offset];
+    if (quote !== '"' && quote !== "'") fail('EPUB XML attribute values must be quoted');
+    offset += 1;
+    const end = source.indexOf(quote, offset);
+    if (end < 0) fail('EPUB XML contains an unterminated attribute');
+    if (Object.hasOwn(attributes, name)) fail('EPUB XML contains a duplicate attribute');
+    const raw = source.slice(offset, end);
+    if (raw.includes('<')) fail('EPUB XML attribute values cannot contain raw less-than signs');
+    attributes[name] = decodeEntities(raw);
+    offset = end + 1;
+  }
+  return attributes;
+}
+
+function parseXml(xml, handlers = {}) {
+  if (typeof xml !== 'string' || !xml || xml.length > MAX_XML_BYTES) {
+    fail('EPUB XML document is empty or exceeds the 1 MiB XML limit');
+  }
+  if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
+    fail('EPUB XML document types and custom entities are not accepted');
+  }
+  const stack = [];
+  let offset = 0;
+  let roots = 0;
+  let nodes = 0;
+  while (offset < xml.length) {
+    if (++nodes > MAX_XML_NODES) fail('EPUB XML contains too many nodes');
+    const open = xml.indexOf('<', offset);
+    if (open < 0) {
+      const trailing = xml.slice(offset);
+      if (stack.length) {
+        const text = decodeEntities(trailing);
+        handlers.text?.(text);
+      } else if (trailing.trim()) fail('EPUB XML has text outside its root element');
+      break;
+    }
+    if (open > offset) {
+      const rawText = xml.slice(offset, open);
+      if (!stack.length && rawText.trim()) fail('EPUB XML has text outside its root element');
+      if (stack.length) handlers.text?.(decodeEntities(rawText));
+    }
+    if (xml.startsWith('<!--', open)) {
+      const end = xml.indexOf('-->', open + 4);
+      if (end < 0 || xml.slice(open + 4, end).includes('--')) {
+        fail('EPUB XML contains an invalid comment');
+      }
+      offset = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<![CDATA[', open)) {
+      const end = xml.indexOf(']]>', open + 9);
+      if (end < 0 || !stack.length) fail('EPUB XML contains an invalid CDATA section');
+      handlers.text?.(xml.slice(open + 9, end));
+      offset = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<?', open)) {
+      const end = xml.indexOf('?>', open + 2);
+      if (end < 0) fail('EPUB XML contains an unterminated processing instruction');
+      offset = end + 2;
+      continue;
+    }
+    if (xml.startsWith('<!', open)) fail('EPUB XML contains an unsupported declaration');
+
+    let end = open + 1;
+    let quote = null;
+    for (; end < xml.length; end += 1) {
+      const character = xml[end];
+      if (quote) {
+        if (character === quote) quote = null;
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === '>') {
+        break;
+      }
+    }
+    if (end >= xml.length || quote) fail('EPUB XML contains an unterminated tag');
+    const rawTag = xml.slice(open + 1, end);
+    if (rawTag.startsWith('/')) {
+      const name = rawTag.slice(1).trim();
+      if (!/^[A-Za-z_:][A-Za-z0-9_.:-]*$/.test(name) || stack.pop() !== name) {
+        fail('EPUB XML elements are not properly nested');
+      }
+      handlers.end?.(name);
+    } else {
+      const selfClosing = /\/\s*$/.test(rawTag);
+      const body = selfClosing ? rawTag.replace(/\/\s*$/, '') : rawTag;
+      const nameMatch = /^([A-Za-z_:][A-Za-z0-9_.:-]*)(?=\s|$)/.exec(body);
+      if (!nameMatch) fail('EPUB XML contains a malformed element');
+      const name = nameMatch[1];
+      const attributes = parseAttributes(body.slice(name.length));
+      if (stack.length === 0) {
+        roots += 1;
+        if (roots > 1) fail('EPUB XML contains multiple root elements');
+      }
+      if (!selfClosing && stack.length + 1 > MAX_XML_DEPTH) {
+        fail('EPUB XML nesting exceeds the safety limit');
+      }
+      handlers.start?.(name, attributes);
+      if (selfClosing) handlers.end?.(name);
+      else stack.push(name);
+    }
+    offset = end + 1;
+  }
+  if (stack.length || roots !== 1) fail('EPUB XML document is incomplete');
+}
+
+function localName(name) {
+  return name.slice(name.lastIndexOf(':') + 1).toLowerCase();
+}
+
+function decodeArchivePath(value, base = '') {
+  if (typeof value !== 'string' || !value || value.startsWith('/') ||
+      value.startsWith('//') || value.includes('\\') || /^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    fail('EPUB publication contains an unsafe package resource path');
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(value.split(/[?#]/, 1)[0]);
+  } catch {
+    fail('EPUB publication contains an invalid percent-encoded resource path');
+  }
+  if (!decoded || decoded.includes('\\') || decoded.includes('\0') ||
+      /[\u0000-\u001f\u007f]/.test(decoded)) {
+    fail('EPUB publication contains an invalid resource path');
+  }
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(base), decoded));
+  if (!resolved || resolved === '.' || resolved === '..' ||
+      resolved.startsWith('../') || resolved.startsWith('/')) {
+    fail('EPUB publication resource path escapes the archive root');
+  }
+  return resolved;
+}
+
+function extractDocumentText(xml) {
+  const output = [];
+  const blocked = new Set([
+    'head', 'script', 'style', 'svg', 'math', 'form', 'iframe', 'object',
+    'embed', 'audio', 'video', 'canvas', 'noscript', 'template',
+  ]);
+  const blockElements = new Set([
+    'address', 'article', 'aside', 'blockquote', 'body', 'caption', 'dd', 'div',
+    'dl', 'dt', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5',
+    'h6', 'header', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table',
+    'td', 'th', 'tr', 'ul',
+  ]);
+  let suppressedDepth = 0;
+  let bodySeen = false;
+  parseXml(xml, {
+    start(name, attributes) {
+      const tag = localName(name);
+      const hidden = Object.hasOwn(attributes, 'hidden') ||
+        String(attributes['aria-hidden'] || '').toLowerCase() === 'true' ||
+        /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attributes.style || '');
+      if (suppressedDepth > 0 || blocked.has(tag) || hidden) {
+        suppressedDepth += 1;
+        return;
+      }
+      if (tag === 'body') bodySeen = true;
+      if (bodySeen && (blockElements.has(tag) || tag === 'br')) output.push('\n');
+    },
+    end(name) {
+      const tag = localName(name);
+      if (suppressedDepth > 0) {
+        suppressedDepth -= 1;
+        return;
+      }
+      if (bodySeen && blockElements.has(tag)) output.push('\n');
+    },
+    text(value) {
+      if (suppressedDepth === 0 && bodySeen) output.push(value);
+    },
+  });
+  if (!bodySeen) fail('EPUB content document has no body element');
+  return output.join('')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function codePointLength(value) {
+  let count = 0;
+  for (let offset = 0; offset < value.length; count += 1) {
+    offset += value.codePointAt(offset) > 0xffff ? 2 : 1;
+  }
+  return count;
+}
+
+export function sliceEpubText(value, offset = 0, limit = 12_000) {
+  if (typeof value !== 'string' || !Number.isSafeInteger(offset) || offset < 0 ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 16_000) {
+    throw new TypeError('EPUB text chunk parameters are invalid');
+  }
+  const total = codePointLength(value);
+  if (offset > total) throw new RangeError('The requested EPUB text offset is beyond the end of this item');
+  let sourceOffset = 0;
+  let position = 0;
+  while (sourceOffset < value.length && position < offset) {
+    sourceOffset += value.codePointAt(sourceOffset) > 0xffff ? 2 : 1;
+    position += 1;
+  }
+  const start = sourceOffset;
+  let count = 0;
+  while (sourceOffset < value.length && count < limit) {
+    sourceOffset += value.codePointAt(sourceOffset) > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return {
+    text: value.slice(start, sourceOffset),
+    next_offset: position + count,
+    total_characters: total,
+  };
+}
+
+export function extractEpubText(buffer) {
+  const archive = parseArchive(buffer);
+  const mimetype = archive.read('mimetype', 64);
+  if (mimetype.toString('ascii') !== EPubMimeType) {
+    fail('EPUB archive does not contain the required mimetype identifier');
+  }
+
+  const containerBytes = archive.read('META-INF/container.xml', MAX_XML_BYTES);
+  let packagePath = null;
+  parseXml(utf8.decode(containerBytes), {
+    start(name, attributes) {
+      if (localName(name) !== 'rootfile' || packagePath) return;
+      const mediaType = String(attributes['media-type'] || '').toLowerCase();
+      if (!mediaType || mediaType === 'application/oebps-package+xml') {
+        packagePath = decodeArchivePath(attributes['full-path'] || '');
+      }
+    },
+  });
+  if (!packagePath) fail('EPUB container.xml does not identify a package document');
+
+  const packageBytes = archive.read(packagePath, MAX_XML_BYTES);
+  const manifest = new Map();
+  const spine = [];
+  parseXml(utf8.decode(packageBytes), {
+    start(name, attributes) {
+      const tag = localName(name);
+      if (tag === 'item') {
+        const id = attributes.id;
+        const href = attributes.href;
+        const mediaType = String(attributes['media-type'] || '').toLowerCase();
+        if (!id || !href || !mediaType || manifest.has(id)) {
+          fail('EPUB package manifest contains an invalid or duplicate item');
+        }
+        manifest.set(id, {
+          href: decodeArchivePath(href, packagePath),
+          mediaType,
+        });
+      } else if (tag === 'itemref') {
+        const idref = attributes.idref;
+        if (!idref) fail('EPUB spine contains an item without an idref');
+        if (String(attributes.linear || 'yes').toLowerCase() !== 'no') spine.push(idref);
+      }
+    },
+  });
+  if (!spine.length || spine.length > MAX_SPINE_ITEMS) {
+    fail('EPUB spine is empty or exceeds the 2,000 document limit');
+  }
+
+  const documents = [];
+  let totalCharacters = 0;
+  for (const idref of spine) {
+    const item = manifest.get(idref);
+    if (!item) fail('EPUB spine references an unknown manifest item');
+    if (item.mediaType !== 'application/xhtml+xml') continue;
+    const bytes = archive.read(item.href, MAX_CONTENT_DOCUMENT_BYTES);
+    const documentText = extractDocumentText(utf8.decode(bytes));
+    if (documentText) {
+      totalCharacters += codePointLength(documentText);
+      if (totalCharacters > MAX_EXTRACTED_CODE_POINTS) {
+        fail('EPUB extracted text exceeds the 8-million-character safety limit');
+      }
+      documents.push(documentText);
+    }
+  }
+  if (!documents.length) fail('EPUB spine contains no readable XHTML content documents');
+  return documents.join('\n\n');
+}
