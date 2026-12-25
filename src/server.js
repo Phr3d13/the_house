@@ -3386,7 +3386,6 @@ export class HouseServer {
         const module = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'), 'utf-8'))
           .replace('from "./product-navigation-plan.js"', `from "./product-navigation-plan.js?v=${version}"`)
           .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${version}"`)
-          .replace('from "./owner-admin-pages.js"', 'from "./owner-admin-pages.js?v=' + await getUiClientVersion() + '"');
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${version}"`);
         return {
           statusCode: 200,
