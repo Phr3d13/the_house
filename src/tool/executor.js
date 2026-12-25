@@ -210,6 +210,7 @@ function requireActiveResident(storage, residentId) {
 }
 
 const STEWARD_ROLE_SLUGS = new Set(['steward', 'house-steward']);
+const STEWARD_ISSUE_EVENT_TYPES = new Set(['house.issue.opened', 'house.issue.updated', 'house.issue.resolved']);
 
 function hasCurrentStewardAssignment(storage, residentId) {
   if (typeof storage?.listRoles !== 'function') return false;
@@ -738,7 +739,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_steward', 'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
+    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       isReadOnlyCapabilityAction(capability, args);
     const doctorWorkItem = provenance.lifecycle_work_item;
@@ -1204,12 +1205,13 @@ export class ToolExecutor {
           assessment: data.memory?.metadata?.assessment || null,
         });
       } else if (capability === 'house_steward') {
-        if (args.action !== 'overview') {
-          throw markNotExecuted(new Error('Steward action must be overview'));
-        }
-        const snapshot = this.issueManager?.getSnapshot?.();
-        if (!snapshot || typeof snapshot !== 'object') {
-          throw markNotExecuted(new Error('The House operational issue briefing is unavailable'));
+        const role = this.storage?.listRoles?.().find(candidate =>
+          candidate?.status === 'active' &&
+          STEWARD_ROLE_SLUGS.has(candidate.slug) &&
+          candidate.current_assignment?.resident_id === residentId
+        );
+        if (!role || typeof this.storage?.getRoleReviewCheckpoint !== 'function') {
+          throw markNotExecuted(new Error('The active Steward role or its durable review checkpoint is unavailable'));
         }
         const projectIssue = issue => ({
           issue_id: issue.issue_id,
@@ -1242,19 +1244,119 @@ export class ToolExecutor {
           revision: Number(issue.revision) || 0,
           journal_state: issue.journal_state || null,
         });
-        data = {
-          status: snapshot.status || 'unknown',
-          journal_available: snapshot.journal_available === true,
-          history_complete: snapshot.history_complete === true,
-          latest_assessment_at: snapshot.latest_assessment_at || null,
-          active_issue_count: Number(snapshot.active_issue_count) || 0,
-          owner_action_required_count: Number(snapshot.owner_action_required_count) || 0,
-          issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectIssue),
-          recently_resolved: (Array.isArray(snapshot.recently_resolved)
-            ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
-          coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
-          scope: 'House-level health and continuity issues only. Individual resident runtime failures, identities, Doctor case records, private content, raw logs, and stack traces are excluded.',
-        };
+
+        if (args.action === 'overview') {
+          const snapshot = this.issueManager?.getSnapshot?.();
+          if (!snapshot || typeof snapshot !== 'object') {
+            throw markNotExecuted(new Error('The House operational issue briefing is unavailable'));
+          }
+          const checkpoint = this.storage.getRoleReviewCheckpoint(role.id);
+          const bounds = this.storage.getHouseRuntimeEventBounds?.() || {
+            oldest_cursor: null, latest_cursor: 0,
+          };
+          const historyGap = checkpoint.reviewed_through_cursor > bounds.latest_cursor ||
+            (bounds.oldest_cursor !== null &&
+              checkpoint.reviewed_through_cursor < bounds.oldest_cursor - 1);
+          const journalAvailable = snapshot.journal_available === true &&
+            snapshot.history_complete === true &&
+            !historyGap &&
+            typeof this.storage.listHouseRuntimeEventsAfter === 'function' &&
+            typeof this.storage.getHouseRuntimeEventBounds === 'function';
+          const journalEvents = journalAvailable
+            ? this.storage.listHouseRuntimeEventsAfter(checkpoint.reviewed_through_cursor, 5000)
+            : [];
+          const throughEvent = journalEvents.at(-1) || null;
+          const throughCursor = throughEvent
+            ? Number(throughEvent.stream_cursor)
+            : checkpoint.reviewed_through_cursor;
+          const issueEvents = journalEvents.filter(event =>
+            STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
+            typeof event?.event_id === 'string' &&
+            event.event_id.trim()
+          );
+          const blockedReason = historyGap ? 'canonical_history_gap'
+            : snapshot.journal_available !== true ? 'journal_unavailable'
+            : snapshot.history_complete !== true ? 'history_incomplete'
+            : null;
+
+          data = {
+            status: snapshot.status || 'unknown',
+            journal_available: snapshot.journal_available === true,
+            history_complete: snapshot.history_complete === true,
+            latest_assessment_at: snapshot.latest_assessment_at || null,
+            active_issue_count: Number(snapshot.active_issue_count) || 0,
+            owner_action_required_count: Number(snapshot.owner_action_required_count) || 0,
+            issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectIssue),
+            recently_resolved: (Array.isArray(snapshot.recently_resolved)
+              ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
+            coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
+            review_checkpoint: checkpoint,
+            review_batch: {
+              available: journalAvailable,
+              from_cursor: checkpoint.reviewed_through_cursor,
+              through_cursor: throughCursor,
+              through_event_id: throughEvent?.event_id || checkpoint.reviewed_through_event_id,
+              expected_revision: checkpoint.revision,
+              reviewed_event_ids: issueEvents.map(event => event.event_id),
+              issue_events: issueEvents.map(event => ({
+                event_id: event.event_id,
+                cursor: Number(event.stream_cursor),
+                type: event.type,
+                occurred_at: event.occurred_at || event.timestamp || null,
+                issue: event.data?.issue ? projectIssue(event.data.issue) : null,
+              })),
+              more_available: bounds.latest_cursor > throughCursor,
+              history_gap: historyGap,
+              blocked_reason: blockedReason,
+            },
+            scope: 'House-level health and continuity issues only. Individual resident runtime failures, identities, Doctor case records, private content, raw logs, and stack traces are excluded.',
+          };
+        } else if (args.action === 'complete_review') {
+          validateBeforeExecution(() => {
+            if (!Number.isSafeInteger(args.reviewed_through_cursor) ||
+                args.reviewed_through_cursor < 0 ||
+                !Number.isSafeInteger(args.expected_revision) ||
+                args.expected_revision < 0 ||
+                !Array.isArray(args.reviewed_event_ids) ||
+                args.reviewed_event_ids.length > 5000 ||
+                args.reviewed_event_ids.some(id =>
+                  typeof id !== 'string' || !id.trim()
+                ) ||
+                (args.reviewed_through_cursor === 0
+                  ? args.reviewed_through_event_id !== undefined &&
+                    args.reviewed_through_event_id !== null
+                  : typeof args.reviewed_through_event_id !== 'string' ||
+                    !args.reviewed_through_event_id.trim())) {
+              throw new Error('A complete Steward review batch cursor, event identity, expected revision, and event ID list are required');
+            }
+            if (typeof this.storage.advanceRoleReviewCheckpoint !== 'function') {
+              throw new Error('Durable Steward review completion is unavailable');
+            }
+          });
+          beginEffect();
+          try {
+            data = this.storage.advanceRoleReviewCheckpoint(role.id, residentId, {
+              reviewed_through_cursor: args.reviewed_through_cursor,
+              reviewed_through_event_id: args.reviewed_through_event_id ?? null,
+              expected_revision: args.expected_revision,
+              reviewed_event_ids: args.reviewed_event_ids,
+            });
+          } catch (error) {
+            // The storage operation is one SQLite transaction and rolls back
+            // on every validation or write failure. This invocation therefore
+            // has no partial checkpoint effect when it reports an error.
+            throw markNotExecuted(error);
+          }
+          recordActivity('decision', 'recorded', 'Steward recorded completion of a canonical issue review batch', {
+            role_id: role.id,
+            reviewed_through_cursor: data.reviewed_through_cursor,
+            revision: data.revision,
+            issue_event_count: args.reviewed_event_ids.length,
+            advanced: data.advanced === true,
+          });
+        } else {
+          throw markNotExecuted(new Error('Steward action must be overview or complete_review'));
+        }
       } else if (capability === 'house_doctor') {
         const action = args.action;
         if (!['overview', 'inspect', 'report', 'reconcile_stale_work'].includes(action)) {
@@ -3743,10 +3845,19 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_steward', 'Read the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role and only after the owner explicitly grants house_steward. Use action=overview from your own private autonomy work turn. The briefing is read-only and summarizes House-level health issues, severity, evidence, existing bounded remediation, and owner-action requirements. It does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces, and it grants no repair, recovery, scheduling, or permission authority.', {
+      ['house_steward', 'Review the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from your own private autonomy work turn. action=overview returns a privacy-filtered House-level health summary plus a bounded review_batch containing canonical issue transitions after the durable role checkpoint. Review every issue_events entry in that batch before action=complete_review. Complete the exact batch by echoing its through_cursor, through_event_id, expected_revision, and reviewed_event_ids. House verifies that the IDs exactly cover every canonical issue transition in that interval and atomically advances the role-owned checkpoint. This records your explicit review acknowledgement, not operational repair or a claim that an issue is resolved. It grants no repair, recovery, scheduling, or permission authority and does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview'] },
+          action: { type: 'string', enum: ['overview', 'complete_review'] },
+          reviewed_through_cursor: { type: 'integer', minimum: 0, description: 'Exact review_batch.through_cursor returned by overview.' },
+          reviewed_through_event_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_batch.through_event_id returned by overview; omit only when the cursor is zero.' },
+          expected_revision: { type: 'integer', minimum: 0, description: 'Exact review_batch.expected_revision returned by overview.' },
+          reviewed_event_ids: {
+            type: 'array',
+            items: { type: 'string', minLength: 1, maxLength: 200 },
+            maxItems: 5000,
+            description: 'Echo every review_batch.reviewed_event_ids value exactly, in any order. Do not omit or add IDs.',
+          },
         },
         required: ['action'],
       }],
