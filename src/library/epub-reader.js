@@ -474,6 +474,7 @@ function extractDocumentText(xml) {
   let suppressedDepth = 0;
   let bodySeen = false;
   let headingTag = null;
+  let headingCaptured = false;
   parseXml(xml, {
     start(name, attributes) {
       const tag = localName(name);
@@ -485,7 +486,7 @@ function extractDocumentText(xml) {
         return;
       }
       if (tag === 'body') bodySeen = true;
-      if (bodySeen && !headingTag && /^h[1-6]$/.test(tag)) headingTag = tag;
+      if (bodySeen && !headingTag && !headingCaptured && /^h[1-6]$/.test(tag)) headingTag = tag;
       if (bodySeen && (blockElements.has(tag) || tag === 'br')) output.push('\n');
     },
     end(name) {
@@ -494,7 +495,10 @@ function extractDocumentText(xml) {
         suppressedDepth -= 1;
         return;
       }
-      if (headingTag === tag) headingTag = null;
+      if (headingTag === tag) {
+        headingTag = null;
+        headingCaptured = true;
+      }
       if (bodySeen && blockElements.has(tag)) output.push('\n');
     },
     text(value) {
