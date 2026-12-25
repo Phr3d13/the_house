@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.64.0';
+export const SCHEMA_VERSION = '1.65.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2893,6 +2893,90 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_owner_summons_issue;
       DROP INDEX IF EXISTS idx_house_owner_summons_status_recent;
       DROP TABLE IF EXISTS house_owner_summons;
+    `,
+  },
+  {
+    version: '1.65.0',
+    transactional: true,
+    up: `
+      -- The owner-supplied Library is a read-only view over one existing
+      -- host folder. Catalog records describe sources; no source file is
+      -- copied, moved, renamed, rewritten, or deleted by this schema.
+      CREATE TABLE house_library_sources (
+        id TEXT PRIMARY KEY NOT NULL CHECK(id = 'primary'),
+        root_path TEXT NOT NULL UNIQUE CHECK(length(trim(root_path)) BETWEEN 1 AND 4096),
+        configured_by_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE house_library_scans (
+        id TEXT PRIMARY KEY NOT NULL,
+        source_root TEXT NOT NULL CHECK(length(trim(source_root)) BETWEEN 1 AND 4096),
+        status TEXT NOT NULL CHECK(status IN ('completed','failed')),
+        started_at TEXT NOT NULL,
+        completed_at TEXT NOT NULL,
+        item_count INTEGER NOT NULL DEFAULT 0 CHECK(item_count >= 0),
+        summary_json TEXT NOT NULL DEFAULT '{}' CHECK(
+          json_valid(summary_json) AND json_type(summary_json) = 'object'
+          AND length(summary_json) <= 8000
+        ),
+        error TEXT CHECK(error IS NULL OR length(error) <= 1000),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX idx_house_library_scans_root_recent
+        ON house_library_scans(source_root, created_at DESC, id DESC);
+
+      CREATE TABLE house_library_items (
+        id TEXT PRIMARY KEY NOT NULL,
+        source_root TEXT NOT NULL CHECK(length(trim(source_root)) BETWEEN 1 AND 4096),
+        source_relative_path TEXT NOT NULL CHECK(
+          length(trim(source_relative_path)) BETWEEN 1 AND 1024
+        ),
+        source_fingerprint TEXT NOT NULL CHECK(length(source_fingerprint) = 64),
+        format TEXT NOT NULL CHECK(format IN ('epub','txt','mobi')),
+        size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+        source_modified_at TEXT NOT NULL,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 500),
+        creator TEXT CHECK(creator IS NULL OR length(creator) <= 500),
+        language TEXT CHECK(language IS NULL OR length(language) <= 64),
+        series TEXT CHECK(series IS NULL OR length(series) <= 500),
+        description TEXT CHECK(description IS NULL OR length(description) <= 12000),
+        identifiers_json TEXT NOT NULL DEFAULT '[]' CHECK(
+          json_valid(identifiers_json) AND json_type(identifiers_json) = 'array'
+        ),
+        metadata_origin TEXT NOT NULL DEFAULT 'filename'
+          CHECK(metadata_origin IN ('filename','embedded','owner')),
+        metadata_provenance_json TEXT NOT NULL DEFAULT '{}' CHECK(
+          json_valid(metadata_provenance_json) AND json_type(metadata_provenance_json) = 'object'
+        ),
+        availability TEXT NOT NULL DEFAULT 'present'
+          CHECK(availability IN ('present','missing')),
+        conversion_status TEXT NOT NULL DEFAULT 'not_required'
+          CHECK(conversion_status IN ('not_required','pending','ready','failed')),
+        cover_cache_key TEXT,
+        last_seen_scan_id TEXT,
+        first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (last_seen_scan_id) REFERENCES house_library_scans(id) ON DELETE RESTRICT,
+        UNIQUE(source_root, source_relative_path)
+      );
+      CREATE INDEX idx_house_library_items_root_availability
+        ON house_library_items(source_root, availability, title COLLATE NOCASE);
+      CREATE INDEX idx_house_library_items_fingerprint
+        ON house_library_items(source_root, source_fingerprint);
+      CREATE INDEX idx_house_library_items_shelf_path
+        ON house_library_items(source_root, source_relative_path);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_library_items_shelf_path;
+      DROP INDEX IF EXISTS idx_house_library_items_fingerprint;
+      DROP INDEX IF EXISTS idx_house_library_items_root_availability;
+      DROP TABLE IF EXISTS house_library_items;
+      DROP INDEX IF EXISTS idx_house_library_scans_root_recent;
+      DROP TABLE IF EXISTS house_library_scans;
+      DROP TABLE IF EXISTS house_library_sources;
     `,
   },
 ];
