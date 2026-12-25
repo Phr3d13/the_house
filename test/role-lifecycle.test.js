@@ -206,6 +206,11 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
     server.storage.getRoleDoctorConsultation(consultation.id, doctorRole.id).id,
     consultation.id,
   );
+  assert.equal(server.storage.getRoleStewardDoctorConsultation(consultation.id, doctorRole.id), null,
+    'the Doctor role cannot read the Steward-side projection by substituting its role ID');
+  assert.equal(server.storage.getRoleDoctorConsultation(consultation.id, stewardRole.id), null,
+    'the Steward role cannot read the Doctor-side projection by substituting its role ID');
+  assert.equal(server.storage.getRoleDoctorConsultationResponse(consultation.id, stewardRole.id), null);
   assert.equal(server.storage.listRoleDoctorConsultations(doctorRole.id).length, 1);
   assert.equal(server.storage.listRoleStewardDoctorConsultations(stewardRole.id).length, 1);
 
