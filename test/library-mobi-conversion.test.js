@@ -188,6 +188,11 @@ test('owner can explicitly convert MOBI to a validated cached EPUB and read it',
   assert.equal(converted.body.data.item.readable_format, 'epub');
   assert.equal(converted.body.data.conversion.cached, false);
 
+  const readerCatalogue = server.libraryService.getReaderOverview({ limit: 10 });
+  const convertedProjection = readerCatalogue.items.find(candidate => candidate.id === item.id);
+  assert.equal(convertedProjection.conversion_status, 'ready');
+  assert.equal(convertedProjection.readable_format, 'epub');
+
   const contents = await server.libraryService.readTextItem({ itemId: item.id, limit: 500 });
   assert.match(contents.text, /Converted voyage/);
   assert.match(contents.text, /safe plain text/);
