@@ -1412,6 +1412,7 @@ export class HouseServer {
               /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/responses$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/reading-room(?:\/search|\/progress|\/bookmarks(?:\/[^/]+)?|\/items\/[^/]+\/(?:chapters|content|cover|bookmarks))?$/.test(path) && ['GET', 'POST', 'PUT', 'DELETE'].includes(req.method) ||
               /^conversations\/[^/]+\/(messages|state|participants)$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^conversations\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -4934,6 +4935,123 @@ export class HouseServer {
         if (match && method === 'PATCH') {
           const result = this.api.updateRole(decodeURIComponent(match[1]), body || {}, principal);
           return { statusCode: roleStatus(result), body: result };
+        }
+      }
+
+
+      // Human Reading Room routes. The API layer rechecks the human's current
+      // resident grant and the resident's explicit Library-reader capability
+      // for every request; URL IDs are selectors, never resident identities.
+      {
+        const readingRoomMatch = path.match(/^residents\/([^/]+)\/reading-room(?:\/(.*))?$/);
+        if (readingRoomMatch) {
+          let residentId;
+          try {
+            residentId = decodeURIComponent(readingRoomMatch[1]);
+          } catch {
+            return { statusCode: 400, body: { success: false, error: 'Invalid resident ID' } };
+          }
+          const suffix = readingRoomMatch[2] || '';
+          const libraryReaderStatus = result => {
+            if (result.success) return 200;
+            if ([
+              'LIBRARY_READER_USER_REQUIRED', 'RESIDENT_ACCESS_REQUIRED',
+              'LIBRARY_READER_CAPABILITY_REQUIRED',
+            ].includes(result.code)) return 403;
+            if (['RESIDENT_NOT_FOUND', 'LIBRARY_ITEM_NOT_FOUND', 'LIBRARY_COVER_NOT_FOUND'].includes(result.code)) return 404;
+            if ([
+              'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
+              'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SOURCE_CHANGED',
+              'LIBRARY_SCAN_IN_PROGRESS', 'LIBRARY_COVER_READ_IN_PROGRESS',
+              'LIBRARY_ITEM_UNAVAILABLE',
+            ].includes(result.code)) return 409;
+            if (result.code === 'LIBRARY_UNAVAILABLE' || result.code === 'LIBRARY_COVER_CACHE_UNAVAILABLE') return 503;
+            if (result.code === 'LIBRARY_FORMAT_NOT_SUPPORTED') return 415;
+            if (['LIBRARY_TEXT_TOO_LARGE', 'LIBRARY_EPUB_TOO_LARGE'].includes(result.code)) return 413;
+            if (result.code === 'LIBRARY_EPUB_INVALID') return 422;
+            return 400;
+          };
+          const respond = result => ({
+            statusCode: libraryReaderStatus(result),
+            body: result,
+          });
+
+          if (!suffix && method === 'GET') {
+            return respond(await this.api.getLibraryReadingRoom(residentId, principal, query));
+          }
+          if (suffix === 'search' && method === 'GET') {
+            return respond(await this.api.searchLibraryReadingRoom(residentId, principal, query));
+          }
+          if (suffix === 'progress' && method === 'GET') {
+            return respond(await this.api.getLibraryReadingRoomProgress(residentId, principal, query));
+          }
+          if (suffix === 'progress' && method === 'PUT') {
+            return respond(await this.api.saveLibraryReadingRoomProgress(residentId, body || {}, principal));
+          }
+          if (suffix === 'bookmarks' && method === 'GET') {
+            return respond(await this.api.getLibraryReadingRoomBookmarks(residentId, principal, query));
+          }
+
+          let match = suffix.match(/^items\/([^/]+)\/(chapters|content|cover|bookmarks)$/);
+          if (match) {
+            let itemId;
+            try {
+              itemId = decodeURIComponent(match[1]);
+            } catch {
+              return { statusCode: 400, body: { success: false, error: 'Invalid Library item ID' } };
+            }
+            switch (match[2]) {
+              case 'chapters':
+                if (method === 'GET') {
+                  return respond(await this.api.getLibraryReadingRoomChapters(residentId, itemId, principal));
+                }
+                break;
+              case 'content':
+                if (method === 'GET') {
+                  return respond(await this.api.readLibraryReadingRoomItem(residentId, itemId, principal, query));
+                }
+                break;
+              case 'bookmarks':
+                if (method === 'POST') {
+                  return respond(await this.api.saveLibraryReadingRoomBookmark(
+                    residentId, itemId, body || {}, principal,
+                  ));
+                }
+                break;
+              case 'cover':
+                if (method === 'GET') {
+                  const result = await this.api.readLibraryReadingRoomCover(residentId, itemId, principal);
+                  if (!result.success) return respond(result);
+                  const cover = result.data;
+                  const responseHeaders = {
+                    'Content-Type': cover.mime_type,
+                    'Cache-Control': 'private, no-cache',
+                    'X-Content-Type-Options': 'nosniff',
+                    'Content-Security-Policy': "default-src 'none'; sandbox",
+                    ETag: cover.etag,
+                  };
+                  if (String(headers?.['if-none-match'] || '').split(/,\s*/).includes(cover.etag)) {
+                    return { statusCode: 304, headers: responseHeaders, body: Buffer.alloc(0) };
+                  }
+                  return { statusCode: 200, headers: responseHeaders, body: cover.bytes };
+                }
+                break;
+            }
+          }
+
+          match = suffix.match(/^bookmarks\/([^/]+)$/);
+          if (match && method === 'DELETE') {
+            let bookmarkId;
+            try {
+              bookmarkId = decodeURIComponent(match[1]);
+            } catch {
+              return { statusCode: 400, body: { success: false, error: 'Invalid bookmark ID' } };
+            }
+            return respond(await this.api.deleteLibraryReadingRoomBookmark(
+              residentId, bookmarkId, principal,
+            ));
+          }
+          return { statusCode: 404, body: { success: false, error: 'Reading Room route not found' } };
         }
       }
 

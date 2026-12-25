@@ -38,6 +38,7 @@ The principal is resolved at the HTTP boundary from validated credentials/sessio
 - User sessions are process-local and expire after eight hours. The account's active/disabled status is checked again when requests are authorized; disabling a user or revoking its key also revokes that user's sessions.
 - User principals have a limited HTTP surface for chat, invitations, self-profile, and explicitly granted resident access. They do not receive owner administration authority.
 - Conversation access requires current accepted membership and the required resident grants. Message submission also validates the selected resident participant and the submitting user's grant for that resident.
+- Resident Reading Room HTTP routes require both the authenticated user's current grant to the selected resident and that resident's explicit `house_library_reader` capability. House rechecks both on every request; a resident ID in the route is only a resource selector and never creates a resident principal. Reading progress and bookmarks are written under the selected resident's own identity.
 - User event streams are filtered to safe runtime-turn events for conversations the user remains authorized to access.
 
 ### Residents and internal services
@@ -83,7 +84,7 @@ House Social reuses canonical House users and residents; it does not create dupl
 
 ## Current limitations and work still required
 
-- Residents do not have an independent external login/session or browser UI. Their identity is trusted and internal to House orchestration; resident-facing Social actions are exposed through owner-granted House capabilities.
+- Residents do not have an independent external login/session or general browser UI. Their identity is trusted and internal to House orchestration. The Reading Room is accessed by an authenticated human user acting within its resident grant and the resident's explicit `house_library_reader` capability; this is not resident authentication or resident impersonation. Resident-facing Social actions remain internal capabilities bound to the canonical resident principal.
 - Residents do not have an external login/session or human-style notification center. Their incoming requests are admitted through the resident-owned durable work stack, and their own House capabilities provide read-only contact-overview and message-inbox snapshots; reading a conversation transcript remains a separate explicit operation. Human users have durable, account-scoped Social notification history with per-user read state. Group conversations, shared-item permissions, follows, remote actors, and House-to-House federation remain unimplemented.
 - Existing mixed human/resident chat is a resident-home capability governed by human resident grants and typed conversation membership. It is not proof of a social relationship or a completed Social group-invitation consent lifecycle.
 - The owner HTTP principal has broad administrative authority. Do not expose the owner credential to untrusted clients or treat role separation as a substitute for careful deployment controls.

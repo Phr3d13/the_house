@@ -80,7 +80,7 @@ See [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for the detailed collaborati
 
 ## 5. Owner-supplied Library and reading experience
 
-**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, EPUB/TXT reader APIs, resident-private progress/bookmarks, owner access controls, optional Calibre MOBI conversion, and bounded EPUB cover extraction/private caching are implemented. The resident-facing Reading Room UI and its dedicated authenticated HTTP reader API remain.**
+**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, bounded EPUB/TXT reader and cover APIs, authenticated human-user Reading Room HTTP endpoints, explicit resident reader-capability and human resident-grant checks, resident-private progress/bookmarks, owner access controls, and optional Calibre MOBI conversion are implemented. The resident-facing Reading Room UI remains.**
 
 The first Library is a collection supplied and curated by the House owner. It is separate from Personal Space, House Space, Memory, and resident-published documents.
 

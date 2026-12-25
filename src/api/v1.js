@@ -5463,6 +5463,163 @@ export class HouseAPI {
   }
 
 
+
+  // ==================== Authenticated resident Reading Room API ====================
+
+  #libraryReaderAccess(residentId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'user') {
+      return {
+        success: false,
+        code: 'LIBRARY_READER_USER_REQUIRED',
+        error: 'An authenticated human House user is required to enter a resident Reading Room',
+        timestamp,
+      };
+    }
+    if (typeof residentId !== 'string' || !residentId.trim() || residentId.length > 100) {
+      return {
+        success: false,
+        code: 'INVALID_RESIDENT_ID',
+        error: 'A valid resident ID is required',
+        timestamp,
+      };
+    }
+    // Check the human's current resident grant before looking up the resident
+    // so an ungranted account cannot use this API to enumerate resident IDs.
+    if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+      return {
+        success: false,
+        code: 'RESIDENT_ACCESS_REQUIRED',
+        error: 'The authenticated user has not been granted access to this resident',
+        timestamp,
+      };
+    }
+    if (!this.storage.getResident(residentId)) {
+      return {
+        success: false,
+        code: 'RESIDENT_NOT_FOUND',
+        error: 'The requested resident is not available',
+        timestamp,
+      };
+    }
+    if (!this.storage.isResidentCapabilityEnabled(residentId, 'house_library_reader')) {
+      return {
+        success: false,
+        code: 'LIBRARY_READER_CAPABILITY_REQUIRED',
+        error: 'The resident does not currently have the owner-granted Library reader capability',
+        timestamp,
+      };
+    }
+    if (!this.libraryService) {
+      return {
+        success: false,
+        code: 'LIBRARY_UNAVAILABLE',
+        error: 'The House Library service is unavailable',
+        timestamp,
+      };
+    }
+    return null;
+  }
+
+  async #runLibraryReaderOperation(residentId, principal, operation) {
+    const denied = this.#libraryReaderAccess(residentId, principal);
+    if (denied) return denied;
+    const timestamp = new Date().toISOString();
+    try {
+      return { success: true, data: await operation(), timestamp };
+    } catch (error) {
+      return {
+        success: false,
+        code: error?.code || 'LIBRARY_READER_FAILED',
+        error: String(error?.message || 'The Reading Room operation failed').slice(0, 500),
+        timestamp,
+      };
+    }
+  }
+
+  getLibraryReadingRoom(residentId, principal, query = {}) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.getReaderOverview({
+        limit: query.limit === undefined ? 50 : Number(query.limit),
+        offset: query.offset === undefined ? 0 : Number(query.offset),
+      }),
+    );
+  }
+
+  searchLibraryReadingRoom(residentId, principal, query = {}) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.searchReaderCatalog({
+        query: query.q ?? query.query,
+        limit: query.limit === undefined ? 25 : Number(query.limit),
+        offset: query.offset === undefined ? 0 : Number(query.offset),
+      }),
+    );
+  }
+
+  getLibraryReadingRoomChapters(residentId, itemId, principal) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.listEpubChapters({ itemId }),
+    );
+  }
+
+  readLibraryReadingRoomItem(residentId, itemId, principal, query = {}) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.readTextItem({
+        itemId,
+        offset: query.offset === undefined ? 0 : Number(query.offset),
+        limit: query.limit === undefined ? 12_000 : Number(query.limit),
+      }),
+    );
+  }
+
+  getLibraryReadingRoomProgress(residentId, principal, query = {}) {
+    return this.#runLibraryReaderOperation(residentId, principal, () => {
+      if (query.item_id !== undefined) {
+        return this.libraryService.getReaderProgress(residentId, query.item_id);
+      }
+      return this.libraryService.listReaderProgress(residentId, {
+        limit: query.limit === undefined ? 50 : Number(query.limit),
+        offset: query.offset === undefined ? 0 : Number(query.offset),
+      });
+    });
+  }
+
+  saveLibraryReadingRoomProgress(residentId, body = {}, principal) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.saveReaderProgress(residentId, body.item_id, body.position),
+    );
+  }
+
+  getLibraryReadingRoomBookmarks(residentId, principal, query = {}) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.listReaderBookmarks(residentId, {
+        itemId: query.item_id ?? null,
+        limit: query.limit === undefined ? 50 : Number(query.limit),
+        offset: query.offset === undefined ? 0 : Number(query.offset),
+      }),
+    );
+  }
+
+  saveLibraryReadingRoomBookmark(residentId, itemId, body = {}, principal) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.saveReaderBookmark(
+        residentId, itemId, body.position, body.label ?? '',
+      ),
+    );
+  }
+
+  deleteLibraryReadingRoomBookmark(residentId, bookmarkId, principal) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.deleteReaderBookmark(residentId, bookmarkId),
+    );
+  }
+
+  readLibraryReadingRoomCover(residentId, itemId, principal) {
+    return this.#runLibraryReaderOperation(residentId, principal, () =>
+      this.libraryService.readCoverItem({ itemId }),
+    );
+  }
+
   // ==================== Room API ====================
 
   /**
