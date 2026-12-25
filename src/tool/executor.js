@@ -2961,18 +2961,76 @@ export class ToolExecutor {
       } else if (capability === 'house_room_conversations') {
         const actions = new Set([
           'list_invitations', 'accept_invitation', 'decline_invitation',
-          'list_conversations', 'list_follows', 'read_conversation',
-          'follow_conversation', 'unfollow_conversation', 'send_message',
+          'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
+          'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
         if (args.action === 'list_invitations') {
           data = this.storage.listPendingRoomConversationInvitations(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
+        } else if (args.action === 'list_rooms') {
+          data = this.storage.listResidentAccessibleRooms(residentId, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+        } else if (args.action === 'list_room_members') {
+          if (typeof args.room_id !== 'string' || !args.room_id.trim()) {
+            throw markNotExecuted(new Error('A specific room_id from your accessible room list is required'));
+          }
+          data = this.storage.listResidentRoomConversationMembers(residentId, args.room_id, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+          if (!data) throw markNotExecuted(new Error('That room is not currently available to you'));
         } else if (args.action === 'list_conversations') {
           data = this.storage.listResidentRoomConversations(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
+        } else if (args.action === 'create_conversation') {
+          if (typeof args.room_id !== 'string' || !args.room_id.trim()) {
+            throw markNotExecuted(new Error('Choose an exact room_id from your accessible room list'));
+          }
+          if (typeof args.title !== 'string' || !args.title.trim() || args.title.trim().length > 100) {
+            throw markNotExecuted(new Error('A discussion title of 1 to 100 characters is required'));
+          }
+          if (args.summary !== undefined &&
+              (typeof args.summary !== 'string' || args.summary.length > 500)) {
+            throw markNotExecuted(new Error('Discussion summary must be text no longer than 500 characters'));
+          }
+          if (!Array.isArray(args.invite_resident_ids) ||
+              args.invite_resident_ids.length < 1 || args.invite_resident_ids.length > 8 ||
+              args.invite_resident_ids.some(id => typeof id !== 'string' || !id.trim()) ||
+              new Set(args.invite_resident_ids).size !== args.invite_resident_ids.length) {
+            throw markNotExecuted(new Error('Invite 1 to 8 distinct other active resident IDs from this room roster; do not include your own ID'));
+          }
+          if (provenance.agency_cycle !== true ||
+              typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+              typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+              typeof provenance.conversation_id !== 'string' || !provenance.conversation_id.trim() ||
+              typeof provenance.source_message_id !== 'string' || !provenance.source_message_id.trim()) {
+            throw markNotExecuted(new Error('Starting a room discussion requires the exact private autonomy turn and native tool-call provenance'));
+          }
+          const houseApi = this.api || this.storage.getServerInstance?.()?.api;
+          if (typeof houseApi?.createResidentRoomConversation !== 'function') {
+            throw markNotExecuted(new Error('House resident room discussion creation is unavailable'));
+          }
+          beginEffect();
+          try {
+            const result = houseApi.createResidentRoomConversation(residentId, {
+              room_id: args.room_id,
+              title: args.title,
+              summary: args.summary || '',
+              invite_resident_ids: args.invite_resident_ids,
+            }, provenance);
+            if (!result?.success) {
+              throw markNotExecuted(new Error(result?.error || 'House refused to create the room discussion'));
+            }
+            data = result.data;
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true && error?.not_executed !== true) {
+              markNotExecuted(error);
+            }
+            throw error;
+          }
         } else if (args.action === 'list_follows') {
           data = this.storage.listResidentRoomConversationFollows(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
@@ -3894,15 +3952,24 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read participant-visible messages. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity from the current House turn, records the exact originating turn and tool call, and is idempotent for that same call; it does not create a user prompt, start another inference turn, grant access, or notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
-            'list_conversations', 'list_follows', 'read_conversation',
-            'follow_conversation', 'unfollow_conversation', 'send_message',
+            'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
+            'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
           conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          room_id: { type: 'string', minLength: 1, maxLength: 200 },
+          title: { type: 'string', minLength: 1, maxLength: 100 },
+          summary: { type: 'string', maxLength: 500 },
+          invite_resident_ids: {
+            type: 'array',
+            items: { type: 'string', minLength: 1, maxLength: 200, description: 'ID of another active resident in this room; exclude your own resident ID.' },
+            minItems: 1, maxItems: 8,
+            uniqueItems: true,
+          },
           content: { type: 'string', minLength: 1, maxLength: 8000 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },

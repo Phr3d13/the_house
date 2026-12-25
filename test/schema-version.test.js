@@ -274,3 +274,76 @@ test("schema 1.57 stores resident conversation follow decisions and coalesced at
     db.close();
   }
 });
+
+
+test("schema 1.58 records resident-originated discussion creation and invitation actors", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.58.0");
+  assert.ok(migration, "resident-initiated discussion migration exists");
+  assert.equal(migration.transactional, true);
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversations (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversation_turns (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversation_messages (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        joined_at TEXT,
+        PRIMARY KEY(conversation_id, participant_kind, participant_id)
+      );
+      INSERT INTO residents (id) VALUES ('resident-a');
+      INSERT INTO rooms (id) VALUES ('room-a');
+      INSERT INTO conversations (id) VALUES ('discussion-a'), ('autonomy-a');
+      INSERT INTO conversation_turns (id) VALUES ('turn-a');
+      INSERT INTO conversation_messages (id) VALUES ('message-a');
+    `);
+    db.exec(migration.up);
+    const participantColumns = new Set(
+      db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name),
+    );
+    assert.ok(participantColumns.has("invited_by_resident_id"));
+    db.prepare(`
+      INSERT INTO house_room_conversation_origins
+        (conversation_id, room_id, creator_resident_id, originating_turn_id,
+          originating_call_id, source_conversation_id, source_message_id,
+          trigger_type, invitation_ids_json, payload_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "discussion-a", "room-a", "resident-a", "turn-a", "call-a",
+      "autonomy-a", "message-a", "autonomy_opportunity", "[]", "a".repeat(64),
+    );
+    assert.equal(
+      db.prepare("SELECT trigger_type FROM house_room_conversation_origins WHERE conversation_id = ?")
+        .get("discussion-a").trigger_type,
+      "autonomy_opportunity",
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_conversation_origins
+        (conversation_id, room_id, creator_resident_id, originating_turn_id,
+          originating_call_id, source_conversation_id, source_message_id,
+          trigger_type, invitation_ids_json, payload_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "autonomy-a", "room-a", "resident-a", "turn-a", "call-a",
+      "autonomy-a", "message-a", "autonomy_opportunity", "[]", "b".repeat(64),
+    ), /UNIQUE constraint failed/i);
+    db.exec(migration.down);
+    const rolledBackColumns = new Set(
+      db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name),
+    );
+    assert.equal(rolledBackColumns.has("invited_by_resident_id"), false);
+    assert.equal(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='house_room_conversation_origins'").get(),
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+});

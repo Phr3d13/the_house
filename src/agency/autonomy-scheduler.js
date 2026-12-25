@@ -994,13 +994,15 @@ export class AutonomyScheduler {
         typeof event.event_id !== 'string' || !event.event_id.trim() ||
         typeof event.resident_id !== 'string' || !event.resident_id.trim() ||
         target?.kind !== 'resident' || target.id !== event.resident_id ||
-        actor?.kind !== 'user' || typeof actor.id !== 'string' || !actor.id.trim() ||
+        !['user', 'resident'].includes(actor?.kind) ||
+        typeof actor.id !== 'string' || !actor.id.trim() ||
         typeof invitationId !== 'string' || !invitationId.trim() ||
         typeof conversationId !== 'string' || !conversationId.trim() ||
         typeof roomId !== 'string' || !roomId.trim()) return null;
     return {
       residentId: event.resident_id,
-      inviterUserId: actor.id,
+      inviterKind: actor.kind,
+      inviterId: actor.id,
       invitationId,
       conversationId,
       roomId,
@@ -1020,7 +1022,9 @@ export class AutonomyScheduler {
         invitation.invitation_id !== details.invitationId ||
         invitation.conversation_id !== details.conversationId ||
         invitation.room_id !== details.roomId ||
-        invitation.invited_by_user_id !== details.inviterUserId) return false;
+        (invitation.invited_by_kind || (invitation.invited_by_user_id ? 'user' : 'resident')) !== details.inviterKind ||
+        (details.inviterKind === 'user'
+          ? invitation.invited_by_user_id : invitation.invited_by_resident_id) !== details.inviterId) return false;
 
     // Preserve the resident's choice/rest semantics. The capability is checked
     // at admission and again before dispatch, not by deleting the invitation.
@@ -1032,7 +1036,9 @@ export class AutonomyScheduler {
         invitation_id: details.invitationId,
         conversation_id: details.conversationId,
         room_id: details.roomId,
-        inviter_user_id: details.inviterUserId,
+        inviter_kind: details.inviterKind,
+        inviter_id: details.inviterId,
+        ...(details.inviterKind === 'user' ? { inviter_user_id: details.inviterId } : {}),
         event_id: details.eventId,
       },
     });
@@ -1048,14 +1054,20 @@ export class AutonomyScheduler {
         typeof payload?.invitation_id !== 'string' || !payload.invitation_id.trim() ||
         typeof payload?.conversation_id !== 'string' || !payload.conversation_id.trim() ||
         typeof payload?.room_id !== 'string' || !payload.room_id.trim() ||
-        typeof payload?.inviter_user_id !== 'string' || !payload.inviter_user_id.trim() ||
+        !['user', 'resident'].includes(payload?.inviter_kind || (payload?.inviter_user_id ? 'user' : null)) ||
+        typeof (payload?.inviter_id || payload?.inviter_user_id) !== 'string' ||
+        !(payload?.inviter_id || payload?.inviter_user_id).trim() ||
         typeof payload?.event_id !== 'string' || !payload.event_id.trim()) return null;
+    const inviterKind = payload.inviter_kind || 'user';
+    const inviterId = payload.inviter_id || payload.inviter_user_id;
     return {
       invitation: {
         invitation_id: payload.invitation_id,
         conversation_id: payload.conversation_id,
         room_id: payload.room_id,
-        invited_by_user_id: payload.inviter_user_id,
+        invited_by_kind: inviterKind,
+        invited_by_id: inviterId,
+        ...(inviterKind === 'user' ? { invited_by_user_id: inviterId } : { invited_by_resident_id: inviterId }),
       },
       capability: 'house_room_conversations',
     };
@@ -1075,7 +1087,12 @@ export class AutonomyScheduler {
           limit: 100, offset,
         });
         for (const invitation of invitations) {
-          if (!invitation.invitation_id || !invitation.invited_by_user_id) continue;
+          const inviterKind = invitation.invited_by_kind ||
+            (invitation.invited_by_user_id ? 'user' : invitation.invited_by_resident_id ? 'resident' : null);
+          const inviterId = invitation.invited_by_id ||
+            (inviterKind === 'user' ? invitation.invited_by_user_id : invitation.invited_by_resident_id);
+          if (!invitation.invitation_id || !['user', 'resident'].includes(inviterKind) ||
+              typeof inviterId !== 'string' || !inviterId.trim()) continue;
           const event = {
             schema_version: 1,
             scope: 'runtime',
@@ -1089,7 +1106,7 @@ export class AutonomyScheduler {
             data: {
               invitation_id: invitation.invitation_id,
               room_id: invitation.room_id,
-              actor: { kind: 'user', id: invitation.invited_by_user_id },
+              actor: { kind: inviterKind, id: inviterId },
               target: { kind: 'resident', id: resident.id },
             },
           };
@@ -1945,7 +1962,11 @@ export class AutonomyScheduler {
         if (!pendingInvitation ||
             pendingInvitation.conversation_id !== workItem.payload.conversation_id ||
             pendingInvitation.room_id !== workItem.payload.room_id ||
-            pendingInvitation.invited_by_user_id !== workItem.payload.inviter_user_id) {
+            (pendingInvitation.invited_by_kind ||
+              (pendingInvitation.invited_by_user_id ? 'user' : 'resident')) !== roomInvitation.invitation.invited_by_kind ||
+            (roomInvitation.invitation.invited_by_kind === 'user'
+              ? pendingInvitation.invited_by_user_id
+              : pendingInvitation.invited_by_resident_id) !== roomInvitation.invitation.invited_by_id) {
           await this.workStack.settlePending(resident.id, workItem.id, 'superseded', {
             reason: 'room_conversation_invitation_no_longer_pending',
           });

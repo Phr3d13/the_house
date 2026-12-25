@@ -10,6 +10,8 @@ import { createUserApiKey } from '../src/security/user-api-key.js';
 import { createResidentPrincipal, createUserPrincipal } from '../src/security/authorization.js';
 import { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 import { getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
+import { isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
+import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-invitations-'));
@@ -53,7 +55,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.57.0');
+  assert.equal(SCHEMA_VERSION, '1.58.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -360,7 +362,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.57.0');
+  assert.equal(SCHEMA_VERSION, '1.58.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -1592,4 +1594,310 @@ test('room membership alone does not authorize a resident to contribute to a con
     content: 'I did not contribute because I had not accepted this conversation.',
     metadata: { source: 'test' },
   }).turn.status, 'completed');
+});
+
+
+test('residents can start attributed room discussions and invite room members by consent', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-discussion-creator-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Resident-initiated discussion room');
+  const creator = server.storage.createResident({
+    id: 'room-discussion-creator', name: 'Discussion Starter', system_prompt: 'Private creator prompt.', state: {},
+  });
+  const invitee = server.storage.createResident({
+    id: 'room-discussion-invitee', name: 'Invited Resident', system_prompt: 'Private invitee prompt.', state: {},
+  });
+  const nonMember = server.storage.createResident({
+    id: 'room-discussion-nonmember', name: 'Uninvited Resident', system_prompt: 'Private nonmember prompt.', state: {},
+  });
+  for (const resident of [creator, invitee]) {
+    server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+    server.storage.setResidentCapabilityEnabled(resident.id, 'house_room_conversations', true);
+  }
+
+  const capability = 'house_room_conversations';
+  const principal = createResidentPrincipal(creator.id);
+  const rooms = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, { action: 'list_rooms' }, principal,
+  );
+  assert.equal(rooms.success, true);
+  assert.ok(rooms.data.some(item => item.room_id === room.id));
+  assert.equal(rooms.data.some(item => item.room_id === 'not-a-room'), false);
+  const roster = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, { action: 'list_room_members', room_id: room.id }, principal,
+  );
+  assert.equal(roster.success, true);
+  assert.deepEqual(roster.data.members.map(item => item.resident_id).sort(), [creator.id, invitee.id].sort());
+  assert.equal(roster.data.members.some(item => item.resident_id === nonMember.id), false);
+  assert.ok(roster.data.members.some(item => item.resident_id === creator.id && item.name === creator.name));
+
+  const originConversation = server.storage.createConversation({
+    id: 'room-discussion-origin-autonomy', resident_id: creator.id, kind: 'autonomy',
+  });
+  const origin = server.storage.createConversationTurn({
+    resident_id: creator.id,
+    conversation_id: originConversation.id,
+    idempotency_key: 'room-discussion-origin-turn-key',
+    user_message: {
+      id: 'room-discussion-origin-message',
+      content: 'Consider whether a focused discussion would help other members of this room.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(origin.turn.id).started, true);
+  const provenance = {
+    conversation_id: originConversation.id,
+    turn_id: origin.turn.id,
+    call_id: 'call-create-room-discussion-once',
+    source_message_id: origin.user_message.id,
+    lifecycle_work_item: {
+      id: 'self-directed:room-discussion-creator',
+      type: 'self_directed',
+    },
+    agency_cycle: true,
+  };
+  const args = {
+    action: 'create_conversation',
+    room_id: room.id,
+    title: 'Coordinating the next research pass',
+    summary: 'A focused room discussion for coordinating follow-up research.',
+    invite_resident_ids: [invitee.id],
+  };
+  const created = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, args, principal, null, provenance,
+  );
+  assert.equal(created.success, true);
+  assert.equal(created.data.created, true);
+  const conversation = created.data.conversation;
+  assert.equal(conversation.room_id, room.id);
+  assert.equal(conversation.resident_id, creator.id);
+  assert.equal(conversation.title, args.title);
+
+  const participants = created.data.participants;
+  assert.equal(participants.find(item =>
+    item.participant_kind === 'resident' && item.participant_id === creator.id,
+  ).role, 'owner');
+  assert.equal(participants.find(item =>
+    item.participant_kind === 'resident' && item.participant_id === creator.id,
+  ).status, 'accepted');
+  assert.equal(participants.find(item =>
+    item.participant_kind === 'resident' && item.participant_id === invitee.id,
+  ).status, 'pending');
+  assert.equal(server.storage.isResidentAuthorizedForConversation(invitee.id, conversation.id), false,
+    'a room invitation does not grant conversation participation before acceptance');
+
+  const originRecord = server.storage.db.prepare(`
+    SELECT creator_resident_id, originating_turn_id, originating_call_id,
+      source_conversation_id, source_message_id, source_work_item_id,
+      source_work_item_type, trigger_type, invitation_ids_json
+    FROM house_room_conversation_origins WHERE conversation_id = ?
+  `).get(conversation.id);
+  assert.equal(originRecord.creator_resident_id, creator.id);
+  assert.equal(originRecord.originating_turn_id, provenance.turn_id);
+  assert.equal(originRecord.originating_call_id, provenance.call_id);
+  assert.equal(originRecord.source_conversation_id, originConversation.id);
+  assert.equal(originRecord.source_message_id, origin.user_message.id);
+  assert.equal(originRecord.source_work_item_id, provenance.lifecycle_work_item.id);
+  assert.equal(originRecord.source_work_item_type, 'self_directed');
+  assert.equal(originRecord.trigger_type, 'autonomy_opportunity');
+  const durableInvitation = JSON.parse(originRecord.invitation_ids_json)[0];
+  assert.equal(durableInvitation.resident_id, invitee.id);
+  assert.equal(durableInvitation.invitation_id, created.data.invitations[0].invitation_id);
+
+  const journalEvent = server.storage.db.prepare(
+    'SELECT payload FROM house_runtime_events WHERE event_id = ?',
+  ).get('room-conversation-invitation:' + durableInvitation.invitation_id);
+  assert.ok(journalEvent, 'the resident invitation event commits with the discussion');
+  const journalEventPayload = JSON.parse(journalEvent.payload);
+  assert.equal(journalEventPayload.data.actor.kind, 'resident');
+  assert.equal(journalEventPayload.data.actor.id, creator.id);
+
+  const participantEvents = server.storage.db.prepare(`
+    SELECT event_type, actor_kind, actor_id, subject_id
+    FROM house_room_conversation_participant_events
+    WHERE conversation_id = ?
+  `).all(conversation.id);
+  assert.deepEqual(participantEvents.map(item => ({
+    event_type: item.event_type, actor_kind: item.actor_kind,
+    actor_id: item.actor_id, subject_id: item.subject_id,
+  })), [{
+    event_type: 'invitation_created', actor_kind: 'resident',
+    actor_id: creator.id, subject_id: invitee.id,
+  }]);
+
+  const inbox = await server.toolExecutor.executeResidentCapability(
+    invitee.id, capability, { action: 'list_invitations' },
+    createResidentPrincipal(invitee.id),
+  );
+  assert.equal(inbox.success, true);
+  assert.equal(inbox.data.length, 1);
+  assert.equal(inbox.data[0].invited_by_kind, 'resident');
+  assert.equal(inbox.data[0].invited_by_resident_id, creator.id);
+  assert.equal(inbox.data[0].invited_by_name, creator.name);
+  assert.equal(inbox.data[0].conversation_id, conversation.id);
+
+  const deniedRead = await server.toolExecutor.executeResidentCapability(
+    invitee.id, capability,
+    { action: 'read_conversation', conversation_id: conversation.id },
+    createResidentPrincipal(invitee.id),
+  );
+  assert.equal(deniedRead.success, false);
+  assert.equal(deniedRead.not_executed, true);
+
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    invitee.id, capability,
+    { action: 'accept_invitation', invitation_id: created.data.invitations[0].invitation_id },
+    createResidentPrincipal(invitee.id),
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal(server.storage.isResidentAuthorizedForConversation(invitee.id, conversation.id), true);
+  assert.equal(server.storage.getRoomMemberForActor(room.id, 'resident', invitee.id).member_id, invitee.id,
+    'conversation acceptance does not change room membership');
+  assert.equal(server.storage.listResidentRoomConversationFollows(invitee.id).some(
+    item => item.conversation_id === conversation.id,
+  ), false, 'acceptance does not silently opt the invitee into following');
+
+  const creatorFollows = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, { action: 'list_follows' }, principal,
+  );
+  assert.equal(creatorFollows.success, true);
+  assert.ok(creatorFollows.data.some(item => item.conversation_id === conversation.id),
+    'the resident who started a discussion automatically follows its own thread');
+
+  // The originating autonomy turn can post the first contribution into the
+  // new room thread without creating a synthetic prompt or room-local turn.
+  const opener = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability,
+    {
+      action: 'send_message',
+      conversation_id: conversation.id,
+      content: 'I opened this thread so we can coordinate the research pass in one place.',
+    },
+    principal,
+    null,
+    { ...provenance, call_id: 'call-open-created-room-discussion' },
+  );
+  assert.equal(opener.success, true);
+  assert.equal(opener.data.created, true);
+  const transcript = await server.toolExecutor.executeResidentCapability(
+    invitee.id, capability,
+    { action: 'read_conversation', conversation_id: conversation.id },
+    createResidentPrincipal(invitee.id),
+  );
+  assert.equal(transcript.success, true);
+  assert.deepEqual(transcript.data.messages.map(item => item.content), [
+    'I opened this thread so we can coordinate the research pass in one place.',
+  ]);
+  assert.equal(server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
+  ).get(conversation.id).count, 0,
+  'the private autonomy turn remains the only inference turn; the new room thread contains messages only');
+
+  // Creation retries return the same discussion and exact invitation identity.
+  assert.equal(server.storage.completeConversationTurn(origin.turn.id, {
+    id: 'room-discussion-origin-assistant',
+    content: 'I created a focused discussion for the room.',
+    metadata: { source: 'house_runtime' },
+  }).turn.status, 'completed');
+  const retried = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, args, principal, null, provenance,
+  );
+  assert.equal(retried.success, true);
+  assert.equal(retried.data.created, false);
+  assert.equal(retried.data.conversation.id, conversation.id);
+  assert.equal(retried.data.invitations[0].invitation_id, created.data.invitations[0].invitation_id);
+  const retriedJournalEvent = server.storage.db.prepare(
+    'SELECT payload FROM house_runtime_events WHERE event_id = ?',
+  ).get('room-conversation-invitation:' + durableInvitation.invitation_id);
+  assert.equal(retriedJournalEvent.payload, journalEvent.payload,
+    'an idempotent retry retains the exact original immutable journaled event payload');
+  assert.deepEqual(JSON.parse(retriedJournalEvent.payload), journalEventPayload);
+
+  const conflictingRetry = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, { ...args, title: 'A different topic' }, principal, null, provenance,
+  );
+  assert.equal(conflictingRetry.success, false);
+  assert.equal(conflictingRetry.not_executed, true);
+  assert.equal(server.storage.listResidentRoomConversations(creator.id).filter(
+    item => item.conversation_id === conversation.id,
+  ).length, 1);
+});
+
+test('resident discussion creation requires a current autonomy turn and prior room access', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-discussion-authorization-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Resident discussion authorization room');
+  const outsider = server.storage.createResident({
+    id: 'room-discussion-outsider', name: 'Unadmitted Resident', system_prompt: 'Private.', state: {},
+  });
+  const invitee = server.storage.createResident({
+    id: 'room-discussion-authorization-invitee', name: 'Room Invitee', system_prompt: 'Private.', state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', invitee.id, 'member');
+  server.storage.setResidentCapabilityEnabled(outsider.id, 'house_room_conversations', true);
+
+  const originConversation = server.storage.createConversation({
+    id: 'room-discussion-outsider-autonomy', resident_id: outsider.id, kind: 'autonomy',
+  });
+  const origin = server.storage.createConversationTurn({
+    resident_id: outsider.id,
+    conversation_id: originConversation.id,
+    idempotency_key: 'room-discussion-outsider-turn-key',
+    user_message: {
+      id: 'room-discussion-outsider-turn',
+      content: 'I should not be allowed to start a room discussion where I am not a member.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(origin.turn.id).started, true);
+  const principal = createResidentPrincipal(outsider.id);
+  const args = {
+    action: 'create_conversation',
+    room_id: room.id,
+    title: 'Unauthorized room discussion',
+    invite_resident_ids: [invitee.id],
+  };
+  const provenance = {
+    conversation_id: originConversation.id,
+    turn_id: origin.turn.id,
+    call_id: 'call-room-discussion-no-room-access',
+    source_message_id: origin.user_message.id,
+    agency_cycle: true,
+  };
+
+  const deniedRoster = await server.toolExecutor.executeResidentCapability(
+    outsider.id, 'house_room_conversations',
+    { action: 'list_room_members', room_id: room.id }, principal,
+  );
+  assert.equal(deniedRoster.success, false);
+  assert.equal(deniedRoster.not_executed, true);
+
+  const deniedRoom = await server.toolExecutor.executeResidentCapability(
+    outsider.id, 'house_room_conversations', args, principal, null, provenance,
+  );
+  assert.equal(deniedRoom.success, false);
+  assert.equal(deniedRoom.not_executed, true);
+  assert.equal(server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM house_room_conversation_origins',
+  ).get().count, 0);
+
+  const deniedTurn = await server.toolExecutor.executeResidentCapability(
+    outsider.id, 'house_room_conversations', args, principal, null,
+    { ...provenance, agency_cycle: false },
+  );
+  assert.equal(deniedTurn.success, false);
+  assert.equal(deniedTurn.not_executed, true);
+});
+
+
+test('resident room discovery is read-only while starting a discussion consumes a mutation action', () => {
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_rooms' }), true);
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_room_members' }), true);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_rooms' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_room_members' }), false);
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'create_conversation' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'create_conversation' }), true);
 });
