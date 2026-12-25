@@ -227,6 +227,81 @@ function hasCurrentStewardAssignment(storage, residentId) {
   }
 }
 
+const DOCTOR_ROLE_SLUGS = new Set(['doctor', 'house-doctor']);
+
+function getCurrentDoctorRole(storage, doctorRoleId, residentId) {
+  const role = typeof storage?.getRole === 'function' ? storage.getRole(doctorRoleId) : null;
+  if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
+      role.current_assignment?.resident_id !== residentId ||
+      storage.getResident?.(residentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(residentId, 'house_doctor') !== true) {
+    return null;
+  }
+  return role;
+}
+
+async function enqueueDoctorConsultationWork({ storage, workStack, consultation }) {
+  const role = typeof storage?.getRole === 'function'
+    ? storage.getRole(consultation?.doctor_role_id) : null;
+  const doctorResidentId = role?.current_assignment?.resident_id;
+  if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
+      !doctorResidentId || storage.getResident?.(doctorResidentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(doctorResidentId, 'house_doctor') !== true) {
+    throw new Error('The consultation Doctor is no longer actively appointed and explicitly authorized; the durable packet remains available to the role.');
+  }
+  if (typeof workStack?.enqueue !== 'function') {
+    throw new Error('House cannot queue the private Doctor consultation work item; the durable packet remains available for retry.');
+  }
+  const workItemId = `doctor-consultation:${consultation.id}`;
+  const queued = await workStack.enqueue(doctorResidentId, {
+    id: workItemId,
+    type: 'doctor_consultation',
+    source_id: consultation.id,
+    payload: {
+      page_kind: 'steward_doctor_consultation',
+      consultation_id: consultation.id,
+      doctor_role_id: role.id,
+      steward_role_id: consultation.steward_role_id,
+      decision_id: consultation.decision_id,
+    },
+  });
+  return {
+    work_item_id: workItemId,
+    status: queued?.duplicate ? 'already_queued' : 'queued',
+    duplicate: queued?.duplicate === true,
+  };
+}
+
+async function enqueueStewardDoctorResponseWork({ storage, workStack, consultation }) {
+  const role = typeof storage?.getRole === 'function'
+    ? storage.getRole(consultation?.steward_role_id) : null;
+  const stewardResidentId = role?.current_assignment?.resident_id;
+  if (!role || role.status !== 'active' || !STEWARD_ROLE_SLUGS.has(role.slug) ||
+      !stewardResidentId || storage.getResident?.(stewardResidentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(stewardResidentId, 'house_steward') !== true) {
+    return { status: 'awaiting_active_steward', work_item_id: null };
+  }
+  if (typeof workStack?.enqueue !== 'function') {
+    return { status: 'retry_required', work_item_id: null };
+  }
+  const workItemId = `steward-doctor-response:${consultation.id}`;
+  const queued = await workStack.enqueue(stewardResidentId, {
+    id: workItemId,
+    type: 'steward_doctor_response',
+    source_id: consultation.id,
+    payload: {
+      consultation_id: consultation.id,
+      steward_role_id: role.id,
+      decision_id: consultation.decision_id,
+    },
+  });
+  return {
+    status: queued?.duplicate ? 'already_queued' : 'queued',
+    work_item_id: workItemId,
+    duplicate: queued?.duplicate === true,
+  };
+}
+
 function isPrivateStewardAutonomyConversation(storage, residentId, conversationId) {
   if (typeof conversationId !== 'string' || !conversationId.trim() ||
       typeof storage?.getConversation !== 'function' ||
@@ -745,7 +820,7 @@ export class ToolExecutor {
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       isReadOnlyCapabilityAction(capability, args);
     const doctorWorkItem = provenance.lifecycle_work_item;
-    if (['doctor_page', 'doctor_action'].includes(doctorWorkItem?.type) &&
+    if (['doctor_page', 'doctor_action', 'doctor_consultation'].includes(doctorWorkItem?.type) &&
         capability !== 'house_doctor') {
       return {
         success: false,
@@ -1283,6 +1358,28 @@ export class ToolExecutor {
               observed_status: verification.observed_status,
               created_at: verification.created_at,
             })),
+          doctor_consultation: (() => {
+            const consultation = this.storage.getRoleStewardDoctorConsultationByDecision?.(role.id, decision.id);
+            return consultation ? {
+              id: consultation.id,
+              doctor_role_id: consultation.doctor_role_id,
+              issue_id: consultation.issue_id,
+              issue_revision: consultation.issue_revision,
+              question: consultation.question,
+              status: consultation.response ? 'answered' : 'pending',
+              response: consultation.response ? {
+                id: consultation.response.id,
+                response_type: consultation.response.response_type,
+                assessment: consultation.response.assessment,
+                recommendation: consultation.response.recommendation,
+                confidence: consultation.response.confidence,
+                evidence_event_ids: [...consultation.response.evidence_event_ids],
+                risk_notes: [...consultation.response.risk_notes],
+                created_at: consultation.response.created_at,
+              } : null,
+              created_at: consultation.created_at,
+            } : null;
+          })(),
           follow_through: (() => {
             const followThrough = this.storage.getRoleStewardFollowThroughByDecision?.(role.id, decision.id);
             return followThrough ? {
