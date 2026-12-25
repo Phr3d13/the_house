@@ -4,7 +4,7 @@ import { deflateRawSync } from 'node:zlib';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractEpubPublication, extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
+import { extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
 import { HouseServer } from './helpers/server.js';
 
 function crc32(buffer) {
@@ -78,6 +78,19 @@ function sampleEpub({ chapterOne, chapterTwo, packageDocument, container } = {})
     { name: 'OEBPS/Text/two.xhtml', data: second },
   ]);
 }
+
+test('EPUB metadata extraction reads bounded OPF fields and identifies their package provenance', () => {
+  const opf = '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata><dc:title>  The Orbit &amp; Stars  </dc:title><dc:creator>R. Example</dc:creator><dc:language>en-US</dc:language><dc:identifier>urn:isbn:1234567890</dc:identifier><dc:description>A carefully catalogued voyage.</dc:description><meta property="belongs-to-collection" id="series">The Far Orbit Cycle</meta><meta property="collection-type" refines="#series">series</meta></metadata><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  assert.deepEqual(extractEpubMetadata(sampleEpub({ packageDocument: opf })), {
+    title: 'The Orbit & Stars',
+    creator: 'R. Example',
+    language: 'en-US',
+    description: 'A carefully catalogued voyage.',
+    series: 'The Far Orbit Cycle',
+    identifiers: ['urn:isbn:1234567890'],
+    package_path: 'OEBPS/package.opf',
+  });
+});
 
 test('EPUB reader follows package spine order and emits only safe plain text', () => {
   const text = extractEpubText(sampleEpub());
@@ -197,7 +210,8 @@ test('LibraryService reads verified EPUB text without changing the source file',
   const shelf = join(libraryRoot, 'Science Fiction');
   await mkdir(shelf, { recursive: true });
   const epubPath = join(shelf, 'Quiet Orbit.epub');
-  const original = sampleEpub();
+  const packageDocument = '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata><dc:title>Quiet Orbit: A Test Voyage</dc:title><dc:creator>J. Example</dc:creator><dc:language>en</dc:language><dc:identifier>urn:test:quiet-orbit</dc:identifier><dc:description>A small test publication.</dc:description><meta property="belongs-to-collection">Orbit Cycle</meta></metadata><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  const original = sampleEpub({ packageDocument });
   await writeFile(epubPath, original);
   t.after(async () => {
     await server.stop();
@@ -208,6 +222,27 @@ test('LibraryService reads verified EPUB text without changing the source file',
   const scan = await server.libraryService.scan();
   assert.equal(scan.summary.epub, 1);
   const item = server.storage.listLibraryItems(libraryRoot, { limit: 10 })[0];
+  assert.equal(item.title, 'Quiet Orbit: A Test Voyage');
+  assert.equal(item.creator, 'J. Example');
+  assert.equal(item.language, 'en');
+  assert.equal(item.series, 'Orbit Cycle');
+  assert.equal(item.description, 'A small test publication.');
+  assert.deepEqual(item.identifiers, ['urn:test:quiet-orbit']);
+  assert.equal(item.metadata_origin, 'embedded');
+  assert.deepEqual(item.metadata_provenance, {
+    source: 'epub_opf',
+    package_path: 'OEBPS/package.opf',
+    extracted_fields: ['title', 'creator', 'language', 'description', 'series', 'identifiers'],
+  });
+  server.storage.updateLibraryItemMetadata({
+    source_root: libraryRoot,
+    item_id: item.id,
+    updates: { title: 'Owner corrected title' },
+    actor_kind: 'owner',
+    actor_id: 'house-owner',
+  });
+  await server.libraryService.scan();
+  assert.equal(server.storage.getLibraryItem(libraryRoot, item.id).title, 'Owner corrected title');
   const result = await server.libraryService.readTextItem({ itemId: item.id, limit: 8 });
   assert.equal(result.item.format, 'epub');
   assert.equal(result.text, 'Orbit & ');
