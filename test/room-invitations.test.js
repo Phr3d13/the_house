@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { DATABASE_MIGRATIONS, SCHEMA_VERSION } from '../src/storage/schema.js';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createResidentPrincipal, createUserPrincipal } from '../src/security/authorization.js';
+import { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-invitations-'));
@@ -242,6 +244,119 @@ test('resident-owned rooms use the same typed invitation and acceptance lifecycl
   assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', human.user.id), false);
 });
 
+
+test('resident room host capability manages only its own canonical room and keeps private context out of roster views', async t => {
+  const { server } = await startIsolatedServer(t);
+  const host = server.storage.createResident({
+    id: 'resident-room-host-capability', name: 'Resident Host',
+    system_prompt: 'RESIDENT_ROOM_PRIVATE_PROMPT', state: { private_marker: 'RESIDENT_ROOM_PRIVATE_STATE' },
+  });
+  const otherResident = server.storage.createResident({
+    id: 'resident-room-other-host', name: 'Other Resident', system_prompt: 'Other private prompt', state: {},
+  });
+  const guest = createUser(server, 'resident-room-capability-guest');
+  const withdrawnGuest = createUser(server, 'resident-room-capability-withdrawn');
+  const hostRoom = server.storage.getCanonicalRoom('resident_home', 'resident', host.id);
+  const otherRoom = server.storage.getCanonicalRoom('resident_home', 'resident', otherResident.id);
+  const hostPrincipal = createResidentPrincipal(host.id);
+  const otherPrincipal = createResidentPrincipal(otherResident.id);
+  const capability = 'house_resident_room';
+
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability));
+  assert.equal(server.storage.isResidentCapabilityEnabled(host.id, capability), false);
+  const disabled = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'get_overview' }, hostPrincipal,
+  );
+  assert.equal(disabled.success, false);
+  assert.equal(disabled.not_executed, true);
+
+  server.storage.setResidentCapabilityEnabled(host.id, capability, true);
+  const overview = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'get_overview' }, hostPrincipal,
+  );
+  assert.equal(overview.success, true);
+  assert.equal(overview.data.room.id, hostRoom.id);
+  assert.equal(overview.data.room.canonical_purpose, 'resident_home');
+  assert.equal(overview.data.members.some(member =>
+    member.member_kind === 'resident' && member.member_id === host.id), true);
+  assert.doesNotMatch(JSON.stringify(overview.data), /RESIDENT_ROOM_PRIVATE_PROMPT|RESIDENT_ROOM_PRIVATE_STATE/);
+
+  const invited = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'invite_user', user_id: guest.user.id }, hostPrincipal,
+  );
+  assert.equal(invited.success, true);
+  assert.equal(invited.data.status, 'pending');
+  assert.equal(invited.data.inviter_kind, 'resident');
+  assert.equal(invited.data.inviter_id, host.id);
+  assert.equal(invited.data.room_id, hostRoom.id);
+  assert.equal(invited.data.history_access, 'from_acceptance');
+
+  const accepted = server.api.respondToRoomInvitation(
+    invited.data.id, 'accept', createUserPrincipal(guest.user.id),
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(server.storage.isRoomMemberForActor(hostRoom.id, 'user', guest.user.id), true);
+
+  const afterAcceptance = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'get_overview' }, hostPrincipal,
+  );
+  assert.equal(afterAcceptance.success, true);
+  assert.ok(afterAcceptance.data.members.some(member =>
+    member.member_kind === 'user' && member.member_id === guest.user.id &&
+    member.user?.display_name === guest.user.display_name));
+
+  const withdrawn = await server.toolExecutor.executeResidentCapability(
+    host.id, capability,
+    { action: 'invite_user', user_id: withdrawnGuest.user.id, history_access: 'all_history' }, hostPrincipal,
+  );
+  assert.equal(withdrawn.success, true);
+  assert.equal(withdrawn.data.history_access, 'all_history');
+  const withdrew = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'withdraw_invitation', invitation_id: withdrawn.data.id }, hostPrincipal,
+  );
+  assert.equal(withdrew.success, true);
+  assert.equal(withdrew.data.status, 'withdrawn');
+
+  const removed = await server.toolExecutor.executeResidentCapability(
+    host.id, capability,
+    { action: 'remove_member', member_kind: 'user', member_id: guest.user.id }, hostPrincipal,
+  );
+  assert.equal(removed.success, true);
+  assert.equal(server.storage.isRoomMemberForActor(hostRoom.id, 'user', guest.user.id), false);
+
+  const cannotRemoveOwner = await server.toolExecutor.executeResidentCapability(
+    host.id, capability,
+    { action: 'remove_member', member_kind: 'resident', member_id: host.id }, hostPrincipal,
+  );
+  assert.equal(cannotRemoveOwner.success, false);
+  assert.match(cannotRemoveOwner.error, /room owner cannot be removed/i);
+
+  const events = await server.toolExecutor.executeResidentCapability(
+    host.id, capability, { action: 'list_membership_events' }, hostPrincipal,
+  );
+  assert.equal(events.success, true);
+  assert.ok(events.data.some(event => event.event_type === 'invitation_created'));
+  assert.ok(events.data.some(event => event.event_type === 'invitation_withdrawn'));
+  assert.ok(events.data.some(event => event.event_type === 'member_removed'));
+
+  const crossRoomInvite = server.api.createRoomInvitation(otherRoom.id, {
+    invitee_kind: 'user', invitee_id: withdrawnGuest.user.id,
+  }, hostPrincipal);
+  assert.equal(crossRoomInvite.success, false);
+  assert.equal(crossRoomInvite.code, 'ROOM_NOT_FOUND');
+  const crossRoomRemoval = server.api.removeRoomMember(
+    otherRoom.id, 'resident', otherResident.id, hostPrincipal,
+  );
+  assert.equal(crossRoomRemoval.success, false);
+  assert.equal(crossRoomRemoval.code, 'ROOM_MEMBER_NOT_FOUND');
+
+  server.storage.setResidentCapabilityEnabled(otherResident.id, capability, true);
+  const wrongHost = server.api.getResidentRoomOverview(otherPrincipal);
+  assert.equal(wrongHost.success, true);
+  assert.equal(wrongHost.data.room.id, otherRoom.id);
+  const cannotInspectHostHistory = server.api.listRoomMembershipEvents(hostRoom.id, otherPrincipal);
+  assert.equal(cannotInspectHostHistory.success, false);
+});
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
   assert.equal(SCHEMA_VERSION, '1.53.0');

@@ -98,6 +98,8 @@ Schema 1.52 makes the boundary enforceable: room membership is required before a
 
 Schema 1.53 adds durable House-owned role records, persistent role-owned private offices, and retained resident appointment history. Each role has one current holder; assignment changes preserve the office identity and role-scoped conversations. The active holder receives office membership and institutional access to office conversations. Ending an appointment removes only membership added by the appointment, preserving any independent invitation or membership. Role and office records remain House-local and are not portable resident data.
 
+Resident-owned Resident Room host controls are available through the explicitly owner-granted `house_resident_room` capability. House resolves the canonical home from the trusted resident identity, limiting invitations, invitation withdrawal, guest removal, roster, and membership-event inspection to that resident's own room. This uses the existing typed invitation lifecycle and does not grant HTTP access or expose conversation transcripts/private resident context.
+
 ## 4. Membership, invitation, and history rules
 
 Room membership is a first-class House authorization boundary, separate from conversation participation and Social relationships.

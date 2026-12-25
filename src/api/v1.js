@@ -335,6 +335,14 @@ function canReadRoomForPrincipal(storage, roomId, principal) {
   }).allowed;
 }
 
+function isResidentRoomHost(storage, roomId, principal) {
+  if (!isHousePrincipal(principal) || principal.kind !== 'resident' ||
+      storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_resident_room') !== true) return false;
+  const room = storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId);
+  return Boolean(room && room.id === roomId &&
+    storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
+}
+
 export class HouseAPI {
   /**
    * @param {DatabaseStorage} storage - Database storage instance
@@ -7780,15 +7788,51 @@ export class HouseAPI {
 
   // ==================== Room Invitation and Membership Lifecycle API ====================
 
+  getResidentRoomOverview(principal = null, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'resident') {
+      return ApiResponseSchema.parse({ success: false, error: 'A trusted resident principal is required', code: 'RESIDENT_ROOM_NOT_FOUND', timestamp });
+    }
+    const resident = this.storage.getResident(principal.subjectId);
+    const room = this.storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        !room || !isResidentRoomHost(this.storage, room.id, principal)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Resident Room not found', code: 'RESIDENT_ROOM_NOT_FOUND', timestamp });
+    }
+    const members = this.listRoomMembers(room.id, principal);
+    const invitations = this.storage.listRoomInvitationsForRoom(room.id, 'resident', principal.subjectId, {
+      status: query.status || 'pending',
+      limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+      offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+    });
+    if (!members.success || invitations === null) {
+      return ApiResponseSchema.parse({ success: false, error: 'Resident Room management is not available', code: 'RESIDENT_ROOM_NOT_FOUND', timestamp });
+    }
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        room: { id: room.id, name: room.name, type: room.type, canonical_purpose: 'resident_home' },
+        members: members.data, invitations,
+      },
+      timestamp,
+    });
+  }
+
   createRoomInvitation(roomId, body = {}, principal = null) {
     const timestamp = new Date().toISOString();
-    if (principal?.kind !== 'user') {
-      return ApiResponseSchema.parse({ success: false, error: 'An authenticated human room manager is required', code: 'ROOM_MANAGE_REQUIRED', timestamp });
+    const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
+    if (!isUserManager && !isResidentHost) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room not found or room management is not permitted',
+        code: isHousePrincipal(principal) && principal.kind === 'resident' ? 'ROOM_NOT_FOUND' : 'ROOM_MANAGE_REQUIRED',
+        timestamp,
+      });
     }
     try {
-      if (body.invitee_kind !== 'user') throw Object.assign(new Error('Human room invitations currently target active House users'), { code: 'INVALID_INVITEE_KIND' });
+      if (body.invitee_kind !== 'user') throw Object.assign(new Error('Room invitations currently target active House users'), { code: 'INVALID_INVITEE_KIND' });
       const invitation = this.storage.createRoomInvitation({
-        room_id: roomId, inviter_kind: 'user', inviter_id: principal.subjectId,
+        room_id: roomId, inviter_kind: principal.kind, inviter_id: principal.subjectId,
         invitee_kind: 'user', invitee_id: body.invitee_id,
         history_access: body.history_access || 'from_acceptance',
       });
@@ -7838,8 +7882,11 @@ export class HouseAPI {
 
   withdrawRoomInvitation(invitationId, principal = null) {
     const timestamp = new Date().toISOString();
-    if (!['user', 'owner'].includes(principal?.kind)) {
-      return ApiResponseSchema.parse({ success: false, error: 'Room invitation management is not permitted', code: 'INVITATION_NOT_FOUND', timestamp });
+    const validHumanManager = isHousePrincipal(principal) && ['user', 'owner'].includes(principal.kind);
+    const invitation = this.storage.getRoomInvitation(invitationId);
+    const validResidentHost = isResidentRoomHost(this.storage, invitation?.room_id, principal);
+    if (!validHumanManager && !validResidentHost) {
+      return ApiResponseSchema.parse({ success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp });
     }
     try {
       const result = this.storage.withdrawRoomInvitation(invitationId, principal.kind, principal.subjectId);
@@ -7874,11 +7921,13 @@ export class HouseAPI {
 
   removeRoomMember(roomId, memberKind, memberId, principal = null) {
     const timestamp = new Date().toISOString();
-    if (principal?.kind !== 'user' || !['user', 'resident'].includes(memberKind)) {
-      return ApiResponseSchema.parse({ success: false, error: 'Room membership management is not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp });
+    const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
+    if ((!isUserManager && !isResidentHost) || !['user', 'resident'].includes(memberKind)) {
+      return ApiResponseSchema.parse({ success: false, error: 'Room member not found or removal not permitted', code: 'ROOM_MEMBER_NOT_FOUND', timestamp });
     }
     const result = this.storage.removeRoomMemberByActor(
-      roomId, memberKind, memberId, 'user', principal.subjectId,
+      roomId, memberKind, memberId, principal.kind, principal.subjectId,
     );
     if (result.outcome === 'owner_cannot_leave') return ApiResponseSchema.parse({
       success: false, error: 'The room owner cannot be removed without transferring ownership', code: 'ROOM_OWNER_CANNOT_LEAVE', timestamp,
@@ -7893,10 +7942,12 @@ export class HouseAPI {
 
   listRoomMembershipEvents(roomId, principal = null, query = {}) {
     const timestamp = new Date().toISOString();
-    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+    const isUserManager = isHousePrincipal(principal) && principal.kind === 'user';
+    const isResidentHost = isResidentRoomHost(this.storage, roomId, principal);
+    if (!isUserManager && !isResidentHost) return ApiResponseSchema.parse({
       success: false, error: 'Room membership audit access is not permitted', code: 'ROOM_NOT_FOUND', timestamp,
     });
-    const events = this.storage.listRoomMembershipEvents(roomId, 'user', principal.subjectId, {
+    const events = this.storage.listRoomMembershipEvents(roomId, principal.kind, principal.subjectId, {
       limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
       offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
     });

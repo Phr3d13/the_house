@@ -2615,6 +2615,42 @@ export class DatabaseStorage {
       .all({ ':kind': actorKind, ':id': actorId });
   }
 
+  listRoomInvitationsForRoom(roomId, actorKind, actorId, { status = 'pending', limit = 50, offset = 0 } = {}) {
+    const statuses = new Set(['pending', 'accepted', 'declined', 'withdrawn', 'expired', 'cancelled', 'all']);
+    if (!this.canManageRoomForActor(roomId, actorKind, actorId) ||
+        !statuses.has(status) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return null;
+    this.expireRoomInvitations(roomId);
+    const statusClause = status === 'all' ? '' : ' AND invitation.status = :status';
+    const params = { ':room_id': roomId, ':limit': limit, ':offset': offset };
+    if (status !== 'all') params[':status'] = status;
+    return this.db.prepare(`
+      SELECT invitation.id, invitation.room_id, invitation.inviter_kind, invitation.inviter_id,
+        CASE invitation.inviter_kind WHEN 'user' THEN inviter_user.display_name
+          WHEN 'resident' THEN inviter_resident.name END AS inviter_display_name,
+        invitation.invitee_kind, invitation.invitee_id,
+        CASE invitation.invitee_kind WHEN 'user' THEN invitee_user.display_name
+          WHEN 'resident' THEN invitee_resident.name END AS invitee_display_name,
+        invitation.status, invitation.history_access,
+        datetime(invitation.expires_at) AS expires_at,
+        datetime(invitation.created_at) AS created_at,
+        datetime(invitation.responded_at) AS responded_at
+      FROM house_room_invitations invitation
+      LEFT JOIN house_users inviter_user
+        ON invitation.inviter_kind = 'user' AND inviter_user.id = invitation.inviter_id
+      LEFT JOIN residents inviter_resident
+        ON invitation.inviter_kind = 'resident' AND inviter_resident.id = invitation.inviter_id
+      LEFT JOIN house_users invitee_user
+        ON invitation.invitee_kind = 'user' AND invitee_user.id = invitation.invitee_id
+      LEFT JOIN residents invitee_resident
+        ON invitation.invitee_kind = 'resident' AND invitee_resident.id = invitation.invitee_id
+      WHERE invitation.room_id = :room_id${statusClause}
+      ORDER BY invitation.created_at DESC, invitation.id DESC
+      LIMIT :limit OFFSET :offset
+    `).all(params);
+  }
+
   respondToRoomInvitation(invitationId, actorKind, actorId, decision) {
     if (!['user', 'resident'].includes(actorKind) || !['accept', 'decline'].includes(decision)) {
       throw new TypeError('A typed invitee and accept or decline decision are required');

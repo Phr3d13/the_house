@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-24 - Resident-owned Resident Room host controls
+
+- Added the explicitly owner-granted `house_resident_room` capability for residents to inspect the public roster and bounded invitation/membership history of their own canonical Resident Room.
+- Residents can invite active human House users, withdraw pending invitations, and remove guests using the existing typed invitation and membership lifecycle.
+- Every operation resolves the resident's canonical home from its trusted identity. Other residents' rooms, Commons, role offices, project rooms, transcripts, and private resident context remain outside the capability.
+- No schema migration or resident HTTP/browser account was added.
+
 ## 2026-12-24 - Actor-scoped room discovery and metadata reads
 
 - Enforced authenticated actor scoping in the House API for room directory, room metadata, and room roster reads.
