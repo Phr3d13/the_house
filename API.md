@@ -359,7 +359,7 @@ The request body accepts:
 - **user_ids**: optional House user IDs to invite into this conversation.
 - **summary**: optional conversation title/summary.
 
-The creator must already own or belong to the room. The primary resident and any additional residents must also already have room access; a private resident grant is not required for a room conversation. The primary resident remains a real participant for the existing House turn/runtime contract and cannot be omitted or synthesized. Every user_ids entry must already be admitted to the room; those users receive a separate pending invitation to this conversation. The creator is accepted automatically.
+The creator must already own or belong to the room. The primary resident and any additional residents must also already have room access; a private resident grant is not required for a room conversation. The primary resident remains a real participant for the existing House turn/runtime contract and cannot be omitted or synthesized. Every user_ids entry must already be admitted to the room; those users receive a separate pending invitation to this conversation, visible in their conversation-invitation inbox while they retain room access. The creator is accepted automatically.
 
 The list returns only chat conversations in that room where the authenticated actor is an accepted conversation participant (or, for residents, is the primary resident or current role-office holder). Room membership by itself does not reveal a conversation. An inaccessible room returns the same not-found result as a nonexistent room. Owner governance can list Common Room conversations, but does not grant access to private-room transcripts.
 
