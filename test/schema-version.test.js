@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import sqlite from "node:sqlite";
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from "../src/storage/schema.js";
 
 test("House schema version tracks the final migration and initial fallback marker", () => {
@@ -39,4 +40,44 @@ test("resident import receipts are created by an atomic 1.45 migration", () => {
   assert.match(migration.up, /FOREIGN KEY \(destination_resident_id\) REFERENCES residents\(id\) ON DELETE CASCADE/);
   assert.match(migration.down, /DROP TABLE IF EXISTS house_resident_import_id_mappings/);
   assert.match(migration.down, /DROP TABLE IF EXISTS house_resident_import_receipts/);
+});
+
+
+test("room-primary migration backfills one stable chat stream per room", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.54.0");
+  assert.ok(migration, "room primary-conversation migration exists");
+  assert.equal(migration.transactional, true);
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT,
+        kind TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO conversations (id, room_id, kind, created_at) VALUES
+        ('room-a-newer', 'room-a', 'chat', '2026-12-02 00:00:00'),
+        ('room-a-first', 'room-a', 'chat', '2026-12-01 00:00:00'),
+        ('room-a-autonomy', 'room-a', 'autonomy', '2026-11-30 00:00:00'),
+        ('room-b-only', 'room-b', 'chat', '2026-12-01 00:00:00'),
+        ('unscoped-chat', NULL, 'chat', '2026-12-01 00:00:00');
+    `);
+    db.exec(migration.up);
+    const primaries = db.prepare(
+      "SELECT id FROM conversations WHERE is_primary = 1 ORDER BY id"
+    ).all().map(row => row.id);
+    assert.deepEqual(primaries, ["room-a-first", "room-b-only"]);
+    assert.throws(() => db.prepare(`
+      INSERT INTO conversations (id, room_id, kind, created_at, is_primary)
+      VALUES ('room-a-duplicate', 'room-a', 'chat', '2026-12-03 00:00:00', 1)
+    `).run(), /UNIQUE constraint failed/i);
+    db.exec(migration.down);
+    assert.equal(
+      db.prepare("PRAGMA table_info(conversations)").all().some(column => column.name === "is_primary"),
+      false,
+    );
+  } finally {
+    db.close();
+  }
 });
