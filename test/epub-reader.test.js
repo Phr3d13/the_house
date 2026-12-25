@@ -100,12 +100,12 @@ test('EPUB reader exposes spine-ordered chapter titles and Unicode-safe offsets'
   const second = publication.chapters[1];
   assert.equal(
     sliceEpubText(publication.text, first.start_offset, first.end_offset - first.start_offset).text,
-    'Orbit & Stars\nHello 🚀 world — safe.\nEnd of chapter.',
+    'Orbit & Stars\n\nHello 🚀 world — safe.\n\nEnd of chapter.',
   );
   assert.equal(second.start_offset, first.end_offset + 2);
   assert.equal(
     sliceEpubText(publication.text, second.start_offset, second.end_offset - second.start_offset).text,
-    'Second chapter\nMore words.',
+    'Second chapter\n\nMore words.',
   );
   assert.equal(publication.total_characters, [...publication.text].length);
   assert.equal(publication.chapters[0].index, 1);
