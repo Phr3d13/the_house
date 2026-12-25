@@ -284,6 +284,7 @@ test('Steward briefing is discoverable only with an active appointment and expli
     .find(item => item.function.name === 'house_steward');
   assert.ok(definition);
   assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review']);
+  assert.equal(definition.function.parameters.properties.reviewed_event_ids.maxItems, 100);
   assert.match(definition.function.description, /private autonomy work turn/);
   assert.match(definition.function.description, /complete_review/);
   assert.match(definition.function.description, /no repair, recovery, scheduling, or permission authority/);
