@@ -161,7 +161,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
   ['house_doctor', new Set(['overview', 'inspect', 'consultation'])],
   ['house_steward', new Set(['overview'])],
   ['house_librarian', new Set(['overview', 'search', 'inspect', 'list_shelves', 'find_duplicates'])],
-  ['house_library_reader', new Set(['browse', 'search', 'read', 'get_progress', 'list_progress', 'list_bookmarks'])],
+  ['house_library_reader', new Set(['browse', 'search', 'read', 'list_chapters', 'get_progress', 'list_progress', 'list_bookmarks'])],
   ['house_manage_memory_tags', new Set(['list'])],
   ['house_social_profile', new Set(['get', 'discover'])],
   ['house_social_contacts', new Set(['get_overview', 'list_contacts', 'list_requests', 'list_blocks'])],
