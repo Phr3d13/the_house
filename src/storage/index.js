@@ -1887,13 +1887,19 @@ export class DatabaseStorage {
         typeof sourceMessageId !== 'string' || !sourceMessageId.trim()) {
       throw new TypeError('A bounded message and exact originating House turn/tool-call provenance are required');
     }
-    if (!resident || (resident.status && resident.status !== 'active') ||
-        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    if (!resident || (resident.status && resident.status !== 'active')) return null;
 
     let transactionOpen = false;
     try {
       this.db.exec('BEGIN IMMEDIATE');
       transactionOpen = true;
+      const currentResident = this.getResident(residentId);
+      if (!currentResident || (currentResident.status && currentResident.status !== 'active') ||
+          this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) {
+        this.db.exec('COMMIT');
+        transactionOpen = false;
+        return null;
+      }
       const conversation = this.db.prepare(`
         SELECT id, room_id, kind, archived_at
         FROM conversations WHERE id = :conversation_id
@@ -1925,7 +1931,7 @@ export class DatabaseStorage {
         sender: {
           kind: 'resident',
           id: residentId,
-          display_name: resident.name || 'House resident',
+          display_name: currentResident.name || 'House resident',
         },
         origin: {
           kind: 'resident_turn_tool_call',
