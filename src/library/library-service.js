@@ -332,12 +332,6 @@ export class LibraryService {
     if (this.activeConversions.has(itemId)) return this.activeConversions.get(itemId);
 
     const pending = (async () => {
-      const toolStatus = await this.getConversionToolStatus({ refresh: true });
-      if (!toolStatus.available) {
-        throw Object.assign(new Error('Calibre ebook-convert is not available on the House host'), {
-          code: 'LIBRARY_CONVERTER_UNAVAILABLE',
-        });
-      }
       try {
         const sourceBytes = await this.#readVerifiedSourceBytes(
           source, item, MAX_MOBI_CONVERSION_INPUT_BYTES,
