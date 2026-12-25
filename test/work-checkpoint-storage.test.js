@@ -563,6 +563,11 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
   // Rewind resident discussion and follow schemas before earlier migration fixtures.
+  const stewardDoctorConsultationMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.63.0'
+  );
+  storage.db.exec(stewardDoctorConsultationMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.63.0');
   const stewardFollowThroughMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.62.0'
   );
