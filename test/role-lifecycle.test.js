@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.59.0');
+  assert.equal(SCHEMA_VERSION, '1.60.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -62,6 +62,16 @@ test('schema 1.53 creates durable role, office, appointment, and audit records',
   assert.match(migration.up, /CREATE TABLE house_role_offices/);
   assert.match(migration.up, /CREATE TABLE house_role_assignments/);
   assert.match(migration.up, /CREATE TABLE house_role_events/);
+});
+
+test('schema 1.60 adds append-only role-owned Steward decision records', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.60.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_decisions/);
+  assert.match(migration.up, /UNIQUE\(role_id, originating_turn_id, originating_call_id\)/);
+  assert.match(migration.up, /verification_status TEXT NOT NULL DEFAULT 'not_started'/);
+  assert.match(migration.up, /FOREIGN KEY \(role_id\) REFERENCES house_roles\(id\)/);
 });
 
 test('role lifecycle provisions a stable office and restores independent membership on appointment end', async t => {
@@ -492,6 +502,136 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 1,
     'duplicate completion is idempotent');
 
+  const decisionArgs = {
+    action: 'record_decision',
+    role_id: role.id,
+    issue_id: 'health:storage',
+    issue_revision: 2,
+    source_event_ids: [openedEvent.event_id, updatedEvent.event_id],
+    decision: 'maintain_safe_hold',
+    rationale: 'Storage remains below the configured threshold and the canonical review has no safe in-House way to create physical capacity.',
+    authority_basis: 'The Steward may preserve safe containment and continue investigation, but this role grant does not authorize destructive storage operations.',
+    planned_action: 'Maintain restricted optional-work admission and revisit after a fresh host-health assessment.',
+  };
+  const decisionProvenance = {
+    agency_cycle: true,
+    conversation_id: autonomy.id,
+    house_native_runtime: true,
+    turn_id: 'steward-decision-turn-1',
+    call_id: 'steward-decision-call-1',
+  };
+  const uncertainDecisionCall = {
+    capability: 'house_steward',
+    call_id: decisionProvenance.call_id,
+    arguments: decisionArgs,
+    status: 'uncertain',
+  };
+  const decisionRecoveryContext = {
+    storage: server.storage,
+    turn: { id: decisionProvenance.turn_id, resident_id: steward.id },
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(uncertainDecisionCall, null, decisionRecoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED,
+    'the absence of the unique role/turn/call receipt proves no decision committed',
+  );
+
+  const eventCursorBeforeDecision = server.storage.getHouseRuntimeEventBounds().latest_cursor;
+  const recordedDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    decisionArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    decisionProvenance,
+  );
+  assert.equal(recordedDecision.success, true);
+  assert.equal(recordedDecision.data.duplicate, false);
+  assert.equal(recordedDecision.data.decision, 'maintain_safe_hold');
+  assert.equal(recordedDecision.data.verification_status, 'not_started',
+    'the resident cannot claim that an action was verified');
+  assert.equal(recordedDecision.data.verification_summary, null);
+  assert.equal(recordedDecision.data.created_by_resident_id, steward.id);
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(uncertainDecisionCall, null, decisionRecoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
+    'the exact role-owned receipt proves a response-lost decision committed',
+  );
+  assert.equal(server.storage.getHouseRuntimeEventBounds().latest_cursor, eventCursorBeforeDecision,
+    'recording a decision must not manufacture or duplicate a canonical incident event');
+
+  const duplicateDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    decisionArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    decisionProvenance,
+  );
+  assert.equal(duplicateDecision.success, true);
+  assert.equal(duplicateDecision.data.duplicate, true);
+  assert.equal(duplicateDecision.data.id, recordedDecision.data.id);
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1);
+
+  const conflictingDuplicate = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { ...decisionArgs, planned_action: 'Perform a different action under the same original tool-call identity.' },
+    createResidentPrincipal(steward.id),
+    null,
+    decisionProvenance,
+  );
+  assert.equal(conflictingDuplicate.success, false);
+  assert.equal(conflictingDuplicate.not_executed, true);
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
+    'one originating call cannot be reused for a different decision');
+
+  const overviewAfterDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(overviewAfterDecision.success, true);
+  assert.equal(overviewAfterDecision.data.decisions.length, 1);
+  assert.equal(overviewAfterDecision.data.decisions[0].id, recordedDecision.data.id);
+  assert.equal(overviewAfterDecision.data.decisions[0].verification_status, 'not_started');
+  assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
+    'role decision history does not expose the private identity of its author');
+
+  const unreviewedIssueEvent = {
+    ...updatedEvent,
+    event_id: 'steward-briefing:issue-updated-after-review',
+    type: 'house.issue.updated',
+    timestamp: '2026-12-25T12:30:00.000Z',
+    data: {
+      issue: {
+        ...updatedEvent.data.issue,
+        summary: 'A newer issue revision has not yet been reviewed.',
+        revision: 3,
+      },
+    },
+  };
+  server.storage.appendHouseRuntimeEvent(unreviewedIssueEvent);
+  const staleDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      ...decisionArgs,
+      issue_revision: 3,
+      source_event_ids: [openedEvent.event_id, updatedEvent.event_id, unreviewedIssueEvent.event_id],
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    { ...decisionProvenance, turn_id: 'steward-decision-turn-2', call_id: 'steward-decision-call-2' },
+  );
+  assert.equal(staleDecision.success, false);
+  assert.equal(staleDecision.not_executed, true);
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
+    'a newer transition beyond the review checkpoint cannot receive a decision');
+
   const shared = server.storage.createConversation({
     resident_id: steward.id,
     kind: 'chat',
@@ -538,6 +678,16 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(unappointedResult.success, false);
   assert.equal(unappointedResult.not_executed, true);
+
+  await server.storage.close();
+  await server.storage.initialize();
+  assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
+    'role decision history survives a House database restart');
+  const replacement = createResident(server, 'Replacement Steward for Decision History');
+  server.storage.endCurrentRoleAssignment(role.id, 'house-owner', 'decision-history-handoff');
+  server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
+  assert.equal(server.storage.listRoleStewardDecisions(role.id)[0].id, recordedDecision.data.id,
+    'the new role holder inherits the role record without inheriting the old resident identity');
 });
 
 test('Steward review checkpoint is durable, monotonic, and compare-and-swap guarded', async t => {
