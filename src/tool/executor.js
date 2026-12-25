@@ -1593,6 +1593,28 @@ export class ToolExecutor {
             const priorDecision = this.storage.getRoleStewardDecisionByInvocation(
               role.id, provenance.turn_id, provenance.call_id,
             );
+            if (args.decision === 'request_doctor_review') {
+              if (typeof args.doctor_role_id !== 'string' || !args.doctor_role_id.trim() ||
+                  typeof args.consultation_question !== 'string' ||
+                  !args.consultation_question.trim() || args.consultation_question.length > 1200) {
+                throw new Error('request_doctor_review requires an exact Doctor role ID and a bounded consultation question');
+              }
+              const doctorRole = this.storage.getRole?.(args.doctor_role_id);
+              const doctorResidentId = doctorRole?.current_assignment?.resident_id;
+              if (!doctorRole || doctorRole.status !== 'active' ||
+                  !DOCTOR_ROLE_SLUGS.has(doctorRole.slug) ||
+                  !doctorResidentId || doctorResidentId === residentId ||
+                  !getCurrentDoctorRole(this.storage, doctorRole.id, doctorResidentId)) {
+                throw new Error('Doctor consultation requires a separate active Doctor appointment and explicit house_doctor grant');
+              }
+              if (typeof this.storage.recordRoleStewardDoctorConsultation !== 'function' ||
+                  typeof this.storage.getRoleStewardDoctorConsultationByInvocation !== 'function' ||
+                  typeof this.workStack?.enqueue !== 'function') {
+                throw new Error('Durable Doctor consultation dispatch is unavailable');
+              }
+            } else if (args.doctor_role_id !== undefined || args.consultation_question !== undefined) {
+              throw new Error('Doctor role and consultation question are valid only for request_doctor_review');
+            }
             if (!priorDecision) {
               snapshot = this.issueManager?.getSnapshot?.();
               if (!snapshot || snapshot.journal_available !== true ||
@@ -1609,8 +1631,9 @@ export class ToolExecutor {
             }
           });
           beginEffect();
+          let savedDecision;
           try {
-            const savedDecision = this.storage.recordRoleStewardDecision(role.id, residentId, {
+            savedDecision = this.storage.recordRoleStewardDecision(role.id, residentId, {
               issue_id: args.issue_id,
               issue_revision: args.issue_revision,
               source_event_ids: args.source_event_ids,
@@ -1621,15 +1644,48 @@ export class ToolExecutor {
               turn_id: provenance.turn_id,
               call_id: provenance.call_id,
             });
-            data = {
-              ...projectDecision(savedDecision),
-              duplicate: savedDecision.duplicate === true,
-            };
           } catch (error) {
             // The storage transaction either commits the whole institutional
             // decision or proves it did not. No action is dispatched here.
             throw markNotExecuted(error);
           }
+
+          let dispatch = null;
+          if (args.decision === 'request_doctor_review') {
+            let consultation;
+            try {
+              consultation = this.storage.recordRoleStewardDoctorConsultation(role.id, residentId, {
+                decision_id: savedDecision.id,
+                doctor_role_id: args.doctor_role_id,
+                question: args.consultation_question,
+                turn_id: provenance.turn_id,
+                call_id: provenance.call_id,
+              });
+            } catch (error) {
+              throw new Error(`The Steward decision is durable, but House could not create its Doctor consultation packet: ${error.message}. Retry this exact turn/call; House will reuse the saved decision.`);
+            }
+            try {
+              dispatch = await enqueueDoctorConsultationWork({
+                storage: this.storage,
+                workStack: this.workStack,
+                consultation,
+              });
+            } catch (error) {
+              dispatch = {
+                status: 'retry_required',
+                work_item_id: `doctor-consultation:${consultation.id}`,
+                error: String(error?.message || error).slice(0, 500),
+              };
+            }
+          }
+
+          data = {
+            ...projectDecision(savedDecision),
+            duplicate: savedDecision.duplicate === true,
+            ...(dispatch ? {
+              doctor_consultation_dispatch: dispatch,
+            } : {}),
+          };
           if (data.duplicate !== true) {
             recordActivity('decision', 'recorded', 'Steward recorded an evidence-linked operational decision', {
               role_id: role.id,
@@ -1638,8 +1694,38 @@ export class ToolExecutor {
               issue_revision: data.issue_revision,
               decision: data.decision,
               verification_status: data.verification_status,
+              doctor_consultation_id: data.doctor_consultation?.id || null,
+              doctor_consultation_dispatch: dispatch?.status || null,
             });
           }
+        } else if (args.action === 'dispatch_doctor_consultation') {
+          validateBeforeExecution(() => {
+            if (typeof args.consultation_id !== 'string' || !args.consultation_id.trim() ||
+                typeof this.storage.getRoleStewardDoctorConsultation !== 'function' ||
+                typeof this.storage.getRoleStewardDoctorConsultationByDecision !== 'function' ||
+                typeof this.workStack?.enqueue !== 'function') {
+              throw new Error('An exact durable Steward Doctor consultation ID and dispatch support are required');
+            }
+          });
+          beginEffect();
+          const consultation = this.storage.getRoleStewardDoctorConsultation(args.consultation_id, role.id);
+          if (!consultation) {
+            throw markNotExecuted(new Error('Doctor consultation not found for this Steward role'));
+          }
+          const dispatch = await enqueueDoctorConsultationWork({
+            storage: this.storage,
+            workStack: this.workStack,
+            consultation,
+          });
+          data = {
+            consultation_id: consultation.id,
+            doctor_role_id: consultation.doctor_role_id,
+            dispatch_status: dispatch.status,
+            work_item_id: dispatch.work_item_id,
+            duplicate: dispatch.duplicate === true,
+            packet_contents_in_queue: false,
+          };
+        }
         } else if (args.action === 'execute_follow_through') {
           let priorReceipt = null;
           let decision = null;
