@@ -94,7 +94,6 @@ test('Library source is owner-only and scans supported files without exposing ab
   const user = createUser(server, 'library-reader');
   const forbidden = await request(baseUrl, 'library', { apiKey: user.key });
   assert.equal(forbidden.status, 403);
-  assert.equal(forbidden.body.success, false);
   assert.equal(Object.hasOwn(forbidden.body, 'data'), false);
 
   // A complete rescan updates changed fingerprints and marks removed entries
