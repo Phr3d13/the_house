@@ -721,10 +721,10 @@ test('Steward briefing reads only the House issue summary from its own private a
     { agency_cycle: true, conversation_id: autonomy.id },
   );
   assert.equal(refreshedOverview.success, true);
-  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'failed');
+  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'inconclusive');
   assert.deepEqual(
     refreshedOverview.data.decisions[0].verification_history.map(item => item.status),
-    ['failed', 'verified'],
+    ['inconclusive', 'failed', 'verified'],
   );
   assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
     'role decision history does not expose the private identity of its author');
