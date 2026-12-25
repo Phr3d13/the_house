@@ -562,7 +562,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the current resident-invitation schema before the conversation lifecycle migration.
+  // Rewind resident discussion and follow schemas before earlier migration fixtures.
+  const residentRoomDiscussionMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.58.0'
+  );
+  storage.db.exec(residentRoomDiscussionMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.58.0');
   const roomConversationFollowMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.57.0'
   );
@@ -1098,7 +1103,12 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the current resident-invitation schema before the conversation lifecycle migration.
+  // Rewind resident discussion and follow schemas before earlier migration fixtures.
+  const residentRoomDiscussionMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.58.0'
+  );
+  storage.db.exec(residentRoomDiscussionMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.58.0');
   const roomConversationFollowMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.57.0'
   );
