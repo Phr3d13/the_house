@@ -111,7 +111,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     function updateSummonsBadge() {
         if (!badgeHost) return;
-        const count = summons.filter(item => item.status === "open").length;
+        const count = Number(stewardshipData?.summons?.counts?.open ?? summons.filter(item => item.status === "open").length);
         badgeHost.hidden = count < 1;
         badgeHost.textContent = count > 99 ? "99+" : String(count);
         badgeHost.setAttribute("aria-label", count + " open owner request" + (count === 1 ? "" : "s"));
@@ -164,8 +164,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const metricValues = [
             ["Active issues", operational.active_issue_count ?? "—"],
             ["Need your attention", operational.owner_action_required_count ?? "—"],
-            ["Open requests", summons.filter(item => item.status === "open").length],
-            ["Acknowledged", summons.filter(item => item.status === "acknowledged").length],
+            ["Open requests", stewardshipData?.summons?.counts?.open ?? summons.filter(item => item.status === "open").length],
+            ["Acknowledged", stewardshipData?.summons?.counts?.acknowledged ?? summons.filter(item => item.status === "acknowledged").length],
         ];
         for (const [label, value] of metricValues) {
             const metric = node("div", "owner-admin-metric");
