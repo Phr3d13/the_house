@@ -229,6 +229,50 @@ function hasCurrentStewardAssignment(storage, residentId) {
 
 const DOCTOR_ROLE_SLUGS = new Set(['doctor', 'house-doctor']);
 
+const LIBRARIAN_ROLE_SLUGS = new Set(['librarian', 'house-librarian']);
+
+function getCurrentLibrarianRole(storage, residentId) {
+  if (typeof storage?.listRoles !== 'function') return null;
+  try {
+    return storage.listRoles().find(role =>
+      role?.status === 'active' &&
+      LIBRARIAN_ROLE_SLUGS.has(role.slug) &&
+      role.current_assignment?.resident_id === residentId &&
+      storage.getResident?.(residentId)?.status === 'active'
+    ) || null;
+  } catch {
+    return null;
+  }
+}
+
+function hasCurrentLibrarianAssignment(storage, residentId) {
+  return Boolean(getCurrentLibrarianRole(storage, residentId));
+}
+
+function isPrivateLibrarianOfficeConversation(storage, residentId, conversationId, role) {
+  const roomId = role?.office?.room_id;
+  if (typeof roomId !== 'string' || !roomId.trim() ||
+      typeof conversationId !== 'string' || !conversationId.trim()) return false;
+  try {
+    const room = storage.getRoom?.(roomId) || role.office?.room;
+    const conversation = storage.getConversation?.(conversationId);
+    const membership = storage.getRoomMemberForActor?.(roomId, 'resident', residentId);
+    return Boolean(
+      room?.id === roomId &&
+      room.type === 'private' &&
+      room.owner_kind === 'role' &&
+      room.owner_id === role.id &&
+      conversation?.resident_id === residentId &&
+      conversation.room_id === roomId &&
+      membership &&
+      storage.isResidentAuthorizedForConversation?.(residentId, conversationId) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+
 function getCurrentDoctorRole(storage, doctorRoleId, residentId) {
   const role = typeof storage?.getRole === 'function' ? storage.getRole(doctorRoleId) : null;
   if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
@@ -725,6 +769,25 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_librarian') {
+      const role = getCurrentLibrarianRole(this.storage, resident.id);
+      if (!role || this.storage.isResidentCapabilityEnabled?.(resident.id, capability) !== true) {
+        return {
+          success: false,
+          error: 'House Librarian actions require an active Librarian appointment and a separate owner-granted house_librarian capability.',
+          not_executed: true,
+        };
+      }
+      if (!isPrivateLibrarianOfficeConversation(
+        this.storage, resident.id, provenance.conversation_id, role,
+      )) {
+        return {
+          success: false,
+          error: 'House Librarian actions are available only in the appointed Librarian role’s private office.',
+          not_executed: true,
+        };
+      }
+    }
     if (capability === 'house_steward') {
       if (!hasCurrentStewardAssignment(this.storage, resident.id)) {
         return {
@@ -3713,8 +3776,11 @@ export class ToolExecutor {
         data = [
           ...RESIDENT_CAPABILITIES.map(registeredCapability => {
             const enabled = this.storage.isResidentCapabilityEnabled(residentId, registeredCapability);
-            const roleRequirementMet = registeredCapability !== 'house_steward' ||
-              hasCurrentStewardAssignment(this.storage, residentId);
+            const roleRequirementMet = registeredCapability === 'house_steward'
+              ? hasCurrentStewardAssignment(this.storage, residentId)
+              : registeredCapability === 'house_librarian'
+                ? hasCurrentLibrarianAssignment(this.storage, residentId)
+                : true;
             const exposed = roleRequirementMet && (suppliedCapabilities
               ? suppliedCapabilities.has(registeredCapability)
               : enabled && (registeredCapability !== 'house_dream' ||
@@ -5141,7 +5207,8 @@ export class ToolExecutor {
     return tools.filter(tool =>
       typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
       this.storage.isResidentCapabilityEnabled(residentId, tool.name) &&
-      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId))
+      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId)) &&
+      (tool.name !== 'house_librarian' || hasCurrentLibrarianAssignment(this.storage, residentId))
     );
   }
 
