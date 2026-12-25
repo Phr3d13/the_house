@@ -6662,7 +6662,7 @@ export class DatabaseStorage {
 
       const needsOwner = issue.owner_action_required === true &&
         issue.status === 'owner_action_required' &&
-        typeof issue.owner_action === 'string' && issue.owner_action.trim();
+        typeof issue.owner_action === 'string' && issue.owner_action.trim().length > 0;
       const occurredAt = typeof event.occurred_at === 'string' ? event.occurred_at
         : typeof event.timestamp === 'string' ? event.timestamp : null;
       let summonId = existing?.id || null;
