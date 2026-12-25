@@ -1475,6 +1475,31 @@ export class DatabaseStorage {
               typeof item.title !== 'string' || !item.title.trim() || item.title.length > 500) {
             throw new TypeError('Library catalog item is invalid');
           }
+          const metadataLimits = {
+            creator: 500,
+            language: 64,
+            series: 500,
+            description: 12000,
+          };
+          for (const [field, limit] of Object.entries(metadataLimits)) {
+            const value = item[field] ?? null;
+            if (value !== null && (typeof value !== 'string' || value.length > limit)) {
+              throw new TypeError(`Library ${field} metadata is invalid`);
+            }
+          }
+          const identifiers = item.identifiers ?? [];
+          if (!Array.isArray(identifiers) || identifiers.length > 20 ||
+              identifiers.some(value => typeof value !== 'string' || !value.trim() || value.length > 300)) {
+            throw new TypeError('Library identifiers are invalid');
+          }
+          const metadataOrigin = item.metadata_origin ?? 'filename';
+          const metadataProvenance = item.metadata_provenance ?? {};
+          if (!['filename', 'embedded', 'owner'].includes(metadataOrigin) ||
+              !metadataProvenance || typeof metadataProvenance !== 'object' ||
+              Array.isArray(metadataProvenance) ||
+              JSON.stringify(metadataProvenance).length > 4000) {
+            throw new TypeError('Library metadata provenance is invalid');
+          }
           const existing = this.db.prepare(
             'SELECT id, source_fingerprint, metadata_origin FROM house_library_items WHERE source_root = :source_root AND source_relative_path = :relative_path',
           ).get({ ':source_root': sourceRoot, ':relative_path': relativePath });
@@ -1483,12 +1508,14 @@ export class DatabaseStorage {
             this.db.prepare(`
               INSERT INTO house_library_items (
                 id, source_root, source_relative_path, source_fingerprint, format,
-                size_bytes, source_modified_at, title, metadata_origin,
+                size_bytes, source_modified_at, title, creator, language, series,
+                description, identifiers_json, metadata_origin, metadata_provenance_json,
                 availability, conversion_status, last_seen_scan_id,
                 first_seen_at, last_seen_at, updated_at
               ) VALUES (
                 :id, :source_root, :relative_path, :fingerprint, :format,
-                :size_bytes, :modified_at, :title, 'filename',
+                :size_bytes, :modified_at, :title, :creator, :language, :series,
+                :description, :identifiers_json, :metadata_origin, :metadata_provenance,
                 'present', :conversion_status, :scan_id,
                 CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
               )
@@ -1501,6 +1528,13 @@ export class DatabaseStorage {
               ':size_bytes': item.size_bytes,
               ':modified_at': item.modified_at,
               ':title': item.title,
+              ':creator': item.creator ?? null,
+              ':language': item.language ?? null,
+              ':series': item.series ?? null,
+              ':description': item.description ?? null,
+              ':identifiers_json': JSON.stringify(identifiers),
+              ':metadata_origin': metadataOrigin,
+              ':metadata_provenance': JSON.stringify(metadataProvenance),
               ':conversion_status': conversionStatus,
               ':scan_id': id,
             });
@@ -1515,6 +1549,13 @@ export class DatabaseStorage {
               size_bytes = :size_bytes,
               source_modified_at = :modified_at,
               title = CASE WHEN metadata_origin = 'owner' THEN title ELSE :title END,
+              creator = CASE WHEN metadata_origin = 'owner' THEN creator ELSE :creator END,
+              language = CASE WHEN metadata_origin = 'owner' THEN language ELSE :language END,
+              series = CASE WHEN metadata_origin = 'owner' THEN series ELSE :series END,
+              description = CASE WHEN metadata_origin = 'owner' THEN description ELSE :description END,
+              identifiers_json = CASE WHEN metadata_origin = 'owner' THEN identifiers_json ELSE :identifiers_json END,
+              metadata_origin = CASE WHEN metadata_origin = 'owner' THEN metadata_origin ELSE :metadata_origin END,
+              metadata_provenance_json = CASE WHEN metadata_origin = 'owner' THEN metadata_provenance_json ELSE :metadata_provenance END,
               availability = 'present',
               conversion_status = CASE WHEN :changed = 1 THEN :conversion_status ELSE conversion_status END,
               last_seen_scan_id = :scan_id,
@@ -1528,6 +1569,13 @@ export class DatabaseStorage {
             ':size_bytes': item.size_bytes,
             ':modified_at': item.modified_at,
             ':title': item.title,
+            ':creator': item.creator ?? null,
+            ':language': item.language ?? null,
+            ':series': item.series ?? null,
+            ':description': item.description ?? null,
+            ':identifiers_json': JSON.stringify(identifiers),
+            ':metadata_origin': metadataOrigin,
+            ':metadata_provenance': JSON.stringify(metadataProvenance),
             ':changed': changed ? 1 : 0,
             ':conversion_status': conversionStatus,
             ':scan_id': id,
