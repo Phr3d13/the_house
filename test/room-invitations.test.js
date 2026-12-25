@@ -1091,6 +1091,7 @@ test('room conversation invitations require room membership and the invited resi
   assert.ok(event, 'the invitation event is durably journaled');
   const eventPayload = JSON.parse(event.payload);
   assert.equal(eventPayload.data.invitation_id, invitation.invitation_id);
+  assert.equal(eventPayload.data.conversation_id, conversation.id);
   assert.equal(eventPayload.data.target.id, invited.id);
   assert.equal(JSON.stringify(eventPayload).includes('Must not be copied'), false);
   assert.doesNotMatch(JSON.stringify(eventPayload), /PRIVATE_INVITEE_PROMPT|PRIVATE_INVITEE_STATE/);
