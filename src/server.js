@@ -3608,6 +3608,7 @@ export class HouseServer {
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./owner-admin-pages.js"', 'from "./owner-admin-pages.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./product-navigation.js"', `from "./product-navigation.js?v=${await getUiClientVersion()}"`);
         return {
