@@ -329,7 +329,7 @@ test('resident room host capability manages only its own canonical room and keep
     { action: 'remove_member', member_kind: 'resident', member_id: host.id }, hostPrincipal,
   );
   assert.equal(cannotRemoveOwner.success, false);
-  assert.equal(cannotRemoveOwner.data?.code, 'ROOM_OWNER_CANNOT_LEAVE');
+  assert.match(cannotRemoveOwner.error, /room owner cannot be removed/i);
 
   const events = await server.toolExecutor.executeResidentCapability(
     host.id, capability, { action: 'list_membership_events' }, hostPrincipal,
