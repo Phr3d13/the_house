@@ -6735,9 +6735,10 @@ export class DatabaseStorage {
           });
           eventType = reopening ? 'reopened' : 'updated';
         }
-      } else if (existing && ['open', 'acknowledged'].includes(existing.status)) {
-        const nextStatus = issue.status === 'resolved' || eventRow.event_type === 'house.issue.resolved'
-          ? 'resolved' : 'withdrawn';
+      } else if (existing) {
+        const issueResolved = issue.status === 'resolved' || eventRow.event_type === 'house.issue.resolved';
+        const nextStatus = issueResolved ? 'resolved'
+          : ['open', 'acknowledged'].includes(existing.status) ? 'withdrawn' : existing.status;
         this.db.prepare(`
           UPDATE house_owner_summons
           SET issue_revision = :issue_revision,
@@ -6751,7 +6752,7 @@ export class DatabaseStorage {
           ':source_event_cursor': cursor, ':status': nextStatus, ':updated_at': occurredAt,
         });
         summonId = existing.id;
-        eventType = nextStatus;
+        eventType = nextStatus !== existing.status ? nextStatus : null;
       }
 
       if (summonId && eventType) {
