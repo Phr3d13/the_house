@@ -2894,8 +2894,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_owner_summons_status_recent;
       DROP TABLE IF EXISTS house_owner_summons;
     `,
-  },,
-
+  },
   {
     version: '1.65.0',
     transactional: true,
