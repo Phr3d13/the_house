@@ -1964,9 +1964,10 @@ export class DatabaseStorage {
         if (!sameCall) {
           throw new Error('This room contribution ID is already used by a different message or originating tool call');
         }
+        const message = this.getConversationMessage(id);
         this.db.exec('COMMIT');
         transactionOpen = false;
-        return { created: false, message: this.getConversationMessage(id) };
+        return { created: false, message };
       }
 
       // New writes must originate from the resident's current executing turn.
@@ -1989,9 +1990,10 @@ export class DatabaseStorage {
       });
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversationId });
+      const message = this.getConversationMessage(id);
       this.db.exec('COMMIT');
       transactionOpen = false;
-      return { created: true, message: this.getConversationMessage(id) };
+      return { created: true, message };
     } catch (error) {
       if (transactionOpen) this.db.exec('ROLLBACK');
       throw error;
