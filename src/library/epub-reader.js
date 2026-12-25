@@ -479,14 +479,14 @@ function extractDocumentText(xml) {
       const tag = localName(name);
       const hidden = Object.hasOwn(attributes, 'hidden') ||
         String(attributes['aria-hidden'] || '').toLowerCase() === 'true' ||
-        /(?:^|;)\\s*(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden)/i.test(attributes.style || '');
+        /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attributes.style || '');
       if (suppressedDepth > 0 || blocked.has(tag) || hidden) {
         suppressedDepth += 1;
         return;
       }
       if (tag === 'body') bodySeen = true;
       if (bodySeen && !headingTag && /^h[1-6]$/.test(tag)) headingTag = tag;
-      if (bodySeen && (blockElements.has(tag) || tag === 'br')) output.push('\\n');
+      if (bodySeen && (blockElements.has(tag) || tag === 'br')) output.push('\n');
     },
     end(name) {
       const tag = localName(name);
@@ -495,7 +495,7 @@ function extractDocumentText(xml) {
         return;
       }
       if (headingTag === tag) headingTag = null;
-      if (bodySeen && blockElements.has(tag)) output.push('\\n');
+      if (bodySeen && blockElements.has(tag)) output.push('\n');
     },
     text(value) {
       if (suppressedDepth === 0 && bodySeen) {
@@ -506,14 +506,14 @@ function extractDocumentText(xml) {
   });
   if (!bodySeen) fail('EPUB content document has no body element');
   const text = output.join('')
-    .replace(/\\r\\n?/g, '\\n')
-    .replace(/[ \\t\\f\\v]+/g, ' ')
-    .replace(/ *\\n */g, '\\n')
-    .replace(/\\n{3,}/g, '\\n\\n')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
   return {
     text,
-    title: headingParts.join('').replace(/\\s+/g, ' ').trim(),
+    title: headingParts.join('').replace(/\s+/g, ' ').trim(),
   };
 }
 
@@ -634,7 +634,7 @@ export function extractEpubPublication(buffer) {
     });
     offset += document.length + (index + 1 < documents.length ? 2 : 0);
   }
-  const text = documents.map(document => document.text).join('\\n\\n');
+  const text = documents.map(document => document.text).join('\n\n');
   return {
     text,
     chapters,
