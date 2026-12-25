@@ -563,6 +563,11 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
   // Rewind resident discussion and follow schemas before earlier migration fixtures.
+  const stewardVerificationMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.61.0'
+  );
+  storage.db.exec(stewardVerificationMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.61.0');
   const stewardDecisionMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.60.0'
   );
@@ -1115,6 +1120,11 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
 
   // Rewind the newest role-owned review checkpoint before replaying the
   // historical migration chain below.
+  const stewardVerificationMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.61.0'
+  );
+  storage.db.exec(stewardVerificationMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.61.0');
   const stewardDecisionMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.60.0'
   );

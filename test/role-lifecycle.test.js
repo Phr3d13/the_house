@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.60.0');
+  assert.equal(SCHEMA_VERSION, '1.61.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -72,6 +72,16 @@ test('schema 1.60 adds append-only role-owned Steward decision records', () => {
   assert.match(migration.up, /UNIQUE\(role_id, originating_turn_id, originating_call_id\)/);
   assert.match(migration.up, /verification_status TEXT NOT NULL DEFAULT 'not_started'/);
   assert.match(migration.up, /FOREIGN KEY \(role_id\) REFERENCES house_roles\(id\)/);
+});
+
+test('schema 1.61 stores immutable canonical Steward verification observations', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.61.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_decision_verifications/);
+  assert.match(migration.up, /UNIQUE\(decision_id, event_id\)/);
+  assert.match(migration.up, /house_role_steward_verifications_no_update/);
+  assert.match(migration.up, /house_role_steward_verifications_no_delete/);
 });
 
 test('role lifecycle provisions a stable office and restores independent membership on appointment end', async t => {
@@ -615,6 +625,107 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(overviewAfterDecision.data.decisions.length, 1);
   assert.equal(overviewAfterDecision.data.decisions[0].id, recordedDecision.data.id);
   assert.equal(overviewAfterDecision.data.decisions[0].verification_status, 'not_started');
+  assert.deepEqual(overviewAfterDecision.data.decisions[0].verification_history, []);
+
+  const resolvedEvent = {
+    ...updatedEvent,
+    event_id: 'steward-briefing:issue-resolved-after-decision',
+    type: 'house.issue.resolved',
+    timestamp: '2026-12-25T12:15:00.000Z',
+    data: {
+      issue: {
+        ...updatedEvent.data.issue,
+        status: 'resolved',
+        observed_status: 'healthy',
+        owner_action_required: false,
+        owner_action: null,
+        resolved_at: '2026-12-25T12:15:00.000Z',
+        revision: 3,
+      },
+    },
+  };
+  await server.eventBus.publish(resolvedEvent);
+  const verifiedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  assert.equal(verifiedDecision.verification_status, 'verified');
+  assert.deepEqual(verifiedDecision.verification_event_ids, [resolvedEvent.event_id]);
+  const verificationHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
+  assert.equal(verificationHistory.length, 1);
+  assert.equal(verificationHistory[0].status, 'verified');
+  assert.equal(verificationHistory[0].event_id, resolvedEvent.event_id);
+  assert.match(verificationHistory[0].summary, /not execution of the planned action/);
+
+  const regressedEvent = {
+    ...resolvedEvent,
+    event_id: 'steward-briefing:issue-regressed-after-resolution',
+    type: 'house.issue.updated',
+    timestamp: '2026-12-25T12:20:00.000Z',
+    data: {
+      issue: {
+        ...resolvedEvent.data.issue,
+        status: 'owner_action_required',
+        observed_status: 'degraded',
+        owner_action_required: true,
+        owner_action: 'Storage capacity remains constrained.',
+        revision: 4,
+      },
+    },
+  };
+  await server.eventBus.publish(regressedEvent);
+  const regressedDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  assert.equal(regressedDecision.verification_status, 'failed',
+    'a later active issue transition invalidates the currently verified outcome');
+  const regressedHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
+  assert.deepEqual(regressedHistory.map(item => item.status), ['failed', 'verified']);
+  assert.deepEqual(regressedDecision.verification_event_ids, [regressedEvent.event_id]);
+
+  const unknownEvent = {
+    ...regressedEvent,
+    event_id: 'steward-briefing:issue-telemetry-unknown',
+    timestamp: '2026-12-25T12:25:00.000Z',
+    data: {
+      issue: {
+        ...regressedEvent.data.issue,
+        last_observed_status: 'unknown',
+        revision: 5,
+      },
+    },
+  };
+  await server.eventBus.publish(unknownEvent);
+  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  assert.equal(inconclusiveDecision.verification_status, 'inconclusive',
+    'missing telemetry cannot preserve a stale outcome verdict');
+  assert.equal(
+    server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id)[0].observed_status,
+    'unknown',
+  );
+  const inconclusiveHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
+  assert.deepEqual(inconclusiveHistory.map(item => item.status), ['inconclusive', 'failed', 'verified']);
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_decision_verifications SET summary = ? WHERE id = ?',
+    ).run('resident-edited verification', verificationHistory[0].id),
+    /append-only/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_decision_verifications WHERE id = ?',
+    ).run(verificationHistory[0].id),
+    /append-only/,
+  );
+  const refreshedOverview = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    { action: 'overview' },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(refreshedOverview.success, true);
+  assert.equal(refreshedOverview.data.decisions[0].verification_status, 'inconclusive');
+  assert.deepEqual(
+    refreshedOverview.data.decisions[0].verification_history.map(item => item.status),
+    ['inconclusive', 'failed', 'verified'],
+  );
   assert.equal(JSON.stringify(overviewAfterDecision.data.decisions).includes(steward.id), false,
     'role decision history does not expose the private identity of its author');
 
@@ -627,7 +738,9 @@ test('Steward briefing reads only the House issue summary from its own private a
       issue: {
         ...updatedEvent.data.issue,
         summary: 'A newer issue revision has not yet been reviewed.',
-        revision: 3,
+        status: 'owner_action_required',
+        observed_status: 'degraded',
+        revision: 6,
       },
     },
   };
@@ -636,7 +749,7 @@ test('Steward briefing reads only the House issue summary from its own private a
   server.issueManager.getSnapshot = () => ({
     ...previousIssueSnapshot,
     issues: previousIssueSnapshot.issues.map(issue => issue.issue_id === 'health:storage'
-      ? { ...issue, revision: 3, summary: 'A newer issue revision has not yet been reviewed.' }
+      ? { ...issue, revision: 6, summary: 'A newer issue revision has not yet been reviewed.' }
       : issue),
   });
   const staleDecision = await server.toolExecutor.executeResidentCapability(
@@ -644,8 +757,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       ...decisionArgs,
-      issue_revision: 3,
-      source_event_ids: [openedEvent.event_id, updatedEvent.event_id, unreviewedIssueEvent.event_id],
+      issue_revision: 6,
+      source_event_ids: [openedEvent.event_id, updatedEvent.event_id, resolvedEvent.event_id, regressedEvent.event_id, unknownEvent.event_id, unreviewedIssueEvent.event_id],
     },
     createResidentPrincipal(steward.id),
     null,

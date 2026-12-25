@@ -1270,6 +1270,18 @@ export class ToolExecutor {
           verification_status: decision.verification_status,
           verification_summary: decision.verification_summary,
           verification_event_ids: [...decision.verification_event_ids],
+          verification_history: (this.storage.listRoleStewardDecisionVerifications?.(decision.id, { limit: 10 }) || [])
+            .map(verification => ({
+              id: verification.id,
+              status: verification.status,
+              summary: verification.summary,
+              event_id: verification.event_id,
+              event_cursor: verification.event_cursor,
+              issue_revision: verification.issue_revision,
+              issue_status: verification.issue_status,
+              observed_status: verification.observed_status,
+              created_at: verification.created_at,
+            })),
           created_at: decision.created_at,
         });
 
