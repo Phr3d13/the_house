@@ -1365,6 +1365,7 @@ export class HouseServer {
               (path === 'rooms' && ['GET', 'POST'].includes(req.method)) ||
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
+              /^rooms\/[^/]+\/conversations$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
               /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
@@ -4901,6 +4902,27 @@ export class HouseServer {
         if (match && method === 'GET') {
           const result = this.api.listRoomMembershipEvents(match[1], principal, query);
           return { statusCode: result.success ? 200 : 404, body: result };
+        }
+      }
+
+      // Room conversation discovery and creation. Each POST starts a new
+      // stream; room access never substitutes for accepted thread membership.
+      {
+        const match = path.match(/^rooms\/([^/]+)\/conversations$/);
+        if (match && method === 'GET') {
+          const result = this.api.listRoomConversations(match[1], principal, query);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+        if (match && method === 'POST') {
+          if (principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, error: 'A human room member must create this conversation' } };
+          }
+          const result = this.api.createUserConversation(principal.subjectId, {
+            ...(body || {}),
+            room_id: match[1],
+          });
+          const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
+          return { statusCode, body: result };
         }
       }
 
