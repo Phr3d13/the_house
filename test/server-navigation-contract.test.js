@@ -8,6 +8,7 @@ import {
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const controller = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
+const ownerAdminPages = await readFile(new URL("../src/ui/owner-admin-pages.js", import.meta.url), "utf8");
 
 test("built-in WebUI markup contains every destination declared by its navigation model", () => {
     for (const category of SERVER_NAVIGATION_CATEGORIES) {
@@ -311,4 +312,31 @@ test("built-in WebUI keeps the chat composer pinned while only message history s
     assert.ok(shellStyles.includes("::-webkit-scrollbar-thumb"));
     assert.ok(shellStyles.includes("scrollbar-color:"));
     assert.ok(controller.includes("new ResizeObserver(updateComposerOffset)"));
+});
+
+test("owner Stewardship and Roles & Offices are wired into the built-in Admin menu", () => {
+    for (const [buttonId, modalId] of [
+        ["ownerStewardshipBtn", "ownerStewardshipModal"],
+        ["rolesOfficesBtn", "rolesOfficesModal"],
+    ]) {
+        assert.ok(html.includes('id="' + buttonId + '"'), "missing owner admin destination " + buttonId);
+        assert.ok(html.includes('id="' + modalId + '"'), "missing owner admin view " + modalId);
+        assert.ok(controller.includes("mountOwnerAdminPages"));
+    }
+
+    assert.ok(html.includes('id="ownerStewardshipBadge"'),
+        "Stewardship exposes a small count for outstanding owner requests");
+    assert.ok(ownerAdminPages.includes("/owner/stewardship/digest"));
+    assert.ok(ownerAdminPages.includes("/owner/summons?status=all&limit=100"));
+    assert.ok(ownerAdminPages.includes("/acknowledge"));
+    assert.ok(ownerAdminPages.includes("/resolve"));
+    assert.ok(ownerAdminPages.includes("decision_needed"));
+    assert.ok(ownerAdminPages.includes("owner_reason"));
+    assert.ok(ownerAdminPages.includes("safe_state"));
+
+    assert.ok(ownerAdminPages.includes("/roles?include_retired=true"));
+    assert.ok(ownerAdminPages.includes("/assignments/current/end"));
+    assert.ok(ownerAdminPages.includes("house_steward"));
+    assert.ok(ownerAdminPages.includes("house_doctor"));
+    assert.ok(ownerAdminPages.includes("Role charter and appointment history"));
 });

@@ -91,6 +91,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/social-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/navigation-model.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/owner-admin-pages.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'),
@@ -3579,6 +3580,20 @@ export class HouseServer {
       }
     }
 
+    if (method === 'GET' && pathname === '/src/ui/owner-admin-pages.js') {
+      try {
+        const ownerAdminModule = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/owner-admin-pages.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: ownerAdminModule,
+        };
+      } catch (error) {
+        console.error('Failed to serve owner administration module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load owner administration module' } };
+      }
+    }
+
     if (method === 'GET' && pathname === '/src/ui/client.js') {
       try {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
@@ -3592,6 +3607,7 @@ export class HouseServer {
           .replace('from "./social-workspace.js"', 'from "./social-workspace.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./owner-admin-pages.js"', 'from "./owner-admin-pages.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./product-navigation.js"', `from "./product-navigation.js?v=${await getUiClientVersion()}"`);
         return {

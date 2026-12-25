@@ -1,0 +1,851 @@
+/**
+ * Owner-facing Stewardship and Roles & Offices pages for the built-in House
+ * administration menu. House APIs remain the authorization and state authority.
+ */
+
+const byId = id => document.getElementById(id);
+
+function node(tag, className = "", text = "") {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== "") element.textContent = String(text);
+    return element;
+}
+
+function button(label, className, onClick, attributes = {}) {
+    const element = node("button", className, label);
+    element.type = "button";
+    for (const [key, value] of Object.entries(attributes)) {
+        if (value !== undefined && value !== null) element.setAttribute(key, String(value));
+    }
+    element.addEventListener("click", onClick);
+    return element;
+}
+
+function formatDate(value) {
+    if (!value) return "Not recorded";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    }).format(date);
+}
+
+function titleCase(value) {
+    return String(value || "unknown")
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, character => character.toUpperCase());
+}
+
+function badge(label, state = "neutral") {
+    const item = node("span", "owner-admin-badge");
+    item.dataset.state = state;
+    item.textContent = label;
+    return item;
+}
+
+function detailRow(label, value) {
+    const row = node("div", "owner-admin-detail-row");
+    row.append(node("span", "owner-admin-detail-label", label));
+    row.append(node("span", "owner-admin-detail-value", value || "Not available"));
+    return row;
+}
+
+function emptyState(title, description) {
+    const panel = node("div", "owner-admin-empty-state");
+    panel.append(node("h3", "", title), node("p", "", description));
+    return panel;
+}
+
+function statusState(value) {
+    const status = String(value || "").toLowerCase();
+    if (["open", "owner_action_required", "degraded", "high", "critical"].includes(status)) return "attention";
+    if (["acknowledged", "warning", "in_progress", "pending"].includes(status)) return "pending";
+    if (["resolved", "healthy", "completed", "success", "active", "enabled"].includes(status)) return "good";
+    if (["withdrawn", "retired", "disabled", "declined", "failed", "unavailable"].includes(status)) return "muted";
+    return "neutral";
+}
+
+export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
+    const stewardshipRoot = byId("ownerStewardshipModal");
+    const rolesRoot = byId("rolesOfficesModal");
+    const stewardshipButton = byId("ownerStewardshipBtn");
+    const rolesButton = byId("rolesOfficesBtn");
+    const badgeHost = byId("ownerStewardshipBadge");
+    const stewardshipHost = stewardshipRoot?.querySelector("[data-owner-admin-content]");
+    const rolesHost = rolesRoot?.querySelector("[data-owner-admin-content]");
+
+    if (!stewardshipRoot || !rolesRoot || !stewardshipHost || !rolesHost) {
+        return Object.freeze({ setAccessRole() {}, refresh() {} });
+    }
+
+    async function api(path, options = {}) {
+        const response = await request(apiBaseUrl + path, {
+            cache: "no-store",
+            ...options,
+            headers: {
+                ...(options.headers || {}),
+                ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) {
+            throw new Error(result.error || ("House returned HTTP " + response.status));
+        }
+        return result.data;
+    }
+
+    function isOwner() {
+        return getAccessRole() === "owner";
+    }
+
+    // ---------------------------- Stewardship ----------------------------
+
+    let stewardshipData = null;
+    let summons = [];
+    let activeStewardshipView = "overview";
+    let requestFilter = "open";
+    let stewardshipLoading = false;
+    let stewardshipLoadRevision = 0;
+
+    function updateSummonsBadge() {
+        if (!badgeHost) return;
+        const count = Number(stewardshipData?.summons?.counts?.open ?? summons.filter(item => item.status === "open").length);
+        badgeHost.hidden = count < 1;
+        badgeHost.textContent = count > 99 ? "99+" : String(count);
+        badgeHost.setAttribute("aria-label", count + " open owner request" + (count === 1 ? "" : "s"));
+    }
+
+    function makeStewardshipHeader() {
+        const header = node("header", "modal-header owner-admin-page-header");
+        const copy = node("div");
+        copy.append(
+            node("p", "owner-admin-eyebrow", "Operations"),
+            node("h2", "", "Stewardship"),
+            node("p", "owner-admin-intro", "A clear view of what House has handled and whether it needs an owner decision.")
+        );
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button("Refresh", "btn btn-secondary", () => void loadStewardship()));
+        actions.append(button("×", "close-btn", () => stewardshipRoot.classList.add("hidden"), {
+            "aria-label": "Close Stewardship",
+        }));
+        header.append(copy, actions);
+        return header;
+    }
+
+    function makeStewardshipTabs() {
+        const tabs = node("div", "owner-admin-tabs");
+        tabs.setAttribute("role", "tablist");
+        tabs.setAttribute("aria-label", "Stewardship sections");
+        const entries = [
+            ["overview", "Overview"],
+            ["requests", "Owner Requests"],
+            ["activity", "Activity"],
+        ];
+        for (const [id, label] of entries) {
+            const selected = id === activeStewardshipView;
+            const tab = button(label, "owner-admin-tab", () => {
+                activeStewardshipView = id;
+                renderStewardship();
+                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+            }, { role: "tab", "aria-selected": selected, tabindex: selected ? "0" : "-1" });
+            tab.classList.toggle("is-active", selected);
+            tab.addEventListener("keydown", event => {
+                const currentIndex = entries.findIndex(entry => entry[0] === id);
+                let nextIndex = currentIndex;
+                if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % entries.length;
+                else if (event.key === "ArrowLeft") nextIndex = (currentIndex + entries.length - 1) % entries.length;
+                else if (event.key === "Home") nextIndex = 0;
+                else if (event.key === "End") nextIndex = entries.length - 1;
+                else return;
+                event.preventDefault();
+                activeStewardshipView = entries[nextIndex][0];
+                renderStewardship();
+                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+            });
+            tabs.append(tab);
+        }
+        return tabs;
+    }
+
+    function operationalOverview() {
+        const operational = stewardshipData?.operational || {};
+        const section = node("section", "owner-admin-section");
+        const heading = node("div", "owner-admin-section-heading");
+        heading.append(
+            node("h3", "", "House operations"),
+            badge(titleCase(operational.status || "unavailable"), statusState(operational.status))
+        );
+        section.append(heading);
+        const metrics = node("div", "owner-admin-metric-grid");
+        const metricValues = [
+            ["Active issues", operational.active_issue_count ?? "—"],
+            ["Need your attention", operational.owner_action_required_count ?? "—"],
+            ["Open requests", stewardshipData?.summons?.counts?.open ?? summons.filter(item => item.status === "open").length],
+            ["Acknowledged", stewardshipData?.summons?.counts?.acknowledged ?? summons.filter(item => item.status === "acknowledged").length],
+        ];
+        for (const [label, value] of metricValues) {
+            const metric = node("div", "owner-admin-metric");
+            metric.append(node("span", "owner-admin-metric-label", label), node("strong", "owner-admin-metric-value", value));
+            metrics.append(metric);
+        }
+        section.append(metrics);
+        const meta = node("p", "owner-admin-muted");
+        const assessment = operational.latest_assessment_at
+            ? "Latest operational assessment: " + formatDate(operational.latest_assessment_at) + ". "
+            : "No operational assessment timestamp is available. ";
+        const completeness = operational.history_complete === true
+            ? "The issue history is complete."
+            : "House cannot currently confirm that the full issue history is available.";
+        meta.textContent = assessment + completeness;
+        section.append(meta);
+        return section;
+    }
+
+    function stewardshipRoleOverview() {
+        const role = stewardshipData?.stewardship?.role;
+        const section = node("section", "owner-admin-section");
+        section.append(node("h3", "", "Steward appointment"));
+        if (!role) {
+            section.append(emptyState(
+                "No Steward role is configured",
+                "Create or appoint the House Steward in People & Memory → Roles & Offices."
+            ));
+            return section;
+        }
+        const card = node("div", "owner-admin-summary-card");
+        const identity = node("div", "owner-admin-summary-heading");
+        identity.append(
+            node("strong", "", role.name || "House Steward"),
+            badge(role.holder_name ? "Appointed" : "No appointment", role.holder_name ? "good" : "pending")
+        );
+        card.append(identity);
+        card.append(node("p", "owner-admin-muted", role.holder_name
+            ? "Current holder: " + role.holder_name
+            : "No resident currently holds this role."));
+        section.append(card);
+        return section;
+    }
+
+    function recentOwnerRequests() {
+        const section = node("section", "owner-admin-section");
+        const heading = node("div", "owner-admin-section-heading");
+        heading.append(node("h3", "", "Needs your attention"));
+        heading.append(button("View all requests", "owner-admin-text-button", () => {
+            activeStewardshipView = "requests";
+            requestFilter = "open";
+            renderStewardship();
+        }));
+        section.append(heading);
+        const open = summons.filter(item => item.status === "open").slice(0, 3);
+        if (!open.length) {
+            section.append(emptyState(
+                "Nothing needs you right now",
+                "House has no open owner requests. Routine operational work stays with the Steward and House safeguards."
+            ));
+            return section;
+        }
+        for (const item of open) section.append(renderSummonCard(item, true));
+        return section;
+    }
+
+    function renderOverview() {
+        const content = node("div", "owner-admin-page-body");
+        content.append(operationalOverview(), stewardshipRoleOverview(), recentOwnerRequests());
+        return content;
+    }
+
+    function renderRequestCard(item) {
+        const card = renderSummonCard(item, false);
+        const details = node("details", "owner-admin-request-history");
+        const summary = node("summary", "", "View request history");
+        const history = node("div", "owner-admin-history-content");
+        summary.addEventListener("click", () => {
+            if (details.dataset.loaded === "true" || details.dataset.loading === "true") return;
+            details.dataset.loading = "true";
+            history.textContent = "Loading request history…";
+            void api("/owner/summons/" + encodeURIComponent(item.id))
+                .then(data => {
+                    history.replaceChildren();
+                    for (const event of data.events || []) {
+                        const row = node("div", "owner-admin-history-row");
+                        row.append(
+                            badge(titleCase(event.event_type), statusState(event.event_type)),
+                            node("span", "", formatDate(event.created_at)),
+                            node("p", "", event.event_data?.resolution_note || event.event_data?.reason || event.event_data?.note || "")
+                        );
+                        history.append(row);
+                    }
+                    if (!history.childElementCount) history.textContent = "No lifecycle events were returned.";
+                    details.dataset.loaded = "true";
+                })
+                .catch(error => {
+                    history.textContent = "History unavailable: " + error.message;
+                    details.dataset.loading = "";
+                });
+        });
+        details.append(summary, history);
+        card.append(details);
+        return card;
+    }
+
+    function renderSummonCard(item, compact) {
+        const card = node("article", "owner-admin-request-card");
+        card.dataset.status = item.status || "unknown";
+        const top = node("div", "owner-admin-request-top");
+        const title = node("h4", "", item.title || item.issue_id || "House owner request");
+        top.append(title, badge(titleCase(item.status), statusState(item.status)));
+        card.append(top);
+        const metadata = node("p", "owner-admin-request-meta",
+            [item.subsystem, item.severity, item.issue_revision ? "Revision " + item.issue_revision : null]
+                .filter(Boolean).map(titleCase).join(" · "));
+        card.append(metadata);
+        if (item.owner_reason) card.append(node("p", "owner-admin-request-summary", item.owner_reason));
+        if (item.safe_state) {
+            const safe = node("div", "owner-admin-safe-state");
+            safe.append(node("strong", "", "What House is keeping safe"), node("p", "", item.safe_state));
+            card.append(safe);
+        }
+        const explanation = item.decision_needed;
+        if (explanation) {
+            const action = node("div", "owner-admin-decision-needed");
+            action.append(node("strong", "", "What House needs from you"), node("p", "", explanation));
+            card.append(action);
+        }
+        const timestamps = node("p", "owner-admin-muted owner-admin-timestamp");
+        timestamps.textContent = "Episode began " + formatDate(item.episode_started_at || item.created_at) +
+            " · Updated " + formatDate(item.updated_at || item.created_at);
+        card.append(timestamps);
+        if (!compact && ["open", "acknowledged"].includes(item.status)) {
+            const actions = node("div", "owner-admin-card-actions");
+            if (item.status === "open") {
+                actions.append(button("Acknowledge", "btn btn-secondary", async event => {
+                    const actionButton = event.currentTarget;
+                    actionButton.disabled = true;
+                    try {
+                        await api("/owner/summons/" + encodeURIComponent(item.id) + "/acknowledge", { method: "POST", body: "{}" });
+                        await loadStewardship();
+                    } catch (error) {
+                        actionButton.disabled = false;
+                        setStewardshipStatus("Could not acknowledge request: " + error.message, "error");
+                    }
+                }));
+            }
+            actions.append(button("Resolve", "btn btn-primary", () => showResolveForm(item, card)));
+            card.append(actions);
+        }
+        return card;
+    }
+
+    function showResolveForm(item, card) {
+        if (card.querySelector(".owner-admin-resolve-form")) return;
+        const form = node("form", "owner-admin-resolve-form");
+        const label = node("label", "", "Resolution note");
+        const note = node("textarea", "form-input");
+        note.maxLength = 1000;
+        note.required = true;
+        note.rows = 3;
+        note.placeholder = "Record what you decided or what outside action was completed…";
+        label.append(note);
+        const actions = node("div", "owner-admin-card-actions");
+        const submit = node("button", "btn btn-primary", "Record resolution");
+        submit.type = "submit";
+        const cancel = button("Cancel", "btn btn-secondary", () => form.remove());
+        actions.append(submit, cancel);
+        form.append(label, actions);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            const resolutionNote = note.value.trim();
+            if (!resolutionNote) {
+                note.focus();
+                return;
+            }
+            submit.disabled = true;
+            try {
+                await api("/owner/summons/" + encodeURIComponent(item.id) + "/resolve", {
+                    method: "POST",
+                    body: JSON.stringify({ resolution_note: resolutionNote }),
+                });
+                await loadStewardship();
+            } catch (error) {
+                submit.disabled = false;
+                setStewardshipStatus("Could not record resolution: " + error.message, "error");
+            }
+        });
+        card.append(form);
+        note.focus();
+    }
+
+    function renderRequests() {
+        const content = node("div", "owner-admin-page-body");
+        const toolbar = node("div", "owner-admin-filter-toolbar");
+        toolbar.append(node("label", "", "Show"));
+        const select = node("select", "form-input");
+        select.setAttribute("aria-label", "Filter owner requests");
+        for (const [value, label] of [
+            ["open", "Open"],
+            ["acknowledged", "Acknowledged"],
+            ["resolved", "Resolved"],
+            ["withdrawn", "Withdrawn"],
+            ["all", "All requests"],
+        ]) {
+            const option = node("option", "", label);
+            option.value = value;
+            select.append(option);
+        }
+        select.value = requestFilter;
+        select.addEventListener("change", () => {
+            requestFilter = select.value;
+            renderStewardship();
+        });
+        toolbar.append(select);
+        content.append(toolbar);
+        const filtered = summons.filter(item => requestFilter === "all" || item.status === requestFilter);
+        if (!filtered.length) {
+            const messages = {
+                open: "There are no open owner requests.",
+                acknowledged: "There are no acknowledged requests waiting for follow-up.",
+                resolved: "No resolved requests are in the available history.",
+                withdrawn: "No withdrawn requests are in the available history.",
+                all: "No owner requests have been recorded.",
+            };
+            content.append(emptyState("No requests in this view", messages[requestFilter]));
+            return content;
+        }
+        for (const item of filtered) content.append(renderRequestCard(item));
+        return content;
+    }
+
+    function renderActivity() {
+        const content = node("div", "owner-admin-page-body");
+        const items = [];
+        for (const decision of stewardshipData?.stewardship?.decisions || []) {
+            items.push({
+                kind: "decision",
+                at: decision.created_at,
+                title: titleCase(decision.decision),
+                summary: decision.verification_summary || decision.rationale || decision.planned_action || "Steward decision recorded.",
+                status: decision.verification_status,
+                issue: decision.issue_id,
+            });
+        }
+        for (const item of stewardshipData?.stewardship?.follow_through || []) {
+            items.push({
+                kind: "follow-through",
+                at: item.created_at,
+                title: "Bounded follow-through",
+                summary: titleCase(item.runbook_id) + " · " + titleCase(item.execution?.status || "recorded"),
+                status: item.execution?.status,
+                issue: item.issue_id,
+            });
+        }
+        for (const item of stewardshipData?.operational?.recently_resolved || []) {
+            items.push({
+                kind: "issue",
+                at: item.resolved_at || item.last_seen_at,
+                title: item.title || "Operational issue resolved",
+                summary: item.summary || "House recorded this issue as resolved.",
+                status: "resolved",
+                issue: item.issue_id,
+            });
+        }
+        items.sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime());
+        if (!items.length) {
+            content.append(emptyState(
+                "No Steward activity yet",
+                "Decisions, verified follow-through, and recently resolved operational issues will appear here."
+            ));
+            return content;
+        }
+        const list = node("div", "owner-admin-activity-list");
+        for (const item of items.slice(0, 40)) {
+            const row = node("article", "owner-admin-activity-row");
+            const header = node("div", "owner-admin-section-heading");
+            header.append(node("strong", "", item.title), badge(titleCase(item.status || item.kind), statusState(item.status)));
+            row.append(header);
+            row.append(node("p", "", item.summary));
+            row.append(node("p", "owner-admin-muted", (item.issue ? item.issue + " · " : "") + formatDate(item.at)));
+            list.append(row);
+        }
+        content.append(list);
+        return content;
+    }
+
+    let stewardshipStatus = null;
+
+    function setStewardshipStatus(message, state = "info") {
+        if (!stewardshipStatus) return;
+        stewardshipStatus.textContent = message;
+        stewardshipStatus.dataset.state = state;
+    }
+
+    function renderStewardship() {
+        stewardshipHost.replaceChildren();
+        const page = node("div", "owner-admin-page");
+        page.append(makeStewardshipHeader(), makeStewardshipTabs());
+        stewardshipStatus = node("p", "owner-admin-page-status");
+        stewardshipStatus.setAttribute("role", "status");
+        stewardshipStatus.setAttribute("aria-live", "polite");
+        page.append(stewardshipStatus);
+        if (!stewardshipData) {
+            page.append(emptyState("Stewardship is loading", "House is retrieving its current operational digest and owner requests."));
+        } else {
+            if (activeStewardshipView === "overview") page.append(renderOverview());
+            if (activeStewardshipView === "requests") page.append(renderRequests());
+            if (activeStewardshipView === "activity") page.append(renderActivity());
+        }
+        stewardshipHost.append(page);
+    }
+
+    async function loadStewardship() {
+        if (!isOwner() || stewardshipLoading) return;
+        const revision = ++stewardshipLoadRevision;
+        stewardshipLoading = true;
+        if (stewardshipStatus) setStewardshipStatus("Refreshing the stewardship digest…");
+        try {
+            const results = await Promise.all([
+                api("/owner/stewardship/digest"),
+                api("/owner/summons?status=all&limit=100"),
+            ]);
+            if (revision !== stewardshipLoadRevision || !isOwner()) return;
+            stewardshipData = results[0];
+            summons = Array.isArray(results[1]?.summons) ? results[1].summons : [];
+            updateSummonsBadge();
+            renderStewardship();
+            setStewardshipStatus("Updated " + formatDate(stewardshipData.generated_at) + ".");
+        } catch (error) {
+            if (revision !== stewardshipLoadRevision) return;
+            renderStewardship();
+            setStewardshipStatus("Stewardship is unavailable: " + error.message, "error");
+        } finally {
+            stewardshipLoading = false;
+        }
+    }
+
+    function openStewardship() {
+        if (!isOwner()) return;
+        stewardshipRoot.classList.remove("hidden");
+        activeStewardshipView = "overview";
+        renderStewardship();
+        void loadStewardship();
+    }
+
+    // ----------------------------- Roles & Offices -----------------------------
+
+    let roleRecords = [];
+    let activeResidents = [];
+    let residentRecords = [];
+    let roleLoadRevision = 0;
+    let rolesLoading = false;
+    let rolesStatus = null;
+
+    const recommendedRoles = [
+        {
+            slug: "house-steward",
+            name: "House Steward",
+            description: "Continuing operational stewardship for House.",
+            charter: "Own House operational review and decisions. Investigate House issues using bounded authorized evidence, keep routine recovery with House, record decisions, verify outcomes, and summon the owner only when a genuine owner decision or outside intervention is required.",
+        },
+        {
+            slug: "house-doctor",
+            name: "House Doctor",
+            description: "Independent confidential operational advice.",
+            charter: "Provide independent, confidential diagnosis and advice to the House Steward using only bounded consultation packets. Advice never grants authority to act, and the Doctor does not receive blanket access to resident-private context.",
+        },
+    ];
+
+    function capabilityForRole(role) {
+        if (/doctor/i.test(role.slug || "")) return "house_doctor";
+        if (/steward/i.test(role.slug || "")) return "house_steward";
+        return null;
+    }
+
+    function renderRolesHeader() {
+        const header = node("header", "modal-header owner-admin-page-header");
+        const copy = node("div");
+        copy.append(
+            node("p", "owner-admin-eyebrow", "People & Memory"),
+            node("h2", "", "Roles & Offices"),
+            node("p", "owner-admin-intro", "Manage continuing responsibilities and appointments without changing a resident’s identity or private records.")
+        );
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button("Refresh", "btn btn-secondary", () => void loadRoles()));
+        actions.append(button("×", "close-btn", () => rolesRoot.classList.add("hidden"), {
+            "aria-label": "Close Roles & Offices",
+        }));
+        header.append(copy, actions);
+        return header;
+    }
+
+    async function loadRoleDetails(role) {
+        const output = { role, assignments: [], assignmentsUnavailable: false, capability: null };
+        try {
+            output.assignments = await api("/roles/" + encodeURIComponent(role.id) + "/assignments?limit=100");
+        } catch {
+            output.assignmentsUnavailable = true;
+        }
+        const residentId = role.current_assignment?.resident_id;
+        const capability = capabilityForRole(role);
+        if (residentId && capability) {
+            try {
+                const entries = await api("/residents/" + encodeURIComponent(residentId) + "/capabilities");
+                output.capability = Array.isArray(entries)
+                    ? entries.find(item => item.capability === capability) || null
+                    : null;
+            } catch {
+                output.capability = null;
+            }
+        }
+        return output;
+    }
+
+    function makeRoleCard(detail) {
+        const role = detail.role;
+        const assignment = role.current_assignment;
+        const holder = assignment
+            ? residentRecords.find(resident => resident.id === assignment.resident_id)
+            : null;
+        const capabilityName = capabilityForRole(role);
+        const card = node("article", "owner-admin-role-card");
+        const heading = node("div", "owner-admin-role-card-heading");
+        const title = node("div");
+        title.append(node("h3", "", role.name || titleCase(role.slug)));
+        title.append(node("p", "owner-admin-muted", role.description || "Continuing House role"));
+        heading.append(title, badge(titleCase(role.status), statusState(role.status)));
+        card.append(heading);
+
+        const facts = node("div", "owner-admin-detail-grid");
+        facts.append(detailRow("Current holder", holder?.name || (assignment ? "Resident " + assignment.resident_id : "Unassigned")));
+        facts.append(detailRow("Appointment", assignment?.assigned_at ? "Since " + formatDate(assignment.assigned_at) : "No active appointment"));
+        facts.append(detailRow("Office", role.office?.room_id || role.office?.id || "Provisioning unavailable"));
+        facts.append(detailRow("Capability " + (capabilityName || ""), capabilityName
+            ? (detail.capability ? (detail.capability.enabled ? "Granted" : "Not granted") : (assignment ? "Could not verify" : "No holder"))
+            : "No role-specific capability"));
+        card.append(facts);
+
+        const charter = node("details", "owner-admin-role-charter");
+        charter.append(node("summary", "", "Role charter and appointment history"));
+        if (role.charter) charter.append(node("p", "", role.charter));
+        if (detail.assignmentsUnavailable) {
+            charter.append(node("p", "owner-admin-muted", "Appointment history is currently unavailable."));
+        } else if (Array.isArray(detail.assignments) && detail.assignments.length) {
+            const history = node("div", "owner-admin-assignment-history");
+            history.append(node("h4", "", "Appointments"));
+            for (const entry of detail.assignments) {
+                const resident = residentRecords.find(item => item.id === entry.resident_id);
+                const row = node("div", "owner-admin-assignment-row");
+                const name = resident?.name || "Resident " + entry.resident_id;
+                row.append(
+                    node("strong", "", name),
+                    node("span", "", entry.ended_at ? "Ended " + formatDate(entry.ended_at) : "Current"),
+                    node("span", "owner-admin-muted", "Appointed " + formatDate(entry.assigned_at))
+                );
+                if (entry.end_reason) row.append(node("p", "owner-admin-muted", entry.end_reason));
+                history.append(row);
+            }
+            charter.append(history);
+        } else {
+            charter.append(node("p", "owner-admin-muted", "No prior appointments recorded."));
+        }
+        card.append(charter);
+
+        if (role.status === "active") {
+            const controls = node("div", "owner-admin-role-controls");
+            if (assignment) {
+                controls.append(button("End appointment", "btn btn-secondary", async event => {
+                    if (!window.confirm("End the current " + (role.name || "role") + " appointment? The resident keeps their identity and private records.")) return;
+                    const actionButton = event.currentTarget;
+                    actionButton.disabled = true;
+                    try {
+                        await api("/roles/" + encodeURIComponent(role.id) + "/assignments/current/end", {
+                            method: "POST",
+                            body: "{}",
+                        });
+                        await loadRoles();
+                    } catch (error) {
+                        actionButton.disabled = false;
+                        setRoleStatus("Could not end appointment: " + error.message, "error");
+                    }
+                }));
+            } else {
+                const form = node("form", "owner-admin-appoint-form");
+                const label = node("label", "", "Appoint resident");
+                const select = node("select", "form-input");
+                select.required = true;
+                const placeholder = node("option", "", "Choose an active resident…");
+                placeholder.value = "";
+                select.append(placeholder);
+                for (const resident of activeResidents) {
+                    const option = node("option", "", resident.name || "Unnamed resident");
+                    option.value = resident.id;
+                    select.append(option);
+                }
+                label.append(select);
+                const appoint = node("button", "btn btn-primary", "Appoint");
+                appoint.type = "submit";
+                appoint.disabled = activeResidents.length === 0;
+                form.append(label, appoint);
+                form.addEventListener("submit", async event => {
+                    event.preventDefault();
+                    if (!select.value) return;
+                    appoint.disabled = true;
+                    try {
+                        await api("/roles/" + encodeURIComponent(role.id) + "/assignments", {
+                            method: "POST",
+                            body: JSON.stringify({ resident_id: select.value }),
+                        });
+                        await loadRoles();
+                    } catch (error) {
+                        appoint.disabled = false;
+                        setRoleStatus("Could not appoint resident: " + error.message, "error");
+                    }
+                });
+                controls.append(form);
+            }
+            card.append(controls);
+        }
+        return card;
+    }
+
+    function setRoleStatus(message, state = "info") {
+        if (!rolesStatus) return;
+        rolesStatus.textContent = message;
+        rolesStatus.dataset.state = state;
+    }
+
+    function renderRoles() {
+        rolesHost.replaceChildren();
+        const page = node("div", "owner-admin-page");
+        page.append(renderRolesHeader());
+        rolesStatus = node("p", "owner-admin-page-status");
+        rolesStatus.setAttribute("role", "status");
+        rolesStatus.setAttribute("aria-live", "polite");
+        page.append(rolesStatus);
+
+        const suggestions = node("section", "owner-admin-section");
+        suggestions.append(node("h3", "", "Standard operating roles"));
+        const missing = recommendedRoles.filter(item => !roleRecords.some(role => role.slug === item.slug));
+        if (missing.length) {
+            const prompt = node("p", "owner-admin-muted",
+                "Create the standard Steward and Doctor role records when you are ready to appoint residents. Creation does not grant resident capabilities.");
+            suggestions.append(prompt);
+            const buttons = node("div", "owner-admin-header-actions");
+            for (const item of missing) {
+                buttons.append(button("Create " + item.name, "btn btn-secondary", async event => {
+                    const actionButton = event.currentTarget;
+                    actionButton.disabled = true;
+                    try {
+                        await api("/roles", {
+                            method: "POST",
+                            body: JSON.stringify(item),
+                        });
+                        await loadRoles();
+                    } catch (error) {
+                        actionButton.disabled = false;
+                        setRoleStatus("Could not create role: " + error.message, "error");
+                    }
+                }));
+            }
+            suggestions.append(buttons);
+        } else {
+            suggestions.append(node("p", "owner-admin-muted", "Both standard roles are present."));
+        }
+        page.append(suggestions);
+
+        const section = node("section", "owner-admin-section");
+        section.append(node("h3", "", "House roles"));
+        if (!roleRecords.length) {
+            section.append(emptyState("No roles have been created", "Create the standard Steward and Doctor roles above to begin."));
+        } else {
+            const grid = node("div", "owner-admin-role-grid");
+            for (const role of roleRecords) {
+                const details = roleDetailCache.get(role.id) || { role, assignments: [], capability: null };
+                grid.append(makeRoleCard(details));
+            }
+            section.append(grid);
+        }
+        page.append(section);
+        rolesHost.append(page);
+    }
+
+    const roleDetailCache = new Map();
+
+    async function loadRoles() {
+        if (!isOwner() || rolesLoading) return;
+        const revision = ++roleLoadRevision;
+        rolesLoading = true;
+        try {
+            const [roles, firstResidentPage] = await Promise.all([
+                api("/roles?include_retired=true"),
+                api("/residents?page=1&perPage=200"),
+            ]);
+            if (revision !== roleLoadRevision || !isOwner()) return;
+            roleRecords = Array.isArray(roles) ? roles : [];
+            const firstPageResidents = Array.isArray(firstResidentPage?.data)
+                ? firstResidentPage.data
+                : (Array.isArray(firstResidentPage) ? firstResidentPage : []);
+            const totalResidentPages = Math.max(1, Number(firstResidentPage?.pagination?.total_pages) || 1);
+            const additionalPages = await Promise.all(
+                Array.from({ length: totalResidentPages - 1 }, (_, index) =>
+                    api("/residents?page=" + (index + 2) + "&perPage=200")
+                )
+            );
+            const residentList = [...firstPageResidents];
+            for (const page of additionalPages) {
+                const pageResidents = Array.isArray(page?.data) ? page.data : (Array.isArray(page) ? page : []);
+                residentList.push(...pageResidents);
+            }
+            residentRecords = residentList.filter(resident => resident && resident.id);
+            activeResidents = residentRecords.filter(resident =>
+                !resident.status || resident.status === "active"
+            );
+            const details = await Promise.all(roleRecords.map(loadRoleDetails));
+            if (revision !== roleLoadRevision || !isOwner()) return;
+            roleDetailCache.clear();
+            for (const item of details) roleDetailCache.set(item.role.id, item);
+            renderRoles();
+            setRoleStatus("Loaded " + roleRecords.length + " role record" + (roleRecords.length === 1 ? "" : "s") + ".");
+        } catch (error) {
+            if (revision !== roleLoadRevision) return;
+            renderRoles();
+            setRoleStatus("Roles & Offices is unavailable: " + error.message, "error");
+        } finally {
+            rolesLoading = false;
+        }
+    }
+
+    function openRoles() {
+        if (!isOwner()) return;
+        rolesRoot.classList.remove("hidden");
+        rolesHost.replaceChildren(emptyState(
+            "Loading roles and appointments…",
+            "House is retrieving role holders, capability grants, office references, and appointment history."
+        ));
+        void loadRoles();
+    }
+
+    stewardshipButton?.addEventListener("click", openStewardship);
+    rolesButton?.addEventListener("click", openRoles);
+
+    function setAccessRole(role) {
+        if (role !== "owner") {
+            stewardshipLoadRevision += 1;
+            roleLoadRevision += 1;
+            if (badgeHost) badgeHost.hidden = true;
+            return;
+        }
+        // Populate the small request count as soon as the owner session is
+        // established, without requiring the owner to open Stewardship first.
+        void loadStewardship();
+    }
+
+    stewardshipHost.append(emptyState("Stewardship", "Open this page to load the current owner digest."));
+    rolesHost.append(emptyState("Roles & Offices", "Open this page to load House roles and appointments."));
+
+    return Object.freeze({
+        setAccessRole,
+        refresh: loadStewardship,
+        refreshRoles: loadRoles,
+    });
+}
