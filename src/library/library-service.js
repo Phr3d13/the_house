@@ -663,6 +663,20 @@ export class LibraryService {
         await this.#ensureCoverCacheDirectory();
         const cached = await this.#readCoverCache(item.cover_cache_key, cachedMatch[2]);
         if (cached) {
+          if (convertedMobi) {
+            await this.#readVerifiedSourceBytes(source, item, MAX_MOBI_CONVERSION_INPUT_BYTES);
+          } else {
+            await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+          }
+          const configuredSource = this.storage.getLibrarySource();
+          const current = this.storage.getLibraryItem(source.root_path, itemId);
+          if (!configuredSource || configuredSource.root_path !== source.root_path ||
+              !current || current.availability !== 'present' ||
+              current.source_fingerprint !== item.source_fingerprint) {
+            throw Object.assign(new Error('The Library source changed while retrieving its cached cover'), {
+              code: 'LIBRARY_SOURCE_CHANGED',
+            });
+          }
           return {
             bytes: cached,
             mime_type: cachedMatch[3] === 'jpg' ? 'image/jpeg' : 'image/png',
