@@ -1367,6 +1367,7 @@ export class HouseServer {
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/conversations$/.test(path) && ['GET', 'POST'].includes(req.method) ||
               /^rooms\/[^/]+\/conversations\/[^/]+$/.test(path) && req.method === 'PATCH' ||
+              /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/conversations\/[^/]+\/(archive|restore)$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/primary-conversation$/.test(path) && req.method === 'PUT' ||
               /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
@@ -4926,6 +4927,13 @@ export class HouseServer {
           });
           const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
           return { statusCode, body: result };
+        }
+        const eventMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)\/events$/);
+        if (eventMatch && method === 'GET') {
+          const result = this.api.listRoomConversationEvents(
+            eventMatch[1], eventMatch[2], principal, query,
+          );
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
         const updateMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)$/);
         if (updateMatch && method === 'PATCH') {

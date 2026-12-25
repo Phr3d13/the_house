@@ -815,6 +815,10 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + carolRoomInvitation.id + '/accept', {
     method: 'POST', headers: carolHeaders,
   })).status, 200);
+  server.storage.db.prepare(`
+    UPDATE house_room_members SET role = 'admin'
+    WHERE room_id = ? AND member_kind = 'user' AND member_id = ?
+  `).run(room.id, carol.user.id);
 
   const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
   const createdMain = await fetch(conversationsUrl, {
@@ -944,6 +948,34 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.equal(restoredConversationData.title, 'House announcements');
   assert.equal(restoredConversationData.is_primary, false,
     'restoring a conversation does not steal primary status from an existing active stream');
+
+  const auditUrl = conversationUrl + '/events';
+  const participantAuditResponse = await fetch(auditUrl, { headers: aliceHeaders });
+  assert.equal(participantAuditResponse.status, 200);
+  const participantAudit = (await participantAuditResponse.json()).data;
+  assert.deepEqual(participantAudit.map(event => event.event_type), ['restored', 'archived', 'renamed']);
+  assert.equal(participantAudit.every(event => event.titles_redacted === false), true);
+  const renameEvent = participantAudit.find(event => event.event_type === 'renamed');
+  assert.equal(renameEvent.previous_title, 'Main discussion');
+  assert.equal(renameEvent.title, 'House announcements');
+
+  const managerAuditResponse = await fetch(auditUrl, { headers: carolHeaders });
+  assert.equal(managerAuditResponse.status, 200,
+    'an authorized room manager can inspect operational events without becoming a conversation participant');
+  const managerAudit = (await managerAuditResponse.json()).data;
+  assert.equal(managerAudit.length, 3);
+  assert.equal(managerAudit.every(event => event.titles_redacted === true), true);
+  assert.equal(managerAudit.every(event => event.previous_title === null && event.title === null), true,
+    'room management does not reveal a private conversation title history');
+
+  const pagedAudit = await (await fetch(auditUrl + '?limit=1&offset=0', { headers: aliceHeaders })).json();
+  assert.equal(pagedAudit.data.length, 1);
+  assert.equal(pagedAudit.data[0].event_type, 'restored');
+
+  assert.equal((await fetch(auditUrl, { headers: bobHeaders })).status, 404,
+    'room membership alone does not grant access to a conversation lifecycle journal');
+  assert.equal((await fetch(auditUrl, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } })).status, 404,
+    'owner governance does not grant private-room lifecycle access');
 
   const events = server.storage.db.prepare(`
     SELECT event_type, actor_kind, actor_id, previous_title, title

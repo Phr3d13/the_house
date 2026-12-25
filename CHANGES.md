@@ -1,3 +1,9 @@
+## 2026-12-24 - Room conversation lifecycle audit reads
+
+- Exposed the existing rename/archive/restore journal through a paginated, conversation-scoped read endpoint.
+- Accepted participants can inspect display-title history; nonparticipant room managers receive operational events with titles redacted.
+- Preserved not-found behavior for actors who cannot access the conversation and kept the event query bounded to the exact room/conversation pair.
+
 ## 2026-12-24 - Room conversation lifecycle
 
 - Added schema 1.55.0 with optional room-conversation display titles, archive metadata, and an actor-attributed lifecycle event journal.
