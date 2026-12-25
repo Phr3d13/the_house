@@ -205,6 +205,7 @@ export class LibraryService {
     }
     this.activeScan = null;
     this.activeConversions = new Map();
+    this.activeCoverReads = 0;
   }
 
   async #validateRoot(input) {
@@ -621,7 +622,21 @@ export class LibraryService {
     }
   }
 
-  async readCoverItem({ itemId } = {}) {
+  async readCoverItem(options = {}) {
+    if (this.activeScan) {
+      throw Object.assign(new Error('Wait for the active Library scan to finish before reading a cover'), {
+        code: 'LIBRARY_SCAN_IN_PROGRESS',
+      });
+    }
+    this.activeCoverReads += 1;
+    try {
+      return await this.#readCoverItem(options);
+    } finally {
+      this.activeCoverReads -= 1;
+    }
+  }
+
+  async #readCoverItem({ itemId } = {}) {
     if (typeof itemId !== 'string' || !itemId.trim() || itemId.length > 100) {
       throw new TypeError('A Library item ID is required to read its cover');
     }
@@ -982,6 +997,11 @@ export class LibraryService {
         code: 'LIBRARY_CONVERSION_IN_PROGRESS',
       });
     }
+    if (this.activeCoverReads > 0) {
+      throw Object.assign(new Error('Wait for active Library cover reads to finish before changing the Library source folder'), {
+        code: 'LIBRARY_COVER_READ_IN_PROGRESS',
+      });
+    }
     const canonicalRoot = await this.#validateRoot(requestedPath);
     this.#assertNoWorkspaceShareOverlap(canonicalRoot);
     return this.storage.setLibrarySource({
@@ -991,6 +1011,11 @@ export class LibraryService {
   }
 
   async scan() {
+    if (this.activeCoverReads > 0) {
+      throw Object.assign(new Error('Wait for active Library cover reads to finish before scanning the Library'), {
+        code: 'LIBRARY_COVER_READ_IN_PROGRESS',
+      });
+    }
     if (this.activeConversions.size > 0) {
       throw Object.assign(new Error('Wait for active MOBI conversions to finish before scanning the Library'), {
         code: 'LIBRARY_CONVERSION_IN_PROGRESS',
