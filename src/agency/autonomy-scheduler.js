@@ -567,6 +567,11 @@ export class AutonomyScheduler {
       return socialRequest.requestKind !== 'message' ||
         this.api.socialService?.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
     }
+    if (item?.type === 'room_conversation_invitation') {
+      return autonomyEnabled &&
+        this.#inspectRoomConversationInvitationWorkItem(residentId, item) !== null &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
+    }
     if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
       // Doctor work is sensitive operational authority. Re-check the explicit
       // grant at dispatch time so revocation leaves pages pending.
@@ -972,6 +977,135 @@ export class AutonomyScheduler {
     return { requestKind, capability, event, recipient: { kind: 'resident', id: residentId } };
   }
 
+  #roomConversationInvitationDescriptor(event) {
+    const target = event?.data?.target;
+    const actor = event?.data?.actor;
+    const invitationId = event?.data?.invitation_id;
+    const conversationId = event?.data?.conversation_id;
+    const roomId = event?.data?.room_id;
+    if (event?.scope !== 'runtime' ||
+        event.type !== 'room.conversation_invitation.created' ||
+        event.turn_id !== null ||
+        typeof event.event_id !== 'string' || !event.event_id.trim() ||
+        typeof event.resident_id !== 'string' || !event.resident_id.trim() ||
+        target?.kind !== 'resident' || target.id !== event.resident_id ||
+        actor?.kind !== 'user' || typeof actor.id !== 'string' || !actor.id.trim() ||
+        typeof invitationId !== 'string' || !invitationId.trim() ||
+        typeof conversationId !== 'string' || !conversationId.trim() ||
+        typeof roomId !== 'string' || !roomId.trim()) return null;
+    return {
+      residentId: event.resident_id,
+      inviterUserId: actor.id,
+      invitationId,
+      conversationId,
+      roomId,
+      eventId: event.event_id,
+    };
+  }
+
+  async #queueRoomConversationInvitation(event, invitationRecord = null, { schedule = true } = {}) {
+    const details = this.#roomConversationInvitationDescriptor(event);
+    if (!details) return false;
+    const resident = this.storage.getResident?.(details.residentId);
+    if (!resident || (resident.status && resident.status !== 'active')) return false;
+
+    const invitation = invitationRecord ||
+      this.storage.getPendingRoomConversationInvitation?.(details.invitationId, details.residentId);
+    if (!invitation ||
+        invitation.invitation_id !== details.invitationId ||
+        invitation.conversation_id !== details.conversationId ||
+        invitation.room_id !== details.roomId ||
+        invitation.invited_by_user_id !== details.inviterUserId) return false;
+
+    // Preserve the resident's choice/rest semantics. The capability is checked
+    // at admission and again before dispatch, not by deleting the invitation.
+    const queued = await this.workStack.enqueue(details.residentId, {
+      id: `room-conversation-invitation:${details.invitationId}`,
+      type: 'room_conversation_invitation',
+      source_id: details.eventId,
+      payload: {
+        invitation_id: details.invitationId,
+        conversation_id: details.conversationId,
+        room_id: details.roomId,
+        inviter_user_id: details.inviterUserId,
+        event_id: details.eventId,
+      },
+    });
+    if (schedule && queued.item?.status === 'pending') {
+      this.#scheduleAdmissionTick(details.residentId);
+    }
+    return !queued.duplicate;
+  }
+
+  #inspectRoomConversationInvitationWorkItem(residentId, item) {
+    const payload = item?.payload;
+    if (item?.type !== 'room_conversation_invitation' ||
+        typeof payload?.invitation_id !== 'string' || !payload.invitation_id.trim() ||
+        typeof payload?.conversation_id !== 'string' || !payload.conversation_id.trim() ||
+        typeof payload?.room_id !== 'string' || !payload.room_id.trim() ||
+        typeof payload?.inviter_user_id !== 'string' || !payload.inviter_user_id.trim() ||
+        typeof payload?.event_id !== 'string' || !payload.event_id.trim()) return null;
+    return {
+      invitation: {
+        invitation_id: payload.invitation_id,
+        conversation_id: payload.conversation_id,
+        room_id: payload.room_id,
+        invited_by_user_id: payload.inviter_user_id,
+      },
+      capability: 'house_room_conversations',
+    };
+  }
+
+  async #reconcilePendingRoomConversationInvitations() {
+    if (typeof this.storage.listPendingRoomConversationInvitations !== 'function') return 0;
+    const residents = this.#listAllResidents();
+    let queuedCount = 0;
+    for (const resident of residents) {
+      if (!resident?.id || (resident.status && resident.status !== 'active')) continue;
+      // Startup reconciliation is intentionally bounded per resident. Live
+      // invitation events continue to admit new requests after this recovery
+      // window, and the resident's work stack remains the durable queue.
+      for (let offset = 0; offset < 200; offset += 100) {
+        const invitations = this.storage.listPendingRoomConversationInvitations(resident.id, {
+          limit: 100, offset,
+        });
+        for (const invitation of invitations) {
+          if (!invitation.invitation_id || !invitation.invited_by_user_id) continue;
+          const event = {
+            schema_version: 1,
+            scope: 'runtime',
+            event_id: `room-conversation-invitation:${invitation.invitation_id}`,
+            turn_id: null,
+            resident_id: resident.id,
+            conversation_id: invitation.conversation_id,
+            type: 'room.conversation_invitation.created',
+            occurred_at: invitation.invited_at || this.now().toISOString(),
+            source: { kind: 'house', adapter_id: 'room-conversation-invitation-reconciliation' },
+            data: {
+              invitation_id: invitation.invitation_id,
+              room_id: invitation.room_id,
+              actor: { kind: 'user', id: invitation.invited_by_user_id },
+              target: { kind: 'resident', id: resident.id },
+            },
+          };
+          try {
+            if (await this.#queueRoomConversationInvitation(event, invitation, { schedule: false })) {
+              queuedCount += 1;
+            }
+          } catch (error) {
+            houseDebug.log('room_conversations', 'resident_invitation_reconciliation_failed', {
+              resident_id: resident.id,
+              invitation_id: invitation.invitation_id,
+              error: error.message,
+            });
+          }
+        }
+        if (invitations.length < 100) break;
+      }
+    }
+    return queuedCount;
+  }
+
   start() {
     if (this.isRunning) return;
     this.isStopping = false;
@@ -979,6 +1113,15 @@ export class AutonomyScheduler {
     if (this.socialEventUnsubscribe) this.socialEventUnsubscribe();
     if (typeof this.eventBus?.subscribe === 'function') {
       this.socialEventUnsubscribe = this.eventBus.subscribe(event => {
+        if (event?.type === 'room.conversation_invitation.created') {
+          return this.#queueRoomConversationInvitation(event).catch(error => {
+            houseDebug.log('room_conversations', 'resident_invitation_event_admission_failed', {
+              resident_id: event.resident_id,
+              invitation_id: event.data?.invitation_id,
+              error: error.message,
+            });
+          });
+        }
         if (!['social.contact_request.created', 'social.message_request.created'].includes(event?.type)) return;
         return this.#queueSocialRequest(event).catch(error => {
           houseDebug.log('social', 'resident_request_event_admission_failed', {
@@ -998,16 +1141,20 @@ export class AutonomyScheduler {
     // of racing it and dispatching the same durable wake twice.
     queueMicrotask(() => {
       if (!this.isRunning || this.isStopping) return;
-      void this.#reconcilePendingSocialRequests()
-        .catch(error => {
+      const reconciliations = [
+        this.#reconcilePendingSocialRequests().catch(error => {
           houseDebug.log('social', 'resident_request_startup_reconciliation_failed', { error: error.message });
-        })
-        .finally(() => {
-          if (!this.isRunning || this.isStopping) return;
-          void this.tick().catch(error => {
-            console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
-          });
+        }),
+        this.#reconcilePendingRoomConversationInvitations().catch(error => {
+          houseDebug.log('room_conversations', 'resident_invitation_startup_reconciliation_failed', { error: error.message });
+        }),
+      ];
+      void Promise.all(reconciliations).finally(() => {
+        if (!this.isRunning || this.isStopping) return;
+        void this.tick().catch(error => {
+          console.error(`[Autonomy scheduler] Initial tick failed: ${error.message}`);
         });
+      });
     });
   }
 
@@ -1692,6 +1839,29 @@ export class AutonomyScheduler {
         });
         continue;
       }
+      if (workItem.type === 'room_conversation_invitation') {
+        const roomInvitation = this.#inspectRoomConversationInvitationWorkItem(resident.id, workItem);
+        const stillGranted = roomInvitation &&
+          this.storage.isResidentCapabilityEnabled?.(resident.id, roomInvitation.capability) === true;
+        if (!stillGranted) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: 'room_conversation_capability_revoked_before_dispatch',
+          });
+          continue;
+        }
+        const pendingInvitation = this.storage.getPendingRoomConversationInvitation?.(
+          workItem.payload.invitation_id, resident.id,
+        );
+        if (!pendingInvitation ||
+            pendingInvitation.conversation_id !== workItem.payload.conversation_id ||
+            pendingInvitation.room_id !== workItem.payload.room_id ||
+            pendingInvitation.invited_by_user_id !== workItem.payload.inviter_user_id) {
+          await this.workStack.settlePending(resident.id, workItem.id, 'superseded', {
+            reason: 'room_conversation_invitation_no_longer_pending',
+          });
+          continue;
+        }
+      }
       if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&
@@ -2081,6 +2251,10 @@ export class AutonomyScheduler {
                 this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) !== true) return false;
             return socialRequest.requestKind !== 'message' ||
               this.api.socialService.isNotificationMuted?.(socialRequest.recipient, socialRequest.event) !== true;
+          }
+          if (item.type === 'room_conversation_invitation') {
+            return this.#inspectRoomConversationInvitationWorkItem(resident.id, item) !== null &&
+              this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_room_conversations') === true;
           }
           return true;
         };
