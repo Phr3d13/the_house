@@ -253,3 +253,40 @@ test('catalog resolves exact capability identifiers before broad relevance scori
     'house_rest', 'house_save_memory',
   ]);
 });
+
+test('Steward briefing is discoverable only with an active appointment and explicit owner grant', () => {
+  const residentId = 'resident-steward-catalog-test';
+  let appointed = false;
+  let enabled = false;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: id => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_id, capability) =>
+        capability === 'house_steward' && enabled,
+      listRoles: () => appointed ? [{
+        slug: 'house-steward',
+        status: 'active',
+        current_assignment: { resident_id: residentId },
+      }] : [],
+    },
+  });
+
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_steward'));
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_steward'));
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
+    'role membership alone must not grant the briefing');
+  appointed = true;
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
+    'the owner must separately enable the capability');
+  enabled = true;
+  const definition = executor.getNativeToolDefinitions(residentId, ['house_steward'])
+    .find(item => item.function.name === 'house_steward');
+  assert.ok(definition);
+  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview']);
+  assert.match(definition.function.description, /read-only/);
+  assert.match(definition.function.description, /private autonomy work turn/);
+  assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'read_only');
+  appointed = false;
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
+    'ending the appointment removes the tool even when its owner grant remains enabled');
+});
