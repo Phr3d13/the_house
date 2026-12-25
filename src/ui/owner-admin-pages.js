@@ -118,7 +118,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     }
 
     function makeStewardshipHeader() {
-        const header = node("header", "owner-admin-page-header");
+        const header = node("header", "modal-header owner-admin-page-header");
         const copy = node("div");
         copy.append(
             node("p", "owner-admin-eyebrow", "Operations"),
@@ -127,6 +127,9 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         );
         const actions = node("div", "owner-admin-header-actions");
         actions.append(button("Refresh", "btn btn-secondary", () => void loadStewardship()));
+        actions.append(button("×", "close-btn", () => stewardshipRoot.classList.add("hidden"), {
+            "aria-label": "Close Stewardship",
+        }));
         header.append(copy, actions);
         return header;
     }
@@ -558,14 +561,19 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     }
 
     function renderRolesHeader() {
-        const header = node("header", "owner-admin-page-header");
+        const header = node("header", "modal-header owner-admin-page-header");
         const copy = node("div");
         copy.append(
             node("p", "owner-admin-eyebrow", "People & Memory"),
             node("h2", "", "Roles & Offices"),
             node("p", "owner-admin-intro", "Manage continuing responsibilities and appointments without changing a resident’s identity or private records.")
         );
-        header.append(copy, button("Refresh", "btn btn-secondary", () => void loadRoles()));
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button("Refresh", "btn btn-secondary", () => void loadRoles()));
+        actions.append(button("×", "close-btn", () => rolesRoot.classList.add("hidden"), {
+            "aria-label": "Close Roles & Offices",
+        }));
+        header.append(copy, actions);
         return header;
     }
 
