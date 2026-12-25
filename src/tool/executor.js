@@ -478,7 +478,7 @@ function isPrivateResidentReadingConversation(storage, residentId, conversationI
         userMembers.length <= 1 &&
         members.length === residentMembers.length + userMembers.length;
     }
-    return conversation.kind !== 'autonomy';
+    return conversation.kind === 'private';
   } catch {
     return false;
   }
