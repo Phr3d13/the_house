@@ -4059,7 +4059,7 @@ export class HouseAPI {
               ].join('\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
-              'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not an accepted membership, message, or instruction to reply.',
+              'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not yet accepted conversation participation, not a message, and not an instruction to reply.',
               `INVITATION ID: ${workItem.payload?.invitation_id || 'unknown'}`,
               `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
               `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
