@@ -710,6 +710,11 @@ export class LibraryService {
         code: 'LIBRARY_SCAN_IN_PROGRESS',
       });
     }
+    if (this.activeConversions.size > 0) {
+      throw Object.assign(new Error('Wait for active MOBI conversions to finish before changing the Library source folder'), {
+        code: 'LIBRARY_CONVERSION_IN_PROGRESS',
+      });
+    }
     const canonicalRoot = await this.#validateRoot(requestedPath);
     this.#assertNoWorkspaceShareOverlap(canonicalRoot);
     return this.storage.setLibrarySource({
@@ -719,6 +724,11 @@ export class LibraryService {
   }
 
   async scan() {
+    if (this.activeConversions.size > 0) {
+      throw Object.assign(new Error('Wait for active MOBI conversions to finish before scanning the Library'), {
+        code: 'LIBRARY_CONVERSION_IN_PROGRESS',
+      });
+    }
     if (this.activeScan) return this.activeScan;
     const pending = this.#scanNow();
     this.activeScan = pending;
