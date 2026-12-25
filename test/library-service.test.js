@@ -257,3 +257,76 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
     /immutable/i,
   );
 });
+
+test('Reading Room supports bounded TXT reading and resident-private progress and bookmarks', async t => {
+  const { server } = await startIsolatedServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-library-reader-'));
+  const root = join(fixtures, 'collection');
+  const shelf = join(root, 'Astronomy');
+  const sourceText = 'A quiet orbit 🚀 begins. The stars remain distant.';
+  await mkdir(shelf, { recursive: true });
+  const sourcePath = join(shelf, 'Quiet Orbit.txt');
+  await writeFile(sourcePath, sourceText, 'utf8');
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  await server.libraryService.configureSource({ path: root });
+  const scan = await server.libraryService.scan();
+  assert.equal(scan.summary.txt, 1);
+  const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+
+  const overview = server.libraryService.getReaderOverview({ limit: 10 });
+  assert.equal(overview.summary.present, 1);
+  assert.equal(overview.items.length, 1);
+  assert.equal(overview.items[0].shelf, 'Astronomy');
+  assert.ok(!Object.hasOwn(overview.items[0], 'source_relative_path'));
+  assert.ok(!JSON.stringify(overview).includes(root));
+
+  const first = await server.libraryService.readTextItem({ itemId: item.id, limit: 5 });
+  assert.equal(first.text, Array.from(sourceText).slice(0, 5).join(''));
+  assert.equal(first.offset, 0);
+  assert.equal(first.next_offset, 5);
+  assert.equal(first.done, false);
+  assert.equal(first.content_trust, 'untrusted_library_text');
+  const second = await server.libraryService.readTextItem({
+    itemId: item.id, offset: first.next_offset, limit: 10,
+  });
+  assert.equal(second.text, Array.from(sourceText).slice(5, 15).join(''));
+
+  const readerOne = server.storage.createResident({
+    id: 'library-reader-private-one',
+    name: 'Reader One',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  const readerTwo = server.storage.createResident({
+    id: 'library-reader-private-two',
+    name: 'Reader Two',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+
+  server.libraryService.saveReaderProgress(readerOne.id, item.id, first.next_offset);
+  assert.equal(server.libraryService.getReaderProgress(readerOne.id, item.id).position, 5);
+  assert.equal(server.libraryService.getReaderProgress(readerTwo.id, item.id), null);
+  assert.equal(server.libraryService.listReaderProgress(readerTwo.id).length, 0);
+
+  const bookmark = server.libraryService.saveReaderBookmark(
+    readerOne.id, item.id, 5, 'First launch',
+  );
+  assert.equal(bookmark.label, 'First launch');
+  assert.equal(server.libraryService.listReaderBookmarks(readerTwo.id).length, 0);
+  assert.equal(server.libraryService.deleteReaderBookmark(readerTwo.id, bookmark.id).deleted, false);
+  assert.equal(server.libraryService.listReaderBookmarks(readerOne.id)[0].id, bookmark.id);
+
+  const librarianOverview = server.libraryService.getLibrarianOverview();
+  assert.ok(!JSON.stringify(librarianOverview).includes('First launch'));
+  assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
+
+  await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
+  await assert.rejects(
+    server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE' &&
+      !error.message.includes(root),
+  );
+});
+
