@@ -132,6 +132,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_social_contacts: HOUSE_MUTATION,
   house_social_messages: HOUSE_MUTATION,
   house_resident_room: HOUSE_MUTATION,
+  house_room_conversations: HOUSE_MUTATION,
 });
 
 // House-managed infrastructure can participate in the same recovery
@@ -162,6 +163,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
     'get_inbox', 'get_preferences', 'list_mutes', 'list_requests', 'list_conversations', 'list_messages',
   ])],
   ['house_resident_room', new Set(['get_overview', 'list_invitations', 'list_membership_events'])],
+  ['house_room_conversations', new Set(['list_invitations'])],
 ]);
 
 /**

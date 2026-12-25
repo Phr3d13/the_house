@@ -1706,3 +1706,116 @@ test('Doctor appointments are visible in Social and do not grant access to priva
     accepted.conversation_id,
   ), /Direct conversation not found/);
 });
+
+
+test('room conversation invitation work is metadata-only, respects rest, and requires explicit resident capability', async t => {
+  const { storage, createUser, createResident } = await createFixture(t);
+  const inviter = createUser('room-invitation-scheduler-user', 'room-inviter', 'Room Inviter');
+  const host = createResident('room-invitation-scheduler-host', 'Conversation Host');
+  const invitee = createResident('room-invitation-scheduler-target', 'Invited Resident');
+  const room = storage.createRoom({
+    id: 'room-invitation-scheduler-room',
+    name: 'Scheduler invitation room',
+    type: 'private',
+    owner_kind: 'user',
+    owner_id: inviter.id,
+  });
+  storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
+  storage.addRoomMemberForActor(room.id, 'resident', invitee.id, 'member');
+  const conversation = storage.createConversation({
+    id: 'room-invitation-scheduler-conversation',
+    resident_id: host.id,
+    room_id: room.id,
+    title: 'A private topic title',
+    summary: 'PRIVATE_ROOM_CONVERSATION_SUMMARY',
+    created_by_user_id: inviter.id,
+  });
+
+  const eventBus = new HouseEventBus({ storage });
+  const social = new HouseSocialService(storage, { eventBus });
+  const stack = new ResidentWorkStack({ storage });
+  const invitationEnqueues = [];
+  const originalEnqueue = stack.enqueue.bind(stack);
+  stack.enqueue = async (residentId, input) => {
+    invitationEnqueues.push({ residentId, input });
+    return originalEnqueue(residentId, input);
+  };
+  const invitationPublications = [];
+  const originalPublish = eventBus.publish.bind(eventBus);
+  eventBus.publish = async event => {
+    const result = await originalPublish(event);
+    invitationPublications.push({ event, result });
+    return result;
+  };
+  enableSocialAutonomy(storage, invitee.id);
+  await stack.setMode(invitee.id, 'asleep', 'resident_rest', {
+    allowPending: true, residentChoice: true,
+  });
+  const calls = [];
+  const { api, scheduler } = createSocialRequestScheduler({
+    storage, social, eventBus, stack, calls,
+  });
+  scheduler.start();
+  await waitForSocialCondition(
+    () => !scheduler.tickPromise,
+    'The initial scheduler reconciliation should settle before the invitation is created',
+  );
+
+  const sent = api.inviteResidentToConversation(inviter.id, conversation.id, invitee.id);
+  assert.equal(sent.success, true);
+  assert.equal(sent.data.invited, true);
+  const pendingRecord = storage.getPendingRoomConversationInvitation(
+    sent.data.invitation_id, invitee.id,
+  );
+  await waitForSocialCondition(
+    () => invitationPublications.some(item =>
+      item.event.type === 'room.conversation_invitation.created' &&
+      item.event.data?.invitation_id === sent.data.invitation_id),
+    'The resident invitation event should reach the event bus',
+  );
+  await waitForSocialCondition(
+    () => stack.list(invitee.id).items.some(item =>
+      item.type === 'room_conversation_invitation' &&
+      item.payload.invitation_id === sent.data.invitation_id),
+    'The resident invitation event should create resident work; diagnostics: ' + JSON.stringify({
+      pendingRecord,
+      subscriberCount: eventBus.subscriberCount,
+      publications: invitationPublications.map(item => ({ event: item.event, result: item.result })),
+      enqueues: invitationEnqueues,
+    }),
+  );
+
+  const pending = stack.list(invitee.id);
+  const workItem = pending.items.find(item => item.type === 'room_conversation_invitation');
+  assert.equal(pending.mode, 'asleep');
+  assert.equal(pending.rest_kind, 'resident_choice');
+  assert.equal(calls.length, 0, 'an invitation must not interrupt resident-chosen rest');
+  assert.equal(workItem.status, 'pending');
+  assert.equal(workItem.payload.conversation_id, conversation.id);
+  assert.equal(workItem.payload.room_id, room.id);
+  assert.equal(workItem.payload.inviter_user_id, inviter.id);
+  assert.equal(JSON.stringify(workItem).includes('PRIVATE_ROOM_CONVERSATION_SUMMARY'), false);
+  assert.equal(JSON.stringify(workItem).includes('A private topic title'), false);
+  assert.equal(storage.isResidentCapabilityEnabled(invitee.id, 'house_room_conversations'), false);
+
+  await scheduler.tick();
+  assert.equal(calls.length, 0,
+    'the queued invitation remains dormant until the owner explicitly grants its consent capability');
+
+  storage.setResidentCapabilityEnabled(invitee.id, 'house_room_conversations', true);
+  await scheduler.tick();
+  assert.equal(calls.length, 0, 'granting capability does not override resident-chosen rest');
+
+  await stack.setMode(invitee.id, 'awake', 'test_wake_after_room_invitation');
+  await scheduler.tick();
+  await waitForSocialCondition(
+    () => calls.length === 1,
+    'the resident should receive one bounded invitation-review opportunity after becoming awake',
+  );
+  assert.equal(calls[0].residentId, invitee.id);
+  assert.equal(calls[0].options.work_item.type, 'room_conversation_invitation');
+  assert.equal(calls[0].options.work_item.payload.invitation_id, sent.data.invitation_id);
+  assert.equal(calls[0].options.work_item.payload.event_id,
+    'room-conversation-invitation:' + sent.data.invitation_id);
+  await scheduler.stop();
+});

@@ -71,8 +71,8 @@ function snapshotInput(residentId, eventId, cursor, overrides = {}) {
   };
 }
 
-test('schema 1.47 snapshot lifecycle migration remains present in schema 1.55', () => {
-  assert.equal(SCHEMA_VERSION, '1.55.0');
+test('schema 1.47 snapshot lifecycle migration remains present in schema 1.56', () => {
+  assert.equal(SCHEMA_VERSION, '1.56.0');
   const baseMigration = DATABASE_MIGRATIONS.find(item => item.version === '1.46.0');
   const lifecycleMigration = DATABASE_MIGRATIONS.find(item => item.version === '1.47.0');
   assert.ok(baseMigration);

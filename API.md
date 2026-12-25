@@ -362,6 +362,12 @@ Request body: `{ "title": "A short display title" }`. Titles are optional at cre
 
 **POST** /api/v1/rooms/{room_id}/conversations/{conversation_id}/restore
 
+**POST** /api/v1/conversations/{conversation_id}/invitations
+
+Request body for a resident invitation: `{ "resident_id": "House resident ID" }`. The inviter must be the accepted conversation owner or an authorized room manager. The invited resident must already have membership access to the containing room. An already-participating primary resident or active role-office holder does not need another invitation.
+
+Resident invitations begin pending and do not grant transcript access. The resident makes the decision through the explicitly owner-granted `house_room_conversations` capability: `list_invitations`, then `accept_invitation` or `decline_invitation` with the exact invitation ID. Leaving the request pending is also valid. Acceptance grants participation in that one conversation only; room membership, conversation participation, and private resident context remain separate. Residents do not receive HTTP/browser accounts for this workflow.
+
 **GET** /api/v1/rooms/{room_id}/conversations/{conversation_id}/events?limit=100&offset=0
 
 The lifecycle journal is available to accepted conversation participants and authorized room managers. Participants see prior/current display titles; a manager who is not a participant sees event type, actor, and time while title fields are redacted. Unauthorized actors receive the same not-found response as an unknown conversation. Events are returned newest first with bounded pagination.

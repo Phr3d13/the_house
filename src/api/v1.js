@@ -4057,6 +4057,17 @@ export class HouseAPI {
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
               ].join('\n')
+          : workItem.type === 'room_conversation_invitation'
+          ? [
+              'HOUSE ROOM CONVERSATION INVITATION: A House member has invited you to participate in one room conversation. This is an invitation, not an accepted membership, message, or instruction to reply.',
+              `INVITATION ID: ${workItem.payload?.invitation_id || 'unknown'}`,
+              `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
+              `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
+              'The durable work item contains identifiers only. First inspect your own pending invitations using house_tool_catalog with the exact query "house_room_conversations", then call that capability with action=list_invitations. Review the exact invitation matching the ID above.',
+              'You decide whether to accept or decline this invitation. Use accept_invitation or decline_invitation with the exact invitation_id you reviewed. You may also leave it pending; do not accept merely because the invitation arrived. House will grant access only to this one room conversation if you accept.',
+              'An accepted invitation permits you to read and participate in that conversation subject to current room access and history boundaries. It does not grant access to other conversations in the room, resident-private memories/prompts, Personal Space, tools, work, or other residents’ private records. Do not send a message just because you accepted; contribute only when you have something useful to add.',
+              'If the invitation is no longer pending or the room/conversation access is unavailable, do not guess, recreate, or substitute another invitation. Report the actual result returned by House.',
+            ].join('\\n')
           : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
@@ -5915,6 +5926,77 @@ export class HouseAPI {
       return ApiResponseSchema.parse({ success: true, data: result, timestamp });
     } catch (error) {
       return ApiResponseSchema.parse({ success: false, error: error.message || 'Could not invite user', timestamp });
+    }
+  }
+
+  inviteResidentToConversation(userId, conversationId, inviteeResidentId) {
+    const timestamp = new Date().toISOString();
+    if (typeof userId !== 'string' || !userId ||
+        typeof inviteeResidentId !== 'string' || !inviteeResidentId) {
+      return ApiResponseSchema.parse({ success: false, error: 'A human inviter and resident ID are required', code: 'INVALID_INVITEE', timestamp });
+    }
+    const conversation = this.storage.getConversation(conversationId);
+    if (!conversation?.room_id) return ApiResponseSchema.parse({
+      success: false, error: 'Room conversation not found', code: 'CONVERSATION_NOT_FOUND', timestamp,
+    });
+    const principal = createUserPrincipal(userId);
+    const denied = roomConversationManagementError(
+      this.storage, conversation.room_id, conversationId, principal,
+    );
+    if (denied) return ApiResponseSchema.parse({
+      success: false,
+      error: denied === 'CONVERSATION_MANAGE_REQUIRED'
+        ? 'Conversation owner or room manager membership is required'
+        : 'Room conversation not found',
+      code: denied,
+      timestamp,
+    });
+
+    try {
+      const result = this.storage.inviteResidentToRoomConversation(
+        conversationId, userId, inviteeResidentId,
+      );
+      if (result.invited) {
+        const event = {
+          schema_version: 1,
+          scope: 'runtime',
+          event_id: `room-conversation-invitation:${result.invitation_id}`,
+          turn_id: null,
+          resident_id: inviteeResidentId,
+          conversation_id: conversationId,
+          type: 'room.conversation_invitation.created',
+          occurred_at: timestamp,
+          source: { kind: 'house', adapter_id: 'room-conversation-invitations' },
+          data: {
+            invitation_id: result.invitation_id,
+            conversation_id: conversationId,
+            room_id: result.room_id,
+            actor: { kind: 'user', id: userId },
+            target: { kind: 'resident', id: inviteeResidentId },
+          },
+        };
+        // Journal the invitation before notifying autonomy. The event bus
+        // appends the same stable event ID idempotently before delivering it
+        // to subscribers, so a missing/unavailable bus cannot lose the durable
+        // admission source that startup reconciliation uses.
+        this.storage.appendHouseRuntimeEvent(event);
+        if (typeof this.eventBus?.publish === 'function') {
+          void this.eventBus.publish(event).catch(error => {
+            houseDebug.log('room_conversations', 'resident_invitation_event_publish_failed', {
+              resident_id: inviteeResidentId, conversation_id: conversationId,
+              invitation_id: result.invitation_id, error: error?.message || String(error),
+            });
+          });
+        }
+      }
+      return ApiResponseSchema.parse({ success: true, data: result, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error?.message || 'Resident conversation invitation could not be created',
+        code: error?.code || 'INVALID_CONVERSATION_INVITATION',
+        timestamp,
+      });
     }
   }
 
