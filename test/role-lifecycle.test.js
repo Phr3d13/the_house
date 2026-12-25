@@ -732,6 +732,96 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(runbookCalls, 1,
     'a response-lost retry returns the durable runbook receipt without repeating cleanup');
 
+  const secondDecisionArgs = {
+    ...decisionArgs,
+    decision: 'continue_investigation',
+    rationale: 'The initial bounded cleanup was verified as an issue outcome but storage remains constrained; continue only this reviewed, non-destructive follow-through.',
+    planned_action: 'Recheck only explicitly disposable scratch after the next fresh health review.',
+  };
+  const secondDecisionProvenance = {
+    ...decisionProvenance,
+    turn_id: 'steward-decision-turn-uncertain-followthrough',
+    call_id: 'steward-decision-call-uncertain-followthrough',
+  };
+  const secondDecision = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    secondDecisionArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    secondDecisionProvenance,
+  );
+  assert.equal(secondDecision.success, true);
+  const uncertainFollowThroughArgs = {
+    ...followThroughArgs,
+    decision_id: secondDecision.data.id,
+  };
+  const uncertainFollowThroughProvenance = {
+    ...followThroughProvenance,
+    turn_id: 'steward-follow-through-turn-uncertain',
+    call_id: 'steward-follow-through-call-uncertain',
+  };
+  let uncertainRunbookCalls = 0;
+  runbooks.run = async (runbookId, { source }) => {
+    uncertainRunbookCalls += 1;
+    await server.eventBus.publish({
+      schema_version: 1,
+      event_id: 'maintenance-steward-follow-through-uncertain-started',
+      type: 'maintenance.runbook.started',
+      turn_id: 'steward-follow-through-run-uncertain',
+      resident_id: 'house',
+      timestamp: '2026-12-25T12:06:00.000Z',
+      data: { runbook_id: runbookId, source, policy: { max_items: 50 } },
+    });
+    return {
+      success: false,
+      status: 'outcome_unrecorded',
+      cleanup_completed_before_error: true,
+    };
+  };
+  const uncertainFollowThroughCall = {
+    capability: 'house_steward',
+    call_id: uncertainFollowThroughProvenance.call_id,
+    arguments: uncertainFollowThroughArgs,
+    status: 'uncertain',
+  };
+  const uncertainFollowThroughRecoveryContext = {
+    storage: server.storage,
+    turn: { id: uncertainFollowThroughProvenance.turn_id, resident_id: steward.id },
+  };
+  const uncertainFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    uncertainFollowThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    uncertainFollowThroughProvenance,
+  );
+  assert.equal(uncertainFollowThrough.success, true);
+  assert.equal(uncertainFollowThrough.data.outcome_uncertain, true);
+  assert.equal(uncertainFollowThrough.data.execution_status, 'outcome_unknown');
+  assert.equal(uncertainRunbookCalls, 1);
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(
+      uncertainFollowThroughCall, null, uncertainFollowThroughRecoveryContext,
+    ),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN,
+    'a durable start without a terminal event proves execution may have occurred but is not replay-safe',
+  );
+  const uncertainFollowThroughRetry = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    uncertainFollowThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    uncertainFollowThroughProvenance,
+  );
+  assert.equal(uncertainFollowThroughRetry.success, true);
+  assert.equal(uncertainFollowThroughRetry.data.outcome_uncertain, true);
+  assert.equal(uncertainFollowThroughRetry.data.duplicate, true);
+  assert.equal(uncertainRunbookCalls, 1,
+    'a durable started-but-unsettled runbook is never replayed on a response-lost retry');
+
   const decisionWithFollowThrough = await server.toolExecutor.executeResidentCapability(
     steward.id,
     'house_steward',
