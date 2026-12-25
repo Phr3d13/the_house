@@ -411,6 +411,83 @@ test('Reading Room is a separate owner-granted resident capability with private 
   }
 });
 
+test('Reading Room private state cannot be surfaced in shared or Social conversations', async () => {
+  const residentId = 'resident-reading-room-context-test';
+  let conversation = {
+    id: 'shared-reading-room-conversation',
+    resident_id: residentId,
+    room_id: 'common-room',
+    kind: 'room',
+  };
+  let participants = [
+    { participant_kind: 'resident', participant_id: residentId, status: 'accepted' },
+    { participant_kind: 'resident', participant_id: 'another-resident', status: 'accepted' },
+  ];
+  let progressCalls = 0;
+  const storage = {
+    getResident: id => ({ id, status: 'active' }),
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_library_reader',
+    getConversation: id => ({ ...conversation, id }),
+    getConversationParticipants: () => participants,
+    getRoom: () => ({ id: 'common-room', type: 'commons', owner_kind: 'house', owner_id: 'house-owner' }),
+    listRoomMembers: () => [
+      { member_kind: 'resident', member_id: residentId },
+      { member_kind: 'resident', member_id: 'another-resident' },
+    ],
+    isResidentAuthorizedForConversation: () => true,
+    addAgencyActivity: () => ({}),
+  };
+  const executor = new ToolExecutor({ storage });
+  executor.libraryService = {
+    listReaderProgress: () => { progressCalls += 1; return []; },
+  };
+
+  const shared = await executor.executeResidentCapability(
+    residentId, 'house_library_reader', { action: 'list_progress' },
+    createResidentPrincipal(residentId), undefined,
+    { conversation_id: conversation.id },
+  );
+  assert.equal(shared.success, false);
+  assert.equal(shared.not_executed, true);
+  assert.match(shared.error, /private House context/);
+  assert.equal(progressCalls, 0);
+
+  conversation = {
+    id: 'social-reading-room-conversation',
+    resident_id: residentId,
+    room_id: null,
+    kind: 'social_direct',
+  };
+  participants = [
+    { participant_kind: 'resident', participant_id: residentId, status: 'accepted' },
+    { participant_kind: 'user', participant_id: 'human-user', status: 'accepted' },
+  ];
+  const social = await executor.executeResidentCapability(
+    residentId, 'house_library_reader', { action: 'list_progress' },
+    createResidentPrincipal(residentId), undefined,
+    { conversation_id: conversation.id },
+  );
+  assert.equal(social.success, false);
+  assert.equal(social.not_executed, true);
+  assert.equal(progressCalls, 0);
+
+  conversation = {
+    id: 'private-reading-room-autonomy',
+    resident_id: residentId,
+    room_id: null,
+    kind: 'autonomy',
+  };
+  participants = [];
+  const privateResult = await executor.executeResidentCapability(
+    residentId, 'house_library_reader', { action: 'list_progress' },
+    createResidentPrincipal(residentId), undefined,
+    { conversation_id: conversation.id },
+  );
+  assert.equal(privateResult.success, true);
+  assert.deepEqual(privateResult.data, []);
+  assert.equal(progressCalls, 1);
+});
+
 test('Steward briefing is discoverable only with an active appointment and explicit owner grant', () => {
   const residentId = 'resident-steward-catalog-test';
   let appointed = false;
