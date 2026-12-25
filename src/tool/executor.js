@@ -330,6 +330,7 @@ export class ToolExecutor {
     this.storage = options.storage || null;
     this.api = options.api || null;
     this.issueManager = options.issueManager || null;
+    this.maintenanceRunbooks = options.maintenanceRunbooks || null;
     this.getTemporalContext = options.getTemporalContext || (() => createHouseTemporalContext());
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
@@ -1282,6 +1283,17 @@ export class ToolExecutor {
               observed_status: verification.observed_status,
               created_at: verification.created_at,
             })),
+          follow_through: (() => {
+            const followThrough = this.storage.getRoleStewardFollowThroughByDecision?.(role.id, decision.id);
+            return followThrough ? {
+              id: followThrough.id,
+              runbook_id: followThrough.runbook_id,
+              issue_id: followThrough.issue_id,
+              issue_revision: followThrough.issue_revision,
+              execution: followThrough.execution,
+              created_at: followThrough.created_at,
+            } : null;
+          })(),
           created_at: decision.created_at,
         });
 
@@ -1531,8 +1543,201 @@ export class ToolExecutor {
               verification_status: data.verification_status,
             });
           }
+        } else if (args.action === 'execute_follow_through') {
+          let priorReceipt = null;
+          let decision = null;
+          const runbookId = 'prune_expired_disposable_space_scratch';
+          const loadEligibleContext = () => {
+            const snapshot = this.issueManager?.getSnapshot?.();
+            if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true) {
+              throw new Error('Canonical House issue history must be complete before follow-through');
+            }
+            const currentIssue = (Array.isArray(snapshot.issues) ? snapshot.issues : [])
+              .find(issue => issue?.issue_id === decision.issue_id) || null;
+            const latestEvent = this.storage.getLatestHouseIssueTransition?.(decision.issue_id) || null;
+            const eligible =
+              currentIssue &&
+              currentIssue.source === 'host_health' &&
+              currentIssue.subsystem === 'storage' &&
+              currentIssue.issue_id === 'health:storage' &&
+              currentIssue.journal_state === 'durable' &&
+              Number(currentIssue.revision) === decision.issue_revision &&
+              currentIssue.status !== 'resolved' &&
+              currentIssue.observed_status === 'degraded' &&
+              currentIssue.last_observed_status !== 'unknown' &&
+              currentIssue.evidence?.filesystem?.status === 'degraded' &&
+              currentIssue.evidence?.database_integrity?.status === 'healthy' &&
+              latestEvent?.event_type !== 'house.issue.resolved' &&
+              latestEvent?.issue_revision === decision.issue_revision &&
+              decision.source_event_ids.includes(latestEvent?.event_id);
+            if (!eligible) {
+              throw new Error('The exact reviewed storage issue is no longer eligible; refresh the Steward briefing and record a current decision');
+            }
+            return { snapshot, currentIssue, latestEvent };
+          };
+
+          validateBeforeExecution(() => {
+            if (args.role_id !== role.id ||
+                typeof args.decision_id !== 'string' || !args.decision_id.trim() ||
+                args.runbook_id !== runbookId) {
+              throw new Error('Follow-through requires the exact Steward role, decision ID, and House-allowlisted runbook');
+            }
+            if (provenance.house_native_runtime !== true ||
+                typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+                typeof provenance.call_id !== 'string' || !provenance.call_id.trim()) {
+              throw new Error('Steward follow-through requires durable native turn/call provenance');
+            }
+            if (typeof this.storage.getRoleStewardFollowThroughByInvocation !== 'function' ||
+                typeof this.storage.recordRoleStewardFollowThrough !== 'function' ||
+                typeof this.storage.getHouseMaintenanceRunBySource !== 'function' ||
+                typeof this.storage.listRoleStewardDecisions !== 'function' ||
+                typeof this.maintenanceRunbooks?.listRunbooks !== 'function' ||
+                typeof this.maintenanceRunbooks?.inspect !== 'function' ||
+                typeof this.maintenanceRunbooks?.run !== 'function' ||
+                typeof this.maintenanceRunbooks?.eventBus?.publish !== 'function') {
+              throw new Error('Durable Steward follow-through or House maintenance-runbook services are unavailable');
+            }
+            priorReceipt = this.storage.getRoleStewardFollowThroughByInvocation(
+              role.id, provenance.turn_id, provenance.call_id,
+            );
+            if (priorReceipt &&
+                (priorReceipt.decision_id !== args.decision_id ||
+                 priorReceipt.runbook_id !== args.runbook_id)) {
+              throw new Error('This Steward turn/call identity already names different follow-through');
+            }
+            if (priorReceipt?.execution?.state === 'settled') {
+              return;
+            }
+            if (priorReceipt?.execution?.state === 'outcome_unknown') {
+              return;
+            }
+            decision = this.storage.listRoleStewardDecisions(role.id, { limit: 100, offset: 0 })
+              ?.find(item => item.id === args.decision_id) || null;
+            if (!decision ||
+                !['continue_investigation', 'maintain_safe_hold'].includes(decision.decision)) {
+              throw new Error('Follow-through requires a recorded investigation or safe-hold decision owned by this Steward role');
+            }
+            loadEligibleContext();
+            const runbook = this.maintenanceRunbooks.listRunbooks()
+              .find(item => item.id === runbookId);
+            if (!runbook || runbook.owner_approval_required !== false) {
+              throw new Error('The selected maintenance runbook is not explicitly allowlisted for autonomous House use');
+            }
+          });
+
+          if (priorReceipt?.execution?.state === 'settled') {
+            const execution = priorReceipt.execution;
+            data = {
+              follow_through_id: priorReceipt.id,
+              decision_id: priorReceipt.decision_id,
+              runbook_id: priorReceipt.runbook_id,
+              execution_status: execution.status,
+              run_id: execution.run_id || null,
+              deleted_count: execution.deleted_count || 0,
+              bytes_reclaimed: execution.bytes_reclaimed || 0,
+              review_required_count: execution.review_required_count || 0,
+              skipped_count: execution.skipped_count || 0,
+              failed_count: execution.failed_count || 0,
+              duplicate: true,
+            };
+          } else if (priorReceipt?.execution?.state === 'outcome_unknown') {
+            data = {
+              follow_through_id: priorReceipt.id,
+              decision_id: priorReceipt.decision_id,
+              runbook_id: priorReceipt.runbook_id,
+              execution_status: 'outcome_unknown',
+              run_id: priorReceipt.execution.run_id || null,
+              duplicate: true,
+              outcome_uncertain: true,
+              message: 'House has a durable runbook-start event but no terminal result. The action will not be replayed.',
+            };
+          } else {
+            // Recheck the latest health evidence on every safe retry. A prepared
+            // receipt with no runbook-start event proves the mutation never began.
+            decision = this.storage.listRoleStewardDecisions(role.id, { limit: 100, offset: 0 })
+              ?.find(item => item.id === args.decision_id) || null;
+            if (!decision) throw markNotExecuted(new Error('The referenced Steward decision is no longer available'));
+            loadEligibleContext();
+            const preview = await this.maintenanceRunbooks.inspect(runbookId);
+            if (!preview || preview.status !== 'ready' || preview.bounded === true ||
+                Number(preview.selected_count) < 1 || Number(preview.review_required_count) > 0) {
+              throw markNotExecuted(new Error('House found no fully eligible disposable scratch for this runbook; no cleanup was started'));
+            }
+
+            beginEffect();
+            let receipt;
+            try {
+              receipt = priorReceipt || this.storage.recordRoleStewardFollowThrough(
+                role.id, residentId, {
+                  decision_id: args.decision_id,
+                  runbook_id: runbookId,
+                  turn_id: provenance.turn_id,
+                  call_id: provenance.call_id,
+                },
+              );
+            } catch (error) {
+              throw markNotExecuted(error);
+            }
+
+            let runResult;
+            try {
+              runResult = await this.maintenanceRunbooks.run(runbookId, {
+                source: receipt.source,
+              });
+            } catch (error) {
+              throw error;
+            }
+            const execution = this.storage.getHouseMaintenanceRunBySource(receipt.source);
+            if (execution?.state === 'not_started') {
+              throw markNotExecuted(new Error(
+                runResult?.code === 'MAINTENANCE_RUN_IN_PROGRESS'
+                  ? 'Another House maintenance run is already active; no Steward cleanup was started. Retry this exact call later.'
+                  : 'The runbook could not durably record its start, so no cleanup mutation was performed.',
+              ));
+            }
+            if (execution?.state === 'outcome_unknown') {
+              data = {
+                follow_through_id: receipt.id,
+                decision_id: receipt.decision_id,
+                runbook_id: receipt.runbook_id,
+                execution_status: 'outcome_unknown',
+                run_id: execution.run_id,
+                duplicate: false,
+                outcome_uncertain: true,
+                message: 'The runbook start is durable but its terminal result is unavailable. House will not replay it.',
+              };
+            } else if (execution?.state === 'settled') {
+              data = {
+                follow_through_id: receipt.id,
+                decision_id: receipt.decision_id,
+                runbook_id: receipt.runbook_id,
+                execution_status: execution.status,
+                run_id: execution.run_id,
+                deleted_count: execution.deleted_count || 0,
+                bytes_reclaimed: execution.bytes_reclaimed || 0,
+                review_required_count: execution.review_required_count || 0,
+                skipped_count: execution.skipped_count || 0,
+                failed_count: execution.failed_count || 0,
+                duplicate: receipt.duplicate === true,
+              };
+            } else {
+              throw markNotExecuted(new Error('The runbook start could not be confirmed; no cleanup execution will be replayed'));
+            }
+            if (data.outcome_uncertain !== true) {
+              recordActivity('decision', 'recorded', 'Steward completed a House-allowlisted maintenance follow-through', {
+                role_id: role.id,
+                decision_id: data.decision_id,
+                follow_through_id: data.follow_through_id,
+                runbook_id: data.runbook_id,
+                execution_status: data.execution_status,
+                run_id: data.run_id,
+                deleted_count: data.deleted_count,
+                bytes_reclaimed: data.bytes_reclaimed,
+              });
+            }
+          }
         } else {
-          throw markNotExecuted(new Error('Steward action must be overview, complete_review, or record_decision'));
+          throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, or execute_follow_through'));
         }
       } else if (capability === 'house_doctor') {
         const action = args.action;
