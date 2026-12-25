@@ -97,6 +97,7 @@ export const RESIDENT_CAPABILITY_EXECUTION_POLICIES = Object.freeze({
   house_create_goal: HOUSE_MUTATION,
   house_workspace_write: HOUSE_MUTATION,
   house_workspace_write_markdown: HOUSE_MUTATION,
+  house_developer: HOUSE_MUTATION, 
   house_create_task: HOUSE_MUTATION,
   house_update_task: HOUSE_MUTATION,
   house_create_checkpoint: HOUSE_MUTATION,
@@ -169,6 +170,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
     'get_inbox', 'get_preferences', 'list_mutes', 'list_requests', 'list_conversations', 'list_messages',
   ])],
   ['house_resident_room', new Set(['get_overview', 'list_invitations', 'list_membership_events'])],
+  ['house_developer', new Set(['list_repositories', 'inspect_repository', 'list_files', 'read_file', 'inspect_pull_request'])],
   ['house_room_conversations', new Set([
     'list_invitations', 'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
   ])],
