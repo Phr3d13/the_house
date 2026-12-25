@@ -1979,7 +1979,6 @@ export class AutonomyScheduler {
         }
       }
       if (workItem.type === 'social_request') {
-        const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);      if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&
           this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) === true;
