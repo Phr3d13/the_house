@@ -1602,6 +1602,37 @@ export class DatabaseStorage {
     }
   }
 
+  /**
+   * Read the lifecycle journal for one room chat. Authorization is enforced by
+   * the API before this query; the storage layer still constrains the lookup to
+   * the exact room/conversation pair and bounds pagination.
+   */
+  listRoomConversationEvents(roomId, conversationId, { limit = 100, offset = 0, includeTitles = true } = {}) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return null;
+    const exists = this.db.prepare(`
+      SELECT 1 FROM conversations
+      WHERE id = :conversation_id AND room_id = :room_id AND kind = 'chat'
+    `).get({ ':conversation_id': conversationId, ':room_id': roomId });
+    if (!exists) return null;
+    return this.db.prepare(`
+      SELECT id, room_id, conversation_id, event_type, actor_kind, actor_id,
+        previous_title, title, datetime(created_at) AS created_at
+      FROM house_room_conversation_events
+      WHERE room_id = :room_id AND conversation_id = :conversation_id
+      ORDER BY datetime(created_at) DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':room_id': roomId, ':conversation_id': conversationId,
+      ':limit': limit, ':offset': offset,
+    }).map(event => ({
+      ...event,
+      previous_title: includeTitles ? event.previous_title : null,
+      title: includeTitles ? event.title : null,
+      titles_redacted: !includeTitles,
+    }));
+  }
+
   _recordRoomConversationEvent({ roomId, conversationId, eventType, actorKind, actorId, previousTitle = null, title = null }) {
     this.db.prepare(`
       INSERT INTO house_room_conversation_events
