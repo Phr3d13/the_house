@@ -1620,7 +1620,7 @@ export class DatabaseStorage {
         previous_title, title, datetime(created_at) AS created_at
       FROM house_room_conversation_events
       WHERE room_id = :room_id AND conversation_id = :conversation_id
-      ORDER BY datetime(created_at) DESC, id DESC
+      ORDER BY datetime(created_at) DESC, rowid DESC
       LIMIT :limit OFFSET :offset
     `).all({
       ':room_id': roomId, ':conversation_id': conversationId,
