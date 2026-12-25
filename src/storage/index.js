@@ -5201,6 +5201,107 @@ export class DatabaseStorage {
       latest_cursor: row.latest_cursor === null ? 0 : Number(row.latest_cursor) };
   }
 
+  getRoleReviewCheckpoint(roleId) {
+    if (typeof roleId !== 'string' || !roleId.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT role_id, reviewed_through_cursor, reviewed_through_event_id, revision, updated_by_resident_id, datetime(updated_at) AS updated_at FROM house_role_review_checkpoints WHERE role_id = :role_id',
+    ).get({ ':role_id': roleId });
+    return row ? {
+      ...row,
+      reviewed_through_cursor: Number(row.reviewed_through_cursor),
+      revision: Number(row.revision),
+    } : {
+      role_id: roleId,
+      reviewed_through_cursor: 0,
+      reviewed_through_event_id: null,
+      revision: 0,
+      updated_by_resident_id: null,
+      updated_at: null,
+    };
+  }
+
+  advanceRoleReviewCheckpoint(roleId, reviewerResidentId, input = {}) {
+    const cursor = input.reviewed_through_cursor;
+    const eventId = input.reviewed_through_event_id ?? null;
+    const expectedRevision = input.expected_revision;
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        typeof reviewerResidentId !== 'string' || !reviewerResidentId.trim()) {
+      throw new TypeError('A role and reviewer resident are required');
+    }
+    if (!Number.isSafeInteger(cursor) || cursor < 0 ||
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+        (cursor === 0 ? eventId !== null : typeof eventId !== 'string' || !eventId.trim())) {
+      throw new TypeError('A valid reviewed-through cursor, event identity, and expected revision are required');
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.getRole(roleId);
+      if (!role || role.status !== 'active' ||
+          !['steward', 'house-steward'].includes(role.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
+      }
+      if (role.current_assignment?.resident_id !== reviewerResidentId) {
+        throw Object.assign(new Error('Only the current Steward may advance its review checkpoint'), { code: 'STEWARD_HOLDER_REQUIRED' });
+      }
+      const reviewer = this.getResident(reviewerResidentId);
+      if (!reviewer || reviewer.status !== 'active') {
+        throw Object.assign(new Error('An active Steward resident is required'), { code: 'STEWARD_HOLDER_REQUIRED' });
+      }
+
+      const current = this.getRoleReviewCheckpoint(roleId);
+      if (cursor === current.reviewed_through_cursor &&
+          eventId === current.reviewed_through_event_id) {
+        this.db.exec('COMMIT');
+        return { ...current, advanced: false, already_current: true };
+      }
+      if (expectedRevision !== current.revision) {
+        throw Object.assign(new Error('The Steward review checkpoint changed; reload before advancing'), { code: 'REVIEW_CHECKPOINT_CONFLICT' });
+      }
+      if (cursor <= current.reviewed_through_cursor) {
+        throw Object.assign(new Error('A Steward review checkpoint cannot move backwards'), { code: 'REVIEW_CHECKPOINT_REGRESSION' });
+      }
+      const event = this.db.prepare(
+        'SELECT event_id FROM house_runtime_events WHERE cursor = :cursor',
+      ).get({ ':cursor': cursor });
+      if (!event || event.event_id !== eventId) {
+        throw Object.assign(new Error('The reviewed-through event does not match the canonical House journal'), { code: 'REVIEW_CHECKPOINT_EVENT_MISMATCH' });
+      }
+
+      if (current.revision === 0) {
+        this.db.prepare(`
+          INSERT INTO house_role_review_checkpoints
+            (role_id, reviewed_through_cursor, reviewed_through_event_id, revision, updated_by_resident_id)
+          VALUES (:role_id, :cursor, :event_id, 1, :reviewer_id)
+        `).run({
+          ':role_id': roleId, ':cursor': cursor, ':event_id': eventId, ':reviewer_id': reviewerResidentId,
+        });
+      } else {
+        const updated = this.db.prepare(`
+          UPDATE house_role_review_checkpoints
+          SET reviewed_through_cursor = :cursor,
+              reviewed_through_event_id = :event_id,
+              revision = revision + 1,
+              updated_by_resident_id = :reviewer_id,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE role_id = :role_id AND revision = :expected_revision
+        `).run({
+          ':role_id': roleId, ':cursor': cursor, ':event_id': eventId,
+          ':reviewer_id': reviewerResidentId, ':expected_revision': expectedRevision,
+        });
+        if (Number(updated.changes) !== 1) {
+          throw Object.assign(new Error('The Steward review checkpoint changed; reload before advancing'), { code: 'REVIEW_CHECKPOINT_CONFLICT' });
+        }
+      }
+      const next = this.getRoleReviewCheckpoint(roleId);
+      this.db.exec('COMMIT');
+      return { ...next, advanced: true, already_current: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listResidentSnapshotEventsNeedingReview(limit = 5000) {
     const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 5000)) : 5000;
     return this.db.prepare(`
