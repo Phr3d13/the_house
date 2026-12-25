@@ -89,8 +89,8 @@ test('schema 1.62 stores immutable decision-linked Steward follow-through receip
   assert.ok(migration);
   assert.equal(migration.transactional, true);
   assert.match(migration.up, /CREATE TABLE house_role_steward_follow_through/);
-  assert.match(migration.up, /runbook_id TEXT NOT NULL CHECK\\(runbook_id = 'prune_expired_disposable_space_scratch'\\)/);
-  assert.match(migration.up, /UNIQUE\\(decision_id, runbook_id\\)/);
+  assert.match(migration.up, /runbook_id TEXT NOT NULL CHECK\(runbook_id = 'prune_expired_disposable_space_scratch'\)/);
+  assert.match(migration.up, /UNIQUE\(decision_id, runbook_id\)/);
   assert.match(migration.up, /Steward follow-through receipts are immutable/);
 });
 
@@ -736,6 +736,19 @@ test('Steward briefing reads only the House issue summary from its own private a
       'DELETE FROM house_role_steward_follow_through_events WHERE follow_through_id = ?',
     ).run(durableFollowThroughReceipt.id),
     /immutable/,
+  );
+  server.storage.db.prepare(
+    'DELETE FROM house_runtime_events WHERE event_id IN (?, ?)',
+  ).run(
+    'maintenance-steward-follow-through-started',
+    'maintenance-steward-follow-through-completed',
+  );
+  assert.equal(
+    server.storage.getRoleStewardFollowThroughByInvocation(
+      role.id, followThroughProvenance.turn_id, followThroughProvenance.call_id,
+    ).execution.state,
+    'settled',
+    'the bounded runtime journal may prune old events without erasing the durable follow-through receipt',
   );
   assert.equal(
     classifyCapabilityRecoveryAttempt(followThroughCall, null, followThroughRecoveryContext),
