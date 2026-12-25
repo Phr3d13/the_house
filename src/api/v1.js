@@ -6050,36 +6050,17 @@ export class HouseAPI {
         });
       }
 
-      for (const invitation of result.invitations || []) {
-        if (invitation.status !== 'pending') continue;
-        const event = {
-          schema_version: 1,
-          scope: 'runtime',
-          event_id: `room-conversation-invitation:${invitation.invitation_id}`,
-          turn_id: null,
-          resident_id: invitation.resident_id,
-          conversation_id: result.conversation.id,
-          type: 'room.conversation_invitation.created',
-          occurred_at: timestamp,
-          source: { kind: 'house', adapter_id: 'resident-room-discussion-creation' },
-          data: {
-            invitation_id: invitation.invitation_id,
-            conversation_id: result.conversation.id,
-            room_id: body.room_id,
-            actor: { kind: 'resident', id: residentId },
-            target: { kind: 'resident', id: invitation.resident_id },
-          },
-        };
-        // The invitation and its actor attribution are already durable in
-        // SQLite. Append the stable event before attempting live delivery so
-        // scheduler startup reconciliation can recover a disconnected bus.
-        this.storage.appendHouseRuntimeEvent(event);
+      // The storage transaction has already committed the exact invitation
+      // event payloads to the House journal. Publish those immutable payloads;
+      // a retry republishes the same event ID and bytes without changing its
+      // timestamp or attribution.
+      for (const event of result.events || []) {
         if (typeof this.eventBus?.publish === 'function') {
           void this.eventBus.publish(event).catch(error => {
             houseDebug.log('room_conversations', 'resident_discussion_invitation_publish_failed', {
-              resident_id: invitation.resident_id,
-              conversation_id: result.conversation.id,
-              invitation_id: invitation.invitation_id,
+              resident_id: event.resident_id,
+              conversation_id: event.conversation_id,
+              invitation_id: event.data?.invitation_id,
               error: error?.message || String(error),
             });
           });
