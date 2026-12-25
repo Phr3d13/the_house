@@ -8,6 +8,7 @@ import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import { DATABASE_MIGRATIONS, SCHEMA_VERSION } from '../src/storage/schema.js';
+import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-role-lifecycle-'));
@@ -415,6 +416,26 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(incompleteReview.not_executed, true);
   assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 0,
     'an incomplete or inaccurate acknowledgement cannot advance the role checkpoint');
+  const uncertainReviewCall = {
+    capability: 'house_steward',
+    arguments: {
+      action: 'complete_review',
+      reviewed_through_cursor: reviewBatch.through_cursor,
+      reviewed_through_event_id: reviewBatch.through_event_id,
+      expected_revision: reviewBatch.expected_revision,
+      reviewed_event_ids: reviewBatch.reviewed_event_ids,
+    },
+    status: 'uncertain',
+  };
+  const recoveryContext = {
+    storage: server.storage,
+    turn: { id: 'steward-review-test-turn', resident_id: steward.id },
+  };
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(uncertainReviewCall, null, recoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED,
+    'an unchanged checkpoint proves that the atomic acknowledgement did not commit',
+  );
 
   const completedReview = await server.toolExecutor.executeResidentCapability(
     steward.id,
@@ -437,6 +458,11 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(durableReview.reviewed_through_cursor, reviewBatch.through_cursor);
   assert.equal(durableReview.reviewed_through_event_id, reviewBatch.through_event_id);
   assert.equal(durableReview.updated_by_resident_id, steward.id);
+  assert.equal(
+    classifyCapabilityRecoveryAttempt(uncertainReviewCall, null, recoveryContext),
+    RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED,
+    'the durable role checkpoint proves a response-lost acknowledgement committed',
+  );
 
   const duplicateReview = await server.toolExecutor.executeResidentCapability(
     steward.id,
