@@ -1108,6 +1108,14 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
+  // Rewind the newest role-owned review checkpoint before replaying the
+  // historical migration chain below.
+  const roleReviewCheckpointMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.59.0'
+  );
+  storage.db.exec(roleReviewCheckpointMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.59.0');
+
   // Rewind resident discussion and follow schemas before earlier migration fixtures.
   const residentRoomDiscussionMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.58.0'
@@ -1279,7 +1287,7 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     DROP INDEX IF EXISTS idx_house_social_profiles_discovery;
     DROP TABLE IF EXISTS house_social_profiles;
     DROP INDEX IF EXISTS idx_house_provider_attempts_lane_status;
-    -- Keep the immutable House instance identity while rewinding social features.
+    DROP TABLE IF EXISTS house_social_instance;
     DROP TABLE IF EXISTS house_social_notifications;
     -- Rewind the 1.44 human account preferences along with the migration marker.
     ALTER TABLE house_users DROP COLUMN time_zone_mode;
