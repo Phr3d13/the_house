@@ -431,6 +431,59 @@ function isPrivateStewardAutonomyConversation(storage, residentId, conversationI
   }
 }
 
+
+const LIBRARY_READER_PRIVATE_STATE_ACTIONS = new Set([
+  'get_progress', 'list_progress', 'save_progress',
+  'list_bookmarks', 'save_bookmark', 'delete_bookmark',
+]);
+
+function isPrivateResidentReadingConversation(storage, residentId, conversationId) {
+  if (typeof conversationId !== 'string' || !conversationId.trim() ||
+      typeof storage?.getConversation !== 'function' ||
+      typeof storage?.getConversationParticipants !== 'function') return false;
+  try {
+    const conversation = storage.getConversation(conversationId);
+    if (!conversation || conversation.resident_id !== residentId ||
+        conversation.kind === 'social_direct') return false;
+    const participants = storage.getConversationParticipants(conversationId);
+    if (!Array.isArray(participants)) return false;
+    if (conversation.kind === 'autonomy' && conversation.room_id == null) {
+      return participants.length === 0;
+    }
+
+    const residents = participants.filter(item => item?.participant_kind === 'resident');
+    const users = participants.filter(item => item?.participant_kind === 'user');
+    const onlyReader = residents.length === 1 &&
+      residents[0].participant_id === residentId &&
+      residents[0].status === 'accepted';
+    const atMostOneHuman = users.length <= 1 &&
+      users.every(item => item?.status === 'accepted');
+    const onlyKnownParticipants = participants.length === residents.length + users.length;
+    if (!onlyReader || !atMostOneHuman || !onlyKnownParticipants) return false;
+
+    if (conversation.room_id != null) {
+      const room = storage.getRoom?.(conversation.room_id);
+      if (!room || room.type !== 'private' ||
+          room.owner_kind !== 'resident' || room.owner_id !== residentId ||
+          typeof storage.listRoomMembers !== 'function' ||
+          storage.isResidentAuthorizedForConversation?.(residentId, conversationId) !== true) {
+        return false;
+      }
+      const members = storage.listRoomMembers(room.id);
+      if (!Array.isArray(members)) return false;
+      const residentMembers = members.filter(member => member?.member_kind === 'resident');
+      const userMembers = members.filter(member => member?.member_kind === 'user');
+      return residentMembers.length === 1 &&
+        residentMembers[0].member_id === residentId &&
+        userMembers.length <= 1 &&
+        members.length === residentMembers.length + userMembers.length;
+    }
+    return conversation.kind !== 'autonomy';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Built-in tools that are always available
  */
@@ -787,6 +840,15 @@ export class ToolExecutor {
           not_executed: true,
         };
       }
+    }
+    if (capability === 'house_library_reader' &&
+        LIBRARY_READER_PRIVATE_STATE_ACTIONS.has(args?.action) &&
+        !isPrivateResidentReadingConversation(this.storage, resident.id, provenance.conversation_id)) {
+      return {
+        success: false,
+        error: 'Private reading progress and bookmarks are available only in your own private House context; shared rooms and Social conversations are not permitted.',
+        not_executed: true,
+      };
     }
     if (capability === 'house_steward') {
       if (!hasCurrentStewardAssignment(this.storage, resident.id)) {
