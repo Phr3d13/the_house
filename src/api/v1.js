@@ -5969,6 +5969,7 @@ export class HouseAPI {
           source: { kind: 'house', adapter_id: 'room-conversation-invitations' },
           data: {
             invitation_id: result.invitation_id,
+            conversation_id: conversationId,
             room_id: result.room_id,
             actor: { kind: 'user', id: userId },
             target: { kind: 'resident', id: inviteeResidentId },
