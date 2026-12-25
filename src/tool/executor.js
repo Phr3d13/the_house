@@ -1290,7 +1290,13 @@ export class ToolExecutor {
             recently_resolved: (Array.isArray(snapshot.recently_resolved)
               ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
             coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
-            review_checkpoint: checkpoint,
+            review_checkpoint: {
+              role_id: checkpoint.role_id,
+              reviewed_through_cursor: checkpoint.reviewed_through_cursor,
+              reviewed_through_event_id: checkpoint.reviewed_through_event_id,
+              revision: checkpoint.revision,
+              updated_at: checkpoint.updated_at,
+            },
             review_batch: {
               available: journalAvailable,
               from_cursor: checkpoint.reviewed_through_cursor,
