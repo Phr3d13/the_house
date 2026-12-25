@@ -413,8 +413,8 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   const nextEvent = { ...event, event_id: 'steward-review-test:event-2', type: 'house.issue.updated' };
   const nextCursor = server.storage.appendHouseRuntimeEvent(nextEvent);
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
-    reviewed_through_cursor: cursor - 1,
-    reviewed_through_event_id: event.event_id,
+    reviewed_through_cursor: 0,
+    reviewed_through_event_id: null,
     expected_revision: 1,
   }), error => error.code === 'REVIEW_CHECKPOINT_REGRESSION');
 
@@ -426,7 +426,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   assert.equal(restored.revision, 1);
 
   const replacement = createResident(server, 'Replacement Steward');
-  server.storage.endRoleAssignment(role.id, 'house-owner', 'handoff');
+  server.storage.endCurrentRoleAssignment(role.id, 'house-owner', 'handoff');
   server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: nextCursor,
