@@ -292,7 +292,7 @@ test('Steward briefing is discoverable only with an active appointment and expli
   assert.match(definition.function.description, /record_decision/);
   assert.match(definition.function.description, /House independently derives verification/);
   assert.match(definition.function.description, /only prune_expired_disposable_space_scratch/);
-  assert.match(definition.function.description, /no shell, process, database/);
+  assert.match(definition.function.description, /does not grant shell, process, database/);
   assert.match(definition.function.description, /never replayed/);
   assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'house_mutation');
   assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'overview' }), true);
