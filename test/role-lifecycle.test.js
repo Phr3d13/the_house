@@ -677,6 +677,29 @@ test('Steward briefing reads only the House issue summary from its own private a
   const regressedHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
   assert.deepEqual(regressedHistory.map(item => item.status), ['failed', 'verified']);
   assert.deepEqual(regressedDecision.verification_event_ids, [regressedEvent.event_id]);
+
+  const unknownEvent = {
+    ...regressedEvent,
+    event_id: 'steward-briefing:issue-telemetry-unknown',
+    timestamp: '2026-12-25T12:25:00.000Z',
+    data: {
+      issue: {
+        ...regressedEvent.data.issue,
+        last_observed_status: 'unknown',
+        revision: 5,
+      },
+    },
+  };
+  await server.eventBus.publish(unknownEvent);
+  const inconclusiveDecision = server.storage.listRoleStewardDecisions(role.id)[0];
+  assert.equal(inconclusiveDecision.verification_status, 'inconclusive',
+    'missing telemetry cannot preserve a stale outcome verdict');
+  assert.equal(
+    server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id)[0].observed_status,
+    'unknown',
+  );
+  const inconclusiveHistory = server.storage.listRoleStewardDecisionVerifications(verifiedDecision.id);
+  assert.deepEqual(inconclusiveHistory.map(item => item.status), ['inconclusive', 'failed', 'verified']);
   assert.throws(
     () => server.storage.db.prepare(
       'UPDATE house_role_steward_decision_verifications SET summary = ? WHERE id = ?',
@@ -717,7 +740,7 @@ test('Steward briefing reads only the House issue summary from its own private a
         summary: 'A newer issue revision has not yet been reviewed.',
         status: 'owner_action_required',
         observed_status: 'degraded',
-        revision: 5,
+        revision: 6,
       },
     },
   };
@@ -726,7 +749,7 @@ test('Steward briefing reads only the House issue summary from its own private a
   server.issueManager.getSnapshot = () => ({
     ...previousIssueSnapshot,
     issues: previousIssueSnapshot.issues.map(issue => issue.issue_id === 'health:storage'
-      ? { ...issue, revision: 5, summary: 'A newer issue revision has not yet been reviewed.' }
+      ? { ...issue, revision: 6, summary: 'A newer issue revision has not yet been reviewed.' }
       : issue),
   });
   const staleDecision = await server.toolExecutor.executeResidentCapability(
@@ -734,8 +757,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       ...decisionArgs,
-      issue_revision: 5,
-      source_event_ids: [openedEvent.event_id, updatedEvent.event_id, resolvedEvent.event_id, regressedEvent.event_id, unreviewedIssueEvent.event_id],
+      issue_revision: 6,
+      source_event_ids: [openedEvent.event_id, updatedEvent.event_id, resolvedEvent.event_id, regressedEvent.event_id, unknownEvent.event_id, unreviewedIssueEvent.event_id],
     },
     createResidentPrincipal(steward.id),
     null,
