@@ -535,6 +535,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     let roleRecords = [];
     let activeResidents = [];
+    let residentRecords = [];
     let roleLoadRevision = 0;
     let rolesLoading = false;
     let rolesStatus = null;
@@ -578,11 +579,11 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     }
 
     async function loadRoleDetails(role) {
-        const output = { role, assignments: [], capability: null };
+        const output = { role, assignments: [], assignmentsUnavailable: false, capability: null };
         try {
             output.assignments = await api("/roles/" + encodeURIComponent(role.id) + "/assignments?limit=100");
         } catch {
-            output.assignments = [];
+            output.assignmentsUnavailable = true;
         }
         const residentId = role.current_assignment?.resident_id;
         const capability = capabilityForRole(role);
@@ -603,7 +604,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const role = detail.role;
         const assignment = role.current_assignment;
         const holder = assignment
-            ? activeResidents.find(resident => resident.id === assignment.resident_id)
+            ? residentRecords.find(resident => resident.id === assignment.resident_id)
             : null;
         const capabilityName = capabilityForRole(role);
         const card = node("article", "owner-admin-role-card");
@@ -626,11 +627,13 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const charter = node("details", "owner-admin-role-charter");
         charter.append(node("summary", "", "Role charter and appointment history"));
         if (role.charter) charter.append(node("p", "", role.charter));
-        if (Array.isArray(detail.assignments) && detail.assignments.length) {
+        if (detail.assignmentsUnavailable) {
+            charter.append(node("p", "owner-admin-muted", "Appointment history is currently unavailable."));
+        } else if (Array.isArray(detail.assignments) && detail.assignments.length) {
             const history = node("div", "owner-admin-assignment-history");
             history.append(node("h4", "", "Appointments"));
             for (const entry of detail.assignments) {
-                const resident = activeResidents.find(item => item.id === entry.resident_id);
+                const resident = residentRecords.find(item => item.id === entry.resident_id);
                 const row = node("div", "owner-admin-assignment-row");
                 const name = resident?.name || "Resident " + entry.resident_id;
                 row.append(
@@ -793,8 +796,9 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 const pageResidents = Array.isArray(page?.data) ? page.data : (Array.isArray(page) ? page : []);
                 residentList.push(...pageResidents);
             }
-            activeResidents = residentList.filter(resident =>
-                resident && resident.id && (!resident.status || resident.status === "active")
+            residentRecords = residentList.filter(resident => resident && resident.id);
+            activeResidents = residentRecords.filter(resident =>
+                !resident.status || resident.status === "active"
             );
             const details = await Promise.all(roleRecords.map(loadRoleDetails));
             if (revision !== roleLoadRevision || !isOwner()) return;
