@@ -790,8 +790,10 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-lifecycle-alice');
   const bob = createUser(server, 'room-lifecycle-bob');
+  const carol = createUser(server, 'room-lifecycle-carol');
   const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
   const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const carolHeaders = { 'X-API-Key': carol.key, 'Content-Type': 'application/json' };
   const room = await createUserRoom(baseUrl, aliceHeaders, 'Conversation lifecycle room');
   const resident = server.storage.createResident({
     id: 'room-lifecycle-resident',
@@ -806,6 +808,12 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   const roomInvitation = (await roomInvite.json()).data;
   assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + roomInvitation.id + '/accept', {
     method: 'POST', headers: bobHeaders,
+  })).status, 200);
+  const carolRoomInvite = await invite(baseUrl, aliceHeaders, room.id, carol.user.id);
+  assert.equal(carolRoomInvite.status, 201);
+  const carolRoomInvitation = (await carolRoomInvite.json()).data;
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + carolRoomInvitation.id + '/accept', {
+    method: 'POST', headers: carolHeaders,
   })).status, 200);
 
   const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
@@ -827,12 +835,27 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.equal(breakout.is_primary, false);
 
   const conversationUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations/' + main.id;
+  const ownerPrivateRoomRename = await fetch(conversationUrl, {
+    method: 'PATCH', headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+    body: JSON.stringify({ title: 'Owner cannot inspect private thread' }),
+  });
+  assert.equal(ownerPrivateRoomRename.status, 404,
+    'owner governance does not grant access to private-room conversations');
+  const ownerPrivateRoomArchive = await fetch(conversationUrl + '/archive', {
+    method: 'POST', headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerPrivateRoomArchive.status, 404,
+    'owner governance cannot archive a private-room conversation');
   const unauthorizedRename = await fetch(conversationUrl, {
     method: 'PATCH', headers: bobHeaders, body: JSON.stringify({ title: 'Not my thread' }),
   });
   assert.equal(unauthorizedRename.status, 404,
     'room membership alone does not disclose or grant management rights over another participant’s thread');
 
+  const pendingConversationInvite = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations', {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
+  });
+  assert.equal(pendingConversationInvite.status, 201);
   const renamed = await fetch(conversationUrl, {
     method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'House announcements' }),
   });
@@ -879,6 +902,16 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   })).json();
   assert.deepEqual(new Set(allStreams.data.map(item => item.id)), new Set([main.id, breakout.id]));
   assert.equal(allStreams.data.find(item => item.id === main.id).is_archived, true);
+  const bobArchivedStreams = await (await fetch(conversationsUrl + '?include_archived=true', {
+    headers: bobHeaders,
+  })).json();
+  assert.deepEqual(bobArchivedStreams.data, [],
+    'the archive filter does not bypass accepted conversation membership');
+  const carolAcceptance = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/accept', {
+    method: 'POST', headers: carolHeaders,
+  });
+  assert.equal(carolAcceptance.status, 404,
+    'archiving prevents acceptance of a pending conversation invitation');
 
   const rejectedPost = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/messages', {
     method: 'POST', headers: aliceHeaders,
