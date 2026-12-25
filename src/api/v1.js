@@ -395,6 +395,7 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    this.issueManager = options.issueManager || null;
     this.socialService = options.socialService || (
       typeof storage?.getHouseUser === 'function' && typeof storage?.getResident === 'function'
         ? new HouseSocialService(storage, { eventBus: options.eventBus || null }) : null
@@ -5023,6 +5024,198 @@ export class HouseAPI {
     return { success: true, data: messages, timestamp: new Date().toISOString() };
   }
 
+
+  // ==================== Owner Stewardship Digest and Summons ====================
+
+  getOwnerStewardshipDigest(principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required for the stewardship digest', timestamp };
+    }
+    try {
+      const snapshot = this.issueManager?.getSnapshot?.() || null;
+      const projectIssue = issue => ({
+        issue_id: issue.issue_id,
+        subsystem: issue.subsystem || null,
+        title: String(issue.title || 'House operational issue').slice(0, 200),
+        summary: String(issue.summary || '').slice(0, 1000),
+        status: issue.status || 'unknown',
+        severity: issue.severity || 'warning',
+        owner_action_required: issue.owner_action_required === true,
+        owner_action: typeof issue.owner_action === 'string' ? issue.owner_action.slice(0, 1000) : null,
+        first_seen_at: issue.first_seen_at || null,
+        last_seen_at: issue.last_seen_at || null,
+        resolved_at: issue.resolved_at || null,
+        revision: Number.isSafeInteger(Number(issue.revision)) ? Number(issue.revision) : null,
+        remediation: issue.remediation ? {
+          runbook_id: issue.remediation.runbook_id || null,
+          status: issue.remediation.status || null,
+          started_at: issue.remediation.started_at || null,
+          completed_at: issue.remediation.completed_at || null,
+          deleted_count: Number(issue.remediation.deleted_count) || 0,
+          bytes_reclaimed: Number(issue.remediation.bytes_reclaimed) || 0,
+          skipped_count: Number(issue.remediation.skipped_count) || 0,
+          failed_count: Number(issue.remediation.failed_count) || 0,
+        } : null,
+      });
+      const roles = this.storage.listRoles?.({ includeRetired: false }) || [];
+      const stewardRole = roles.find(role =>
+        role.status === 'active' && ['steward', 'house-steward'].includes(role.slug),
+      ) || null;
+      const holder = stewardRole?.current_assignment?.resident_id
+        ? this.storage.getResident?.(stewardRole.current_assignment.resident_id) : null;
+      const decisions = stewardRole
+        ? (this.storage.listRoleStewardDecisions?.(stewardRole.id, { limit: 20, offset: 0 }) || [])
+          .map(decision => ({
+            id: decision.id,
+            issue_id: decision.issue_id,
+            issue_revision: decision.issue_revision,
+            decision: decision.decision,
+            rationale: decision.rationale,
+            authority_basis: decision.authority_basis,
+            planned_action: decision.planned_action,
+            verification_status: decision.verification_status,
+            verification_summary: decision.verification_summary,
+            created_at: decision.created_at,
+          }))
+        : [];
+      const followThrough = stewardRole
+        ? (this.storage.listRoleStewardFollowThrough?.(stewardRole.id, { limit: 20 }) || [])
+          .map(item => ({
+            id: item.id,
+            decision_id: item.decision_id,
+            issue_id: item.issue_id,
+            issue_revision: item.issue_revision,
+            runbook_id: item.runbook_id,
+            created_at: item.created_at,
+            execution: item.execution ? {
+              status: item.execution.status || null,
+              started_at: item.execution.started_at || null,
+              completed_at: item.execution.completed_at || null,
+              deleted_count: Number(item.execution.deleted_count) || 0,
+              bytes_reclaimed: Number(item.execution.bytes_reclaimed) || 0,
+              skipped_count: Number(item.execution.skipped_count) || 0,
+              failed_count: Number(item.execution.failed_count) || 0,
+            } : null,
+          }))
+        : [];
+      const summons = this.storage.listHouseOwnerSummons?.({ status: 'open', limit: 100, offset: 0 }) ||
+        { summons: [], total: 0, counts: { open: 0, acknowledged: 0, resolved: 0, withdrawn: 0 } };
+      const acknowledged = this.storage.listHouseOwnerSummons?.({
+        status: 'acknowledged', limit: 100, offset: 0,
+      }) || { summons: [], total: 0 };
+      return {
+        success: true,
+        data: {
+          schema_version: 1,
+          generated_at: timestamp,
+          operational: snapshot ? {
+            status: snapshot.status || 'unknown',
+            journal_available: snapshot.journal_available === true,
+            history_complete: snapshot.history_complete === true,
+            latest_assessment_at: snapshot.latest_assessment_at || null,
+            active_issue_count: Number(snapshot.active_issue_count) || 0,
+            owner_action_required_count: Number(snapshot.owner_action_required_count) || 0,
+            issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectIssue),
+            recently_resolved: (Array.isArray(snapshot.recently_resolved)
+              ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
+          } : {
+            status: 'unavailable',
+            journal_available: false,
+            history_complete: false,
+            latest_assessment_at: null,
+            active_issue_count: null,
+            owner_action_required_count: null,
+            issues: [],
+            recently_resolved: [],
+          },
+          stewardship: {
+            role: stewardRole ? {
+              id: stewardRole.id,
+              name: stewardRole.name,
+              status: stewardRole.status,
+              holder_resident_id: holder?.id || null,
+              holder_name: holder?.name || null,
+            } : null,
+            decisions,
+            follow_through: followThrough,
+          },
+          summons: {
+            open: summons.summons || [],
+            acknowledged: acknowledged.summons || [],
+            counts: summons.counts || { open: 0, acknowledged: 0, resolved: 0, withdrawn: 0 },
+          },
+        },
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: 'OWNER_STEWARDSHIP_DIGEST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listOwnerSummons(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required for summons', timestamp };
+    }
+    try {
+      const status = typeof query.status === 'string' ? query.status : 'open';
+      const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
+      const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
+      const data = this.storage.listHouseOwnerSummons({ status, limit, offset });
+      return data
+        ? { success: true, data, timestamp }
+        : { success: false, code: 'OWNER_SUMMONS_UNAVAILABLE', error: 'Owner summons are unavailable', timestamp };
+    } catch (error) {
+      return { success: false, code: 'INVALID_OWNER_SUMMON_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  getOwnerSummon(summonId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required for summons', timestamp };
+    }
+    const summon = this.storage.getHouseOwnerSummon?.(summonId);
+    return summon
+      ? { success: true, data: {
+          summon,
+          events: this.storage.listHouseOwnerSummonEvents?.(summonId, { limit: 100 }) || [],
+        }, timestamp }
+      : { success: false, code: 'OWNER_SUMMON_NOT_FOUND', error: 'Owner summon not found', timestamp };
+  }
+
+  acknowledgeOwnerSummon(summonId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to acknowledge a summon', timestamp };
+    }
+    try {
+      const result = this.storage.acknowledgeHouseOwnerSummon?.(summonId, principal.subjectId);
+      return result?.summon
+        ? { success: true, data: result, timestamp }
+        : { success: false, code: 'OWNER_SUMMON_NOT_FOUND', error: 'Owner summon not found', timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'OWNER_SUMMON_ACKNOWLEDGE_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  resolveOwnerSummon(summonId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to resolve a summon', timestamp };
+    }
+    try {
+      const result = this.storage.resolveHouseOwnerSummon?.(
+        summonId, principal.subjectId, body.resolution_note,
+      );
+      return result?.summon
+        ? { success: true, data: result, timestamp }
+        : { success: false, code: 'OWNER_SUMMON_NOT_FOUND', error: 'Owner summon not found', timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'OWNER_SUMMON_RESOLVE_FAILED', error: error.message, timestamp };
+    }
+  }
 
   // ==================== House Role and Appointment API ====================
 
