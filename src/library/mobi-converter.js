@@ -4,7 +4,7 @@
  * the converter never receives a path inside the owner's source collection.
  */
 import { spawn as spawnProcess } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { extractEpubPublication } from './epub-reader.js';
