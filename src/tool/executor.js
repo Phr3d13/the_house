@@ -1454,20 +1454,26 @@ export class ToolExecutor {
               throw new Error('Steward decisions require durable native turn/call provenance');
             }
             if (typeof this.storage.recordRoleStewardDecision !== 'function' ||
+                typeof this.storage.getRoleStewardDecisionByInvocation !== 'function' ||
                 typeof this.storage.listRoleStewardDecisions !== 'function') {
               throw new Error('Durable Steward decision storage is unavailable');
             }
-            snapshot = this.issueManager?.getSnapshot?.();
-            if (!snapshot || snapshot.journal_available !== true ||
-                snapshot.history_complete !== true) {
-              throw new Error('The canonical issue history is incomplete; House cannot accept a new Steward decision');
-            }
-            currentIssue = [
-              ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
-              ...(Array.isArray(snapshot.recently_resolved) ? snapshot.recently_resolved : []),
-            ].find(issue => issue?.issue_id === args.issue_id) || null;
-            if (!currentIssue || Number(currentIssue.revision) !== args.issue_revision) {
-              throw new Error('The issue is no longer at the reviewed revision; reload the Steward overview before recording a decision');
+            const priorDecision = this.storage.getRoleStewardDecisionByInvocation(
+              role.id, provenance.turn_id, provenance.call_id,
+            );
+            if (!priorDecision) {
+              snapshot = this.issueManager?.getSnapshot?.();
+              if (!snapshot || snapshot.journal_available !== true ||
+                  snapshot.history_complete !== true) {
+                throw new Error('The canonical issue history is incomplete; House cannot accept a new Steward decision');
+              }
+              currentIssue = [
+                ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
+                ...(Array.isArray(snapshot.recently_resolved) ? snapshot.recently_resolved : []),
+              ].find(issue => issue?.issue_id === args.issue_id) || null;
+              if (!currentIssue || Number(currentIssue.revision) !== args.issue_revision) {
+                throw new Error('The issue is no longer at the reviewed revision; reload the Steward overview before recording a decision');
+              }
             }
           });
           beginEffect();
@@ -1488,15 +1494,16 @@ export class ToolExecutor {
             // decision or proves it did not. No action is dispatched here.
             throw markNotExecuted(error);
           }
-          recordActivity('decision', 'recorded', 'Steward recorded an evidence-linked operational decision', {
-            role_id: role.id,
-            decision_id: data.id,
-            issue_id: data.issue_id,
-            issue_revision: data.issue_revision,
-            decision: data.decision,
-            verification_status: data.verification_status,
-            duplicate: data.duplicate === true,
-          });
+          if (data.duplicate !== true) {
+            recordActivity('decision', 'recorded', 'Steward recorded an evidence-linked operational decision', {
+              role_id: role.id,
+              decision_id: data.id,
+              issue_id: data.issue_id,
+              issue_revision: data.issue_revision,
+              decision: data.decision,
+              verification_status: data.verification_status,
+            });
+          }
         } else {
           throw markNotExecuted(new Error('Steward action must be overview, complete_review, or record_decision'));
         }
