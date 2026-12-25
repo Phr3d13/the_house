@@ -163,7 +163,9 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
     'get_inbox', 'get_preferences', 'list_mutes', 'list_requests', 'list_conversations', 'list_messages',
   ])],
   ['house_resident_room', new Set(['get_overview', 'list_invitations', 'list_membership_events'])],
-  ['house_room_conversations', new Set(['list_invitations'])],
+  ['house_room_conversations', new Set([
+    'list_invitations', 'list_conversations', 'list_follows', 'read_conversation',
+  ])],
 ]);
 
 /**
