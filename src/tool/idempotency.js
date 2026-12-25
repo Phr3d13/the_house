@@ -164,7 +164,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
   ])],
   ['house_resident_room', new Set(['get_overview', 'list_invitations', 'list_membership_events'])],
   ['house_room_conversations', new Set([
-    'list_invitations', 'list_rooms', 'list_conversations', 'list_follows', 'read_conversation',
+    'list_invitations', 'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
   ])],
 ]);
 
