@@ -641,7 +641,7 @@ function extractPackageMetadata(packageBytes) {
   const series = collectionMetadata.find(entry =>
     entry.property === 'belongs-to-collection' &&
     (!entry.refines || collectionTypes.get(entry.refines.slice(1)) === 'series'));
-const normalize = (value, limit) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, limit);
+  const normalize = (value, limit) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, limit);
   const metadata = {};
   const title = fields.title[0];
   const creator = fields.creator.join('; ');
