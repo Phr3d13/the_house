@@ -2195,6 +2195,76 @@ export class ToolExecutor {
             shelf: args.shelf,
           });
         }
+      } else if (capability === 'house_library_reader') {
+        if (!this.libraryService) throw markNotExecuted(new Error('House Library service is unavailable'));
+        const action = args.action;
+        const supportedActions = new Set([
+          'browse', 'search', 'read', 'get_progress', 'list_progress',
+          'save_progress', 'list_bookmarks', 'save_bookmark', 'delete_bookmark',
+        ]);
+        if (!supportedActions.has(action)) {
+          throw markNotExecuted(new Error('Reading Room action must be browse, search, read, get_progress, list_progress, save_progress, list_bookmarks, save_bookmark, or delete_bookmark'));
+        }
+        if (action === 'browse') {
+          data = this.libraryService.getReaderOverview({
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+          });
+        } else if (action === 'search') {
+          data = this.libraryService.searchReaderCatalog({
+            query: args.query,
+            limit: args.limit ?? 25,
+            offset: args.offset ?? 0,
+          });
+        } else if (action === 'read') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim()) {
+            throw markNotExecuted(new Error('item_id is required to read a Library item'));
+          }
+          data = await this.libraryService.readTextItem({
+            itemId: args.item_id,
+            offset: args.offset ?? 0,
+            limit: args.limit ?? 12_000,
+          });
+        } else if (action === 'get_progress') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim()) {
+            throw markNotExecuted(new Error('item_id is required to inspect your reading progress'));
+          }
+          data = this.libraryService.getReaderProgress(residentId, args.item_id);
+        } else if (action === 'list_progress') {
+          data = this.libraryService.listReaderProgress(residentId, {
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+          });
+        } else if (action === 'save_progress') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim() ||
+              !Number.isSafeInteger(args.position) || args.position < 0 || args.position > 1_000_000_000) {
+            throw markNotExecuted(new Error('save_progress requires item_id and a non-negative integer position'));
+          }
+          beginEffect();
+          data = this.libraryService.saveReaderProgress(residentId, args.item_id, args.position);
+        } else if (action === 'list_bookmarks') {
+          data = this.libraryService.listReaderBookmarks(residentId, {
+            itemId: args.item_id ?? null,
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+          });
+        } else if (action === 'save_bookmark') {
+          if (typeof args.item_id !== 'string' || !args.item_id.trim() ||
+              !Number.isSafeInteger(args.position) || args.position < 0 || args.position > 1_000_000_000 ||
+              (args.label !== undefined && (typeof args.label !== 'string' || args.label.length > 250))) {
+            throw markNotExecuted(new Error('save_bookmark requires item_id, a non-negative integer position, and an optional label of at most 250 characters'));
+          }
+          beginEffect();
+          data = this.libraryService.saveReaderBookmark(
+            residentId, args.item_id, args.position, args.label ?? '',
+          );
+        } else if (action === 'delete_bookmark') {
+          if (typeof args.bookmark_id !== 'string' || !args.bookmark_id.trim()) {
+            throw markNotExecuted(new Error('bookmark_id is required to delete one of your own bookmarks'));
+          }
+          beginEffect();
+          data = this.libraryService.deleteReaderBookmark(residentId, args.bookmark_id);
+        }
       } else if (capability === 'house_doctor') {
         const action = args.action;
         if (!['overview', 'inspect', 'report', 'reconcile_stale_work', 'consultation', 'respond_consultation'].includes(action)) {
