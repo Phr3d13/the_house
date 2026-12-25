@@ -572,6 +572,11 @@ export class AutonomyScheduler {
         this.#inspectRoomConversationInvitationWorkItem(residentId, item) !== null &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
     }
+    if (item?.type === 'room_conversation_attention') {
+      return autonomyEnabled &&
+        this.#inspectRoomConversationAttentionWorkItem(residentId, item) !== null &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
+    }
     if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
       // Doctor work is sensitive operational authority. Re-check the explicit
       // grant at dispatch time so revocation leaves pages pending.
@@ -1106,6 +1111,85 @@ export class AutonomyScheduler {
     return queuedCount;
   }
 
+
+  #inspectRoomConversationAttentionWorkItem(residentId, item) {
+    const payload = item?.payload;
+    if (item?.type !== 'room_conversation_attention' ||
+        typeof payload?.candidate_id !== 'string' || !payload.candidate_id.trim() ||
+        !Number.isSafeInteger(payload?.generation) || payload.generation < 1 ||
+        typeof payload?.conversation_id !== 'string' || !payload.conversation_id.trim() ||
+        typeof payload?.room_id !== 'string' || !payload.room_id.trim()) return null;
+    const candidate = this.storage.getRoomConversationAttentionCandidate?.(
+      residentId, payload.candidate_id, payload.generation,
+    );
+    if (!candidate || candidate.conversation_id !== payload.conversation_id ||
+        candidate.room_id !== payload.room_id) return null;
+    return { ...candidate, capability: 'house_room_conversations' };
+  }
+
+  async #reconcilePendingRoomConversationAttention() {
+    if (typeof this.storage.listPendingRoomConversationAttention !== 'function') return 0;
+    const residents = this.#listAllResidents();
+    let queuedCount = 0;
+    for (const resident of residents) {
+      if (!resident?.id || (resident.status && resident.status !== 'active')) continue;
+      const lifecycle = this.workStack.list(resident.id);
+      const capabilityGranted = this.storage.isResidentCapabilityEnabled?.(
+        resident.id, 'house_room_conversations',
+      ) === true;
+      // Keep queued attention pending when the owner revokes the capability;
+      // a later re-grant can resume it without requiring another message.
+      if (capabilityGranted) {
+        for (const item of lifecycle.items.filter(candidate =>
+          candidate.type === 'room_conversation_attention' && candidate.status === 'pending')) {
+          if (!this.storage.getRoomConversationAttentionCandidate?.(
+            resident.id, item.payload?.candidate_id, item.payload?.generation,
+          )) {
+            await this.workStack.settlePending(resident.id, item.id, 'superseded', {
+              reason: 'room_conversation_attention_no_longer_valid',
+            });
+          }
+        }
+      }
+
+      // Message arrival never wakes a resident. A candidate becomes work only
+      // at a normal awake opportunity and cannot override rest or owner pause.
+      if (lifecycle.mode !== 'awake' || isResidentPaused(lifecycle) ||
+          lifecycle.rest_until || lifecycle.rest_kind === 'resident_choice' ||
+          this.activeResidents.has(resident.id) || this.dreamingRuns.has(resident.id) ||
+          this.storage.getResidentAutonomySettings?.(resident.id)?.enabled !== true ||
+          !capabilityGranted) continue;
+
+      const candidates = this.storage.listPendingRoomConversationAttention(resident.id, { limit: 100 });
+      for (const candidate of candidates) {
+        if (!candidate?.follow_id || !candidate.conversation_id || !candidate.room_id ||
+            !Number.isSafeInteger(candidate.generation) || candidate.generation < 1 ||
+            !candidate.latest_message_id) continue;
+        const workId = `room-conversation-attention:${candidate.follow_id}:${candidate.generation}`;
+        const queued = await this.workStack.enqueue(resident.id, {
+          id: workId,
+          type: 'room_conversation_attention',
+          source_id: workId,
+          payload: {
+            candidate_id: candidate.follow_id,
+            generation: candidate.generation,
+            conversation_id: candidate.conversation_id,
+            room_id: candidate.room_id,
+            latest_message_id: candidate.latest_message_id,
+            latest_message_sequence: candidate.latest_message_sequence,
+            message_count: candidate.message_count,
+          },
+        });
+        if (queued.item?.status === 'pending' || queued.item?.status === 'claimed') {
+          if (this.storage.markRoomConversationAttentionQueued?.(
+            candidate.follow_id, candidate.generation,
+          )) queuedCount += 1;
+        }
+      }
+    }
+    return queuedCount;
+  }
+
   start() {
     if (this.isRunning) return;
     this.isStopping = false;
@@ -1147,6 +1231,9 @@ export class AutonomyScheduler {
         }),
         this.#reconcilePendingRoomConversationInvitations().catch(error => {
           houseDebug.log('room_conversations', 'resident_invitation_startup_reconciliation_failed', { error: error.message });
+        }),
+        this.#reconcilePendingRoomConversationAttention().catch(error => {
+          houseDebug.log('room_conversations', 'resident_attention_startup_reconciliation_failed', { error: error.message });
         }),
       ];
       void Promise.all(reconciliations).finally(() => {
@@ -1319,6 +1406,9 @@ export class AutonomyScheduler {
   async #runDueResidents() {
     const residents = this.#listAllResidents();
     this.pendingWakeResidents.clear();
+    await this.#reconcilePendingRoomConversationAttention().catch(error => {
+      houseDebug.log('room_conversations', 'resident_attention_tick_reconciliation_failed', { error: error.message });
+    });
     const now = this.now();
     const nowMs = now.getTime();
     const lastAdmissionStartIndex = residents.findIndex(
@@ -1862,7 +1952,34 @@ export class AutonomyScheduler {
           continue;
         }
       }
+      if (workItem.type === 'room_conversation_attention') {
+        const latestLifecycle = this.workStack.list(resident.id);
+        const latestSettings = this.storage.getResidentAutonomySettings?.(resident.id) || {};
+        const capabilityGranted = this.storage.isResidentCapabilityEnabled?.(
+          resident.id, 'house_room_conversations',
+        ) === true;
+        if (!capabilityGranted || latestSettings.enabled !== true ||
+            latestLifecycle.mode !== 'awake' || isResidentPaused(latestLifecycle) ||
+            latestLifecycle.rest_until || latestLifecycle.rest_kind === 'resident_choice') {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: !capabilityGranted
+              ? 'room_conversation_capability_revoked_before_dispatch'
+              : latestSettings.enabled !== true
+                ? 'resident_autonomy_disabled_before_room_conversation_attention'
+                : 'resident_pause_or_rest_before_room_conversation_attention',
+          });
+          continue;
+        }
+        const attention = this.#inspectRoomConversationAttentionWorkItem(resident.id, workItem);
+        if (!attention) {
+          await this.workStack.settlePending(resident.id, workItem.id, 'superseded', {
+            reason: 'room_conversation_attention_no_longer_valid_before_dispatch',
+          });
+          continue;
+        }
+      }
       if (workItem.type === 'social_request') {
+        const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);      if (workItem.type === 'social_request') {
         const socialRequest = this.#inspectSocialRequestWorkItem(resident.id, workItem);
         const stillGranted = socialRequest &&
           this.storage.isResidentCapabilityEnabled?.(resident.id, socialRequest.capability) === true;
