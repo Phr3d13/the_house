@@ -5986,7 +5986,6 @@ export class DatabaseStorage {
       const validIssueEvidence = latestRow &&
         latestEvent?.event_id === latestRow.event_id &&
         latestEvent?.type === latestRow.event_type &&
-        latestEvent?.event_type !== 'house.issue.resolved' &&
         latestEvent?.type !== 'house.issue.resolved' &&
         Number.isSafeInteger(latestCursor) &&
         latestCursor <= decision.review_checkpoint_cursor &&
