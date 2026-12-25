@@ -623,3 +623,121 @@ test('room conversations require both room access and conversation participation
     { method: 'POST', headers: bobHeaders, body: JSON.stringify({ role: 'user', content: 'Must be rejected.' }) },
   )).status, 404);
 });
+
+
+test('a room contains independent conversations and each actor discovers only accepted streams', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-stream-alice');
+  const bob = createUser(server, 'room-stream-bob');
+  const mallory = createUser(server, 'room-stream-outsider');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const malloryHeaders = { 'X-API-Key': mallory.key, 'Content-Type': 'application/json' };
+
+  const room = await createUserRoom(baseUrl, aliceHeaders, 'Multiple conversation room');
+  const resident = server.storage.createResident({
+    id: 'room-stream-resident',
+    name: 'Room Conversation Resident',
+    system_prompt: 'Private resident prompt must not be exposed by room discovery.',
+    state: { private_marker: 'ROOM_STREAM_PRIVATE_STATE' },
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+
+  const bobRoomInvite = await invite(baseUrl, aliceHeaders, room.id, bob.user.id);
+  assert.equal(bobRoomInvite.status, 201);
+  const bobRoomInvitation = (await bobRoomInvite.json()).data;
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + bobRoomInvitation.id + '/accept', {
+    method: 'POST', headers: bobHeaders,
+  })).status, 200);
+  assert.equal(server.storage.isHouseUserGrantedResident(alice.user.id, resident.id), false);
+  assert.equal(server.storage.isHouseUserGrantedResident(bob.user.id, resident.id), false);
+
+  const roomConversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
+  const createdMain = await fetch(roomConversationsUrl, {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      resident_id: resident.id,
+      summary: 'Main conversation',
+      user_ids: [bob.user.id],
+    }),
+  });
+  assert.equal(createdMain.status, 201);
+  const main = (await createdMain.json()).data;
+  assert.equal(main.room_id, room.id);
+  assert.equal(main.resident_id, resident.id);
+  assert.equal(main.participants.find(item => item.participant_kind === 'user' && item.participant_id === bob.user.id).status, 'pending');
+
+  const createdBreakout = await fetch(roomConversationsUrl, {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ resident_id: resident.id, summary: 'Planning breakout' }),
+  });
+  assert.equal(createdBreakout.status, 201);
+  const breakout = (await createdBreakout.json()).data;
+  assert.equal(breakout.room_id, room.id);
+  assert.notEqual(breakout.id, main.id);
+
+  const aliceStreams = await (await fetch(roomConversationsUrl, { headers: aliceHeaders })).json();
+  assert.deepEqual(new Set(aliceStreams.data.map(item => item.id)), new Set([main.id, breakout.id]));
+  assert.equal(aliceStreams.data.length, 2);
+  assert.ok(aliceStreams.data.every(item => item.room_id === room.id));
+
+  const bobBeforeAcceptance = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
+  assert.deepEqual(bobBeforeAcceptance.data, [],
+    'room membership alone and a pending conversation invitation do not reveal a thread');
+
+  const accepted = await fetch(
+    baseUrl + '/api/v1/conversations/' + main.id + '/invitations/accept',
+    { method: 'POST', headers: bobHeaders },
+  );
+  assert.equal(accepted.status, 200);
+  const bobAfterAcceptance = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
+  assert.deepEqual(bobAfterAcceptance.data.map(item => item.id), [main.id]);
+
+  const createdBobThread = await fetch(roomConversationsUrl, {
+    method: 'POST',
+    headers: bobHeaders,
+    body: JSON.stringify({ resident_id: resident.id, summary: 'Bob independent thread' }),
+  });
+  assert.equal(createdBobThread.status, 201);
+  const bobThread = (await createdBobThread.json()).data;
+  assert.notEqual(bobThread.id, main.id);
+  assert.notEqual(bobThread.id, breakout.id);
+
+  const bobStreams = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
+  assert.deepEqual(new Set(bobStreams.data.map(item => item.id)), new Set([main.id, bobThread.id]));
+  const aliceAfterBobThread = await (await fetch(roomConversationsUrl, { headers: aliceHeaders })).json();
+  assert.deepEqual(new Set(aliceAfterBobThread.data.map(item => item.id)), new Set([main.id, breakout.id]),
+    'conversation creation and membership remain independent within one room');
+
+  const aliceMainMessage = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/messages', {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ role: 'user', content: 'Main conversation only.' }),
+  });
+  assert.equal(aliceMainMessage.status, 201);
+  const aliceBreakoutMessage = await fetch(baseUrl + '/api/v1/conversations/' + breakout.id + '/messages', {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ role: 'user', content: 'Breakout conversation only.' }),
+  });
+  assert.equal(aliceBreakoutMessage.status, 201);
+  const mainMessages = await (await fetch(
+    baseUrl + '/api/v1/conversations/' + main.id + '/messages', { headers: aliceHeaders },
+  )).json();
+  const breakoutMessages = await (await fetch(
+    baseUrl + '/api/v1/conversations/' + breakout.id + '/messages', { headers: aliceHeaders },
+  )).json();
+  assert.deepEqual(mainMessages.data.map(item => item.content), ['Main conversation only.']);
+  assert.deepEqual(breakoutMessages.data.map(item => item.content), ['Breakout conversation only.']);
+
+  assert.equal((await fetch(roomConversationsUrl, { headers: malloryHeaders })).status, 404);
+  assert.equal((await fetch(roomConversationsUrl, {
+    method: 'POST', headers: malloryHeaders,
+    body: JSON.stringify({ resident_id: resident.id, summary: 'Unauthorized' }),
+  })).status, 404);
+  const ownerPrivateRoom = await fetch(roomConversationsUrl, {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerPrivateRoom.status, 404,
+    'owner governance does not grant access to private room conversation transcripts');
+});
