@@ -1725,7 +1725,41 @@ export class ToolExecutor {
             duplicate: dispatch.duplicate === true,
             packet_contents_in_queue: false,
           };
-        }
+        } else if (args.action === 'dispatch_doctor_responses') {
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
+          const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
+          validateBeforeExecution(() => {
+            if (typeof this.storage.listRoleStewardDoctorConsultations !== 'function' ||
+                typeof this.workStack?.enqueue !== 'function') {
+              throw new Error('Durable Steward Doctor response retrieval and dispatch are unavailable');
+            }
+          });
+          beginEffect();
+          const consultations = this.storage.listRoleStewardDoctorConsultations(role.id, {
+            limit, offset,
+          }) || [];
+          const results = [];
+          for (const consultation of consultations) {
+            if (!consultation.response) continue;
+            const dispatch = await enqueueStewardDoctorResponseWork({
+              storage: this.storage,
+              workStack: this.workStack,
+              consultation,
+            });
+            results.push({
+              consultation_id: consultation.id,
+              decision_id: consultation.decision_id,
+              dispatch_status: dispatch.status,
+              work_item_id: dispatch.work_item_id,
+              duplicate: dispatch.duplicate === true,
+            });
+          }
+          data = {
+            checked: consultations.length,
+            responses_found: results.length,
+            results,
+            response_content_in_queue: false,
+          };
         } else if (args.action === 'execute_follow_through') {
           let priorReceipt = null;
           let decision = null;
