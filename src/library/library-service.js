@@ -335,6 +335,7 @@ export class LibraryService {
       }
       let absolutePath = canonicalRoot;
       let expectedStat = null;
+      let resolvedPath = null;
       for (let index = 0; index < segments.length; index += 1) {
         absolutePath = path.join(absolutePath, segments[index]);
         const stat = await fs.lstat(absolutePath);
@@ -344,7 +345,10 @@ export class LibraryService {
         }
         const realPath = await fs.realpath(absolutePath);
         if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
-        if (index === segments.length - 1) expectedStat = stat;
+        if (index === segments.length - 1) {
+          expectedStat = stat;
+          resolvedPath = realPath;
+        }
       }
       if (!expectedStat || expectedStat.size !== item.size_bytes ||
           expectedStat.size > MAX_READER_TEXT_BYTES) {
@@ -360,7 +364,7 @@ export class LibraryService {
       const afterStat = await fs.lstat(absolutePath);
       const afterRealPath = await fs.realpath(absolutePath);
       if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
-          afterRealPath !== await fs.realpath(absolutePath) || bytes.length !== item.size_bytes ||
+          afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
           createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
         throw new Error('The catalog source changed while reading');
       }
