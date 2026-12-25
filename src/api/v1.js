@@ -376,7 +376,10 @@ function roomConversationManagementError(storage, roomId, conversationId, princi
   const roomManager = principal.kind === 'resident' && residentHome?.id === roomId
     ? isResidentRoomHost(storage, roomId, principal)
     : storage.canManageRoomForActor(roomId, principal.kind, principal.subjectId);
-  return participantOwner || roomManager ? null : 'CONVERSATION_MANAGE_REQUIRED';
+  // A non-manager who is not the accepted conversation owner must receive the
+  // same not-found result as for an unknown ID; room membership alone does not
+  // disclose that a narrower conversation exists.
+  return participantOwner || roomManager ? null : 'CONVERSATION_NOT_FOUND';
 }
 
 export class HouseAPI {
@@ -5393,7 +5396,9 @@ export class HouseAPI {
         success: false, code: 'CONVERSATION_ARCHIVED', error: 'Archived conversations must be restored before renaming', timestamp,
       });
       return ApiResponseSchema.parse({
-        success: true, data: result.conversation, timestamp,
+        success: true,
+        data: { room_id: roomId, conversation_id: conversationId, renamed: true },
+        timestamp,
       });
     } catch (error) {
       return ApiResponseSchema.parse({
@@ -5431,8 +5436,10 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: true,
         data: {
-          conversation: result.conversation,
-          primary_conversation_id: result.primary_conversation_id || null,
+          room_id: roomId,
+          conversation_id: conversationId,
+          archived: true,
+          primary_changed: Boolean(result.primary_conversation_id),
         },
         timestamp,
       });
@@ -5465,7 +5472,9 @@ export class HouseAPI {
         success: false, code: 'CONVERSATION_NOT_FOUND', error: 'Room conversation not found', timestamp,
       });
       return ApiResponseSchema.parse({
-        success: true, data: result.conversation, timestamp,
+        success: true,
+        data: { room_id: roomId, conversation_id: conversationId, restored: true },
+        timestamp,
       });
     } catch (error) {
       return ApiResponseSchema.parse({
