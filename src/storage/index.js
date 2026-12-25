@@ -2054,7 +2054,7 @@ export class DatabaseStorage {
       VALUES (:id, :resident_id, :item_id, :position, :label)
       ON CONFLICT(resident_id, item_id, position, label) DO NOTHING
     `).run({
-      ':id': createId(), ':resident_id': residentId, ':item_id': itemId, ':source_root': sourceRoot,
+      ':id': createId(), ':resident_id': residentId, ':item_id': itemId,
       ':position': position, ':label': label,
     });
     const row = this.db.prepare(`
@@ -2069,7 +2069,7 @@ export class DatabaseStorage {
         AND bookmark.label = :label
         AND item.source_root = :source_root
     `).get({
-      ':resident_id': residentId, ':item_id': itemId,
+      ':resident_id': residentId, ':item_id': itemId, ':source_root': sourceRoot,
       ':position': position, ':label': label,
     });
     return row ? { ...row, position: Number(row.position) } : null;
