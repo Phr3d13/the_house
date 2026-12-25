@@ -2370,13 +2370,53 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE conversations DROP COLUMN title;
     `,
   },
+  {
+    version: '1.56.0',
+    transactional: true,
+    up: `
+      -- Resident room-conversation invitations are explicit, durable consent
+      -- decisions. Keep a distinct invitation ID so declined invitations can
+      -- be reissued without colliding with prior autonomy work items.
+      ALTER TABLE house_conversation_participants ADD COLUMN invitation_id TEXT;
+      CREATE UNIQUE INDEX idx_house_conversation_participant_invitation
+        ON house_conversation_participants(invitation_id)
+        WHERE invitation_id IS NOT NULL;
+
+      CREATE TABLE house_room_conversation_participant_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        invitation_id TEXT NOT NULL,
+        event_type TEXT NOT NULL
+          CHECK(event_type IN ('invitation_created','invitation_accepted','invitation_declined')),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident')),
+        actor_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind = 'resident'),
+        subject_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_room_conversation_participant_events_conversation
+        ON house_room_conversation_participant_events(conversation_id, created_at, id);
+      CREATE INDEX idx_room_conversation_participant_events_invitation
+        ON house_room_conversation_participant_events(invitation_id, created_at, id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_room_conversation_participant_events_invitation;
+      DROP INDEX IF EXISTS idx_room_conversation_participant_events_conversation;
+      DROP TABLE IF EXISTS house_room_conversation_participant_events;
+      DROP INDEX IF EXISTS idx_house_conversation_participant_invitation;
+      ALTER TABLE house_conversation_participants DROP COLUMN invitation_id;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.55.0',
+      version: '1.56.0',
     },
   },
 ];
