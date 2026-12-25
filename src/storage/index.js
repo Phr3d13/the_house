@@ -5302,7 +5302,7 @@ export class DatabaseStorage {
       originating_call_id: row.originating_call_id,
       created_by_resident_id: row.created_by_resident_id || null,
       created_at: row.created_at,
-      response: this.getRoleDoctorConsultationResponse(row.id),
+      response: this.getRoleDoctorConsultationResponse(row.id, row.doctor_role_id),
     };
   }
 
@@ -5338,20 +5338,22 @@ export class DatabaseStorage {
     return this.#mapRoleStewardDoctorConsultation(row);
   }
 
-  getRoleStewardDoctorConsultation(consultationId, stewardRoleId = null) {
-    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+  getRoleStewardDoctorConsultation(consultationId, stewardRoleId) {
+    if (typeof consultationId !== 'string' || !consultationId.trim() ||
+        typeof stewardRoleId !== 'string' || !stewardRoleId.trim()) return null;
     const row = this.db.prepare(`
       SELECT * FROM house_role_steward_doctor_consultations
-      WHERE id = :id AND (:role_id IS NULL OR steward_role_id = :role_id)
+      WHERE id = :id AND steward_role_id = :role_id
     `).get({ ':id': consultationId, ':role_id': stewardRoleId });
     return this.#mapRoleStewardDoctorConsultation(row);
   }
 
-  getRoleDoctorConsultation(consultationId, doctorRoleId = null) {
-    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+  getRoleDoctorConsultation(consultationId, doctorRoleId) {
+    if (typeof consultationId !== 'string' || !consultationId.trim() ||
+        typeof doctorRoleId !== 'string' || !doctorRoleId.trim()) return null;
     const row = this.db.prepare(`
       SELECT * FROM house_role_steward_doctor_consultations
-      WHERE id = :id AND (:role_id IS NULL OR doctor_role_id = :role_id)
+      WHERE id = :id AND doctor_role_id = :role_id
     `).get({ ':id': consultationId, ':role_id': doctorRoleId });
     return this.#mapRoleStewardDoctorConsultation(row);
   }
@@ -5390,12 +5392,13 @@ export class DatabaseStorage {
     return rows.map(row => this.#mapRoleStewardDoctorConsultation(row));
   }
 
-  getRoleDoctorConsultationResponse(consultationId) {
-    if (typeof consultationId !== 'string' || !consultationId.trim()) return null;
+  getRoleDoctorConsultationResponse(consultationId, doctorRoleId) {
+    if (typeof consultationId !== 'string' || !consultationId.trim() ||
+        typeof doctorRoleId !== 'string' || !doctorRoleId.trim()) return null;
     const row = this.db.prepare(`
       SELECT * FROM house_role_doctor_consultation_responses
-      WHERE consultation_id = :consultation_id
-    `).get({ ':consultation_id': consultationId });
+      WHERE consultation_id = :consultation_id AND doctor_role_id = :doctor_role_id
+    `).get({ ':consultation_id': consultationId, ':doctor_role_id': doctorRoleId });
     return this.#mapRoleDoctorConsultationResponse(row);
   }
 
