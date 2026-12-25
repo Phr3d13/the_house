@@ -711,7 +711,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 controls.append(form);
             }
             card.append(controls);
-            if (assignment && capabilityName === "house_librarian") {
+            if (assignment && capabilityName === "house_librarian" && detail.capability) {
                 const granted = detail.capability?.enabled === true;
                 controls.append(button(granted ? "Revoke Librarian capability" : "Grant Librarian capability",
                     "btn btn-secondary", async event => {
