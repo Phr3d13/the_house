@@ -35,7 +35,7 @@ export function hasDoctorConfidentiality(storage, residentId) {
   if (storage?.isResidentCapabilityEnabled?.(residentId, 'house_doctor') === true) return true;
   const lifecycle = storage?.getResidentAutonomySettings?.(residentId)?.lifecycle;
   if (Array.isArray(lifecycle?.items) &&
-      lifecycle.items.some(item => ['doctor_page', 'doctor_action'].includes(item?.type))) return true;
+      lifecycle.items.some(item => ['doctor_page', 'doctor_action', 'doctor_consultation'].includes(item?.type))) return true;
   if (typeof storage?.listAgencyActivity === 'function') {
     const activities = storage.listAgencyActivity(residentId, { limit: 2000, offset: 0 });
     if (Array.isArray(activities) && activities.some(isDoctorPrivateActivity)) return true;
