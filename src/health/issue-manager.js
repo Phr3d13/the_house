@@ -176,6 +176,7 @@ function clone(value) {
 export class HouseIssueManager {
   constructor(options = {}) {
     this.eventBus = options.eventBus || null;
+    this.storage = options.storage || null;
     this.maintenanceRunbooks = options.maintenanceRunbooks || null;
     this.getResourceDecision = options.getResourceDecision || (() => null);
     this.now = options.now || (() => new Date());
@@ -193,7 +194,10 @@ export class HouseIssueManager {
   async start() {
     if (this.isStarted) return this.getSnapshot();
     await this.#replay();
-    this.unsubscribe = this.eventBus?.subscribe?.(event => this.#observeRuntimeEvent(event)) || null;
+    this.unsubscribe = this.eventBus?.subscribe?.(event => {
+      if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
+      else this.#observeRuntimeEvent(event);
+    }) || null;
     this.isStarted = true;
     return this.getSnapshot();
   }
@@ -250,6 +254,14 @@ export class HouseIssueManager {
   #applyIssueEvent(event) {
     const issue = event?.data?.issue;
     if (!issue || typeof issue.issue_id !== 'string' || !issue.issue_id) return;
+    try {
+      this.storage?.recordRoleStewardDecisionVerificationFromIssueEvent?.(event.event_id);
+    } catch (error) {
+      // Verification reconciliation is an audit projection, not a prerequisite
+      // for health observation. Keep the issue lifecycle running and surface the
+      // failure in logs; startup replay will retry on the next restart.
+      console.warn('[House Steward verification] Reconciliation failed:', error?.message || error);
+    }
     if (event.type === ISSUE_EVENT_RESOLVED || issue.status === 'resolved') {
       this.activeIssues.delete(issue.issue_id);
       this.recentResolved = [clone(issue), ...this.recentResolved.filter(item => item.issue_id !== issue.issue_id)]
