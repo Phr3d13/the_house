@@ -1143,10 +1143,11 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         const conversionState = item.conversion_status || "pending";
                         metadata.append(badge("Conversion: " + titleCase(conversionState),
                             conversionState === "ready" ? "good" : conversionState === "failed" ? "danger" : "muted"));
-                        if (item.availability === "present" && conversionState !== "ready" &&
-                            libraryData.converter?.available) {
+                        if (item.availability === "present" && libraryData.converter?.available) {
                             const actions = node("div", "owner-admin-header-actions");
-                            const convert = button("Convert to EPUB", "btn btn-secondary", async event => {
+                            const convert = button(
+                                conversionState === "ready" ? "Rebuild EPUB" : "Convert to EPUB",
+                                "btn btn-secondary", async event => {
                                 const actionButton = event.currentTarget;
                                 actionButton.disabled = true;
                                 setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
