@@ -331,7 +331,7 @@ test("schema 1.58 records resident-originated discussion creation and invitation
           trigger_type, invitation_ids_json, payload_hash)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      "discussion-b", "room-a", "resident-a", "turn-a", "call-a",
+      "autonomy-a", "room-a", "resident-a", "turn-a", "call-a",
       "autonomy-a", "message-a", "autonomy_opportunity", "[]", "b".repeat(64),
     ), /UNIQUE constraint failed/i);
     db.exec(migration.down);
