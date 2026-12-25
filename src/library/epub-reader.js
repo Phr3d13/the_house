@@ -1,9 +1,10 @@
 /**
- * Bounded, text-only EPUB reader.
+ * Bounded EPUB metadata, text, and declared-cover reader.
  *
  * This deliberately does not render web content, evaluate scripts, resolve
- * external resources, or extract files to disk. Only stored/Deflate ZIP
- * entries and a strict XML subset are accepted.
+ * external resources, or extract archive files to disk. Only stored/Deflate
+ * ZIP entries and a strict XML subset are accepted; cover bytes are limited
+ * to explicitly declared, validated JPEG and PNG image resources.
  */
 import { inflateRawSync } from 'node:zlib';
 import { TextDecoder } from 'node:util';
