@@ -22,9 +22,16 @@ import { describeHostResourceStatus } from "./host-resource-status.js";
 import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
 import { HouseSocialWorkspace } from "./social-workspace.js";
 import { mountDirectoryAccessManager } from "./directory-access-manager.js";
+import { mountOwnerAdminPages } from "./owner-admin-pages.js";
 import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
+
+const ownerAdminPages = mountOwnerAdminPages({
+    apiBaseUrl: API_BASE_URL,
+    request: (url, init) => apiFetch(url, init),
+    getAccessRole: () => currentAccessRole,
+});
 
 let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
@@ -147,6 +154,7 @@ function setAccessRole(role) {
     currentAccessRole = role === "user" ? "user" : "owner";
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
+    ownerAdminPages.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     setSocialMenuOpen(false);
