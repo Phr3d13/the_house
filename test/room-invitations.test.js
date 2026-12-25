@@ -1675,21 +1675,21 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(server.storage.isResidentAuthorizedForConversation(invitee.id, conversation.id), false,
     'a room invitation does not grant conversation participation before acceptance');
 
-  const origin = server.storage.db.prepare(`
+  const originRecord = server.storage.db.prepare(`
     SELECT creator_resident_id, originating_turn_id, originating_call_id,
       source_conversation_id, source_message_id, source_work_item_id,
       source_work_item_type, trigger_type, invitation_ids_json
     FROM house_room_conversation_origins WHERE conversation_id = ?
   `).get(conversation.id);
-  assert.equal(origin.creator_resident_id, creator.id);
-  assert.equal(origin.originating_turn_id, provenance.turn_id);
-  assert.equal(origin.originating_call_id, provenance.call_id);
-  assert.equal(origin.source_conversation_id, originConversation.id);
-  assert.equal(origin.source_message_id, origin.user_message.id);
-  assert.equal(origin.source_work_item_id, provenance.lifecycle_work_item.id);
-  assert.equal(origin.source_work_item_type, 'self_directed');
-  assert.equal(origin.trigger_type, 'autonomy_opportunity');
-  const durableInvitation = JSON.parse(origin.invitation_ids_json)[0];
+  assert.equal(originRecord.creator_resident_id, creator.id);
+  assert.equal(originRecord.originating_turn_id, provenance.turn_id);
+  assert.equal(originRecord.originating_call_id, provenance.call_id);
+  assert.equal(originRecord.source_conversation_id, originConversation.id);
+  assert.equal(originRecord.source_message_id, origin.user_message.id);
+  assert.equal(originRecord.source_work_item_id, provenance.lifecycle_work_item.id);
+  assert.equal(originRecord.source_work_item_type, 'self_directed');
+  assert.equal(originRecord.trigger_type, 'autonomy_opportunity');
+  const durableInvitation = JSON.parse(originRecord.invitation_ids_json)[0];
   assert.equal(durableInvitation.resident_id, invitee.id);
   assert.equal(durableInvitation.invitation_id, created.data.invitations[0].invitation_id);
 
