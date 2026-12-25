@@ -946,6 +946,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 libraryScanning = true;
                 renderLibrary();
                 setLibraryStatus("Scanning the selected folder read-only…");
+                let scanError = null;
                 try {
                     const result = await api("/library/scan", { method: "POST", body: "{}" });
                     libraryData = await api("/library?limit=50&offset=0");
@@ -955,10 +956,13 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         (result.summary?.txt ?? 0) + " TXT, and " +
                         (result.summary?.mobi ?? 0) + " MOBI files catalogued.");
                 } catch (error) {
-                    setLibraryStatus("Library scan failed: " + error.message, "error");
+                    scanError = error;
                 } finally {
                     libraryScanning = false;
-                    if (!libraryRoot.classList.contains("hidden")) await loadLibrary();
+                    if (!libraryRoot.classList.contains("hidden")) {
+                        await loadLibrary();
+                        if (scanError) setLibraryStatus("Library scan failed: " + scanError.message, "error");
+                    }
                 }
             });
         scan.disabled = !libraryData?.configured || libraryScanning || libraryLoading;
