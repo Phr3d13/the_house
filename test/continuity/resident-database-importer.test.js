@@ -168,10 +168,10 @@ async function createSourceHouse(t, {
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
   const conversationLifecycleMigration = DATABASE_MIGRATIONS.find(
-    migration => migration.version === '1.55.0'
+    migration => migration.version === '1.56.0'
   );
   versionDb.exec(conversationLifecycleMigration.down);
-  versionDb.prepare("DELETE FROM schema_version WHERE version = '1.55.0'").run();
+  versionDb.prepare("DELETE FROM schema_version WHERE version = '1.56.0'").run();
   // Rewind durable roles before replaying earlier room and conversation migrations.
   // The source fixtures below intentionally represent schema versions before 1.53.
   versionDb.exec(`
