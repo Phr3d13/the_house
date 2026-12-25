@@ -4958,11 +4958,12 @@ export class HouseServer {
               'LIBRARY_READER_USER_REQUIRED', 'RESIDENT_ACCESS_REQUIRED',
               'LIBRARY_READER_CAPABILITY_REQUIRED',
             ].includes(result.code)) return 403;
-            if (result.code === 'RESIDENT_NOT_FOUND' || result.code === 'LIBRARY_ITEM_NOT_FOUND') return 404;
+            if (['RESIDENT_NOT_FOUND', 'LIBRARY_ITEM_NOT_FOUND', 'LIBRARY_COVER_NOT_FOUND'].includes(result.code)) return 404;
             if ([
               'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
               'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SOURCE_CHANGED',
               'LIBRARY_SCAN_IN_PROGRESS', 'LIBRARY_COVER_READ_IN_PROGRESS',
+              'LIBRARY_ITEM_UNAVAILABLE',
             ].includes(result.code)) return 409;
             if (result.code === 'LIBRARY_UNAVAILABLE' || result.code === 'LIBRARY_COVER_CACHE_UNAVAILABLE') return 503;
             if (result.code === 'LIBRARY_FORMAT_NOT_SUPPORTED') return 415;
@@ -5029,7 +5030,7 @@ export class HouseServer {
                     'Content-Security-Policy': "default-src 'none'; sandbox",
                     ETag: cover.etag,
                   };
-                  if (String(headers?.['if-none-match'] || '').split(/,\\s*/).includes(cover.etag)) {
+                  if (String(headers?.['if-none-match'] || '').split(/,\s*/).includes(cover.etag)) {
                     return { statusCode: 304, headers: responseHeaders, body: Buffer.alloc(0) };
                   }
                   return { statusCode: 200, headers: responseHeaders, body: cover.bytes };
