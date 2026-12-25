@@ -1313,7 +1313,7 @@ export class ToolExecutor {
           };
         } else if (args.action === 'complete_review') {
           validateBeforeExecution(() => {
-            if (!Number.isSafeInteger(args.reviewed_through_cursor) ||
+            if (args.role_id !== role.id || !Number.isSafeInteger(args.reviewed_through_cursor) ||
                 args.reviewed_through_cursor < 0 ||
                 !Number.isSafeInteger(args.expected_revision) ||
                 args.expected_revision < 0 ||
@@ -3892,10 +3892,11 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_steward', 'Review the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from your own private autonomy work turn. action=overview returns a privacy-filtered House-level health summary plus a bounded review_batch containing canonical issue transitions after the durable role checkpoint. Review every issue_events entry in that batch before action=complete_review. Complete the exact batch by echoing its through_cursor, through_event_id, expected_revision, and reviewed_event_ids. House verifies that the IDs exactly cover every canonical issue transition in that interval and atomically advances the role-owned checkpoint. This records your explicit review acknowledgement, not operational repair or a claim that an issue is resolved. It grants no repair, recovery, scheduling, or permission authority and does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
+      ['house_steward', 'Review the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from your own private autonomy work turn. action=overview returns a privacy-filtered House-level health summary plus a bounded review_batch containing canonical issue transitions after the durable role checkpoint. Review every issue_events entry in that batch before action=complete_review. Complete the exact batch by echoing review_checkpoint.role_id, through_cursor, through_event_id, expected_revision, and reviewed_event_ids. House verifies that the IDs exactly cover every canonical issue transition in that interval and atomically advances the role-owned checkpoint. This records your explicit review acknowledgement, not operational repair or a claim that an issue is resolved. It grants no repair, recovery, scheduling, or permission authority and does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['overview', 'complete_review'] },
+          role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_checkpoint.role_id returned by overview; required for complete_review.' },
           reviewed_through_cursor: { type: 'integer', minimum: 0, description: 'Exact review_batch.through_cursor returned by overview.' },
           reviewed_through_event_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_batch.through_event_id returned by overview; omit only when the cursor is zero.' },
           expected_revision: { type: 'integer', minimum: 0, description: 'Exact review_batch.expected_revision returned by overview.' },
