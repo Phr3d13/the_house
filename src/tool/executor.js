@@ -4979,7 +4979,7 @@ export class ToolExecutor {
           action: { type: 'string', enum: ['browse', 'search', 'read', 'get_progress', 'list_progress', 'save_progress', 'list_bookmarks', 'save_bookmark', 'delete_bookmark'] },
           item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact Library item ID from browse or search.' },
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'Required for metadata search; book contents are not searched.' },
-          offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Catalog page offset for browse/search, or Unicode code-point offset for read.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000000, description: 'Catalog page offset for browse/search (up to 1000000), or Unicode code-point offset for read (up to 1000000000).' },
           limit: { type: 'integer', minimum: 1, maximum: 16000, description: 'Catalog page size (maximum 100) or TXT content chunk size (maximum 16000 characters); use the appropriate range for the selected action.' },
           position: { type: 'integer', minimum: 0, maximum: 1000000000, description: 'Unicode code-point position for save_progress or save_bookmark.' },
           label: { type: 'string', maxLength: 250, description: 'Optional private bookmark label; defaults to an empty label.' },
