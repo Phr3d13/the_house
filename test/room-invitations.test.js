@@ -1608,6 +1608,9 @@ test('residents can start attributed room discussions and invite room members by
   const invitee = server.storage.createResident({
     id: 'room-discussion-invitee', name: 'Invited Resident', system_prompt: 'Private invitee prompt.', state: {},
   });
+  const nonMember = server.storage.createResident({
+    id: 'room-discussion-nonmember', name: 'Uninvited Resident', system_prompt: 'Private nonmember prompt.', state: {},
+  });
   for (const resident of [creator, invitee]) {
     server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
     server.storage.setResidentCapabilityEnabled(resident.id, 'house_room_conversations', true);
@@ -1621,6 +1624,13 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(rooms.success, true);
   assert.ok(rooms.data.some(item => item.room_id === room.id));
   assert.equal(rooms.data.some(item => item.room_id === 'not-a-room'), false);
+  const roster = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability, { action: 'list_room_members', room_id: room.id }, principal,
+  );
+  assert.equal(roster.success, true);
+  assert.deepEqual(roster.data.members.map(item => item.resident_id).sort(), [creator.id, invitee.id].sort());
+  assert.equal(roster.data.members.some(item => item.resident_id === nonMember.id), false);
+  assert.ok(roster.data.members.some(item => item.resident_id === creator.id && item.name === creator.name));
 
   const originConversation = server.storage.createConversation({
     id: 'room-discussion-origin-autonomy', resident_id: creator.id, kind: 'autonomy',
@@ -1858,6 +1868,13 @@ test('resident discussion creation requires a current autonomy turn and prior ro
     agency_cycle: true,
   };
 
+  const deniedRoster = await server.toolExecutor.executeResidentCapability(
+    outsider.id, 'house_room_conversations',
+    { action: 'list_room_members', room_id: room.id }, principal,
+  );
+  assert.equal(deniedRoster.success, false);
+  assert.equal(deniedRoster.not_executed, true);
+
   const deniedRoom = await server.toolExecutor.executeResidentCapability(
     outsider.id, 'house_room_conversations', args, principal, null, provenance,
   );
@@ -1878,7 +1895,9 @@ test('resident discussion creation requires a current autonomy turn and prior ro
 
 test('resident room discovery is read-only while starting a discussion consumes a mutation action', () => {
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_rooms' }), true);
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_room_members' }), true);
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_rooms' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_room_members' }), false);
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'create_conversation' }), false);
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'create_conversation' }), true);
 });
