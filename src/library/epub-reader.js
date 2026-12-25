@@ -621,12 +621,12 @@ function extractPackageMetadata(packageBytes) {
     end(name) {
       const tag = localName(name);
       if (fieldCapture && fieldCapture.depth === depth && fieldCapture.tag === tag) {
-        const value = fieldCapture.text.replace(/\\s+/g, ' ').trim();
+        const value = fieldCapture.text.replace(/\s+/g, ' ').trim();
         if (value) fields[tag].push(value);
         fieldCapture = null;
       }
       if (metaCapture && metaCapture.depth === depth && tag === 'meta') {
-        const value = metaCapture.text.replace(/\\s+/g, ' ').trim();
+        const value = metaCapture.text.replace(/\s+/g, ' ').trim();
         if (value) collectionMetadata.push({ ...metaCapture, text: value });
         metaCapture = null;
       }
@@ -641,7 +641,7 @@ function extractPackageMetadata(packageBytes) {
   const series = collectionMetadata.find(entry =>
     entry.property === 'belongs-to-collection' &&
     (!entry.refines || collectionTypes.get(entry.refines.slice(1)) === 'series'));
-  const normalize = (value, limit) => value.replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, '').slice(0, limit);
+const normalize = (value, limit) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, limit);
   const metadata = {};
   const title = fields.title[0];
   const creator = fields.creator.join('; ');
