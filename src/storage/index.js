@@ -1918,6 +1918,7 @@ export class DatabaseStorage {
       `).get({ ':turn_id': turnId });
       if (!originTurn || originTurn.resident_id !== residentId ||
           originTurn.conversation_id !== sourceConversationId ||
+          sourceConversationId === conversationId ||
           originTurn.user_message_id !== sourceMessageId) {
         this.db.exec('COMMIT');
         transactionOpen = false;
