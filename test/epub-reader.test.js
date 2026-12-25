@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { extractEpubText, sliceEpubText } from '../src/library/epub-reader.js';
+import { HouseServer } from './helpers/server.js';
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makeZip(entries) {
+  const localRecords = [];
+  const centralRecords = [];
+  let localOffset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const source = Buffer.from(entry.data ?? '', 'utf8');
+    const method = entry.method ?? 8;
+    const compressed = method === 0 ? source : deflateRawSync(source);
+    const crc = crc32(source);
+    const flags = entry.flags ?? 0x0800;
+    const declaredSize = entry.declaredSize ?? source.length;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(declaredSize, 22);
+    local.writeUInt16LE(name.length, 26);
+    localRecords.push(local, name, compressed);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(0x0314, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(flags, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(declaredSize, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(entry.externalAttributes ?? ((0o100644 << 16) >>> 0), 38);
+    central.writeUInt32LE(localOffset, 42);
+    centralRecords.push(central, name);
+    localOffset += local.length + name.length + compressed.length;
+  }
+  const localBytes = Buffer.concat(localRecords);
+  const centralBytes = Buffer.concat(centralRecords);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBytes.length, 12);
+  end.writeUInt32LE(localBytes.length, 16);
+  return Buffer.concat([localBytes, centralBytes, end]);
+}
+
+function sampleEpub({ chapterOne, chapterTwo, packageDocument, container } = {}) {
+  const first = chapterOne || '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Hidden title</title></head><body><h1>Orbit &amp; Stars</h1><p>Hello &#x1F680; world &mdash; safe.</p><script>stealTheKeys()</script><form><p>Submit credentials</p></form><svg><text>hidden vector</text></svg><p hidden="hidden">hidden paragraph</p><p>End of chapter.</p></body></html>';
+  const second = chapterTwo || '<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><h2>Second chapter</h2><p>More words.</p></body></html>';
+  const opf = packageDocument || '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  const containerXml = container || '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+  return makeZip([
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+    { name: 'META-INF/container.xml', data: containerXml },
+    { name: 'OEBPS/package.opf', data: opf },
+    { name: 'OEBPS/Text/one.xhtml', data: first },
+    { name: 'OEBPS/Text/two.xhtml', data: second },
+  ]);
+}
+
+test('EPUB reader follows package spine order and emits only safe plain text', () => {
+  const text = extractEpubText(sampleEpub());
+  assert.match(text, /Orbit & Stars/);
+  assert.match(text, /Hello 🚀 world — safe\./);
+  assert.match(text, /Second chapter/);
+  assert.ok(text.indexOf('Second chapter') > text.indexOf('Orbit & Stars'));
+  for (const forbidden of ['Hidden title', 'stealTheKeys', 'Submit credentials', 'hidden vector', 'hidden paragraph']) {
+    assert.ok(!text.includes(forbidden), 'unsafe or non-body content leaked: ' + forbidden);
+  }
+});
+
+test('EPUB reader ignores linear=no spine entries and rejects external or escaping references', () => {
+  const opf = '<package version="3.0"><manifest><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="Text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two" linear="no"/></spine></package>';
+  const text = extractEpubText(sampleEpub({ packageDocument: opf }));
+  assert.ok(!text.includes('Second chapter'));
+  const unsafe = '<package version="3.0"><manifest><item id="one" href="../../../../outside.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>';
+  assert.throws(() => extractEpubText(sampleEpub({ packageDocument: unsafe })), /resource path escapes/i);
+  const remote = '<package version="3.0"><manifest><item id="one" href="https://example.invalid/chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>';
+  assert.throws(() => extractEpubText(sampleEpub({ packageDocument: remote })), /unsafe package resource path/i);
+});
+
+test('EPUB reader rejects DTDs, malformed XML, bad mimetype ordering, and archive traversal', () => {
+  const dtd = sampleEpub({
+    chapterOne: '<!DOCTYPE html [<!ENTITY x SYSTEM "file:///etc/passwd">]><html><body>&x;</body></html>',
+  });
+  assert.throws(() => extractEpubText(dtd), /document types and custom entities/i);
+  const malformed = sampleEpub({ chapterOne: '<html><body><p>unclosed</body></html>' });
+  assert.throws(() => extractEpubText(malformed), /not properly nested|incomplete/i);
+  const badMimetype = makeZip([
+    { name: 'META-INF/container.xml', data: '<container/>' },
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+  ]);
+  assert.throws(() => extractEpubText(badMimetype), /must begin with the uncompressed mimetype/i);
+  const traversal = makeZip([
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+    { name: '../escape.txt', data: 'outside' },
+  ]);
+  assert.throws(() => extractEpubText(traversal), /unsafe path/i);
+});
+
+test('EPUB reader enforces entry size and filesystem-object restrictions', () => {
+  const oversized = makeZip([
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+    { name: 'META-INF/container.xml', data: '<container/>', declaredSize: 32 * 1024 * 1024 + 1 },
+  ]);
+  assert.throws(() => extractEpubText(oversized), /32 MiB safety limit/i);
+  const symlink = makeZip([
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+    { name: 'link', data: 'target', externalAttributes: ((0o120777 << 16) >>> 0) },
+  ]);
+  assert.throws(() => extractEpubText(symlink), /symbolic link or special filesystem entry/i);
+  const encrypted = makeZip([
+    { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+    { name: 'META-INF/container.xml', data: '<container/>', flags: 0x0801 },
+  ]);
+  assert.throws(() => extractEpubText(encrypted), /encrypted or unsupported ZIP flags/i);
+});
+
+test('EPUB chunks use Unicode code-point offsets', () => {
+  assert.deepEqual(sliceEpubText('A🚀B', 1, 1), {
+    text: '🚀', next_offset: 2, total_characters: 3,
+  });
+  assert.throws(() => sliceEpubText('A', 2, 1), RangeError);
+});
+
+test('LibraryService reads verified EPUB text without changing the source file', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-epub-service-'));
+  const server = new HouseServer({ dataDir: directory });
+  server.port = 0;
+  server.initialize = async function initializeForEpubTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const libraryRoot = join(directory, 'books');
+  const shelf = join(libraryRoot, 'Science Fiction');
+  await mkdir(shelf, { recursive: true });
+  const epubPath = join(shelf, 'Quiet Orbit.epub');
+  const original = sampleEpub();
+  await writeFile(epubPath, original);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await server.libraryService.configureSource({ path: libraryRoot });
+  const scan = await server.libraryService.scan();
+  assert.equal(scan.summary.epub, 1);
+  const item = server.storage.listLibraryItems(libraryRoot, { limit: 10 })[0];
+  const result = await server.libraryService.readTextItem({ itemId: item.id, limit: 8 });
+  assert.equal(result.item.format, 'epub');
+  assert.equal(result.text, 'Orbit & ');
+  assert.equal(result.next_offset, 8);
+  assert.equal(result.content_trust, 'untrusted_library_text');
+  assert.deepEqual(await readFile(epubPath), original);
+  await writeFile(epubPath, Buffer.concat([original, Buffer.from('changed')]));
+  await assert.rejects(
+    server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+  );
+});
