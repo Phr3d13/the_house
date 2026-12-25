@@ -52,7 +52,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.54.0');
+  assert.equal(SCHEMA_VERSION, '1.55.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
