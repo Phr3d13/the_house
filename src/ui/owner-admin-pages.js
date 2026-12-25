@@ -553,11 +553,18 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             description: "Independent confidential operational advice.",
             charter: "Provide independent, confidential diagnosis and advice to the House Steward using only bounded consultation packets. Advice never grants authority to act, and the Doctor does not receive blanket access to resident-private context.",
         },
+        {
+            slug: "house-librarian",
+            name: "House Librarian",
+            description: "Catalogue stewardship and library discovery.",
+            charter: "Maintain the House Library catalogue and curated shelves. Correct metadata, identify duplicate or unavailable catalogue entries, and improve discovery using the Library service. Never modify original source files, manage reading permissions, inspect private reading progress or bookmarks, or access resident-private records.",
+        },
     ];
 
     function capabilityForRole(role) {
         if (/doctor/i.test(role.slug || "")) return "house_doctor";
         if (/steward/i.test(role.slug || "")) return "house_steward";
+        if (/librarian/i.test(role.slug || "")) return "house_librarian";
         return null;
     }
 
@@ -728,7 +735,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const missing = recommendedRoles.filter(item => !roleRecords.some(role => role.slug === item.slug));
         if (missing.length) {
             const prompt = node("p", "owner-admin-muted",
-                "Create the standard Steward and Doctor role records when you are ready to appoint residents. Creation does not grant resident capabilities.");
+                "Create the standard Steward, Doctor, and Librarian role records when you are ready to appoint residents. Creation does not grant resident capabilities.");
             suggestions.append(prompt);
             const buttons = node("div", "owner-admin-header-actions");
             for (const item of missing) {
@@ -749,14 +756,14 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             }
             suggestions.append(buttons);
         } else {
-            suggestions.append(node("p", "owner-admin-muted", "Both standard roles are present."));
+            suggestions.append(node("p", "owner-admin-muted", "All standard operating roles are present."));
         }
         page.append(suggestions);
 
         const section = node("section", "owner-admin-section");
         section.append(node("h3", "", "House roles"));
         if (!roleRecords.length) {
-            section.append(emptyState("No roles have been created", "Create the standard Steward and Doctor roles above to begin."));
+            section.append(emptyState("No roles have been created", "Create a standard operating role above to begin."));
         } else {
             const grid = node("div", "owner-admin-role-grid");
             for (const role of roleRecords) {
