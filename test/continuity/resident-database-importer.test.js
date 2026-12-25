@@ -170,6 +170,9 @@ async function createSourceHouse(t, {
   // Rewind durable roles before replaying earlier room and conversation migrations.
   // The source fixtures below intentionally represent schema versions before 1.53.
   versionDb.exec(`
+    DROP INDEX IF EXISTS idx_conversations_room_primary;
+    ALTER TABLE conversations DROP COLUMN is_primary;
+    DELETE FROM schema_version WHERE version = '1.54.0';
     DROP TRIGGER IF EXISTS house_role_retire_requires_no_assignment;
     DROP TRIGGER IF EXISTS house_role_assignment_end_deleted_resident;
     DROP TRIGGER IF EXISTS house_role_assignment_ended_event;
@@ -531,7 +534,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.53.0',
+    'house-schema-1.15.0-to-1.54.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
