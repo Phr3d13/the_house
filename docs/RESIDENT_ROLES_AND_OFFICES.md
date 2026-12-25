@@ -168,6 +168,8 @@ The communication policy should distinguish:
 
 A summon is a durable, attributable request with its reason, urgency, affected work, decision options, safe waiting state, and resolution. The initial delivery path may be the House inbox/notification center; browser push or separately configured external channels can follow. Delivery failure must not lose the request.
 
+The backend foundation is implemented on schema 1.64.0. House reconciles explicit owner-action-required transitions from the canonical issue journal into one durable summons per issue episode. Summons carry the exact decision needed, a bounded reason, the safe waiting state, severity, source-event provenance, and an append-only lifecycle audit. The owner-only API exposes a stewardship digest, summons list/detail, acknowledgment, and resolution. Acknowledgment does not resolve the request; resolution records the human outcome but does not execute it. Routine recovery and issues without an explicit owner-action boundary remain with the Steward. The digest projects current issue state, recent Steward decisions and follow-through, and open/acknowledged summons without exposing Doctor case packets or raw logs. Browser push, external notifications, and client UI remain future work.
+
 The Steward must never ask the owner to verify facts that House could establish through its own telemetry, records, or probes. It may ask for intent, consent, policy, or intervention that only the owner can provide.
 
 ## 8. System supervisor and resident Steward are complementary

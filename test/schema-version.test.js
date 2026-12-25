@@ -21,6 +21,67 @@ test("migration registry contains no sparse entries", () => {
   );
 });
 
+test("schema 1.64 stores deduplicated owner summons and append-only lifecycle events", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.64.0");
+  assert.ok(migration, "owner summons migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_owner_summons/);
+  assert.match(migration.up, /UNIQUE\(issue_id, episode_started_at\)/);
+  assert.match(migration.up, /source_event_cursor INTEGER NOT NULL/);
+  assert.match(migration.up, /CREATE TABLE house_owner_summon_events/);
+  assert.match(migration.up, /house_owner_summon_events_no_update/);
+  assert.match(migration.up, /house_owner_summon_events_no_delete/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(migration.up);
+    db.prepare(`
+      INSERT INTO house_owner_summons (
+        id, issue_id, episode_started_at, issue_revision, source_event_id,
+        source_event_cursor, subsystem, title, severity, decision_needed,
+        owner_reason, safe_state
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "summon-1", "health:storage", "2026-12-25T10:00:00.000Z", 1,
+      "issue-event-1", 4, "storage", "Storage requires intervention",
+      "high", "Add storage capacity", "Outside authority boundary",
+      "Database and durable data remain protected",
+    );
+    db.prepare(`
+      INSERT INTO house_owner_summon_events (
+        id, summon_id, event_id, source_event_id, event_type, actor_kind, event_data_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run("event-row-1", "summon-1", "summon-event-1", "issue-event-1", "created", "house", "{}");
+    assert.throws(
+      () => db.prepare("UPDATE house_owner_summon_events SET event_type = 'updated' WHERE id = 'event-row-1'").run(),
+      /append-only/i,
+    );
+    assert.throws(
+      () => db.prepare("DELETE FROM house_owner_summon_events WHERE id = 'event-row-1'").run(),
+      /append-only/i,
+    );
+    assert.throws(
+      () => db.prepare(`
+        INSERT INTO house_owner_summons (
+          id, issue_id, episode_started_at, issue_revision, source_event_id,
+          source_event_cursor, subsystem, title, severity, decision_needed,
+          owner_reason, safe_state
+        ) VALUES ('summon-2', 'health:storage', '2026-12-25T10:00:00.000Z', 1,
+          'issue-event-2', 5, 'storage', 'Duplicate episode', 'high',
+          'Do something', 'Reason', 'Safe state')
+      `).run(),
+      /UNIQUE constraint failed/i,
+    );
+    db.exec(migration.down);
+    assert.equal(
+      db.prepare("SELECT name FROM sqlite_master WHERE name = 'house_owner_summons'").get(),
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test("human account timezone fields are additive and default to device-following mode", () => {
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.44.0");
   assert.ok(migration, "timezone preference migration exists");
