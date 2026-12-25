@@ -4704,3 +4704,93 @@ test('Dreaming-created desire remains queued and asleep during timed session res
   assert.equal(lifecycle.session_id, 'session-resting-dream');
   assert.equal(lifecycle.items.filter(item => item.type === 'desire' && item.status === 'pending').length, 1);
 });
+
+
+test('followed conversation attention is queued only at awake autonomy opportunities and preserves resident rest', async () => {
+  const clock = fakeClock('2026-12-25T12:00:00.000Z');
+  const residents = [
+    { id: 'attention-awake', status: 'active' },
+    { id: 'attention-resting', status: 'active' },
+  ];
+  const settings = new Map(residents.map(resident => [resident.id, {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    extended_timeout_ms: 120000,
+    hard_timeout_ms: 180000,
+    next_wake_at: '2026-12-25T11:59:00.000Z',
+    lifecycle: {
+      mode: 'awake', phase: 'considering', reason: 'initial',
+      items: [], session_slices: 0, owner_paused: false, system_paused: false,
+    },
+  }]));
+  const candidates = new Map(residents.map(resident => [resident.id, {
+    follow_id: 'follow-' + resident.id,
+    conversation_id: 'conversation-' + resident.id,
+    room_id: 'room-' + resident.id,
+    latest_message_id: 'message-' + resident.id,
+    latest_message_sequence: 9,
+    generation: 1,
+    queued_generation: 0,
+    message_count: 3,
+  }]));
+  const capabilityEnabled = new Map(residents.map(resident => [resident.id, true]));
+  const storage = {
+    listResidents: () => residents,
+    getResident: id => residents.find(resident => resident.id === id) || null,
+    getResidentAutonomySettings: id => structuredClone(settings.get(id) || {}),
+    updateResidentAutonomySettings: (id, value) => {
+      settings.set(id, structuredClone(value));
+      return structuredClone(value);
+    },
+    isResidentCapabilityEnabled: (id, capability) =>
+      capability === 'house_room_conversations' && capabilityEnabled.get(id) === true,
+    listPendingRoomConversationAttention: id => {
+      const candidate = candidates.get(id);
+      return candidate && candidate.generation > candidate.queued_generation
+        ? [structuredClone(candidate)] : [];
+    },
+    getRoomConversationAttentionCandidate: (id, followId, generation) => {
+      const candidate = candidates.get(id);
+      return candidate && candidate.follow_id === followId &&
+        candidate.generation === generation && candidate.queued_generation >= generation
+        ? structuredClone(candidate) : null;
+    },
+    markRoomConversationAttentionQueued: (followId, generation) => {
+      const candidate = [...candidates.values()].find(item => item.follow_id === followId);
+      if (!candidate || candidate.generation !== generation || candidate.queued_generation >= generation) return false;
+      candidate.queued_generation = generation;
+      candidate.message_count = 0;
+      return true;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.setMode('attention-resting', 'asleep', 'resident_rest', { residentChoice: true });
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      async runAgencyCycle(_residentId, _body, options) {
+        dispatched.push(options.work_item);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+    workStack: stack,
+    now: clock.now,
+    intervalMs: 600000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.deepEqual(dispatched.map(item => item.id), [
+    'room-conversation-attention:follow-attention-awake:1',
+  ]);
+  assert.equal(candidates.get('attention-awake').queued_generation, 1);
+  assert.equal(candidates.get('attention-resting').queued_generation, 0);
+  assert.equal(stack.list('attention-resting').mode, 'asleep');
+  assert.equal(stack.list('attention-resting').rest_kind, 'resident_choice');
+});
