@@ -6012,6 +6012,95 @@ export class HouseAPI {
     }
   }
 
+
+  createResidentRoomConversation(residentId, body = {}, provenance = {}) {
+    const timestamp = new Date().toISOString();
+    if (typeof residentId !== 'string' || !residentId.trim() ||
+        provenance?.agency_cycle !== true ||
+        typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+        typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+        typeof provenance.conversation_id !== 'string' || !provenance.conversation_id.trim() ||
+        typeof provenance.source_message_id !== 'string' || !provenance.source_message_id.trim()) {
+      return ApiResponseSchema.parse({
+        success: false,
+        code: 'RESIDENT_DISCUSSION_PROVENANCE_REQUIRED',
+        error: 'A room discussion must originate from the resident’s own autonomous House turn and exact tool call',
+        timestamp,
+      });
+    }
+
+    try {
+      const workItem = provenance.lifecycle_work_item && typeof provenance.lifecycle_work_item === 'object'
+        ? provenance.lifecycle_work_item : {};
+      const result = this.storage.createResidentRoomConversation(residentId, {
+        ...body,
+        originating_turn_id: provenance.turn_id,
+        originating_call_id: provenance.call_id,
+        source_conversation_id: provenance.conversation_id,
+        source_message_id: provenance.source_message_id,
+        source_work_item_id: typeof workItem.id === 'string' ? workItem.id : null,
+        source_work_item_type: typeof workItem.type === 'string' ? workItem.type : null,
+      });
+      if (!result) {
+        return ApiResponseSchema.parse({
+          success: false,
+          code: 'ROOM_CONVERSATION_CREATE_NOT_ALLOWED',
+          error: 'You can start a discussion only in a room you currently belong to and invite active residents who already belong to that room',
+          timestamp,
+        });
+      }
+
+      for (const invitation of result.invitations || []) {
+        if (invitation.status !== 'pending') continue;
+        const event = {
+          schema_version: 1,
+          scope: 'runtime',
+          event_id: `room-conversation-invitation:${invitation.invitation_id}`,
+          turn_id: null,
+          resident_id: invitation.resident_id,
+          conversation_id: result.conversation.id,
+          type: 'room.conversation_invitation.created',
+          occurred_at: timestamp,
+          source: { kind: 'house', adapter_id: 'resident-room-discussion-creation' },
+          data: {
+            invitation_id: invitation.invitation_id,
+            conversation_id: result.conversation.id,
+            room_id: body.room_id,
+            actor: { kind: 'resident', id: residentId },
+            target: { kind: 'resident', id: invitation.resident_id },
+          },
+        };
+        // The invitation and its actor attribution are already durable in
+        // SQLite. Append the stable event before attempting live delivery so
+        // scheduler startup reconciliation can recover a disconnected bus.
+        this.storage.appendHouseRuntimeEvent(event);
+        if (typeof this.eventBus?.publish === 'function') {
+          void this.eventBus.publish(event).catch(error => {
+            houseDebug.log('room_conversations', 'resident_discussion_invitation_publish_failed', {
+              resident_id: invitation.resident_id,
+              conversation_id: result.conversation.id,
+              invitation_id: invitation.invitation_id,
+              error: error?.message || String(error),
+            });
+          });
+        }
+      }
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: result,
+        timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        code: error?.code || 'RESIDENT_ROOM_DISCUSSION_FAILED',
+        error: error?.message || 'Resident room discussion could not be created',
+        timestamp,
+      });
+    }
+  }
+
   inviteOwnerToConversation(conversationId, inviteeUserId) {
     const timestamp = new Date().toISOString();
     if (typeof inviteeUserId !== 'string' || !inviteeUserId) {
