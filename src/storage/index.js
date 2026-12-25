@@ -2002,20 +2002,44 @@ export class DatabaseStorage {
 
   listPendingConversationInvitations(userId) {
     return this.db.prepare(`
-      SELECT c.id AS conversation_id, c.resident_id, c.summary,
+      SELECT c.id AS conversation_id, c.resident_id, c.room_id, c.summary,
         datetime(c.created_at) AS created_at, COALESCE(inviter.display_name, 'House owner') AS invited_by_name
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
       WHERE p.participant_kind = 'user' AND p.participant_id = :user_id
         AND p.status = 'pending' AND c.kind = 'chat'
-        AND NOT EXISTS (
-          SELECT 1 FROM house_conversation_participants resident
-          WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
-            AND NOT EXISTS (
-              SELECT 1 FROM house_user_resident_access access
-              WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+        AND (
+          (
+            c.room_id IS NOT NULL
+            AND (
+              EXISTS (
+                SELECT 1 FROM house_room_members member
+                WHERE member.room_id = c.room_id
+                  AND member.member_kind = 'user' AND member.member_id = :user_id
+              )
+              OR EXISTS (
+                SELECT 1 FROM rooms room
+                WHERE room.id = c.room_id
+                  AND room.owner_kind = 'user' AND room.owner_id = :user_id
+              )
+              OR EXISTS (
+                SELECT 1 FROM house_canonical_rooms canonical
+                WHERE canonical.room_id = c.room_id AND canonical.purpose = 'common'
+              )
             )
+          )
+          OR (
+            c.room_id IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM house_conversation_participants resident
+              WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+                AND NOT EXISTS (
+                  SELECT 1 FROM house_user_resident_access access
+                  WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id
+                )
+            )
+          )
         )
       ORDER BY c.created_at DESC
     `).all({ ':user_id': userId });
