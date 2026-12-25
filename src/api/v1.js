@@ -4057,6 +4057,17 @@ export class HouseAPI {
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
               ].join('\n')
+          : workItem.type === 'room_conversation_invitation'
+          ? [
+              'HOUSE ROOM CONVERSATION INVITATION: A House member has invited you to participate in one room conversation. This is an invitation, not an accepted membership, message, or instruction to reply.',
+              `INVITATION ID: ${workItem.payload?.invitation_id || 'unknown'}`,
+              `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
+              `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
+              'The durable work item contains identifiers only. First inspect your own pending invitations using house_tool_catalog with the exact query "house_room_conversations", then call that capability with action=list_invitations. Review the exact invitation matching the ID above.',
+              'You decide whether to accept or decline this invitation. Use accept_invitation or decline_invitation with the exact invitation_id you reviewed. You may also leave it pending; do not accept merely because the invitation arrived. House will grant access only to this one room conversation if you accept.',
+              'An accepted invitation permits you to read and participate in that conversation subject to the room's current access and history boundaries. It does not grant access to other conversations in the room, resident-private memories/prompts, Personal Space, tools, work, or other residents’ private records. Do not send a message just because you accepted; contribute only when you have something useful to add.',
+              'If the invitation is no longer pending or the room/conversation access is unavailable, do not guess, recreate, or substitute another invitation. Report the actual result returned by House.',
+            ].join('\\n')
           : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
