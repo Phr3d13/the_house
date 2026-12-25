@@ -295,6 +295,60 @@ test('Steward briefing reads only the House issue summary from its own private a
     kind: 'autonomy',
     summary: 'Private Steward work context',
   });
+
+  const openedEvent = {
+    schema_version: 1,
+    event_id: 'steward-briefing:issue-opened',
+    type: 'house.issue.opened',
+    turn_id: 'health:storage',
+    resident_id: 'house',
+    timestamp: '2026-12-25T11:00:00.000Z',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    data: {
+      issue: {
+        issue_id: 'health:storage',
+        source: 'host_health',
+        subsystem: 'storage',
+        title: 'Storage capacity',
+        summary: 'Available storage is below the configured threshold.',
+        status: 'degraded',
+        severity: 'critical',
+        owner_action_required: true,
+        owner_action: 'Add or free physical storage.',
+        revision: 1,
+      },
+      private_resident_id: 'must-not-leak-from-event-payload',
+    },
+  };
+  const updatedEvent = {
+    ...openedEvent,
+    event_id: 'steward-briefing:issue-updated',
+    type: 'house.issue.updated',
+    timestamp: '2026-12-25T11:30:00.000Z',
+    data: {
+      issue: {
+        ...openedEvent.data.issue,
+        summary: 'Storage remains below the configured threshold.',
+        revision: 2,
+      },
+      private_resident_id: 'must-not-leak-from-event-payload',
+    },
+  };
+  const unrelatedEvent = {
+    schema_version: 1,
+    event_id: 'steward-briefing:unrelated-runtime-event',
+    type: 'turn.completed',
+    turn_id: 'private-turn-id',
+    resident_id: 'private-resident-id',
+    timestamp: '2026-12-25T11:45:00.000Z',
+    scope: 'owner',
+    source: { kind: 'house', component: 'turn_coordinator' },
+    data: { private_content: 'must-not-leak-from-non-issue-event' },
+  };
+  server.storage.appendHouseRuntimeEvent(openedEvent);
+  server.storage.appendHouseRuntimeEvent(updatedEvent);
+  server.storage.appendHouseRuntimeEvent(unrelatedEvent);
   const result = await server.toolExecutor.executeResidentCapability(
     steward.id,
     'house_steward',
@@ -322,6 +376,86 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal('recent_runtime_failures' in result.data, false);
   assert.equal(JSON.stringify(result.data).includes('private-resident-id'), false);
   assert.equal(JSON.stringify(result.data).includes('private traceback content'), false);
+  assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 0,
+    'reading the briefing must not automatically acknowledge or advance the review');
+  const reviewBatch = result.data.review_batch;
+  assert.equal(reviewBatch.available, true);
+  assert.equal(reviewBatch.history_gap, false);
+  assert.equal(reviewBatch.through_event_id, unrelatedEvent.event_id,
+    'the cursor is pinned to the last event in the bounded journal page, not only issue events');
+  assert.deepEqual(
+    [...reviewBatch.reviewed_event_ids].sort(),
+    [openedEvent.event_id, updatedEvent.event_id].sort(),
+  );
+  assert.deepEqual(
+    reviewBatch.issue_events.map(event => [event.event_id, event.type]),
+    [
+      [openedEvent.event_id, 'house.issue.opened'],
+      [updatedEvent.event_id, 'house.issue.updated'],
+    ],
+  );
+  assert.equal(JSON.stringify(reviewBatch).includes('must-not-leak'), false);
+  assert.equal(JSON.stringify(reviewBatch).includes('private-resident-id'), false);
+
+  const incompleteReview = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'complete_review',
+      reviewed_through_cursor: reviewBatch.through_cursor,
+      reviewed_through_event_id: reviewBatch.through_event_id,
+      expected_revision: reviewBatch.expected_revision,
+      reviewed_event_ids: reviewBatch.reviewed_event_ids.slice(1),
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(incompleteReview.success, false);
+  assert.equal(incompleteReview.not_executed, true);
+  assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 0,
+    'an incomplete or inaccurate acknowledgement cannot advance the role checkpoint');
+
+  const completedReview = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'complete_review',
+      reviewed_through_cursor: reviewBatch.through_cursor,
+      reviewed_through_event_id: reviewBatch.through_event_id,
+      expected_revision: reviewBatch.expected_revision,
+      reviewed_event_ids: reviewBatch.reviewed_event_ids,
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(completedReview.success, true);
+  assert.equal(completedReview.data.advanced, true);
+  assert.equal(completedReview.data.revision, 1);
+  const durableReview = server.storage.getRoleReviewCheckpoint(role.id);
+  assert.equal(durableReview.reviewed_through_cursor, reviewBatch.through_cursor);
+  assert.equal(durableReview.reviewed_through_event_id, reviewBatch.through_event_id);
+  assert.equal(durableReview.updated_by_resident_id, steward.id);
+
+  const duplicateReview = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'complete_review',
+      reviewed_through_cursor: reviewBatch.through_cursor,
+      reviewed_through_event_id: reviewBatch.through_event_id,
+      expected_revision: reviewBatch.expected_revision,
+      reviewed_event_ids: reviewBatch.reviewed_event_ids,
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: autonomy.id },
+  );
+  assert.equal(duplicateReview.success, true);
+  assert.equal(duplicateReview.data.already_current, true);
+  assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 1,
+    'duplicate completion is idempotent');
 
   const shared = server.storage.createConversation({
     resident_id: steward.id,
@@ -338,6 +472,22 @@ test('Steward briefing reads only the House issue summary from its own private a
   );
   assert.equal(sharedResult.success, false);
   assert.equal(sharedResult.not_executed, true);
+  const sharedReviewResult = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'complete_review',
+      reviewed_through_cursor: reviewBatch.through_cursor,
+      reviewed_through_event_id: reviewBatch.through_event_id,
+      expected_revision: reviewBatch.expected_revision,
+      reviewed_event_ids: reviewBatch.reviewed_event_ids,
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    { agency_cycle: true, conversation_id: shared.id },
+  );
+  assert.equal(sharedReviewResult.success, false);
+  assert.equal(sharedReviewResult.not_executed, true);
 
   const unappointed = createResident(server, 'Unappointed Resident');
   server.api.setResidentCapability(unappointed.id, 'house_steward', { enabled: true });
