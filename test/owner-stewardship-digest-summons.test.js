@@ -11,6 +11,10 @@ async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-owner-stewardship-'));
   const server = new HouseServer({ dataDir: directory, ownerApiKey: TEST_OWNER_API_KEY });
   server.port = 0;
+  if (server.hostHealthMonitor) {
+    server.hostHealthMonitor.start = async () => ({ status: 'healthy' });
+    server.hostHealthMonitor.stop = async () => {};
+  }
   server.initialize = async function initializeForOwnerStewardshipTest() {
     await this.storage.initialize();
     this.storage.setServerInstance(this);
@@ -89,7 +93,6 @@ function issueEvent(issueId, revision, eventType, overrides = {}) {
 test('owner stewardship inbox deduplicates canonical issues and preserves owner acknowledgment across replay', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const { storage, eventBus, issueManager } = server;
-  await issueManager.start();
 
   const opened = issueEvent('health:storage', 1, 'house.issue.opened', {
     private_sentinel: 'do-not-leak',
@@ -121,11 +124,16 @@ test('owner stewardship inbox deduplicates canonical issues and preserves owner 
   });
   storage.assignResidentToRole(stewardRole.id, steward.id, 'house-owner');
   const latestTransition = storage.getLatestHouseIssueTransition('health:storage');
+  const reviewedEventIds = storage.listHouseRuntimeEventsAfter(0, 5000).events
+    .filter(event => [
+      'house.issue.opened', 'house.issue.updated', 'house.issue.resolved',
+    ].includes(event.type) && event.stream_cursor <= latestTransition.cursor)
+    .map(event => event.event_id);
   const checkpoint = storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
     reviewed_through_cursor: latestTransition.cursor,
     reviewed_through_event_id: latestTransition.event_id,
     expected_revision: 0,
-    reviewed_event_ids: [opened.event_id, 'owner-stewardship:health:storage:2'],
+    reviewed_event_ids: reviewedEventIds,
   });
   assert.equal(checkpoint.advanced, true);
   const decision = storage.recordRoleStewardDecision(stewardRole.id, steward.id, {
