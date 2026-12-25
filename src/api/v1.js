@@ -343,6 +343,42 @@ function isResidentRoomHost(storage, roomId, principal) {
     storage.canManageRoomForActor(roomId, 'resident', principal.subjectId));
 }
 
+function roomConversationManagementError(storage, roomId, conversationId, principal) {
+  if (!isHousePrincipal(principal)) return 'AUTHENTICATION_REQUIRED';
+
+  if (principal.kind === 'owner') {
+    if (!storage.isCanonicalHouseRoom(roomId)) return 'ROOM_NOT_FOUND';
+  } else {
+    if (!['user', 'resident'].includes(principal.kind)) return 'ROOM_NOT_FOUND';
+    const actor = principal.kind === 'user'
+      ? storage.getHouseUser(principal.subjectId)
+      : storage.getResident(principal.subjectId);
+    if (!actor || actor.status !== 'active' ||
+        !storage.isRoomAccessibleToActor(roomId, principal.kind, principal.subjectId)) {
+      return 'ROOM_NOT_FOUND';
+    }
+  }
+
+  const conversation = storage.getConversation(conversationId);
+  if (!conversation || conversation.kind !== 'chat' || conversation.room_id !== roomId) {
+    return 'CONVERSATION_NOT_FOUND';
+  }
+  if (principal.kind === 'owner') return null;
+
+  const participantOwner = storage.getConversationParticipants(conversationId).some(participant =>
+    participant.participant_kind === principal.kind &&
+    participant.participant_id === principal.subjectId &&
+    participant.status === 'accepted' && participant.role === 'owner'
+  );
+  const residentHome = principal.kind === 'resident'
+    ? storage.getCanonicalRoom('resident_home', 'resident', principal.subjectId)
+    : null;
+  const roomManager = principal.kind === 'resident' && residentHome?.id === roomId
+    ? isResidentRoomHost(storage, roomId, principal)
+    : storage.canManageRoomForActor(roomId, principal.kind, principal.subjectId);
+  return participantOwner || roomManager ? null : 'CONVERSATION_MANAGE_REQUIRED';
+}
+
 export class HouseAPI {
   /**
    * @param {DatabaseStorage} storage - Database storage instance
@@ -5242,6 +5278,7 @@ export class HouseAPI {
       roomId, principal.kind, principal.subjectId, {
         limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 200),
         offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        includeArchived: query.include_archived === 'true',
       },
     );
     if (conversations === null) {
@@ -5318,6 +5355,124 @@ export class HouseAPI {
       });
     }
     return ApiResponseSchema.parse({ success: true, data, timestamp });
+  }
+
+  /**
+   * Rename, archive, or restore a room conversation without changing its
+   * participants or history boundary.
+   */
+  updateRoomConversation(roomId, conversationId, body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    const denied = roomConversationManagementError(this.storage, roomId, conversationId, principal);
+    if (denied) {
+      const messages = {
+        AUTHENTICATION_REQUIRED: 'An authenticated House actor is required',
+        ROOM_NOT_FOUND: 'Room not found',
+        CONVERSATION_NOT_FOUND: 'Room conversation not found',
+        CONVERSATION_MANAGE_REQUIRED: 'Conversation owner or room manager membership is required',
+      };
+      return ApiResponseSchema.parse({
+        success: false, code: denied, error: messages[denied], timestamp,
+      });
+    }
+    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 100) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'INVALID_CONVERSATION_TITLE',
+        error: 'title must contain between 1 and 100 characters', timestamp,
+      });
+    }
+    try {
+      const result = this.storage.renameRoomConversation(
+        roomId, conversationId, body.title.trim(), principal.kind,
+        principal.kind === 'owner' ? (principal.subjectId || 'house-owner') : principal.subjectId,
+      );
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_NOT_FOUND', error: 'Room conversation not found', timestamp,
+      });
+      if (result.outcome === 'archived') return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_ARCHIVED', error: 'Archived conversations must be restored before renaming', timestamp,
+      });
+      return ApiResponseSchema.parse({
+        success: true, data: result.conversation, timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_UPDATE_FAILED',
+        error: error?.message || 'Room conversation could not be renamed', timestamp,
+      });
+    }
+  }
+
+  archiveRoomConversation(roomId, conversationId, principal = null) {
+    const timestamp = new Date().toISOString();
+    const denied = roomConversationManagementError(this.storage, roomId, conversationId, principal);
+    if (denied) {
+      const messages = {
+        AUTHENTICATION_REQUIRED: 'An authenticated House actor is required',
+        ROOM_NOT_FOUND: 'Room not found',
+        CONVERSATION_NOT_FOUND: 'Room conversation not found',
+        CONVERSATION_MANAGE_REQUIRED: 'Conversation owner or room manager membership is required',
+      };
+      return ApiResponseSchema.parse({ success: false, code: denied, error: messages[denied], timestamp });
+    }
+    try {
+      const result = this.storage.archiveRoomConversation(
+        roomId, conversationId, principal.kind,
+        principal.kind === 'owner' ? (principal.subjectId || 'house-owner') : principal.subjectId,
+      );
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_NOT_FOUND', error: 'Room conversation not found', timestamp,
+      });
+      if (result.outcome === 'active_turns') return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_ACTIVE_TURN',
+        error: 'The conversation has an active turn. Wait for it to settle before archiving.',
+        data: { active_turn_id: result.active_turn_id }, timestamp,
+      });
+      return ApiResponseSchema.parse({
+        success: true,
+        data: {
+          conversation: result.conversation,
+          primary_conversation_id: result.primary_conversation_id || null,
+        },
+        timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_ARCHIVE_FAILED',
+        error: error?.message || 'Room conversation could not be archived', timestamp,
+      });
+    }
+  }
+
+  restoreRoomConversation(roomId, conversationId, principal = null) {
+    const timestamp = new Date().toISOString();
+    const denied = roomConversationManagementError(this.storage, roomId, conversationId, principal);
+    if (denied) {
+      const messages = {
+        AUTHENTICATION_REQUIRED: 'An authenticated House actor is required',
+        ROOM_NOT_FOUND: 'Room not found',
+        CONVERSATION_NOT_FOUND: 'Room conversation not found',
+        CONVERSATION_MANAGE_REQUIRED: 'Conversation owner or room manager membership is required',
+      };
+      return ApiResponseSchema.parse({ success: false, code: denied, error: messages[denied], timestamp });
+    }
+    try {
+      const result = this.storage.restoreRoomConversation(
+        roomId, conversationId, principal.kind,
+        principal.kind === 'owner' ? (principal.subjectId || 'house-owner') : principal.subjectId,
+      );
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_NOT_FOUND', error: 'Room conversation not found', timestamp,
+      });
+      return ApiResponseSchema.parse({
+        success: true, data: result.conversation, timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_RESTORE_FAILED',
+        error: error?.message || 'Room conversation could not be restored', timestamp,
+      });
+    }
   }
 
   // ==================== Resident Experience Timeline API ====================
@@ -5532,7 +5687,7 @@ export class HouseAPI {
    */
   createConversation(body) {
     const {
-      resident_id, room_id, summary, id, message,
+      resident_id, room_id, summary, title, id, message,
       participant_user_ids = [], participant_resident_ids = [],
     } = body;
 
@@ -5568,7 +5723,7 @@ export class HouseAPI {
     }
     const conversationId = id || createId();
     const conversation = this.storage.createConversation({
-      id: conversationId, resident_id, room_id, summary,
+      id: conversationId, resident_id, room_id, summary, title,
       participant_user_ids: userIds,
       participant_resident_ids: residentIds.filter(memberId => memberId !== resident_id),
     });
@@ -5589,6 +5744,15 @@ export class HouseAPI {
     const timestamp = new Date().toISOString();
     const residentId = typeof body.resident_id === 'string' ? body.resident_id : '';
     const roomId = typeof body.room_id === 'string' && body.room_id.trim() ? body.room_id.trim() : null;
+    const title = body.title === undefined || body.title === null ? null
+      : typeof body.title === 'string' && body.title.trim() && body.title.trim().length <= 100
+        ? body.title.trim() : false;
+    if (title === false) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'INVALID_CONVERSATION_TITLE',
+        error: 'title must contain between 1 and 100 characters', timestamp,
+      });
+    }
     if (body.resident_ids !== undefined && !Array.isArray(body.resident_ids)) {
       return ApiResponseSchema.parse({ success: false, error: 'resident_ids must be an array', timestamp });
     }
@@ -5653,6 +5817,7 @@ export class HouseAPI {
         resident_id: residentId,
         room_id: roomId,
         summary: typeof body.summary === 'string' ? body.summary.slice(0, 160) : 'Conversation',
+        title,
         created_by_user_id: userId,
         participant_user_ids: invitedUserIds,
         participant_resident_ids: residentIds.filter(id => id !== residentId),
@@ -5930,6 +6095,12 @@ export class HouseAPI {
         success: false,
         error: 'Conversation not found',
         timestamp,
+      });
+    }
+    if (conversation.is_archived) {
+      return ApiResponseSchema.parse({
+        success: false, code: 'CONVERSATION_ARCHIVED',
+        error: 'Archived conversations are read-only', timestamp,
       });
     }
 
