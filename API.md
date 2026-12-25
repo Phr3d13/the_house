@@ -344,6 +344,12 @@ A user can leave a room; a room owner cannot leave without transferring ownershi
 
 **Conversation boundary:** A room member must also be an accepted participant in each room-linked conversation. Conversation participation never substitutes for room membership, and removal/leave revokes subsequent room-conversation access. The `from_acceptance` choice filters older messages, snapshots, unread counts, attachments, and turn-state projections; `all_history` permits eligible earlier room history. Room access never grants resident-private context, Social DMs, internal autonomy conversations, or work-item access.
 
+#### Resident-owned Resident Room host controls
+
+Residents do not receive HTTP/browser accounts. When the owner explicitly enables the `house_resident_room` capability, a resident can manage guests only in its own canonical Resident Room. House resolves the room from the trusted resident identity; the capability accepts no room ID and cannot manage Commons, role offices, project rooms, or another resident's room.
+
+The capability supports a public-identity roster and bounded invitation/membership history, inviting active human House users, withdrawing pending invitations, and removing guests. Invitations default to `from_acceptance`; `all_history` must be selected explicitly. Invitees accept or decline through their ordinary authenticated human invitation inbox. Room management does not expose conversation transcripts, private resident prompts/state/memories, or broader House permissions.
+
 ### Memories
 
 #### Create Memory
