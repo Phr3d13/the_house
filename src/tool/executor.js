@@ -240,6 +240,46 @@ function getCurrentDoctorRole(storage, doctorRoleId, residentId) {
   return role;
 }
 
+function resolveConsultationWorkItem(workStack, residentId, type, consultationId, baseId, {
+  completedIsFinal = true,
+} = {}) {
+  if (typeof workStack?.list !== 'function') {
+    return { work_item_id: baseId, already_queued: false, already_completed: false };
+  }
+  const lifecycle = workStack.list(residentId);
+  const items = Array.isArray(lifecycle?.items) ? lifecycle.items : [];
+  const related = items.filter(item =>
+    item?.type === type &&
+    (item.source_id === consultationId || item.payload?.consultation_id === consultationId)
+  );
+  const active = related
+    .filter(item => ['pending', 'claimed'].includes(item.status))
+    .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(
+      String(a.updated_at || a.created_at || ''),
+    ))[0];
+  if (active) {
+    return { work_item_id: active.id, already_queued: true, already_completed: false };
+  }
+  const mostRecent = related.sort((a, b) =>
+    String(b.updated_at || b.created_at || '').localeCompare(
+      String(a.updated_at || a.created_at || ''),
+    ),
+  )[0];
+  if (mostRecent?.status === 'completed' && completedIsFinal) {
+    return { work_item_id: mostRecent.id, already_queued: true, already_completed: true };
+  }
+  if (!mostRecent) {
+    return { work_item_id: baseId, already_queued: false, already_completed: false };
+  }
+  // A failed/cancelled page or an unanswered completed Doctor page may be
+  // retried without colliding with the immutable history of its prior claim.
+  return {
+    work_item_id: `${baseId}:retry:${related.length}`,
+    already_queued: false,
+    already_completed: false,
+  };
+}
+
 async function enqueueDoctorConsultationWork({ storage, workStack, consultation }) {
   const role = typeof storage?.getRole === 'function'
     ? storage.getRole(consultation?.doctor_role_id) : null;
@@ -252,7 +292,26 @@ async function enqueueDoctorConsultationWork({ storage, workStack, consultation 
   if (typeof workStack?.enqueue !== 'function') {
     throw new Error('House cannot queue the private Doctor consultation work item; the durable packet remains available for retry.');
   }
-  const workItemId = `doctor-consultation:${consultation.id}`;
+  if (consultation.response) {
+    return {
+      work_item_id: null,
+      status: 'already_answered',
+      duplicate: true,
+    };
+  }
+  const baseWorkItemId = `doctor-consultation:${consultation.id}`;
+  const target = resolveConsultationWorkItem(
+    workStack, doctorResidentId, 'doctor_consultation', consultation.id, baseWorkItemId,
+    { completedIsFinal: false },
+  );
+  const workItemId = target.work_item_id;
+  if (target.already_queued) {
+    return {
+      work_item_id: workItemId,
+      status: 'already_queued',
+      duplicate: true,
+    };
+  }
   const queued = await workStack.enqueue(doctorResidentId, {
     id: workItemId,
     type: 'doctor_consultation',
@@ -284,7 +343,18 @@ async function enqueueStewardDoctorResponseWork({ storage, workStack, consultati
   if (typeof workStack?.enqueue !== 'function') {
     return { status: 'retry_required', work_item_id: null };
   }
-  const workItemId = `steward-doctor-response:${consultation.id}`;
+  const baseWorkItemId = `steward-doctor-response:${consultation.id}`;
+  const target = resolveConsultationWorkItem(
+    workStack, stewardResidentId, 'steward_doctor_response', consultation.id, baseWorkItemId,
+  );
+  const workItemId = target.work_item_id;
+  if (target.already_queued) {
+    return {
+      work_item_id: workItemId,
+      status: target.already_completed ? 'already_delivered' : 'already_queued',
+      duplicate: true,
+    };
+  }
   const queued = await workStack.enqueue(stewardResidentId, {
     id: workItemId,
     type: 'steward_doctor_response',
