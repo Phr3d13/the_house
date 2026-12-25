@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.62.0';
+export const SCHEMA_VERSION = '1.63.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2711,6 +2711,110 @@ export const DATABASE_MIGRATIONS = [
       DROP TRIGGER IF EXISTS house_role_steward_follow_through_no_update;
       DROP INDEX IF EXISTS idx_role_steward_follow_through_recent;
       DROP TABLE IF EXISTS house_role_steward_follow_through;
+    `,
+  },
+
+  {
+    version: '1.63.0',
+    transactional: true,
+    up: `
+      -- Doctor consultations are role-to-role operational case packets. The
+      -- packet is a bounded projection of canonical issue evidence and one
+      -- previously recorded Steward decision; it is not a resident data export.
+      CREATE UNIQUE INDEX idx_role_steward_decisions_id_role
+        ON house_role_steward_decisions(id, role_id);
+      CREATE TABLE house_role_steward_doctor_consultations (
+        id TEXT PRIMARY KEY NOT NULL,
+        steward_role_id TEXT NOT NULL,
+        doctor_role_id TEXT NOT NULL,
+        decision_id TEXT NOT NULL UNIQUE,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        question TEXT NOT NULL CHECK(length(trim(question)) BETWEEN 1 AND 1200),
+        source_event_ids_json TEXT NOT NULL
+          CHECK(json_valid(source_event_ids_json) AND json_type(source_event_ids_json) = 'array'),
+        case_packet_json TEXT NOT NULL
+          CHECK(json_valid(case_packet_json) AND json_type(case_packet_json) = 'object'
+            AND length(case_packet_json) <= 20000),
+        case_packet_sha256 TEXT NOT NULL CHECK(length(case_packet_sha256) = 64),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (steward_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (decision_id, steward_role_id)
+          REFERENCES house_role_steward_decisions(id, role_id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        UNIQUE(id, doctor_role_id),
+        UNIQUE(steward_role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_doctor_consultations_recent
+        ON house_role_steward_doctor_consultations(steward_role_id, created_at DESC, id DESC);
+      CREATE INDEX idx_role_doctor_consultations_recent
+        ON house_role_steward_doctor_consultations(doctor_role_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_role_steward_doctor_consultations_no_update
+      BEFORE UPDATE ON house_role_steward_doctor_consultations
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward Doctor consultation packets are immutable');
+      END;
+      CREATE TRIGGER house_role_steward_doctor_consultations_no_delete
+      BEFORE DELETE ON house_role_steward_doctor_consultations
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward Doctor consultation packets are immutable');
+      END;
+
+      -- A Doctor may submit one immutable, independently authored response to
+      -- each exact packet. Further advice requires a new Steward decision and
+      -- consultation, preserving provenance instead of overwriting history.
+      CREATE TABLE house_role_doctor_consultation_responses (
+        id TEXT PRIMARY KEY NOT NULL,
+        consultation_id TEXT NOT NULL UNIQUE,
+        doctor_role_id TEXT NOT NULL,
+        responded_by_resident_id TEXT,
+        response_type TEXT NOT NULL CHECK(response_type IN (
+          'recommendation', 'challenge', 'needs_more_evidence', 'declined'
+        )),
+        assessment TEXT NOT NULL CHECK(length(trim(assessment)) BETWEEN 1 AND 2000),
+        recommendation TEXT CHECK(recommendation IS NULL OR length(recommendation) <= 2000),
+        confidence TEXT NOT NULL CHECK(confidence IN ('low', 'medium', 'high', 'unknown')),
+        evidence_event_ids_json TEXT NOT NULL
+          CHECK(json_valid(evidence_event_ids_json) AND json_type(evidence_event_ids_json) = 'array'),
+        risk_notes_json TEXT NOT NULL
+          CHECK(json_valid(risk_notes_json) AND json_type(risk_notes_json) = 'array'),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (consultation_id, doctor_role_id)
+          REFERENCES house_role_steward_doctor_consultations(id, doctor_role_id) ON DELETE RESTRICT,
+        FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (responded_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        UNIQUE(doctor_role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_doctor_consultation_responses_recent
+        ON house_role_doctor_consultation_responses(doctor_role_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_role_doctor_consultation_responses_no_update
+      BEFORE UPDATE ON house_role_doctor_consultation_responses
+      BEGIN
+        SELECT RAISE(ABORT, 'Doctor consultation responses are immutable');
+      END;
+      CREATE TRIGGER house_role_doctor_consultation_responses_no_delete
+      BEFORE DELETE ON house_role_doctor_consultation_responses
+      BEGIN
+        SELECT RAISE(ABORT, 'Doctor consultation responses are immutable');
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_doctor_consultation_responses_no_delete;
+      DROP TRIGGER IF EXISTS house_role_doctor_consultation_responses_no_update;
+      DROP INDEX IF EXISTS idx_role_doctor_consultation_responses_recent;
+      DROP TABLE IF EXISTS house_role_doctor_consultation_responses;
+      DROP TRIGGER IF EXISTS house_role_steward_doctor_consultations_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_doctor_consultations_no_update;
+      DROP INDEX IF EXISTS idx_role_doctor_consultations_recent;
+      DROP INDEX IF EXISTS idx_role_steward_doctor_consultations_recent;
+      DROP TABLE IF EXISTS house_role_steward_doctor_consultations;
+      DROP INDEX IF EXISTS idx_role_steward_decisions_id_role;
     `,
   },
 ];
