@@ -313,6 +313,36 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
   assert.equal(retryDispatch.success, true, retryDispatch.error);
   assert.equal(retryDispatch.data.dispatch_status, 'already_queued');
 
+  const replacementSteward = createResident(server, 'Replacement Dispatch Steward');
+  storage.endCurrentRoleAssignment(stewardRole.id, 'house-owner', 'Steward handoff');
+  storage.assignResidentToRole(stewardRole.id, replacementSteward.id, 'house-owner');
+  storage.setResidentCapabilityEnabled(replacementSteward.id, 'house_steward', true);
+  const replacementStewardConversation = storage.createConversation({
+    resident_id: replacementSteward.id,
+    kind: 'autonomy',
+    summary: 'Replacement Steward private autonomy context',
+  });
+  const redispatchResponses = await toolExecutor.executeResidentCapability(
+    replacementSteward.id, 'house_steward',
+    { action: 'dispatch_doctor_responses' },
+    createResidentPrincipal(replacementSteward.id), null, {
+      agency_cycle: true,
+      conversation_id: replacementStewardConversation.id,
+      house_native_runtime: true,
+      turn_id: 'replacement-steward-response-dispatch-turn',
+      call_id: 'replacement-steward-response-dispatch-call',
+    },
+  );
+  assert.equal(redispatchResponses.success, true, redispatchResponses.error);
+  assert.equal(redispatchResponses.data.responses_found, 1);
+  assert.equal(redispatchResponses.data.results[0].dispatch_status, 'queued');
+  const replacementNotice = toolExecutor.workStack.list(replacementSteward.id).items.find(
+    item => item.id === `steward-doctor-response:${consultationId}`,
+  );
+  assert.ok(replacementNotice);
+  assert.equal(replacementNotice.payload.consultation_id, consultationId);
+  assert.equal(JSON.stringify(replacementNotice).includes(responseArgs.assessment), false);
+
   storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', false);
   assert.equal(hasDoctorConfidentiality(storage, doctor.id), true,
     'confidentiality remains after grant revocation while consultation records/work remain');
