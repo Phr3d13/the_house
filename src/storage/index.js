@@ -5308,6 +5308,36 @@ export class DatabaseStorage {
         throw Object.assign(new Error('An active Steward resident is required'), { code: 'STEWARD_HOLDER_REQUIRED' });
       }
 
+      // A response-lost retry of the exact committed turn/call is a no-op,
+      // even if the issue has since advanced or its old source events expired.
+      const existingRow = this.db.prepare(`
+        SELECT * FROM house_role_steward_decisions
+        WHERE role_id = :role_id
+          AND originating_turn_id = :turn_id
+          AND originating_call_id = :call_id
+      `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
+      if (existingRow) {
+        const existing = this.#mapRoleStewardDecision(existingRow);
+        const sameSources = existing.source_event_ids.length === sourceEventIds.length &&
+          existing.source_event_ids.every(id => sourceEventIds.includes(id));
+        const samePayload =
+          existing.created_by_resident_id === residentId &&
+          existing.issue_id === issueId &&
+          existing.issue_revision === issueRevision &&
+          sameSources &&
+          existing.decision === decision &&
+          existing.rationale === rationale &&
+          existing.authority_basis === authorityBasis &&
+          existing.planned_action === plannedAction;
+        if (!samePayload) {
+          throw Object.assign(new Error('This Steward turn/call identity already records a different decision'), {
+            code: 'STEWARD_DECISION_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...existing, duplicate: true };
+      }
+
       const checkpoint = this.getRoleReviewCheckpoint(roleId);
       if (checkpoint.reviewed_through_cursor < 1 || checkpoint.revision < 1) {
         throw Object.assign(new Error('The issue must be reviewed before the Steward can record a decision'), {
@@ -5365,32 +5395,6 @@ export class DatabaseStorage {
         throw Object.assign(new Error('The current issue transition has not been reviewed; refresh the briefing before recording a decision'), {
           code: 'STEWARD_REVIEW_REQUIRED',
         });
-      }
-
-      const existingRow = this.db.prepare(`
-        SELECT * FROM house_role_steward_decisions
-        WHERE role_id = :role_id
-          AND originating_turn_id = :turn_id
-          AND originating_call_id = :call_id
-      `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
-      if (existingRow) {
-        const existing = this.#mapRoleStewardDecision(existingRow);
-        const samePayload =
-          existing.created_by_resident_id === residentId &&
-          existing.issue_id === issueId &&
-          existing.issue_revision === issueRevision &&
-          JSON.stringify(existing.source_event_ids) === JSON.stringify(sourceIdsInJournalOrder) &&
-          existing.decision === decision &&
-          existing.rationale === rationale &&
-          existing.authority_basis === authorityBasis &&
-          existing.planned_action === plannedAction;
-        if (!samePayload) {
-          throw Object.assign(new Error('This Steward turn/call identity already records a different decision'), {
-            code: 'STEWARD_DECISION_IDEMPOTENCY_CONFLICT',
-          });
-        }
-        this.db.exec('COMMIT');
-        return { ...existing, duplicate: true };
       }
 
       const id = createId();
