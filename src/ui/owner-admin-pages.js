@@ -1213,7 +1213,9 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
             readerAccessLoadRevision += 1;
+            readerAccessLoading = false;
             readerResidents = null;
+            readerAccessBusy.clear();
             if (badgeHost) badgeHost.hidden = true;
             libraryRoot.classList.add("hidden");
             return;
