@@ -5365,6 +5365,76 @@ export class HouseAPI {
     }
   }
 
+
+  // ==================== Owner-supplied House Library API ====================
+
+  getLibrary(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to manage the Library', timestamp };
+    }
+    if (!this.libraryService) {
+      return { success: false, code: 'LIBRARY_UNAVAILABLE', error: 'The House Library service is unavailable', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: this.libraryService.getOverview({
+          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+        }),
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: error.code || 'LIBRARY_READ_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  async setLibrarySource(body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to configure the Library', timestamp };
+    }
+    if (!this.libraryService) {
+      return { success: false, code: 'LIBRARY_UNAVAILABLE', error: 'The House Library service is unavailable', timestamp };
+    }
+    if (typeof body.path !== 'string' || !body.path.trim()) {
+      return { success: false, code: 'INVALID_LIBRARY_SOURCE', error: 'An absolute Library folder path is required', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: { source: await this.libraryService.configureSource({
+          path: body.path,
+          actorId: principal.subjectId,
+        }) },
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: error.code || 'INVALID_LIBRARY_SOURCE', error: error.message, timestamp };
+    }
+  }
+
+  async scanLibrary(principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to scan the Library', timestamp };
+    }
+    if (!this.libraryService) {
+      return { success: false, code: 'LIBRARY_UNAVAILABLE', error: 'The House Library service is unavailable', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: await this.libraryService.scan(),
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: error.code || 'LIBRARY_SCAN_FAILED', error: error.message, timestamp };
+    }
+  }
+
+
   // ==================== Room API ====================
 
   /**
