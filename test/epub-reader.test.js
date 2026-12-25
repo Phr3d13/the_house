@@ -105,6 +105,8 @@ test('EPUB reader rejects DTDs, malformed XML, bad mimetype ordering, and archiv
     chapterOne: '<!DOCTYPE html [<!ENTITY x SYSTEM "file:///etc/passwd">]><html><body>&x;</body></html>',
   });
   assert.throws(() => extractEpubText(dtd), /document types and custom entities/i);
+  const malformedEntity = sampleEpub({ chapterOne: '<html><body>One & Two</body></html>' });
+  assert.throws(() => extractEpubText(malformedEntity), /malformed entity reference/i);
   const malformed = sampleEpub({ chapterOne: '<html><body><p>unclosed</body></html>' });
   assert.throws(() => extractEpubText(malformed), /not properly nested|incomplete/i);
   const badMimetype = makeZip([
