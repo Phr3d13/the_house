@@ -1,3 +1,11 @@
+## 2026-12-25 - Initial Steward operational briefing
+
+- Added the owner-granted `house_steward` capability for the active holder of a `steward` or `house-steward` role.
+- The briefing is read-only and available only during that resident's own private autonomy work turn.
+- It projects House-level issue summaries from the canonical HouseIssueManager, including evidence, current severity, bounded remediation outcomes, and owner-action requirements.
+- Individual resident runtime failures, identities, Doctor case records, private conversations, raw logs, and stack traces are excluded.
+- The capability grants no repair, recovery, scheduling, permission, Doctor-consultation, or owner-summons authority. No database migration is required.
+
 ## 2026-12-25 - Resident-initiated room discussions
 
 - Added schema 1.58.0 for resident-originated invitation attribution and a House-local record tying each created discussion to its exact private autonomy turn/tool call and triggering work item.
