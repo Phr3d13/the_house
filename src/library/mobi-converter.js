@@ -242,6 +242,7 @@ export class MobiConverter {
       const finalOutputPath = path.join(this.cacheDirectory, cacheKey + '.epub');
       const indexPath = path.join(this.cacheDirectory, sourceFingerprint + '.json');
       const temporaryIndexPath = path.join(temporaryDirectory, 'index.json');
+      await fs.rm(finalOutputPath, { force: true });
       await fs.rename(outputPath, finalOutputPath);
       await fs.writeFile(temporaryIndexPath, JSON.stringify({
         source_fingerprint: sourceFingerprint,
