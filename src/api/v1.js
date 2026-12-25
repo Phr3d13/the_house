@@ -5301,6 +5301,44 @@ export class HouseAPI {
   }
 
   /**
+   * Read the lifecycle journal for a room conversation. Accepted participants
+   * can see the display-title history; room managers who are not participants
+   * receive the operational event record with those titles redacted.
+   */
+  listRoomConversationEvents(roomId, conversationId, principal = null, query = {}) {
+    const timestamp = new Date().toISOString();
+    const denied = roomConversationManagementError(this.storage, roomId, conversationId, principal);
+    const isAcceptedParticipant = isHousePrincipal(principal) &&
+      ['user', 'resident'].includes(principal.kind) &&
+      this.storage.getConversationParticipants(conversationId).some(participant =>
+        participant.participant_kind === principal.kind &&
+        participant.participant_id === principal.subjectId &&
+        participant.status === 'accepted'
+      );
+
+    if (denied && !(denied === 'CONVERSATION_NOT_FOUND' && isAcceptedParticipant)) {
+      const messages = {
+        AUTHENTICATION_REQUIRED: 'An authenticated House actor is required',
+        ROOM_NOT_FOUND: 'Room not found',
+        CONVERSATION_NOT_FOUND: 'Room conversation not found',
+      };
+      return ApiResponseSchema.parse({
+        success: false, code: denied, error: messages[denied] || 'Room conversation not found', timestamp,
+      });
+    }
+
+    const events = this.storage.listRoomConversationEvents(roomId, conversationId, {
+      limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500),
+      offset: Math.min(Math.max(Number.parseInt(query.offset, 10) || 0, 0), 1000000),
+      includeTitles: isAcceptedParticipant,
+    });
+    if (events === null) return ApiResponseSchema.parse({
+      success: false, error: 'Room conversation not found', code: 'CONVERSATION_NOT_FOUND', timestamp,
+    });
+    return ApiResponseSchema.parse({ success: true, data: events, timestamp });
+  }
+
+  /**
    * Select the canonical main conversation for a room. This is room metadata,
    * not a transcript grant; ordinary participant checks remain unchanged.
    */
