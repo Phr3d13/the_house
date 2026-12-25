@@ -52,7 +52,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.53.0');
+  assert.equal(SCHEMA_VERSION, '1.54.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -359,7 +359,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.53.0');
+  assert.equal(SCHEMA_VERSION, '1.54.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -728,7 +728,7 @@ test('a room contains independent conversations and each actor discovers only ac
   assert.deepEqual(bobAfterPromotion.data.map(item => item.id), [main.id],
     'primary designation does not grant conversation participation');
   assert.equal(bobAfterPromotion.data[0].is_primary, false,
-    'a participant does not learn that another private stream is primary');
+    'primary designation does not reveal the hidden stream or its transcript');
 
   const createdBobThread = await fetch(roomConversationsUrl, {
     method: 'POST',
