@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.53.0';
+export const SCHEMA_VERSION = '1.54.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2300,13 +2300,44 @@ export const DATABASE_MIGRATIONS = [
       'DROP TABLE IF EXISTS house_roles;',
     ].join('\n'),
   },
+  {
+    version: '1.54.0',
+    transactional: true,
+    up: `
+      ALTER TABLE conversations ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0
+        CHECK(is_primary IN (0,1) AND (is_primary = 0 OR (room_id IS NOT NULL AND kind = 'chat')));
+
+      -- Existing rooms receive a stable primary stream: the earliest chat
+      -- conversation in each room. Internal autonomy conversations are excluded.
+      UPDATE conversations
+      SET is_primary = 1
+      WHERE kind = 'chat'
+        AND room_id IS NOT NULL
+        AND id = (
+          SELECT candidate.id
+          FROM conversations candidate
+          WHERE candidate.room_id = conversations.room_id
+            AND candidate.kind = 'chat'
+          ORDER BY datetime(candidate.created_at), candidate.id
+          LIMIT 1
+        );
+
+      CREATE UNIQUE INDEX idx_conversations_room_primary
+        ON conversations(room_id)
+        WHERE room_id IS NOT NULL AND kind = 'chat' AND is_primary = 1;
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_conversations_room_primary;
+      ALTER TABLE conversations DROP COLUMN is_primary;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.53.0',
+      version: '1.54.0',
     },
   },
 ];
