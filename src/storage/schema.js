@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.65.0';
+export const SCHEMA_VERSION = '1.66.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2977,6 +2977,49 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_library_scans_root_recent;
       DROP TABLE IF EXISTS house_library_scans;
       DROP TABLE IF EXISTS house_library_sources;
+    `,
+  },,
+
+  {
+    version: '1.66.0',
+    transactional: true,
+    up: `
+      -- House-owned metadata curation is separate from the source directory.
+      -- Librarian operations may update this catalog only; source files remain
+      -- read-only and all metadata changes keep an immutable audit receipt.
+      ALTER TABLE house_library_items ADD COLUMN curated_shelf TEXT
+        CHECK(curated_shelf IS NULL OR length(trim(curated_shelf)) BETWEEN 1 AND 250);
+
+      CREATE TABLE house_library_metadata_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        item_id TEXT NOT NULL,
+        source_root TEXT NOT NULL CHECK(length(trim(source_root)) BETWEEN 1 AND 4096),
+        event_type TEXT NOT NULL CHECK(event_type IN ('metadata_updated','shelf_curated')),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('owner','resident')),
+        actor_id TEXT NOT NULL CHECK(length(trim(actor_id)) BETWEEN 1 AND 200),
+        event_data_json TEXT NOT NULL CHECK(
+          json_valid(event_data_json) AND json_type(event_data_json) = 'object'
+          AND length(event_data_json) <= 16000
+        ),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (item_id) REFERENCES house_library_items(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_house_library_metadata_events_item_recent
+        ON house_library_metadata_events(item_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_library_metadata_events_no_update
+        BEFORE UPDATE ON house_library_metadata_events
+        BEGIN SELECT RAISE(ABORT, 'House Library metadata history is immutable'); END;
+      CREATE TRIGGER house_library_metadata_events_no_delete
+        BEFORE DELETE ON house_library_metadata_events
+        BEGIN SELECT RAISE(ABORT, 'House Library metadata history is immutable'); END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_library_metadata_events_no_delete;
+      DROP TRIGGER IF EXISTS house_library_metadata_events_no_update;
+      DROP INDEX IF EXISTS idx_house_library_metadata_events_item_recent;
+      DROP TABLE IF EXISTS house_library_metadata_events;
+      -- SQLite cannot remove an added column on all supported SQLite builds;
+      -- retaining curated_shelf after rollback is safe and backward compatible.
     `,
   },
 ];
