@@ -580,6 +580,7 @@ export class HouseServer {
     // safe runbooks, and owner escalation without replacing source ledgers.
     this.issueManager = options.issueManager || new HouseIssueManager({
       eventBus: this.eventBus,
+      storage: this.storage,
       maintenanceRunbooks: this.maintenanceRunbooks,
       getResourceDecision: () => this.resourceGovernor?.getDecision?.() || null,
     });
