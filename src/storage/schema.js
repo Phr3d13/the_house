@@ -2721,6 +2721,8 @@ export const DATABASE_MIGRATIONS = [
       -- Doctor consultations are role-to-role operational case packets. The
       -- packet is a bounded projection of canonical issue evidence and one
       -- previously recorded Steward decision; it is not a resident data export.
+      CREATE UNIQUE INDEX idx_role_steward_decisions_id_role
+        ON house_role_steward_decisions(id, role_id);
       CREATE TABLE house_role_steward_doctor_consultations (
         id TEXT PRIMARY KEY NOT NULL,
         steward_role_id TEXT NOT NULL,
@@ -2741,8 +2743,10 @@ export const DATABASE_MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (steward_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
         FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
-        FOREIGN KEY (decision_id) REFERENCES house_role_steward_decisions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (decision_id, steward_role_id)
+          REFERENCES house_role_steward_decisions(id, role_id) ON DELETE RESTRICT,
         FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(id, doctor_role_id),
         UNIQUE(steward_role_id, originating_turn_id, originating_call_id)
       );
       CREATE INDEX idx_role_steward_doctor_consultations_recent
@@ -2781,7 +2785,8 @@ export const DATABASE_MIGRATIONS = [
         originating_turn_id TEXT NOT NULL,
         originating_call_id TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (consultation_id) REFERENCES house_role_steward_doctor_consultations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (consultation_id, doctor_role_id)
+          REFERENCES house_role_steward_doctor_consultations(id, doctor_role_id) ON DELETE RESTRICT,
         FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
         FOREIGN KEY (responded_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
         UNIQUE(doctor_role_id, originating_turn_id, originating_call_id)
@@ -2809,6 +2814,7 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_doctor_consultations_recent;
       DROP INDEX IF EXISTS idx_role_steward_doctor_consultations_recent;
       DROP TABLE IF EXISTS house_role_steward_doctor_consultations;
+      DROP INDEX IF EXISTS idx_role_steward_decisions_id_role;
     `,
   },
 ];
