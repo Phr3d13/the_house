@@ -5949,7 +5949,7 @@ export class HouseAPI {
         const event = {
           schema_version: 1,
           scope: 'runtime',
-          event_id: createId(),
+          event_id: `room-conversation-invitation:${result.invitation_id}`,
           turn_id: null,
           resident_id: inviteeResidentId,
           conversation_id: conversationId,
