@@ -5338,6 +5338,16 @@ export class DatabaseStorage {
     return this.#mapRoleStewardDoctorConsultation(row);
   }
 
+  getRoleStewardDoctorConsultationByDecision(stewardRoleId, decisionId) {
+    if (typeof stewardRoleId !== 'string' || !stewardRoleId.trim() ||
+        typeof decisionId !== 'string' || !decisionId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_doctor_consultations
+      WHERE steward_role_id = :role_id AND decision_id = :decision_id
+    `).get({ ':role_id': stewardRoleId, ':decision_id': decisionId });
+    return this.#mapRoleStewardDoctorConsultation(row);
+  }
+
   getRoleStewardDoctorConsultation(consultationId, stewardRoleId) {
     if (typeof consultationId !== 'string' || !consultationId.trim() ||
         typeof stewardRoleId !== 'string' || !stewardRoleId.trim()) return null;
