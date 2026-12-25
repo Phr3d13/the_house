@@ -288,7 +288,7 @@ const NAMED_XML_ENTITIES = Object.freeze({
 });
 
 function decodeEntities(value) {
-  if (/&(?!#(?:x[0-9a-fA-F]+|[0-9]+);|[a-zA-Z][\\w.-]*;)/.test(value)) {
+  if (/&(?!#(?:x[0-9a-fA-F]+|[0-9]+);|[a-zA-Z][\w.-]*;)/.test(value)) {
     fail('EPUB XML contains a malformed entity reference');
   }
   return value.replace(/&(#(?:x[0-9a-fA-F]+|[0-9]+)|[a-zA-Z][\w.-]*);/g, (match, entity) => {
