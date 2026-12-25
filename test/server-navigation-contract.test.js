@@ -349,4 +349,10 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("house_steward"));
     assert.ok(ownerAdminPages.includes("house_doctor"));
     assert.ok(ownerAdminPages.includes("Role charter and appointment history"));
+    assert.ok(ownerAdminPages.includes("Reading Room access"));
+    assert.ok(ownerAdminPages.includes("house_library_reader"));
+    assert.ok(ownerAdminPages.includes('api("/residents?page=1&perPage=200")'));
+    assert.ok(ownerAdminPages.includes('"/capabilities/house_library_reader"'));
+    assert.ok(ownerAdminPages.includes("independent of role appointments"));
+    assert.ok(ownerAdminPages.includes("Revoking access does not erase private reading progress"));
 });
