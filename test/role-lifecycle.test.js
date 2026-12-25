@@ -915,6 +915,23 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(server.storage.listRoleStewardDecisions(role.id).length, 1,
     'a newer transition beyond the review checkpoint cannot receive a decision');
 
+  const staleFollowThrough = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    followThroughArgs,
+    createResidentPrincipal(steward.id),
+    null,
+    {
+      ...followThroughProvenance,
+      turn_id: 'steward-follow-through-turn-stale',
+      call_id: 'steward-follow-through-call-stale',
+    },
+  );
+  assert.equal(staleFollowThrough.success, false);
+  assert.equal(staleFollowThrough.not_executed, true);
+  assert.equal(runbookCalls, 1,
+    'House refuses to execute against issue evidence that advanced after the linked decision');
+
   const shared = server.storage.createConversation({
     resident_id: steward.id,
     kind: 'chat',
