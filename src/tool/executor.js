@@ -2961,7 +2961,7 @@ export class ToolExecutor {
       } else if (capability === 'house_room_conversations') {
         const actions = new Set([
           'list_invitations', 'accept_invitation', 'decline_invitation',
-          'list_rooms', 'list_conversations', 'list_follows', 'read_conversation',
+          'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
           'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
@@ -2973,6 +2973,14 @@ export class ToolExecutor {
           data = this.storage.listResidentAccessibleRooms(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
+        } else if (args.action === 'list_room_members') {
+          if (typeof args.room_id !== 'string' || !args.room_id.trim()) {
+            throw markNotExecuted(new Error('A specific room_id from your accessible room list is required'));
+          }
+          data = this.storage.listResidentRoomConversationMembers(residentId, args.room_id, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+          if (!data) throw markNotExecuted(new Error('That room is not currently available to you'));
         } else if (args.action === 'list_conversations') {
           data = this.storage.listResidentRoomConversations(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
@@ -3944,11 +3952,11 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Discover rooms you already belong to, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 active resident room members; each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 active resident room members returned by that room roster; each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
-            'list_rooms', 'list_conversations', 'list_follows', 'read_conversation',
+            'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
             'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
