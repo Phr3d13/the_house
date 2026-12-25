@@ -1135,6 +1135,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // the append-only chunk table does not exist. Rewind later migrations first
   // so initialization replays the complete forward chain.
   // Rewind the current resident-invitation schema before the conversation lifecycle migration.
+  const roomConversationFollowMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.57.0'
+  );
+  storage.getDatabase().exec(roomConversationFollowMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.57.0');
   const residentInvitationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.56.0'
   );

@@ -9,6 +9,7 @@ import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
 import { createResidentPrincipal, createUserPrincipal } from '../src/security/authorization.js';
 import { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
+import { getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-invitations-'));
@@ -52,7 +53,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.56.0');
+  assert.equal(SCHEMA_VERSION, '1.57.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -359,7 +360,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.56.0');
+  assert.equal(SCHEMA_VERSION, '1.57.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -1206,4 +1207,203 @@ test('resident room conversation invitation decline is attributable and archived
   ]);
   assert.equal(events[1].actor_kind, 'resident');
   assert.equal(events[1].actor_id, invitee.id);
+});
+
+
+test('resident conversation follows preserve the acceptance history boundary and never grant membership', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-follow-boundary-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Follow boundary room');
+  const host = server.storage.createResident({
+    id: 'room-follow-boundary-host', name: 'Follow Host', system_prompt: 'PRIVATE_HOST_CONTEXT', state: {},
+  });
+  const reader = server.storage.createResident({
+    id: 'room-follow-boundary-reader', name: 'Follow Reader', system_prompt: 'PRIVATE_READER_CONTEXT', state: {},
+  });
+  const outsider = server.storage.createResident({
+    id: 'room-follow-boundary-outsider', name: 'Follow Outsider', system_prompt: 'PRIVATE_OUTSIDER_CONTEXT', state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
+  server.storage.addRoomMemberForActor(room.id, 'resident', reader.id, 'member');
+
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers,
+    body: JSON.stringify({ resident_id: host.id, title: 'Followable topic' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+  server.storage.createConversationMessage({
+    id: 'follow-boundary-before-acceptance',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'BEFORE_ACCEPTANCE_MUST_NOT_BE_VISIBLE',
+    metadata: { sender: { kind: 'user', id: alice.user.id } },
+  });
+
+  const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
+  });
+  assert.equal(invitationResponse.status, 201);
+  const invitation = (await invitationResponse.json()).data;
+  const capability = 'house_room_conversations';
+  const principal = createResidentPrincipal(reader.id);
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability));
+  const disabled = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(disabled.success, false);
+  assert.equal(disabled.not_executed, true);
+
+  server.storage.setResidentCapabilityEnabled(reader.id, capability, true);
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability,
+    { action: 'accept_invitation', invitation_id: invitation.invitation_id },
+    principal,
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.status, 'accepted');
+  const joinBoundary = server.storage.db.prepare(
+    'SELECT joined_after_sequence FROM house_conversation_participants WHERE invitation_id = ?',
+  ).get(invitation.invitation_id);
+  assert.ok(joinBoundary.joined_after_sequence >= 1);
+
+  server.storage.createConversationMessage({
+    id: 'follow-boundary-after-acceptance',
+    conversation_id: conversation.id,
+    role: 'user',
+    content: 'AFTER_ACCEPTANCE_VISIBLE_TO_READER',
+    metadata: { sender: { kind: 'user', id: alice.user.id } },
+  });
+  const transcript = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'read_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(transcript.success, true);
+  assert.deepEqual(transcript.data.messages.map(message => message.id), ['follow-boundary-after-acceptance']);
+  assert.doesNotMatch(JSON.stringify(transcript.data), /BEFORE_ACCEPTANCE_MUST_NOT_BE_VISIBLE|PRIVATE_READER_CONTEXT/);
+
+  const followed = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(followed.success, true);
+  assert.equal(followed.data.following, true);
+  assert.equal(followed.data.changed, true);
+  const follows = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'list_follows' }, principal,
+  );
+  assert.equal(follows.success, true);
+  assert.equal(follows.data.length, 1);
+  assert.equal(follows.data[0].conversation_id, conversation.id);
+  assert.equal(follows.data[0].has_pending_attention, false);
+
+  const conversations = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'list_conversations' }, principal,
+  );
+  assert.equal(conversations.success, true);
+  assert.equal(conversations.data.find(row => row.conversation_id === conversation.id)?.is_following, true);
+
+  server.storage.setResidentCapabilityEnabled(outsider.id, capability, true);
+  const outsiderFollow = await server.toolExecutor.executeResidentCapability(
+    outsider.id, capability, { action: 'follow_conversation', conversation_id: conversation.id },
+    createResidentPrincipal(outsider.id),
+  );
+  assert.equal(outsiderFollow.success, false);
+  assert.equal(outsiderFollow.not_executed, true);
+
+  const unfollowed = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'unfollow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(unfollowed.success, true);
+  assert.equal(unfollowed.data.following, false);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(reader.id, conversation.id), true,
+    'unfollowing never removes accepted conversation participation');
+  const historicalFollow = server.storage.db.prepare(
+    'SELECT unfollowed_at FROM house_room_conversation_follows WHERE id = ?',
+  ).get(followed.data.follow_id);
+  assert.ok(historicalFollow.unfollowed_at);
+});
+
+test('followed room attention coalesces human messages and ignores resident-authored turns', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-follow-attention-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Follow attention room');
+  const host = server.storage.createResident({
+    id: 'room-follow-attention-host', name: 'Attention Host', system_prompt: 'Host prompt.', state: {},
+  });
+  const reader = server.storage.createResident({
+    id: 'room-follow-attention-reader', name: 'Attention Reader', system_prompt: 'PRIVATE_READER_STATE', state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
+  server.storage.addRoomMemberForActor(room.id, 'resident', reader.id, 'member');
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Attention topic' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+  const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
+  });
+  assert.equal(invitationResponse.status, 201);
+  const invitation = (await invitationResponse.json()).data;
+  const capability = 'house_room_conversations';
+  const principal = createResidentPrincipal(reader.id);
+  server.storage.setResidentCapabilityEnabled(reader.id, capability, true);
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability,
+    { action: 'accept_invitation', invitation_id: invitation.invitation_id }, principal,
+  );
+  assert.equal(accepted.success, true);
+  const followed = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(followed.success, true);
+
+  const sendTurn = (id, senderKind = 'user') => server.storage.createConversationTurn({
+    resident_id: host.id,
+    conversation_id: conversation.id,
+    idempotency_key: 'follow-attention-key-' + id,
+    user_message: {
+      id,
+      content: 'PRIVATE_MESSAGE_BODY_' + id,
+      metadata: { sender: { kind: senderKind, id: senderKind === 'user' ? alice.user.id : host.id } },
+    },
+  });
+  sendTurn('follow-attention-message-1');
+  sendTurn('follow-attention-message-2');
+  let candidates = server.storage.listPendingRoomConversationAttention(reader.id);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].follow_id, followed.data.follow_id);
+  assert.equal(candidates[0].generation, 2);
+  assert.equal(candidates[0].message_count, 2);
+  assert.equal(candidates[0].latest_message_id, 'follow-attention-message-2');
+  assert.doesNotMatch(JSON.stringify(candidates), /PRIVATE_MESSAGE_BODY|PRIVATE_READER_STATE/);
+
+  assert.equal(server.storage.markRoomConversationAttentionQueued(
+    followed.data.follow_id, candidates[0].generation,
+  ), true);
+  sendTurn('follow-attention-message-3');
+  candidates = server.storage.listPendingRoomConversationAttention(reader.id);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].generation, 3);
+  assert.equal(candidates[0].queued_generation, 2);
+  assert.equal(candidates[0].message_count, 1);
+
+  sendTurn('follow-attention-resident-authored', 'resident');
+  candidates = server.storage.listPendingRoomConversationAttention(reader.id);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].generation, 3,
+    'resident-authored activity does not create resident-to-resident attention fan-out');
+  assert.equal(getWorkItemPolicy('room_conversation_attention')?.wake, 'preserve_rest');
+
+  const unfollowed = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'unfollow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(unfollowed.success, true);
+  assert.equal(server.storage.listPendingRoomConversationAttention(reader.id).length, 0);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(reader.id, conversation.id), true);
+  const refollowed = server.storage.followRoomConversation(reader.id, conversation.id);
+  assert.equal(refollowed.following, true);
+  assert.notEqual(refollowed.follow_id, followed.data.follow_id);
+  assert.equal(server.storage.listPendingRoomConversationAttention(reader.id).length, 0);
 });

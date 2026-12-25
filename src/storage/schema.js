@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.56.0';
+export const SCHEMA_VERSION = '1.57.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2410,13 +2410,60 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_conversation_participants DROP COLUMN invitation_id;
     `,
   },
+
+  {
+    version: '1.57.0',
+    transactional: true,
+    up: `
+      ALTER TABLE house_conversation_participants ADD COLUMN joined_after_sequence INTEGER
+        CHECK(joined_after_sequence IS NULL OR joined_after_sequence >= 0);
+
+      CREATE TABLE house_room_conversation_follows (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        after_sequence INTEGER NOT NULL DEFAULT 0 CHECK(after_sequence >= 0),
+        followed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        unfollowed_at TEXT,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX idx_room_conversation_active_follow
+        ON house_room_conversation_follows(resident_id, conversation_id)
+        WHERE unfollowed_at IS NULL;
+      CREATE INDEX idx_room_conversation_follows_resident
+        ON house_room_conversation_follows(resident_id, followed_at DESC, id);
+
+      CREATE TABLE house_room_conversation_attention (
+        follow_id TEXT PRIMARY KEY NOT NULL,
+        latest_message_id TEXT NOT NULL,
+        latest_message_sequence INTEGER NOT NULL CHECK(latest_message_sequence >= 1),
+        generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),
+        queued_generation INTEGER NOT NULL DEFAULT 0 CHECK(queued_generation >= 0),
+        message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count >= 0),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (follow_id) REFERENCES house_room_conversation_follows(id) ON DELETE CASCADE,
+        FOREIGN KEY (latest_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_room_conversation_attention_generation
+        ON house_room_conversation_attention(generation, queued_generation, updated_at);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_room_conversation_attention_generation;
+      DROP TABLE IF EXISTS house_room_conversation_attention;
+      DROP INDEX IF EXISTS idx_room_conversation_follows_resident;
+      DROP INDEX IF EXISTS idx_room_conversation_active_follow;
+      DROP TABLE IF EXISTS house_room_conversation_follows;
+      ALTER TABLE house_conversation_participants DROP COLUMN joined_after_sequence;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.56.0',
+      version: '1.57.0',
     },
   },
 ];

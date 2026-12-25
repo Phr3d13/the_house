@@ -1566,6 +1566,304 @@ export class DatabaseStorage {
    * Promote a room chat stream to the room's primary conversation.
    * This changes room metadata only; conversation participation remains separate.
    */
+
+  listResidentRoomConversations(residentId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return [];
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    const activeFollows = new Set(this.db.prepare(`
+      SELECT conversation_id FROM house_room_conversation_follows
+      WHERE resident_id = :resident_id AND unfollowed_at IS NULL
+    `).all({ ':resident_id': residentId }).map(row => row.conversation_id));
+    const conversations = [];
+    const rooms = this.listRoomsForActor('resident', residentId).slice(0, 500);
+    for (const room of rooms) {
+      const streams = this.listRoomConversations(room.id, 'resident', residentId, {
+        limit: 200, offset: 0,
+      }) || [];
+      for (const stream of streams) {
+        if (stream.archived_at) continue;
+        conversations.push({
+          conversation_id: stream.id, resident_id: residentId,
+          room_id: room.id, room_name: room.name, title: stream.title || null,
+          is_primary: stream.is_primary === true || Number(stream.is_primary) === 1,
+          created_at: stream.created_at, updated_at: stream.updated_at,
+          is_following: activeFollows.has(stream.id),
+        });
+      }
+    }
+    conversations.sort((left, right) =>
+      (Date.parse(right.updated_at || right.created_at || '') || 0) -
+      (Date.parse(left.updated_at || left.created_at || '') || 0) ||
+      left.conversation_id.localeCompare(right.conversation_id));
+    return conversations.slice(offset, offset + limit);
+  }
+
+  listResidentRoomConversationFollows(residentId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return [];
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    const rows = this.db.prepare(`
+      SELECT follow.id AS follow_id, follow.conversation_id, conversation.room_id,
+        room.name AS room_name, conversation.title,
+        datetime(follow.followed_at) AS followed_at,
+        COALESCE(attention.message_count, 0) AS pending_message_count,
+        COALESCE(attention.generation, 0) AS generation,
+        COALESCE(attention.queued_generation, 0) AS queued_generation
+      FROM house_room_conversation_follows follow
+      JOIN conversations conversation ON conversation.id = follow.conversation_id
+      JOIN rooms room ON room.id = conversation.room_id
+      LEFT JOIN house_room_conversation_attention attention ON attention.follow_id = follow.id
+      WHERE follow.resident_id = :resident_id AND follow.unfollowed_at IS NULL
+        AND conversation.kind = 'chat' AND conversation.archived_at IS NULL
+      ORDER BY datetime(follow.followed_at) DESC, follow.id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':resident_id': residentId, ':limit': limit, ':offset': offset });
+    return rows.filter(row =>
+      this.isResidentAuthorizedForConversation(residentId, row.conversation_id),
+    ).map(row => ({
+      ...row, pending_message_count: Number(row.pending_message_count),
+      has_pending_attention: Number(row.generation) > Number(row.queued_generation),
+    }));
+  }
+
+  followRoomConversation(residentId, conversationId) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const conversation = this.db.prepare(`
+        SELECT id, room_id, kind, archived_at FROM conversations WHERE id = :conversation_id
+      `).get({ ':conversation_id': conversationId });
+      if (!conversation || conversation.kind !== 'chat' || !conversation.room_id ||
+          conversation.archived_at ||
+          !this.isResidentAuthorizedForConversation(residentId, conversationId)) {
+        this.db.exec('COMMIT'); return null;
+      }
+      const existing = this.db.prepare(`
+        SELECT id, after_sequence, datetime(followed_at) AS followed_at
+        FROM house_room_conversation_follows
+        WHERE resident_id = :resident_id AND conversation_id = :conversation_id
+          AND unfollowed_at IS NULL
+      `).get({ ':resident_id': residentId, ':conversation_id': conversationId });
+      if (existing) {
+        this.db.exec('COMMIT');
+        return {
+          follow_id: existing.id, resident_id: residentId, conversation_id: conversationId,
+          after_sequence: Number(existing.after_sequence), followed_at: existing.followed_at,
+          following: true, changed: false,
+        };
+      }
+      const afterSequence = Number(this.db.prepare(`
+        SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
+        FROM conversation_messages message
+        JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+        WHERE message.conversation_id = :conversation_id
+      `).get({ ':conversation_id': conversationId })?.sequence || 0);
+      const followId = createId();
+      this.db.prepare(`
+        INSERT INTO house_room_conversation_follows
+          (id, resident_id, conversation_id, after_sequence)
+        VALUES (:id, :resident_id, :conversation_id, :after_sequence)
+      `).run({
+        ':id': followId, ':resident_id': residentId,
+        ':conversation_id': conversationId, ':after_sequence': afterSequence,
+      });
+      const followedAt = this.db.prepare(
+        'SELECT datetime(followed_at) AS followed_at FROM house_room_conversation_follows WHERE id = :id'
+      ).get({ ':id': followId })?.followed_at || null;
+      this.db.exec('COMMIT');
+      return {
+        follow_id: followId, resident_id: residentId, conversation_id: conversationId,
+        after_sequence: afterSequence, followed_at: followedAt,
+        following: true, changed: true,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK'); throw error;
+    }
+  }
+
+  unfollowRoomConversation(residentId, conversationId) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.db.prepare(`
+        SELECT id FROM house_room_conversation_follows
+        WHERE resident_id = :resident_id AND conversation_id = :conversation_id
+          AND unfollowed_at IS NULL
+      `).get({ ':resident_id': residentId, ':conversation_id': conversationId });
+      if (!existing) {
+        this.db.exec('COMMIT');
+        return { resident_id: residentId, conversation_id: conversationId, following: false, changed: false };
+      }
+      this.db.prepare(`
+        UPDATE house_room_conversation_follows SET unfollowed_at = CURRENT_TIMESTAMP
+        WHERE id = :id AND unfollowed_at IS NULL
+      `).run({ ':id': existing.id });
+      this.db.prepare('DELETE FROM house_room_conversation_attention WHERE follow_id = :follow_id')
+        .run({ ':follow_id': existing.id });
+      this.db.exec('COMMIT');
+      return {
+        follow_id: existing.id, resident_id: residentId,
+        conversation_id: conversationId, following: false, changed: true,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK'); throw error;
+    }
+  }
+
+  readResidentRoomConversationMessages(residentId, conversationId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    const conversation = this.db.prepare(`
+      SELECT id, room_id, kind, resident_id, created_at, archived_at
+      FROM conversations WHERE id = :conversation_id
+    `).get({ ':conversation_id': conversationId });
+    if (!conversation || conversation.kind !== 'chat' || !conversation.room_id ||
+        !this.isResidentAuthorizedForConversation(residentId, conversationId)) return null;
+
+    let afterSequence = 0;
+    const participant = this.db.prepare(`
+      SELECT joined_after_sequence, joined_at
+      FROM house_conversation_participants
+      WHERE conversation_id = :conversation_id
+        AND participant_kind = 'resident' AND participant_id = :resident_id
+        AND status = 'accepted'
+    `).get({ ':conversation_id': conversationId, ':resident_id': residentId });
+    if (participant && participant.joined_after_sequence !== null &&
+        participant.joined_after_sequence !== undefined) {
+      afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
+    } else {
+      let joinedAt = participant?.joined_at || conversation.created_at;
+      if (!participant) {
+        const assignment = this.db.prepare(`
+          SELECT assignment.assigned_at
+          FROM house_role_assignments assignment
+          JOIN house_role_offices office ON office.role_id = assignment.role_id
+          WHERE assignment.resident_id = :resident_id
+            AND assignment.ended_at IS NULL AND office.room_id = :room_id
+          ORDER BY datetime(assignment.assigned_at) DESC LIMIT 1
+        `).get({ ':resident_id': residentId, ':room_id': conversation.room_id });
+        joinedAt = assignment?.assigned_at || conversation.created_at;
+      }
+      if (joinedAt) {
+        afterSequence = Number(this.db.prepare(`
+          SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
+          FROM conversation_messages message
+          JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+          WHERE message.conversation_id = :conversation_id
+            AND datetime(message.created_at) <= datetime(:joined_at)
+        `).get({ ':conversation_id': conversationId, ':joined_at': joinedAt })?.sequence || 0);
+      }
+    }
+    const roomHistory = this.getRoomConversationHistoryAccess(conversationId, 'resident', residentId);
+    if (!roomHistory?.allowed) return null;
+    if (Number.isSafeInteger(roomHistory.after_sequence) && roomHistory.after_sequence >= 0) {
+      afterSequence = Math.max(afterSequence, roomHistory.after_sequence);
+    }
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    const messages = this.db.prepare(`
+      SELECT message.id, message.role, message.content,
+        datetime(message.created_at) AS created_at, sequence.sequence
+      FROM conversation_messages message
+      JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+      WHERE message.conversation_id = :conversation_id
+        AND message.role IN ('user', 'assistant')
+        AND sequence.sequence > :after_sequence
+        AND NOT (CASE WHEN json_valid(message.metadata) THEN
+          (COALESCE(json_extract(message.metadata, '$.dreaming_lifecycle'), 0) = 1 OR
+           (json_extract(message.metadata, '$.source') = 'house-snapshot' AND
+            COALESCE(json_extract(message.metadata, '$.snapshot_lifecycle'), 0) = 1))
+          ELSE 0 END)
+      ORDER BY sequence.sequence ASC LIMIT :limit OFFSET :offset
+    `).all({
+      ':conversation_id': conversationId, ':after_sequence': afterSequence,
+      ':limit': limit, ':offset': offset,
+    }).map(({ sequence: _sequence, ...message }) => message);
+    return { conversation_id: conversationId, room_id: conversation.room_id, after_sequence: afterSequence, messages };
+  }
+
+  listPendingRoomConversationAttention(residentId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return [];
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 100, 1), 200);
+    const rows = this.db.prepare(`
+      SELECT follow.id AS follow_id, follow.conversation_id,
+        conversation.room_id, attention.latest_message_id,
+        attention.latest_message_sequence, attention.generation,
+        attention.queued_generation, attention.message_count
+      FROM house_room_conversation_attention attention
+      JOIN house_room_conversation_follows follow ON follow.id = attention.follow_id
+      JOIN conversations conversation ON conversation.id = follow.conversation_id
+      WHERE follow.resident_id = :resident_id AND follow.unfollowed_at IS NULL
+        AND conversation.kind = 'chat' AND conversation.archived_at IS NULL
+        AND attention.generation > attention.queued_generation
+      ORDER BY datetime(attention.updated_at) ASC, follow.id ASC LIMIT :limit
+    `).all({ ':resident_id': residentId, ':limit': limit });
+    return rows.filter(row =>
+      this.isResidentAuthorizedForConversation(residentId, row.conversation_id),
+    ).map(row => ({
+      ...row, generation: Number(row.generation),
+      queued_generation: Number(row.queued_generation),
+      message_count: Number(row.message_count),
+      latest_message_sequence: Number(row.latest_message_sequence),
+    }));
+  }
+
+  markRoomConversationAttentionQueued(followId, generation) {
+    if (typeof followId !== 'string' || !followId.trim() ||
+        !Number.isSafeInteger(generation) || generation < 1) return false;
+    const result = this.db.prepare(`
+      UPDATE house_room_conversation_attention
+      SET queued_generation = :generation, message_count = 0, updated_at = CURRENT_TIMESTAMP
+      WHERE follow_id = :follow_id AND generation = :generation
+        AND queued_generation < :generation
+    `).run({ ':follow_id': followId, ':generation': generation });
+    return Number(result.changes) === 1;
+  }
+
+  getRoomConversationAttentionCandidate(residentId, followId, generation) {
+    if (typeof followId !== 'string' || !followId.trim() ||
+        !Number.isSafeInteger(generation) || generation < 1) return null;
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    const row = this.db.prepare(`
+      SELECT follow.id AS follow_id, follow.conversation_id,
+        conversation.room_id, attention.latest_message_id,
+        attention.latest_message_sequence, attention.generation,
+        attention.queued_generation, attention.message_count
+      FROM house_room_conversation_attention attention
+      JOIN house_room_conversation_follows follow ON follow.id = attention.follow_id
+      JOIN conversations conversation ON conversation.id = follow.conversation_id
+      WHERE follow.id = :follow_id AND follow.resident_id = :resident_id
+        AND follow.unfollowed_at IS NULL AND conversation.kind = 'chat'
+        AND conversation.archived_at IS NULL
+        AND attention.generation = :generation
+        AND attention.queued_generation >= :generation
+    `).get({
+      ':follow_id': followId, ':resident_id': residentId, ':generation': generation,
+    });
+    if (!row || !this.isResidentAuthorizedForConversation(residentId, row.conversation_id)) return null;
+    return {
+      ...row, generation: Number(row.generation),
+      queued_generation: Number(row.queued_generation),
+      message_count: Number(row.message_count),
+      latest_message_sequence: Number(row.latest_message_sequence),
+    };
+  }
+
+
   setRoomPrimaryConversation(roomId, conversationId, actorKind, actorId) {
     const canManage = actorKind === 'owner'
       ? this.isCanonicalHouseRoom(roomId)
@@ -2455,7 +2753,19 @@ export class DatabaseStorage {
       const result = this.db.prepare(`
         UPDATE house_conversation_participants
         SET status = :status,
-          joined_at = CASE WHEN :status = 'accepted' THEN CURRENT_TIMESTAMP ELSE joined_at END
+          joined_at = CASE WHEN :status = 'accepted' THEN CURRENT_TIMESTAMP ELSE joined_at END,
+          joined_after_sequence = CASE WHEN :status = 'accepted' THEN COALESCE((
+            SELECT MAX(sequence.sequence)
+            FROM conversation_messages message
+            JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+            WHERE message.conversation_id = (
+              SELECT participant.conversation_id
+              FROM house_conversation_participants participant
+              WHERE participant.invitation_id = :invitation_id
+                AND participant.participant_kind = 'resident'
+                AND participant.participant_id = :resident_id
+            )
+          ), 0) ELSE joined_after_sequence END
         WHERE invitation_id = :invitation_id
           AND participant_kind = 'resident' AND participant_id = :resident_id
           AND status = 'pending'
@@ -4228,6 +4538,51 @@ export class DatabaseStorage {
 
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversation_id });
+
+      // Human-authored room messages create metadata-only attention candidates
+      // atomically with the durable turn. Resident-authored messages are
+      // excluded to prevent resident-to-resident ping-pong and fan-out.
+      let messageMetadata = user_message.metadata;
+      if (typeof messageMetadata === 'string') {
+        try { messageMetadata = JSON.parse(messageMetadata); } catch { messageMetadata = null; }
+      }
+      const messageSenderKind = messageMetadata?.sender?.kind || null;
+      const roomConversation = this.db.prepare(
+        'SELECT room_id, kind FROM conversations WHERE id = :conversation_id'
+      ).get({ ':conversation_id': conversation_id });
+      if (roomConversation?.room_id && roomConversation.kind === 'chat' &&
+          messageSenderKind !== 'resident') {
+        const messageSequence = Number(this.db.prepare(`
+          SELECT sequence FROM house_conversation_message_sequences WHERE message_id = :message_id
+        `).get({ ':message_id': user_message.id })?.sequence || 0);
+        if (messageSequence > 0) {
+          const follows = this.db.prepare(`
+            SELECT id, resident_id, after_sequence
+            FROM house_room_conversation_follows
+            WHERE conversation_id = :conversation_id AND unfollowed_at IS NULL
+          `).all({ ':conversation_id': conversation_id });
+          const upsertAttention = this.db.prepare(`
+            INSERT INTO house_room_conversation_attention
+              (follow_id, latest_message_id, latest_message_sequence,
+                generation, queued_generation, message_count)
+            VALUES (:follow_id, :message_id, :message_sequence, 1, 0, 1)
+            ON CONFLICT(follow_id) DO UPDATE SET
+              latest_message_id = excluded.latest_message_id,
+              latest_message_sequence = excluded.latest_message_sequence,
+              generation = house_room_conversation_attention.generation + 1,
+              message_count = house_room_conversation_attention.message_count + 1,
+              updated_at = CURRENT_TIMESTAMP
+          `);
+          for (const follow of follows) {
+            if (messageSequence <= Number(follow.after_sequence || 0) ||
+                !this.isResidentAuthorizedForConversation(follow.resident_id, conversation_id)) continue;
+            upsertAttention.run({
+              ':follow_id': follow.id, ':message_id': user_message.id,
+              ':message_sequence': messageSequence,
+            });
+          }
+        }
+      }
       this.db.exec('COMMIT');
       return {
         created: true,

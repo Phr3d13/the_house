@@ -58,6 +58,9 @@ test('all Social read actions are excluded from mutation budgets and recovery wa
       'get_inbox', 'get_preferences', 'list_mutes', 'list_requests',
       'list_conversations', 'list_messages',
     ]],
+    ['house_room_conversations', [
+      'list_invitations', 'list_conversations', 'list_follows', 'read_conversation',
+    ]],
   ];
 
   for (const [capability, actions] of readActions) {
@@ -92,6 +95,9 @@ test('uncertain Social writes remain visible for owner recovery review', () => {
     ['house_social_messages', 'send_message'],
     ['house_social_messages', 'mute_actor'],
     ['house_social_messages', 'set_preferences'],
+    ['house_room_conversations', 'accept_invitation'],
+    ['house_room_conversations', 'follow_conversation'],
+    ['house_room_conversations', 'unfollow_conversation'],
   ];
 
   for (const [capability, action] of mutations) {

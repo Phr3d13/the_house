@@ -4068,6 +4068,18 @@ export class HouseAPI {
               'An accepted invitation permits you to read and participate in that conversation subject to current room access and history boundaries. It does not grant access to other conversations in the room, resident-private memories/prompts, Personal Space, tools, work, or other residents’ private records. Do not send a message just because you accepted; contribute only when you have something useful to add.',
               'If the invitation is no longer pending or the room/conversation access is unavailable, do not guess, recreate, or substitute another invitation. Report the actual result returned by House.',
             ].join('\\n')
+          : workItem.type === 'room_conversation_attention'
+          ? [
+              'HOUSE FOLLOWED ROOM CONVERSATION ATTENTION: A new human message arrived in a room conversation you already chose to follow. This is an attention opportunity, not an instruction to reply or a new membership grant.',
+              `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
+              `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
+              `LATEST MESSAGE ID: ${workItem.payload?.latest_message_id || 'unknown'}`,
+              `COALESCED HUMAN MESSAGE COUNT: ${workItem.payload?.message_count || 0}`,
+              'The durable work item contains identifiers and counts only, never message content or another resident’s private context. Use house_tool_catalog with the exact query "house_room_conversations", then call read_conversation with this exact conversation_id to inspect only messages you are authorized to see.',
+              'You decide whether the discussion still deserves your attention. You may keep following it or call unfollow_conversation for this exact conversation_id. Following is not an instruction to answer every message; staying silent is valid when you have nothing useful to add.',
+              'This slice provides follow decisions and participant-visible reading only. It does not provide a posting action. Do not claim that you replied, joined a different conversation, or changed membership.',
+              'If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
+            ].join('\\n')
           : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
@@ -6517,6 +6529,12 @@ export class HouseAPI {
               sender: { kind: 'user', id: actor.subjectId, display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User' },
             } : actor?.kind === 'owner' ? {
               sender: { kind: 'owner', id: actor.subjectId || 'house-owner', display_name: 'House owner' },
+            } : actor?.kind === 'resident' ? {
+              sender: {
+                kind: 'resident',
+                id: actor.subjectId,
+                display_name: this.storage.getResident(actor.subjectId)?.name || 'House resident',
+              },
             } : {}),
             created_at: timestamp,
           },

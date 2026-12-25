@@ -2959,13 +2959,46 @@ export class ToolExecutor {
           throw error;
         }
       } else if (capability === 'house_room_conversations') {
-        const actions = new Set(['list_invitations', 'accept_invitation', 'decline_invitation']);
+        const actions = new Set([
+          'list_invitations', 'accept_invitation', 'decline_invitation',
+          'list_conversations', 'list_follows', 'read_conversation',
+          'follow_conversation', 'unfollow_conversation',
+        ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
         if (args.action === 'list_invitations') {
           data = this.storage.listPendingRoomConversationInvitations(residentId, {
-            limit: args.limit ?? 50,
-            offset: args.offset ?? 0,
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
+        } else if (args.action === 'list_conversations') {
+          data = this.storage.listResidentRoomConversations(residentId, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+        } else if (args.action === 'list_follows') {
+          data = this.storage.listResidentRoomConversationFollows(residentId, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+        } else if (args.action === 'read_conversation') {
+          if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
+            throw markNotExecuted(new Error('A specific accepted conversation_id is required'));
+          }
+          data = this.storage.readResidentRoomConversationMessages(residentId, args.conversation_id, {
+            limit: args.limit ?? 50, offset: args.offset ?? 0,
+          });
+          if (!data) throw markNotExecuted(new Error('That conversation is not currently available to you'));
+        } else if (args.action === 'follow_conversation' || args.action === 'unfollow_conversation') {
+          if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
+            throw markNotExecuted(new Error('A specific accepted conversation_id is required'));
+          }
+          beginEffect();
+          try {
+            data = args.action === 'follow_conversation'
+              ? this.storage.followRoomConversation(residentId, args.conversation_id)
+              : this.storage.unfollowRoomConversation(residentId, args.conversation_id);
+            if (!data) throw markNotExecuted(new Error('That conversation is not currently available to you'));
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
         } else {
           if (typeof args.invitation_id !== 'string' || !args.invitation_id.trim()) {
             throw markNotExecuted(new Error('A specific invitation_id from your pending invitation list is required'));
@@ -3821,10 +3854,15 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Review invitations to join room conversations and make your own participation decision. Start with list_invitations to inspect only invitations addressed to you; this returns conversation and room display metadata but no transcript, private resident context, or summary. Use accept_invitation or decline_invitation with the exact invitation_id you reviewed. Accepting grants participation in that one room conversation only; it does not grant access to other room conversations, resident-private data, or work. Leaving an invitation pending is also a valid choice. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read only participant-visible messages. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
-          action: { type: 'string', enum: ['list_invitations', 'accept_invitation', 'decline_invitation'] },
+          action: { type: 'string', enum: [
+            'list_invitations', 'accept_invitation', 'decline_invitation',
+            'list_conversations', 'list_follows', 'read_conversation',
+            'follow_conversation', 'unfollow_conversation',
+          ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],

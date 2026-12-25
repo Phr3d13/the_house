@@ -207,3 +207,70 @@ test("resident room conversation invitation migration adds consent identity and 
     db.close();
   }
 });
+
+
+test("schema 1.57 stores resident conversation follow decisions and coalesced attention", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.57.0");
+  assert.ok(migration, "resident conversation follow migration exists");
+  assert.equal(migration.transactional, true);
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversations (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE conversation_messages (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        joined_at TEXT,
+        PRIMARY KEY(conversation_id, participant_kind, participant_id)
+      );
+      INSERT INTO residents (id) VALUES ('resident-a');
+      INSERT INTO conversations (id) VALUES ('conversation-a');
+      INSERT INTO conversation_messages (id) VALUES ('message-a');
+    `);
+    db.exec(migration.up);
+    const participantColumns = new Set(
+      db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name),
+    );
+    assert.ok(participantColumns.has("joined_after_sequence"));
+    db.prepare(`
+      INSERT INTO house_room_conversation_follows
+        (id, resident_id, conversation_id, after_sequence)
+      VALUES (?, ?, ?, ?)
+    `).run("follow-a", "resident-a", "conversation-a", 0);
+    db.prepare(`
+      INSERT INTO house_room_conversation_attention
+        (follow_id, latest_message_id, latest_message_sequence, generation, queued_generation, message_count)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run("follow-a", "message-a", 1, 2, 1, 1);
+    assert.equal(
+      db.prepare("SELECT generation - queued_generation AS pending FROM house_room_conversation_attention WHERE follow_id = ?")
+        .get("follow-a").pending,
+      1,
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_conversation_follows (id, resident_id, conversation_id)
+      VALUES ('follow-duplicate', 'resident-a', 'conversation-a')
+    `).run(), /UNIQUE constraint failed/i);
+    db.exec(migration.down);
+    const rolledBackColumns = new Set(
+      db.prepare("PRAGMA table_info(house_conversation_participants)").all().map(row => row.name),
+    );
+    assert.equal(rolledBackColumns.has("joined_after_sequence"), false);
+    assert.equal(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='house_room_conversation_follows'").get(),
+      undefined,
+    );
+    assert.equal(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='house_room_conversation_attention'").get(),
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+});
