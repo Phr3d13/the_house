@@ -37,6 +37,7 @@ export class MaintenanceRunbooks {
       throw new TypeError('MaintenanceRunbooks requires ResidentSpaces maintenance methods');
     }
     this.spaces = options.spaces;
+    this.storage = options.storage || null;
     this.eventBus = options.eventBus || null;
     this.now = options.now || (() => new Date());
     this.intervalMs = options.intervalMs ?? 30 * 60 * 1000;
@@ -108,7 +109,7 @@ export class MaintenanceRunbooks {
       let cleanupCompleted = false;
       try {
         if (this.eventBus) {
-          await this.eventBus.publish({
+          const startedEvent = {
             schema_version: 1,
             event_id: randomUUID(),
             type: 'maintenance.runbook.started',
@@ -116,8 +117,12 @@ export class MaintenanceRunbooks {
             resident_id: 'house',
             timestamp: startedAt,
             data: { runbook_id: runbookId, source, policy: this.policy },
-          });
+          };
+          await this.eventBus.publish(startedEvent);
           startedEventPersisted = true;
+          // Persist the Steward-specific start receipt before touching scratch.
+          // If this fails, the cleanup path is never entered.
+          this.storage?.recordRoleStewardFollowThroughMaintenanceEvent?.(startedEvent.event_id);
         }
 
         const outcome = await this.spaces.cleanupDisposableScratch(this.policy);
@@ -139,7 +144,7 @@ export class MaintenanceRunbooks {
         };
 
         if (this.eventBus) {
-          await this.eventBus.publish({
+          const completedEvent = {
             schema_version: 1,
             event_id: randomUUID(),
             type: 'maintenance.runbook.completed',
@@ -160,7 +165,9 @@ export class MaintenanceRunbooks {
               skipped_items: outcome.skipped_items || [],
               failed_items: outcome.failed_items || [],
             },
-          });
+          };
+          await this.eventBus.publish(completedEvent);
+          this.storage?.recordRoleStewardFollowThroughMaintenanceEvent?.(completedEvent.event_id);
         }
 
         this.latestRun = report;
@@ -195,7 +202,7 @@ export class MaintenanceRunbooks {
         this.runCount += 1;
         if (startedEventPersisted && this.eventBus) {
           try {
-            await this.eventBus.publish({
+            const failedEvent = {
               schema_version: 1,
               event_id: randomUUID(),
               type: 'maintenance.runbook.failed',
@@ -209,7 +216,9 @@ export class MaintenanceRunbooks {
                 error: report.error,
                 cleanup_completed_before_error: cleanupCompleted,
               },
-            });
+            };
+            await this.eventBus.publish(failedEvent);
+            this.storage?.recordRoleStewardFollowThroughMaintenanceEvent?.(failedEvent.event_id);
           } catch {
             // The started event remains durable evidence if settlement cannot be journaled.
           }
