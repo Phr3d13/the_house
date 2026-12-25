@@ -3018,8 +3018,6 @@ export class ToolExecutor {
           const messageId = 'house-room-contribution:' + createHash('sha256')
             .update(provenance.turn_id + '\\0' + provenance.call_id)
             .digest('hex');
-          const workItem = provenance.lifecycle_work_item && typeof provenance.lifecycle_work_item === 'object'
-            ? provenance.lifecycle_work_item : {};
           beginEffect();
           try {
             data = this.storage.createResidentRoomConversationMessage(residentId, args.conversation_id, {
@@ -3029,8 +3027,6 @@ export class ToolExecutor {
               originating_call_id: provenance.call_id,
               originating_conversation_id: provenance.conversation_id,
               originating_message_id: provenance.source_message_id,
-              work_item_id: typeof workItem.id === 'string' ? workItem.id : null,
-              work_item_type: typeof workItem.type === 'string' ? workItem.type : null,
               agency_cycle: provenance.agency_cycle === true,
             });
             if (!data) {
