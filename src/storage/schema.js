@@ -2745,7 +2745,7 @@ export const DATABASE_MIGRATIONS = [
         FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
         FOREIGN KEY (decision_id, steward_role_id)
           REFERENCES house_role_steward_decisions(id, role_id) ON DELETE RESTRICT,
-        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
         UNIQUE(id, doctor_role_id),
         UNIQUE(steward_role_id, originating_turn_id, originating_call_id)
       );
@@ -2788,7 +2788,7 @@ export const DATABASE_MIGRATIONS = [
         FOREIGN KEY (consultation_id, doctor_role_id)
           REFERENCES house_role_steward_doctor_consultations(id, doctor_role_id) ON DELETE RESTRICT,
         FOREIGN KEY (doctor_role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
-        FOREIGN KEY (responded_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        FOREIGN KEY (responded_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
         UNIQUE(doctor_role_id, originating_turn_id, originating_call_id)
       );
       CREATE INDEX idx_role_doctor_consultation_responses_recent
