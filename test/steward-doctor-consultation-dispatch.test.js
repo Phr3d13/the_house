@@ -311,7 +311,9 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
     },
   );
   assert.equal(retryDispatch.success, true, retryDispatch.error);
-  assert.equal(retryDispatch.data.dispatch_status, 'already_queued');
+  assert.equal(retryDispatch.data.dispatch_status, 'already_answered');
+  assert.equal(retryDispatch.data.work_item_id, null);
+  assert.equal(retryDispatch.data.duplicate, true);
 
   const replacementSteward = createResident(server, 'Replacement Dispatch Steward');
   storage.endCurrentRoleAssignment(stewardRole.id, 'house-owner', 'Steward handoff');
