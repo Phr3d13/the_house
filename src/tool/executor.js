@@ -327,6 +327,7 @@ export class ToolExecutor {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
     this.api = options.api || null;
+    this.issueManager = options.issueManager || null;
     this.getTemporalContext = options.getTemporalContext || (() => createHouseTemporalContext());
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
