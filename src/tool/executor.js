@@ -227,6 +227,151 @@ function hasCurrentStewardAssignment(storage, residentId) {
   }
 }
 
+const DOCTOR_ROLE_SLUGS = new Set(['doctor', 'house-doctor']);
+
+function getCurrentDoctorRole(storage, doctorRoleId, residentId) {
+  const role = typeof storage?.getRole === 'function' ? storage.getRole(doctorRoleId) : null;
+  if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
+      role.current_assignment?.resident_id !== residentId ||
+      storage.getResident?.(residentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(residentId, 'house_doctor') !== true) {
+    return null;
+  }
+  return role;
+}
+
+function resolveConsultationWorkItem(workStack, residentId, type, consultationId, baseId, {
+  completedIsFinal = true,
+} = {}) {
+  if (typeof workStack?.list !== 'function') {
+    return { work_item_id: baseId, already_queued: false, already_completed: false };
+  }
+  const lifecycle = workStack.list(residentId);
+  const items = Array.isArray(lifecycle?.items) ? lifecycle.items : [];
+  const related = items.filter(item =>
+    item?.type === type &&
+    (item.source_id === consultationId || item.payload?.consultation_id === consultationId)
+  );
+  const active = related
+    .filter(item => ['pending', 'claimed'].includes(item.status))
+    .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(
+      String(a.updated_at || a.created_at || ''),
+    ))[0];
+  if (active) {
+    return { work_item_id: active.id, already_queued: true, already_completed: false };
+  }
+  const mostRecent = related.sort((a, b) =>
+    String(b.updated_at || b.created_at || '').localeCompare(
+      String(a.updated_at || a.created_at || ''),
+    ),
+  )[0];
+  if (mostRecent?.status === 'completed' && completedIsFinal) {
+    return { work_item_id: mostRecent.id, already_queued: true, already_completed: true };
+  }
+  if (!mostRecent) {
+    return { work_item_id: baseId, already_queued: false, already_completed: false };
+  }
+  // A failed/cancelled page or an unanswered completed Doctor page may be
+  // retried without colliding with the immutable history of its prior claim.
+  return {
+    work_item_id: `${baseId}:retry:${related.length}`,
+    already_queued: false,
+    already_completed: false,
+  };
+}
+
+async function enqueueDoctorConsultationWork({ storage, workStack, consultation }) {
+  const role = typeof storage?.getRole === 'function'
+    ? storage.getRole(consultation?.doctor_role_id) : null;
+  const doctorResidentId = role?.current_assignment?.resident_id;
+  if (!role || role.status !== 'active' || !DOCTOR_ROLE_SLUGS.has(role.slug) ||
+      !doctorResidentId || storage.getResident?.(doctorResidentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(doctorResidentId, 'house_doctor') !== true) {
+    throw new Error('The consultation Doctor is no longer actively appointed and explicitly authorized; the durable packet remains available to the role.');
+  }
+  if (typeof workStack?.enqueue !== 'function') {
+    throw new Error('House cannot queue the private Doctor consultation work item; the durable packet remains available for retry.');
+  }
+  if (consultation.response) {
+    return {
+      work_item_id: null,
+      status: 'already_answered',
+      duplicate: true,
+    };
+  }
+  const baseWorkItemId = `doctor-consultation:${consultation.id}`;
+  const target = resolveConsultationWorkItem(
+    workStack, doctorResidentId, 'doctor_consultation', consultation.id, baseWorkItemId,
+    { completedIsFinal: false },
+  );
+  const workItemId = target.work_item_id;
+  if (target.already_queued) {
+    return {
+      work_item_id: workItemId,
+      status: 'already_queued',
+      duplicate: true,
+    };
+  }
+  const queued = await workStack.enqueue(doctorResidentId, {
+    id: workItemId,
+    type: 'doctor_consultation',
+    source_id: consultation.id,
+    payload: {
+      page_kind: 'steward_doctor_consultation',
+      consultation_id: consultation.id,
+      doctor_role_id: role.id,
+      steward_role_id: consultation.steward_role_id,
+      decision_id: consultation.decision_id,
+    },
+  });
+  return {
+    work_item_id: workItemId,
+    status: queued?.duplicate ? 'already_queued' : 'queued',
+    duplicate: queued?.duplicate === true,
+  };
+}
+
+async function enqueueStewardDoctorResponseWork({ storage, workStack, consultation }) {
+  const role = typeof storage?.getRole === 'function'
+    ? storage.getRole(consultation?.steward_role_id) : null;
+  const stewardResidentId = role?.current_assignment?.resident_id;
+  if (!role || role.status !== 'active' || !STEWARD_ROLE_SLUGS.has(role.slug) ||
+      !stewardResidentId || storage.getResident?.(stewardResidentId)?.status !== 'active' ||
+      storage.isResidentCapabilityEnabled?.(stewardResidentId, 'house_steward') !== true) {
+    return { status: 'awaiting_active_steward', work_item_id: null };
+  }
+  if (typeof workStack?.enqueue !== 'function') {
+    return { status: 'retry_required', work_item_id: null };
+  }
+  const baseWorkItemId = `steward-doctor-response:${consultation.id}`;
+  const target = resolveConsultationWorkItem(
+    workStack, stewardResidentId, 'steward_doctor_response', consultation.id, baseWorkItemId,
+  );
+  const workItemId = target.work_item_id;
+  if (target.already_queued) {
+    return {
+      work_item_id: workItemId,
+      status: target.already_completed ? 'already_delivered' : 'already_queued',
+      duplicate: true,
+    };
+  }
+  const queued = await workStack.enqueue(stewardResidentId, {
+    id: workItemId,
+    type: 'steward_doctor_response',
+    source_id: consultation.id,
+    payload: {
+      consultation_id: consultation.id,
+      steward_role_id: role.id,
+      decision_id: consultation.decision_id,
+    },
+  });
+  return {
+    status: queued?.duplicate ? 'already_queued' : 'queued',
+    work_item_id: workItemId,
+    duplicate: queued?.duplicate === true,
+  };
+}
+
 function isPrivateStewardAutonomyConversation(storage, residentId, conversationId) {
   if (typeof conversationId !== 'string' || !conversationId.trim() ||
       typeof storage?.getConversation !== 'function' ||
@@ -745,11 +890,18 @@ export class ToolExecutor {
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       isReadOnlyCapabilityAction(capability, args);
     const doctorWorkItem = provenance.lifecycle_work_item;
-    if (['doctor_page', 'doctor_action'].includes(doctorWorkItem?.type) &&
+    if (['doctor_page', 'doctor_action', 'doctor_consultation'].includes(doctorWorkItem?.type) &&
         capability !== 'house_doctor') {
       return {
         success: false,
         error: 'Doctor review and action slices may only perform their bounded house_doctor operation. Patient case details must not be read from or written to conversations, messages, memories, documents, workspace, or other resident records.',
+        not_executed: true,
+      };
+    }
+    if (doctorWorkItem?.type === 'steward_doctor_response' && capability !== 'house_steward') {
+      return {
+        success: false,
+        error: 'A Steward Doctor-response notice may only perform the Steward role’s bounded review and decision operations; it is not a Doctor maintenance context.',
         not_executed: true,
       };
     }
@@ -1283,6 +1435,28 @@ export class ToolExecutor {
               observed_status: verification.observed_status,
               created_at: verification.created_at,
             })),
+          doctor_consultation: (() => {
+            const consultation = this.storage.getRoleStewardDoctorConsultationByDecision?.(role.id, decision.id);
+            return consultation ? {
+              id: consultation.id,
+              doctor_role_id: consultation.doctor_role_id,
+              issue_id: consultation.issue_id,
+              issue_revision: consultation.issue_revision,
+              question: consultation.question,
+              status: consultation.response ? 'answered' : 'pending',
+              response: consultation.response ? {
+                id: consultation.response.id,
+                response_type: consultation.response.response_type,
+                assessment: consultation.response.assessment,
+                recommendation: consultation.response.recommendation,
+                confidence: consultation.response.confidence,
+                evidence_event_ids: [...consultation.response.evidence_event_ids],
+                risk_notes: [...consultation.response.risk_notes],
+                created_at: consultation.response.created_at,
+              } : null,
+              created_at: consultation.created_at,
+            } : null;
+          })(),
           follow_through: (() => {
             const followThrough = this.storage.getRoleStewardFollowThroughByDecision?.(role.id, decision.id);
             return followThrough ? {
@@ -1496,6 +1670,28 @@ export class ToolExecutor {
             const priorDecision = this.storage.getRoleStewardDecisionByInvocation(
               role.id, provenance.turn_id, provenance.call_id,
             );
+            if (args.decision === 'request_doctor_review') {
+              if (typeof args.doctor_role_id !== 'string' || !args.doctor_role_id.trim() ||
+                  typeof args.consultation_question !== 'string' ||
+                  !args.consultation_question.trim() || args.consultation_question.length > 1200) {
+                throw new Error('request_doctor_review requires an exact Doctor role ID and a bounded consultation question');
+              }
+              const doctorRole = this.storage.getRole?.(args.doctor_role_id);
+              const doctorResidentId = doctorRole?.current_assignment?.resident_id;
+              if (!doctorRole || doctorRole.status !== 'active' ||
+                  !DOCTOR_ROLE_SLUGS.has(doctorRole.slug) ||
+                  !doctorResidentId || doctorResidentId === residentId ||
+                  !getCurrentDoctorRole(this.storage, doctorRole.id, doctorResidentId)) {
+                throw new Error('Doctor consultation requires a separate active Doctor appointment and explicit house_doctor grant');
+              }
+              if (typeof this.storage.recordRoleStewardDoctorConsultation !== 'function' ||
+                  typeof this.storage.getRoleStewardDoctorConsultationByInvocation !== 'function' ||
+                  typeof this.workStack?.enqueue !== 'function') {
+                throw new Error('Durable Doctor consultation dispatch is unavailable');
+              }
+            } else if (args.doctor_role_id !== undefined || args.consultation_question !== undefined) {
+              throw new Error('Doctor role and consultation question are valid only for request_doctor_review');
+            }
             if (!priorDecision) {
               snapshot = this.issueManager?.getSnapshot?.();
               if (!snapshot || snapshot.journal_available !== true ||
@@ -1512,8 +1708,9 @@ export class ToolExecutor {
             }
           });
           beginEffect();
+          let savedDecision;
           try {
-            const savedDecision = this.storage.recordRoleStewardDecision(role.id, residentId, {
+            savedDecision = this.storage.recordRoleStewardDecision(role.id, residentId, {
               issue_id: args.issue_id,
               issue_revision: args.issue_revision,
               source_event_ids: args.source_event_ids,
@@ -1524,15 +1721,48 @@ export class ToolExecutor {
               turn_id: provenance.turn_id,
               call_id: provenance.call_id,
             });
-            data = {
-              ...projectDecision(savedDecision),
-              duplicate: savedDecision.duplicate === true,
-            };
           } catch (error) {
             // The storage transaction either commits the whole institutional
             // decision or proves it did not. No action is dispatched here.
             throw markNotExecuted(error);
           }
+
+          let dispatch = null;
+          if (args.decision === 'request_doctor_review') {
+            let consultation;
+            try {
+              consultation = this.storage.recordRoleStewardDoctorConsultation(role.id, residentId, {
+                decision_id: savedDecision.id,
+                doctor_role_id: args.doctor_role_id,
+                question: args.consultation_question,
+                turn_id: provenance.turn_id,
+                call_id: provenance.call_id,
+              });
+            } catch (error) {
+              throw new Error(`The Steward decision is durable, but House could not create its Doctor consultation packet: ${error.message}. Retry this exact turn/call; House will reuse the saved decision.`);
+            }
+            try {
+              dispatch = await enqueueDoctorConsultationWork({
+                storage: this.storage,
+                workStack: this.workStack,
+                consultation,
+              });
+            } catch (error) {
+              dispatch = {
+                status: 'retry_required',
+                work_item_id: `doctor-consultation:${consultation.id}`,
+                error: String(error?.message || error).slice(0, 500),
+              };
+            }
+          }
+
+          data = {
+            ...projectDecision(savedDecision),
+            duplicate: savedDecision.duplicate === true,
+            ...(dispatch ? {
+              doctor_consultation_dispatch: dispatch,
+            } : {}),
+          };
           if (data.duplicate !== true) {
             recordActivity('decision', 'recorded', 'Steward recorded an evidence-linked operational decision', {
               role_id: role.id,
@@ -1541,8 +1771,82 @@ export class ToolExecutor {
               issue_revision: data.issue_revision,
               decision: data.decision,
               verification_status: data.verification_status,
+              doctor_consultation_id: data.doctor_consultation?.id || null,
+              doctor_consultation_dispatch: dispatch?.status || null,
             });
           }
+        } else if (args.action === 'dispatch_doctor_consultation') {
+          validateBeforeExecution(() => {
+            if (typeof args.consultation_id !== 'string' || !args.consultation_id.trim() ||
+                typeof this.storage.getRoleStewardDoctorConsultation !== 'function' ||
+                typeof this.storage.getRoleStewardDoctorConsultationByDecision !== 'function' ||
+                typeof this.workStack?.enqueue !== 'function') {
+              throw new Error('An exact durable Steward Doctor consultation ID and dispatch support are required');
+            }
+          });
+          beginEffect();
+          const consultation = this.storage.getRoleStewardDoctorConsultation(args.consultation_id, role.id);
+          if (!consultation) {
+            throw markNotExecuted(new Error('Doctor consultation not found for this Steward role'));
+          }
+          const dispatch = await enqueueDoctorConsultationWork({
+            storage: this.storage,
+            workStack: this.workStack,
+            consultation,
+          });
+          data = {
+            consultation_id: consultation.id,
+            doctor_role_id: consultation.doctor_role_id,
+            dispatch_status: dispatch.status,
+            work_item_id: dispatch.work_item_id,
+            duplicate: dispatch.duplicate === true,
+            packet_contents_in_queue: false,
+          };
+        } else if (args.action === 'dispatch_doctor_responses') {
+          const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
+          const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1000000)) : 0;
+          validateBeforeExecution(() => {
+            if (typeof this.storage.listRoleStewardDoctorConsultations !== 'function' ||
+                typeof this.workStack?.enqueue !== 'function') {
+              throw new Error('Durable Steward Doctor response retrieval and dispatch are unavailable');
+            }
+          });
+          beginEffect();
+          const consultations = this.storage.listRoleStewardDoctorConsultations(role.id, {
+            limit, offset,
+          }) || [];
+          const results = [];
+          for (const consultation of consultations) {
+            if (!consultation.response) continue;
+            try {
+              const dispatch = await enqueueStewardDoctorResponseWork({
+                storage: this.storage,
+                workStack: this.workStack,
+                consultation,
+              });
+              results.push({
+                consultation_id: consultation.id,
+                decision_id: consultation.decision_id,
+                dispatch_status: dispatch.status,
+                work_item_id: dispatch.work_item_id,
+                duplicate: dispatch.duplicate === true,
+              });
+            } catch (error) {
+              results.push({
+                consultation_id: consultation.id,
+                decision_id: consultation.decision_id,
+                dispatch_status: 'retry_required',
+                work_item_id: `steward-doctor-response:${consultation.id}`,
+                error: String(error?.message || error).slice(0, 400),
+              });
+            }
+          }
+          data = {
+            checked: consultations.length,
+            responses_found: results.length,
+            results,
+            response_content_in_queue: false,
+          };
         } else if (args.action === 'execute_follow_through') {
           let priorReceipt = null;
           let decision = null;
@@ -1737,16 +2041,24 @@ export class ToolExecutor {
             }
           }
         } else {
-          throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, or execute_follow_through'));
+          throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, dispatch_doctor_consultation, or execute_follow_through'));
         }
       } else if (capability === 'house_doctor') {
         const action = args.action;
-        if (!['overview', 'inspect', 'report', 'reconcile_stale_work'].includes(action)) {
-          throw markNotExecuted(new Error('Doctor action must be overview, inspect, report, or reconcile_stale_work'));
+        if (!['overview', 'inspect', 'report', 'reconcile_stale_work', 'consultation', 'respond_consultation'].includes(action)) {
+          throw markNotExecuted(new Error('Doctor action must be overview, inspect, report, reconcile_stale_work, consultation, or respond_consultation'));
         }
-        if (action !== 'overview') {
+        const consultationWorkItem = provenance.lifecycle_work_item;
+        const consultationWorkSlice = consultationWorkItem?.type === 'doctor_consultation';
+        if (consultationWorkSlice && !['consultation', 'respond_consultation'].includes(action)) {
+          throw markNotExecuted(new Error('A Doctor consultation work slice may only read its exact case packet or submit its bounded response'));
+        }
+        if (['consultation', 'respond_consultation'].includes(action) && !consultationWorkSlice) {
+          throw markNotExecuted(new Error('Consultation access and response are available only from the exact claimed private Doctor consultation work item'));
+        }
+        if (!['overview', 'consultation', 'respond_consultation'].includes(action)) {
           if (typeof args.resident_id !== 'string' || !args.resident_id.trim()) {
-            throw markNotExecuted(new Error('resident_id is required for inspect and reconcile actions'));
+            throw markNotExecuted(new Error('resident_id is required for inspect, report, and reconcile actions'));
           }
           if (args.resident_id === residentId) {
             throw markNotExecuted(new Error('This Doctor capability is for maintaining other residents, not the calling resident'));
@@ -1807,7 +2119,132 @@ export class ToolExecutor {
           }
           return target;
         };
-        if (action === 'overview') {
+        const loadExactConsultation = () => {
+          const page = provenance.lifecycle_work_item;
+          if (page?.type !== 'doctor_consultation' || page.status !== 'claimed' ||
+              page.payload?.page_kind !== 'steward_doctor_consultation' ||
+              typeof page.payload?.consultation_id !== 'string' ||
+              page.payload.consultation_id !== args.consultation_id ||
+              typeof page.payload?.doctor_role_id !== 'string' ||
+              typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+              typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+              provenance.house_native_runtime !== true) {
+            throw markNotExecuted(new Error('Doctor consultation requires the exact claimed private work item and native House turn/call provenance'));
+          }
+          const doctorRole = getCurrentDoctorRole(
+            this.storage, page.payload.doctor_role_id, residentId,
+          );
+          if (!doctorRole) {
+            throw markNotExecuted(new Error('The current Doctor role appointment or explicit house_doctor grant is no longer active'));
+          }
+          const consultation = this.storage.getRoleDoctorConsultation?.(
+            args.consultation_id, doctorRole.id,
+          );
+          if (!consultation || consultation.steward_role_id !== page.payload.steward_role_id ||
+              consultation.decision_id !== page.payload.decision_id) {
+            throw markNotExecuted(new Error('The exact consultation packet is not available to this Doctor role'));
+          }
+          return { page, doctorRole, consultation };
+        };
+        if (action === 'consultation') {
+          if (typeof args.consultation_id !== 'string' || !args.consultation_id.trim()) {
+            throw markNotExecuted(new Error('consultation_id is required for a Doctor consultation review'));
+          }
+          const { consultation } = loadExactConsultation();
+          data = {
+            consultation_id: consultation.id,
+            steward_role_id: consultation.steward_role_id,
+            doctor_role_id: consultation.doctor_role_id,
+            decision_id: consultation.decision_id,
+            question: consultation.question,
+            case_packet: structuredClone(consultation.case_packet),
+            case_packet_sha256: consultation.case_packet_sha256,
+            already_answered: Boolean(consultation.response),
+            privacy_boundary: 'This House-generated packet contains only allowlisted operational issue metadata, the linked Steward decision, and cited canonical House issue events. It contains no resident conversations, messages, memories, prompts, private files, attachments, Social content, raw logs, or stack traces.',
+          };
+        } else if (action === 'respond_consultation') {
+          if (typeof args.consultation_id !== 'string' || !args.consultation_id.trim() ||
+              !['recommendation', 'challenge', 'needs_more_evidence', 'declined'].includes(args.response_type) ||
+              typeof args.assessment !== 'string' || !args.assessment.trim() || args.assessment.length > 2000 ||
+              (args.recommendation !== undefined && args.recommendation !== null &&
+                (typeof args.recommendation !== 'string' || args.recommendation.length > 2000)) ||
+              !['low', 'medium', 'high', 'unknown'].includes(args.confidence) ||
+              (args.evidence_event_ids !== undefined &&
+                (!Array.isArray(args.evidence_event_ids) || args.evidence_event_ids.length > 8)) ||
+              (args.risk_notes !== undefined &&
+                (!Array.isArray(args.risk_notes) || args.risk_notes.length > 8))) {
+            throw markNotExecuted(new Error('A bounded Doctor consultation response and exact consultation ID are required'));
+          }
+          const { consultation, doctorRole } = loadExactConsultation();
+          const responseInput = {
+            consultation_id: consultation.id,
+            response_type: args.response_type,
+            assessment: args.assessment,
+            recommendation: args.recommendation || null,
+            confidence: args.confidence,
+            evidence_event_ids: args.evidence_event_ids || [],
+            risk_notes: args.risk_notes || [],
+            turn_id: provenance.turn_id,
+            call_id: provenance.call_id,
+          };
+          beginEffect();
+          let response;
+          let duplicate = false;
+          try {
+            response = this.storage.recordRoleDoctorConsultationResponse(
+              doctorRole.id, residentId, responseInput,
+            );
+            duplicate = response.duplicate === true;
+          } catch (error) {
+            if (error?.code !== 'DOCTOR_CONSULTATION_ALREADY_ANSWERED') throw error;
+            const existing = this.storage.getRoleDoctorConsultationResponse?.(
+              consultation.id, doctorRole.id,
+            );
+            const same = existing &&
+              existing.responded_by_resident_id === residentId &&
+              existing.response_type === responseInput.response_type &&
+              existing.assessment === responseInput.assessment.trim() &&
+              existing.recommendation === responseInput.recommendation &&
+              existing.confidence === responseInput.confidence &&
+              JSON.stringify(existing.evidence_event_ids) === JSON.stringify(responseInput.evidence_event_ids) &&
+              JSON.stringify(existing.risk_notes) === JSON.stringify(responseInput.risk_notes);
+            if (!same) throw error;
+            response = existing;
+            duplicate = true;
+          }
+          let stewardDispatch;
+          try {
+            stewardDispatch = await enqueueStewardDoctorResponseWork({
+              storage: this.storage,
+              workStack: this.workStack,
+              consultation,
+            });
+          } catch (error) {
+            stewardDispatch = {
+              status: 'retry_required',
+              work_item_id: `steward-doctor-response:${consultation.id}`,
+              error: String(error?.message || error).slice(0, 500),
+            };
+          }
+          data = {
+            consultation_id: consultation.id,
+            response: {
+              id: response.id,
+              response_type: response.response_type,
+              assessment: response.assessment,
+              recommendation: response.recommendation,
+              confidence: response.confidence,
+              evidence_event_ids: [...response.evidence_event_ids],
+              risk_notes: [...response.risk_notes],
+              created_at: response.created_at,
+            },
+            duplicate,
+            steward_follow_up: stewardDispatch,
+            patient_records_accessed: false,
+            patient_unpaused: false,
+            action_authority_granted: false,
+          };
+        } else if (action === 'overview') {
           const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 100)) : 25;
           const offset = Number.isInteger(args.offset) ? Math.max(0, Math.min(args.offset, 1_000_000)) : 0;
           const page = Math.floor(offset / limit) + 1;
@@ -4227,10 +4664,10 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_steward', 'Review House-level operational issues and preserve durable institutional decisions. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from their own private autonomy work turn. action=overview returns the privacy-filtered issue summary, prior role-owned decisions and bounded canonical review_batch. Review every issue_events entry before action=complete_review. Only after those source events are behind the reviewed-through checkpoint may action=record_decision append a decision for the exact current issue revision, with source event IDs, rationale, authority basis and planned next action. House independently derives verification from later canonical issue events; resident text cannot claim verification. action=execute_follow_through may execute only prune_expired_disposable_space_scratch, and only when linked to the exact current reviewed storage-capacity issue, the cited decision continues investigation or maintains a safe hold, fresh issue evidence confirms filesystem degradation without database-integrity degradation, the code-defined runbook explicitly requires no owner approval, and its preview finds eligible scratch. House records a durable invocation before starting; a started run without a terminal receipt is uncertain and is never replayed. The runbook removes only validated disposable Personal Space scratch past its 24-hour expiry grace period. This does not grant shell, process, database, filesystem-browsing, arbitrary repair, provider-recovery, scheduling, permission, Doctor-consultation, or owner-summons authority. The capability does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
+      ['house_steward', 'Review House-level operational issues and preserve durable institutional decisions. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from their own private autonomy work turn. action=overview returns the privacy-filtered issue summary, prior role-owned decisions and bounded canonical review_batch. Review every issue_events entry before action=complete_review. Only after those source events are behind the reviewed-through checkpoint may action=record_decision append a decision for the exact current issue revision, with source event IDs, rationale, authority basis and planned next action. House independently derives verification from later canonical issue events; resident text cannot claim verification. action=execute_follow_through may execute only prune_expired_disposable_space_scratch, and only when linked to the exact current reviewed storage-capacity issue, the cited decision continues investigation or maintains a safe hold, fresh issue evidence confirms filesystem degradation without database-integrity degradation, the code-defined runbook explicitly requires no owner approval, and its preview finds eligible scratch. House records a durable invocation before starting; a started run without a terminal receipt is uncertain and is never replayed. The runbook removes only validated disposable Personal Space scratch past its 24-hour expiry grace period. For decision= request_doctor_review, supply doctor_role_id and consultation_question; House creates an allowlisted, immutable packet from the exact reviewed issue and queues a private Doctor consultation containing only the packet ID. action=dispatch_doctor_consultation retries delivery of an existing role-owned packet without creating a new decision. action=dispatch_doctor_responses retries identifier-only return notices for saved responses, including after a Steward appointment handoff. The Doctor’s response is advice only; the Steward retains the decision. This does not grant shell, process, database, filesystem-browsing, arbitrary repair, provider-recovery, scheduling, permission, or owner-summons authority. The capability does not expose patient identities, unrelated Doctor-patient reports, individual turn failures, other residents’ conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'complete_review', 'record_decision', 'execute_follow_through'] },
+          action: { type: 'string', enum: ['overview', 'complete_review', 'record_decision', 'dispatch_doctor_consultation', 'dispatch_doctor_responses', 'execute_follow_through'] },
           role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_checkpoint.role_id returned by overview; required for complete_review and record_decision.' },
           reviewed_through_cursor: { type: 'integer', minimum: 0, description: 'Exact review_batch.through_cursor returned by overview.' },
           reviewed_through_event_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_batch.through_event_id returned by overview; omit only when the cursor is zero.' },
@@ -4254,24 +4691,36 @@ export class ToolExecutor {
           rationale: { type: 'string', minLength: 1, maxLength: 2000, description: 'Why this course follows from the cited House evidence.' },
           authority_basis: { type: 'string', minLength: 1, maxLength: 1000, description: 'The existing role charter or House policy that bounds this decision. This text does not grant new authority.' },
           planned_action: { type: 'string', minLength: 1, maxLength: 1200, description: 'The intended next step. Recording it does not execute it.' },
+          doctor_role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required only for decision=request_doctor_review. Exact ID of the active separately appointed Doctor role.' },
+          consultation_question: { type: 'string', minLength: 1, maxLength: 1200, description: 'Required only for decision=request_doctor_review. One focused question for the Doctor; House sends only a minimized packet and its ID.' },
+          consultation_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact pending Doctor consultation ID from this role; required for dispatch_doctor_consultation.' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum number of recent consultations to check for saved Doctor responses; defaults to 25.' },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Consultation list offset for dispatch_doctor_responses.' },
           decision_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact role-owned decision ID from overview; required for execute_follow_through.' },
           runbook_id: { type: 'string', enum: ['prune_expired_disposable_space_scratch'], description: 'The one low-risk House maintenance runbook currently approved for Steward follow-through.' },
         },
         required: ['action'],
       }],
-      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential in every context, not only when using this tool. Never repeat patient identity, case details, diagnoses, evidence, page IDs, or reports to other residents or users in direct messages, shared rooms, documents, memories, workspace content, or any other channel. Do not save patient-specific findings to long-term memory, scratch, documents, or shared House content; the durable owner-only Doctor report is the official record. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=report is allowed only while processing the exact claimed private doctor_page work item, requires a successful House inspection receipt from the same patient/page/turn, and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
+      ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential in every context, not only when using this tool. Never repeat patient identity, case details, diagnoses, evidence, page IDs, or reports to other residents or users in direct messages, shared rooms, documents, memories, workspace content, or any other channel. Do not save patient-specific findings to long-term memory, scratch, documents, or shared House content; the durable owner-only Doctor report is the official record. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. For a Steward request, action=consultation reads only the exact minimized packet attached to the claimed private doctor_consultation work item; action=respond_consultation records one bounded recommendation, challenge, request for more evidence, or decline. Responses are advice only, cite only evidence included in the packet, and are returned to the Steward’s role-owned record; they grant no action authority. action=report is allowed only while processing the exact claimed private doctor_page work item, requires a successful House inspection receipt from the same patient/page/turn, and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'inspect', 'report', 'reconcile_stale_work'] },
+          action: { type: 'string', enum: ['overview', 'inspect', 'report', 'reconcile_stale_work', 'consultation', 'respond_consultation'] },
           resident_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Required for inspect, report, and reconcile_stale_work; omit for overview.' },
           work_item_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed patient work item ID. Required for reconcile_stale_work and for a report proposing that action.' },
           page_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact claimed Doctor page ID; required for report.' },
           inspection_id: { type: 'string', minLength: 1, maxLength: 200, description: 'House-issued receipt from a successful inspect of this exact page in the same private work turn; required for report.' },
+          consultation_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact consultation ID from the claimed private Doctor consultation work item.' },
+          response_type: { type: 'string', enum: ['recommendation', 'challenge', 'needs_more_evidence', 'declined'] },
+          assessment: { type: 'string', minLength: 1, maxLength: 2000, description: 'Independent assessment of only the evidence in the exact packet.' },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high', 'unknown'] },
+          evidence_event_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 8, description: 'Only canonical event IDs included in the exact packet.' },
+          risk_notes: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 8 },
+
           severity: { type: 'string', enum: ['issue', 'emergency'] },
-          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+
           diagnosis: { type: 'string', minLength: 1, maxLength: 2000 },
           evidence: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 8 },
-          recommendation: { type: 'string', minLength: 1, maxLength: 2000 },
+          recommendation: { type: 'string', minLength: 1, maxLength: 2000, description: 'Advice only; never an authorization or request to execute an operation.' },
           owner_action_required: { type: 'boolean' },
           owner_action: { type: 'string', minLength: 1, maxLength: 1000 },
           approval_required: { type: 'boolean' },

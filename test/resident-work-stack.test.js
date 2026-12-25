@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ResidentWorkStack, isResidentPaused } from '../src/agency/resident-work-stack.js';
+import { ResidentWorkStack, getWorkItemPolicy, isResidentPaused } from '../src/agency/resident-work-stack.js';
 
 function createStorage() {
   const settings = new Map();
@@ -17,6 +17,13 @@ function createStorage() {
     },
   };
 }
+
+test('Doctor consultation pages interrupt rest while Steward response notices preserve it', () => {
+  assert.equal(getWorkItemPolicy('doctor_consultation').priority, 92);
+  assert.equal(getWorkItemPolicy('doctor_consultation').wake, 'interrupt_rest');
+  assert.equal(getWorkItemPolicy('steward_doctor_response').priority, 78);
+  assert.equal(getWorkItemPolicy('steward_doctor_response').wake, 'preserve_rest');
+});
 
 test('resident lifecycle observer receives a persisted snapshot after each work-stack write', async () => {
   const storage = createStorage();

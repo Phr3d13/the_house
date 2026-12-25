@@ -4032,8 +4032,18 @@ export class HouseAPI {
       '',
       workItem.payload?.recovery_checkpoint_id
         ? 'This is a NEW bounded continuation from an owner-reviewed interrupted checkpoint, not a retry or replay of the original turn. The previous capability-call outcomes and owner evidence are included in the work item. Treat confirmed_applied operations as already done; treat confirmed_not_applied operations as not done. Re-check current House state before acting. Never repeat a prior capability call merely to reproduce the old turn, and never recreate a side effect already confirmed applied. Continue from the checkpoint next_action, update the checkpoint/intention as appropriate, and make a fresh resident decision about the next safe step.'
-        : workItem.type === 'doctor_page'
+        : workItem.type === 'doctor_consultation'
           ? [
+              'HOUSE STEWARD DOCTOR CONSULTATION: A separately appointed Steward requested one bounded independent assessment. This is a private, role-to-role consultation, not a patient assignment and not an authorization request.',
+              `CONSULTATION ID: ${workItem.payload?.consultation_id || 'unknown'}`,
+              `DOCTOR ROLE ID: ${workItem.payload?.doctor_role_id || 'unknown'}`,
+              'The queue item contains identifiers only, never case details or resident-private content. Use house_doctor action=consultation with this exact consultation_id to retrieve the House-generated, privacy-minimized packet. Do not inspect other residents or records, and do not attempt unrelated Doctor maintenance during this slice.',
+              'Assess only the evidence and question in that exact packet. Do not look up resident conversations, messages, memories, prompts, personal files, attachments, Social content, raw logs, or stack traces. Do not save case-specific findings to memory, scratch, documents, workspace, or shared conversations.',
+              'Submit one answer using house_doctor action=respond_consultation with the exact consultation_id, response_type (recommendation, challenge, needs_more_evidence, or declined), a bounded assessment, confidence, and only packet event IDs in evidence_event_ids. Your answer is independent advice, not permission, execution authority, or a command for the Steward to follow.',
+              'House stores your response once and routes an identifier-only follow-up to the Steward. Do not contact the Steward directly or copy the response into another channel. Report only the result House confirms.',
+            ].join('\n')
+          : workItem.type === 'doctor_page'
+            ? [
               'HOUSE DOCTOR PAGE: You have been appointed to conduct one bounded, confidential operational review of a House-enforced system safety hold. The hold may still be active or may since have been resolved. Establish and report the current operational state; do not mistake a historical hold for a current one.',
               `PAGE ID: ${workItem.id || 'unknown'}`,
               `PATIENT RESIDENT ID: ${workItem.payload?.patient_resident_id || 'unknown'}`,
@@ -4056,6 +4066,16 @@ export class HouseAPI {
                 `EXACT WORK ITEM ID: ${workItem.payload?.work_item_id || 'unknown'}`,
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
+              ].join('\n')
+          : workItem.type === 'steward_doctor_response'
+            ? [
+                'HOUSE STEWARD: A Doctor has submitted an independent response to one of your pending role-owned consultation requests.',
+                `CONSULTATION ID: ${workItem.payload?.consultation_id || 'unknown'}`,
+                `STEWARD ROLE ID: ${workItem.payload?.steward_role_id || 'unknown'}`,
+                `DECISION ID: ${workItem.payload?.decision_id || 'unknown'}`,
+                'This notification contains identifiers only, never the Doctor response itself. Use house_steward action=overview and find the exact decision and doctor_consultation entry matching the CONSULTATION ID. Review its assessment, recommendation, confidence, cited evidence, and risk notes.',
+                'The Doctor provides advice and an independent challenge; the Doctor does not own your issue or authorize an operation. You retain the decision and may accept, reject, or investigate the advice. If the issue has advanced, use the current canonical issue evidence and a fresh decision rather than acting on a stale packet.',
+                'Do not treat a Doctor recommendation as House verification, a successful operation, or permission to perform a protected action. Record any changed Steward decision with the exact reviewed issue revision and source events. No response is also valid when the advice does not change your assessment.',
               ].join('\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
