@@ -867,6 +867,107 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     let libraryLoadRevision = 0;
     let libraryLoading = false;
     let libraryScanning = false;
+    let readerResidents = null;
+    let readerAccessError = "";
+    let readerAccessLoading = false;
+    let readerAccessLoadRevision = 0;
+    const readerAccessBusy = new Set();
+
+    async function loadReaderAccessResidents() {
+        if (!isOwner() || readerAccessLoading) return;
+        const revision = ++readerAccessLoadRevision;
+        readerAccessLoading = true;
+        readerAccessError = "";
+        try {
+            const firstPage = await api("/residents?page=1&perPage=200");
+            const firstPageResidents = Array.isArray(firstPage?.data)
+                ? firstPage.data
+                : (Array.isArray(firstPage) ? firstPage : []);
+            const totalPages = Math.max(1, Number(firstPage?.pagination?.total_pages) || 1);
+            const additionalPages = await Promise.all(
+                Array.from({ length: totalPages - 1 }, (_, index) =>
+                    api("/residents?page=" + (index + 2) + "&perPage=200")
+                )
+            );
+            const residents = [...firstPageResidents];
+            for (const page of additionalPages) {
+                const rows = Array.isArray(page?.data) ? page.data : (Array.isArray(page) ? page : []);
+                residents.push(...rows);
+            }
+            if (revision !== readerAccessLoadRevision || !isOwner()) return;
+            readerResidents = residents.filter(resident => resident && resident.id);
+        } catch (error) {
+            if (revision !== readerAccessLoadRevision) return;
+            readerResidents = null;
+            readerAccessError = error.message || "Resident access controls could not be loaded.";
+        } finally {
+            if (revision === readerAccessLoadRevision) readerAccessLoading = false;
+        }
+    }
+
+    function renderReaderAccess() {
+        const section = node("section", "owner-admin-section");
+        section.append(node("h3", "", "Reading Room access"));
+        section.append(node("p", "owner-admin-muted",
+            "Grant residents permission to browse the Library and read supported books. This is an owner-controlled access grant, independent of role appointments and the Librarian capability. Revoking access does not erase private reading progress or bookmarks."));
+        if (readerAccessLoading && !Array.isArray(readerResidents)) {
+            section.append(emptyState("Loading resident access…", "House is retrieving each resident’s Reading Room grant."));
+            return section;
+        }
+        if (readerAccessError) {
+            section.append(emptyState("Resident access is unavailable", readerAccessError));
+            section.append(button("Retry resident list", "btn btn-secondary", async event => {
+                event.currentTarget.disabled = true;
+                await loadReaderAccessResidents();
+                renderLibrary();
+            }));
+            return section;
+        }
+        if (!Array.isArray(readerResidents) || readerResidents.length === 0) {
+            section.append(emptyState("No residents to manage", "Create a resident before granting Reading Room access."));
+            return section;
+        }
+        const list = node("div", "owner-admin-assignment-history");
+        for (const resident of readerResidents) {
+            const granted = Array.isArray(resident.enabled_capabilities) &&
+                resident.enabled_capabilities.includes("house_library_reader");
+            const row = node("div", "owner-admin-assignment-row");
+            const identity = node("div");
+            identity.append(
+                node("strong", "", resident.name || "Unnamed resident"),
+                node("span", "owner-admin-muted", resident.status === "active" ? "Active resident" : titleCase(resident.status || "unknown"))
+            );
+            const controls = node("div", "owner-admin-header-actions");
+            controls.append(badge(granted ? "Access granted" : "No access", granted ? "good" : "muted"));
+            controls.append(button(granted ? "Revoke access" : "Grant access", "btn btn-secondary", async event => {
+                if (granted && !window.confirm("Revoke Reading Room access for " + (resident.name || "this resident") + "? Their private progress and bookmarks will remain stored.")) return;
+                const actionButton = event.currentTarget;
+                actionButton.disabled = true;
+                readerAccessBusy.add(resident.id);
+                renderLibrary();
+                try {
+                    await api("/residents/" + encodeURIComponent(resident.id) + "/capabilities/house_library_reader", {
+                        method: "PATCH",
+                        body: JSON.stringify({ enabled: !granted }),
+                    });
+                    await loadReaderAccessResidents();
+                    renderLibrary();
+                    setLibraryStatus("Reading Room access " + (granted ? "revoked for " : "granted to ") + (resident.name || "resident") + ".");
+                } catch (error) {
+                    setLibraryStatus("Could not " + (granted ? "revoke" : "grant") + " Reading Room access: " + error.message, "error");
+                } finally {
+                    readerAccessBusy.delete(resident.id);
+                    renderLibrary();
+                }
+            }));
+            const toggle = controls.lastElementChild;
+            toggle.disabled = readerAccessBusy.has(resident.id) || readerAccessLoading;
+            row.append(identity, controls);
+            list.append(row);
+        }
+        section.append(list);
+        return section;
+    }
 
     function libraryHeader() {
         const header = node("header", "modal-header owner-admin-page-header");
@@ -992,6 +1093,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         });
         setup.append(form);
         page.append(setup);
+        page.append(renderReaderAccess());
 
         if (libraryData?.configured) {
             const catalog = node("section", "owner-admin-section");
@@ -1076,6 +1178,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         libraryLoading = true;
         try {
             libraryData = await api("/library?limit=50&offset=0");
+            await loadReaderAccessResidents();
             if (revision !== libraryLoadRevision || !isOwner()) return;
             renderLibrary();
             setLibraryStatus(libraryData.configured
@@ -1109,6 +1212,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             stewardshipLoadRevision += 1;
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
+            readerAccessLoadRevision += 1;
+            readerResidents = null;
             if (badgeHost) badgeHost.hidden = true;
             libraryRoot.classList.add("hidden");
             return;
