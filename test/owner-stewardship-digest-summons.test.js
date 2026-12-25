@@ -19,6 +19,7 @@ async function startIsolatedServer(t) {
     await this.storage.initialize();
     this.storage.setServerInstance(this);
     this.toolExecutor.setStorage(this.storage);
+    this.api.issueManager = this.issueManager;
     this.isInitialized = true;
   };
   await server.start();
