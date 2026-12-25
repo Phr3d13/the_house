@@ -384,6 +384,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   const advanced = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor,
     reviewed_through_event_id: event.event_id,
+    reviewed_event_ids: [event.event_id],
     expected_revision: 0,
   });
   assert.equal(advanced.advanced, true);
@@ -393,6 +394,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   const duplicate = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor,
     reviewed_through_event_id: event.event_id,
+    reviewed_event_ids: [event.event_id],
     expected_revision: 0,
   });
   assert.equal(duplicate.already_current, true);
@@ -401,6 +403,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: cursor + 1,
     reviewed_through_event_id: 'not-in-journal',
+    reviewed_event_ids: [event.event_id],
     expected_revision: 1,
   }), error => error.code === 'REVIEW_CHECKPOINT_EVENT_MISMATCH');
 
@@ -415,6 +418,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: 0,
     reviewed_through_event_id: null,
+    reviewed_event_ids: [],
     expected_revision: 1,
   }), error => error.code === 'REVIEW_CHECKPOINT_REGRESSION');
 
@@ -431,6 +435,7 @@ test('Steward review checkpoint is durable, monotonic, and compare-and-swap guar
   assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
     reviewed_through_cursor: nextCursor,
     reviewed_through_event_id: nextEvent.event_id,
+    reviewed_event_ids: [nextEvent.event_id],
     expected_revision: 1,
   }), error => error.code === 'STEWARD_HOLDER_REQUIRED');
   const resumed = server.storage.advanceRoleReviewCheckpoint(role.id, replacement.id, {
