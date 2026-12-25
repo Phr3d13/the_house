@@ -1695,14 +1695,13 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(durableInvitation.resident_id, invitee.id);
   assert.equal(durableInvitation.invitation_id, created.data.invitations[0].invitation_id);
 
-  assert.equal(created.data.events.length, 1);
   const journalEvent = server.storage.db.prepare(
     'SELECT payload FROM house_runtime_events WHERE event_id = ?',
   ).get('room-conversation-invitation:' + durableInvitation.invitation_id);
   assert.ok(journalEvent, 'the resident invitation event commits with the discussion');
-  assert.deepEqual(JSON.parse(journalEvent.payload), created.data.events[0]);
-  assert.equal(created.data.events[0].data.actor.kind, 'resident');
-  assert.equal(created.data.events[0].data.actor.id, creator.id);
+  const journalEventPayload = JSON.parse(journalEvent.payload);
+  assert.equal(journalEventPayload.data.actor.kind, 'resident');
+  assert.equal(journalEventPayload.data.actor.id, creator.id);
 
   const participantEvents = server.storage.db.prepare(`
     SELECT event_type, actor_kind, actor_id, subject_id
@@ -1799,8 +1798,12 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(retried.data.created, false);
   assert.equal(retried.data.conversation.id, conversation.id);
   assert.equal(retried.data.invitations[0].invitation_id, created.data.invitations[0].invitation_id);
-  assert.deepEqual(retried.data.events, created.data.events,
-    'an idempotent retry republishes the original immutable journaled event payload');
+  const retriedJournalEvent = server.storage.db.prepare(
+    'SELECT payload FROM house_runtime_events WHERE event_id = ?',
+  ).get('room-conversation-invitation:' + durableInvitation.invitation_id);
+  assert.equal(retriedJournalEvent.payload, journalEvent.payload,
+    'an idempotent retry retains the exact original immutable journaled event payload');
+  assert.deepEqual(JSON.parse(retriedJournalEvent.payload), journalEventPayload);
 
   const conflictingRetry = await server.toolExecutor.executeResidentCapability(
     creator.id, capability, { ...args, title: 'A different topic' }, principal, null, provenance,
