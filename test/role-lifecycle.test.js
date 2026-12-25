@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,6 +92,247 @@ test('schema 1.62 stores immutable decision-linked Steward follow-through receip
   assert.match(migration.up, /runbook_id TEXT NOT NULL CHECK\(runbook_id = 'prune_expired_disposable_space_scratch'\)/);
   assert.match(migration.up, /UNIQUE\(decision_id, runbook_id\)/);
   assert.match(migration.up, /Steward follow-through receipts are immutable/);
+});
+
+
+test('Steward Doctor consultations persist a bounded confidential packet and one independent response', async t => {
+  const { server } = await startIsolatedServer(t);
+  const steward = createResident(server, 'Consultation Steward');
+  const doctor = createResident(server, 'Consultation Doctor');
+  const stewardRole = server.storage.createRole({
+    slug: 'house-steward',
+    name: 'House Steward',
+    charter: 'Owns House operational review and decisions.',
+  });
+  const doctorRole = server.storage.createRole({
+    slug: 'house-doctor',
+    name: 'House Doctor',
+    charter: 'Provides independent confidential operational advice.',
+  });
+  server.storage.assignResidentToRole(stewardRole.id, steward.id, 'house-owner');
+  server.storage.assignResidentToRole(doctorRole.id, doctor.id, 'house-owner');
+
+  const issueEvent = {
+    schema_version: 1,
+    event_id: 'steward-doctor-consultation:issue-opened',
+    type: 'house.issue.opened',
+    turn_id: 'health:storage',
+    resident_id: 'house',
+    timestamp: '2026-12-25T12:00:00.000Z',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    data: {
+      issue: {
+        issue_id: 'health:storage',
+        revision: 1,
+        title: 'Storage capacity constrained',
+        summary: 'Free space is below the configured operational threshold.',
+        status: 'owner_action_required',
+        observed_status: 'degraded',
+        severity: 'warning',
+        owner_action_required: false,
+        owner_action: null,
+        first_seen_at: '2026-12-25T11:59:00.000Z',
+        last_seen_at: '2026-12-25T12:00:00.000Z',
+        last_updated_at: '2026-12-25T12:00:00.000Z',
+        private_sentinel: 'must-not-enter-the-case-packet',
+      },
+    },
+  };
+  const cursor = server.storage.appendHouseRuntimeEvent(issueEvent);
+  server.storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
+    reviewed_through_cursor: cursor,
+    reviewed_through_event_id: issueEvent.event_id,
+    expected_revision: 0,
+    reviewed_event_ids: [issueEvent.event_id],
+  });
+  const decision = server.storage.recordRoleStewardDecision(stewardRole.id, steward.id, {
+    issue_id: 'health:storage',
+    issue_revision: 1,
+    source_event_ids: [issueEvent.event_id],
+    decision: 'request_doctor_review',
+    rationale: 'The storage evidence warrants an independent assessment before further action.',
+    authority_basis: 'The Steward charter permits confidential specialist advice but retains operational decision authority.',
+    planned_action: 'Use the Doctor assessment to decide whether another bounded investigation is warranted.',
+    turn_id: 'steward-doctor-decision-turn',
+    call_id: 'steward-doctor-decision-call',
+  });
+
+  const consultationInput = {
+    decision_id: decision.id,
+    doctor_role_id: doctorRole.id,
+    question: 'Does the current evidence justify any further bounded investigation before considering a permanent fix?',
+    turn_id: 'steward-doctor-request-turn',
+    call_id: 'steward-doctor-request-call',
+  };
+  assert.throws(
+    () => server.storage.recordRoleStewardDoctorConsultation(stewardRole.id, steward.id, consultationInput),
+    error => error.code === 'DOCTOR_HOLDER_REQUIRED',
+    'the Doctor must have an explicit grant as well as a current appointment',
+  );
+  server.storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', true);
+
+  const consultation = server.storage.recordRoleStewardDoctorConsultation(
+    stewardRole.id, steward.id, consultationInput,
+  );
+  assert.equal(consultation.duplicate, false);
+  assert.equal(consultation.steward_role_id, stewardRole.id);
+  assert.equal(consultation.doctor_role_id, doctorRole.id);
+  assert.equal(consultation.decision_id, decision.id);
+  assert.equal(consultation.issue_id, 'health:storage');
+  assert.equal(consultation.issue_revision, 1);
+  assert.match(consultation.case_packet_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(
+    consultation.case_packet_sha256,
+    createHash('sha256').update(JSON.stringify(consultation.case_packet)).digest('hex'),
+  );
+  assert.deepEqual(consultation.source_event_ids, [issueEvent.event_id]);
+  assert.deepEqual(consultation.case_packet.evidence.map(item => item.event_id), [issueEvent.event_id]);
+  assert.equal(consultation.case_packet.issue.issue_id, 'health:storage');
+  assert.equal(consultation.case_packet.decision.decision, 'request_doctor_review');
+  assert.equal(JSON.stringify(consultation.case_packet).includes('must-not-enter-the-case-packet'), false);
+  assert.equal(JSON.stringify(consultation.case_packet).includes(steward.id), false);
+  assert.equal(JSON.stringify(consultation.case_packet).includes(doctor.id), false);
+  assert.deepEqual(
+    Object.keys(consultation.case_packet.issue).sort(),
+    ['issue_id', 'revision', 'title', 'summary', 'status', 'observed_status', 'severity',
+      'owner_action_required', 'owner_action', 'first_seen_at', 'last_seen_at', 'last_updated_at'].sort(),
+  );
+  assert.equal(
+    server.storage.getRoleStewardDoctorConsultation(consultation.id, stewardRole.id).id,
+    consultation.id,
+  );
+  assert.equal(
+    server.storage.getRoleDoctorConsultation(consultation.id, doctorRole.id).id,
+    consultation.id,
+  );
+  assert.equal(server.storage.listRoleDoctorConsultations(doctorRole.id).length, 1);
+  assert.equal(server.storage.listRoleStewardDoctorConsultations(stewardRole.id).length, 1);
+
+  const duplicateConsultation = server.storage.recordRoleStewardDoctorConsultation(
+    stewardRole.id, steward.id, consultationInput,
+  );
+  assert.equal(duplicateConsultation.duplicate, true);
+  assert.equal(duplicateConsultation.id, consultation.id);
+  assert.throws(
+    () => server.storage.recordRoleStewardDoctorConsultation(stewardRole.id, steward.id, {
+      ...consultationInput,
+      question: 'Change the question under the same invocation identity.',
+    }),
+    error => error.code === 'STEWARD_DOCTOR_CONSULTATION_IDEMPOTENCY_CONFLICT',
+  );
+
+  const replacementDoctor = createResident(server, 'Replacement Consultation Doctor');
+  server.storage.endCurrentRoleAssignment(doctorRole.id, 'house-owner', 'Doctor appointment handoff');
+  server.storage.assignResidentToRole(doctorRole.id, replacementDoctor.id, 'house-owner');
+  server.storage.setResidentCapabilityEnabled(replacementDoctor.id, 'house_doctor', true);
+
+  const responseInput = {
+    consultation_id: consultation.id,
+    response_type: 'challenge',
+    assessment: 'The evidence confirms constrained capacity but does not yet establish that deleting more content is the safest next step.',
+    recommendation: 'Gather one additional bounded measurement before selecting a permanent remediation.',
+    confidence: 'medium',
+    evidence_event_ids: [issueEvent.event_id],
+    risk_notes: ['Do not infer that disposable scratch is the only contributor to storage pressure.'],
+    turn_id: 'doctor-consultation-response-turn',
+    call_id: 'doctor-consultation-response-call',
+  };
+  assert.throws(
+    () => server.storage.recordRoleDoctorConsultationResponse(
+      doctorRole.id, doctor.id, responseInput,
+    ),
+    error => error.code === 'DOCTOR_HOLDER_REQUIRED',
+    'the former holder cannot answer after the appointment changes',
+  );
+  assert.throws(
+    () => server.storage.recordRoleDoctorConsultationResponse(
+      doctorRole.id, replacementDoctor.id, {
+        ...responseInput, evidence_event_ids: ['not-in-this-packet'],
+      },
+    ),
+    error => error.code === 'DOCTOR_CONSULTATION_EVIDENCE_INVALID',
+  );
+
+  const response = server.storage.recordRoleDoctorConsultationResponse(
+    doctorRole.id, replacementDoctor.id, responseInput,
+  );
+  assert.equal(response.duplicate, false);
+  assert.equal(response.consultation_id, consultation.id);
+  assert.equal(response.doctor_role_id, doctorRole.id);
+  assert.equal(response.responded_by_resident_id, replacementDoctor.id);
+  assert.equal(response.response_type, 'challenge');
+  assert.equal(response.confidence, 'medium');
+  assert.deepEqual(response.evidence_event_ids, [issueEvent.event_id]);
+  assert.equal(server.storage.listRoleDoctorConsultations(doctorRole.id).length, 0);
+  assert.equal(server.storage.listRoleDoctorConsultations(doctorRole.id, { status: 'answered' }).length, 1);
+  assert.equal(
+    server.storage.getRoleStewardDoctorConsultation(consultation.id, stewardRole.id).response.id,
+    response.id,
+    'the Steward can retrieve the response through its own role-scoped consultation',
+  );
+
+  const duplicateResponse = server.storage.recordRoleDoctorConsultationResponse(
+    doctorRole.id, replacementDoctor.id, responseInput,
+  );
+  assert.equal(duplicateResponse.duplicate, true);
+  assert.equal(duplicateResponse.id, response.id);
+  assert.throws(
+    () => server.storage.recordRoleDoctorConsultationResponse(doctorRole.id, replacementDoctor.id, {
+      ...responseInput,
+      assessment: 'Altered assessment under the same invocation identity.',
+    }),
+    error => error.code === 'DOCTOR_CONSULTATION_RESPONSE_IDEMPOTENCY_CONFLICT',
+  );
+  assert.throws(
+    () => server.storage.recordRoleDoctorConsultationResponse(doctorRole.id, replacementDoctor.id, {
+      ...responseInput,
+      turn_id: 'doctor-consultation-second-response-turn',
+      call_id: 'doctor-consultation-second-response-call',
+    }),
+    error => error.code === 'DOCTOR_CONSULTATION_ALREADY_ANSWERED',
+  );
+
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_doctor_consultations SET question = ? WHERE id = ?',
+    ).run('mutated', consultation.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_doctor_consultations WHERE id = ?',
+    ).run(consultation.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_doctor_consultation_responses SET assessment = ? WHERE id = ?',
+    ).run('mutated', response.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_doctor_consultation_responses WHERE id = ?',
+    ).run(response.id),
+    /immutable/,
+  );
+});
+
+test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
+  assert.equal(SCHEMA_VERSION, '1.63.0');
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.63.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_doctor_consultations/);
+  assert.match(migration.up, /UNIQUE\(decision_id\)/);
+  assert.match(migration.up, /UNIQUE\(steward_role_id, originating_turn_id, originating_call_id\)/);
+  assert.match(migration.up, /CREATE TABLE house_role_doctor_consultation_responses/);
+  assert.match(migration.up, /UNIQUE\(consultation_id\)/);
+  assert.match(migration.up, /house_role_steward_doctor_consultations_no_update/);
+  assert.match(migration.up, /house_role_steward_doctor_consultations_no_delete/);
+  assert.match(migration.up, /house_role_doctor_consultation_responses_no_update/);
+  assert.match(migration.up, /house_role_doctor_consultation_responses_no_delete/);
 });
 
 test('role lifecycle provisions a stable office and restores independent membership on appointment end', async t => {
