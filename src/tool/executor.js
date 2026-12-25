@@ -2904,6 +2904,60 @@ export class ToolExecutor {
         } else {
           data = this.storage.updateWorkCheckpoint(args.checkpoint_id, updates);
         }
+      } else if (capability === 'house_resident_room') {
+        const room = this.storage.getCanonicalRoom('resident_home', 'resident', residentId);
+        if (!room || room.owner_kind !== 'resident' || room.owner_id !== residentId ||
+            !this.storage.canManageRoomForActor(room.id, 'resident', residentId)) {
+          throw markNotExecuted(new Error('Your canonical Resident Room is not available for management'));
+        }
+        const houseApi = this.api || this.storage.getServerInstance?.()?.api;
+        if (!houseApi) throw markNotExecuted(new Error('House room management API is unavailable'));
+        const actions = new Set([
+          'get_overview', 'list_invitations', 'list_membership_events',
+          'invite_user', 'withdraw_invitation', 'remove_member',
+        ]);
+        if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported Resident Room action'));
+        if (!isReadOnlyCapabilityAction(capability, args)) beginEffect();
+        try {
+          let result;
+          switch (args.action) {
+            case 'get_overview':
+              result = houseApi.getResidentRoomOverview(principal, { status: 'pending' });
+              break;
+            case 'list_invitations':
+              data = this.storage.listRoomInvitationsForRoom(room.id, 'resident', residentId, {
+                status: args.status || 'pending', limit: args.limit ?? 50, offset: args.offset ?? 0,
+              });
+              if (data === null) throw new Error('Resident Room invitation history is not available');
+              break;
+            case 'list_membership_events':
+              result = houseApi.listRoomMembershipEvents(room.id, principal, {
+                limit: args.limit ?? 50, offset: args.offset ?? 0,
+              });
+              break;
+            case 'invite_user':
+              result = houseApi.createRoomInvitation(room.id, {
+                invitee_kind: 'user', invitee_id: args.user_id,
+                history_access: args.history_access || 'from_acceptance',
+              }, principal);
+              break;
+            case 'withdraw_invitation':
+              result = houseApi.withdrawRoomInvitation(args.invitation_id, principal);
+              break;
+            case 'remove_member':
+              result = houseApi.removeRoomMember(room.id, args.member_kind, args.member_id, principal);
+              break;
+            default:
+              throw markNotExecuted(new Error('Unsupported Resident Room action'));
+          }
+          if (result) {
+            if (!result.success) throw new Error(result.error || 'Resident Room operation failed');
+            data = result.data;
+          }
+        } catch (error) {
+          if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+          throw error;
+        }
       } else if (capability === 'house_social_profile') {
         if (!this.socialService) throw new Error('House social service is unavailable');
         const actor = { kind: 'resident', id: residentId };
@@ -3739,6 +3793,22 @@ export class ToolExecutor {
           direction: { type: 'string', enum: ['incoming', 'outgoing'] },
           status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
           request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_resident_room', 'Manage guests in your own canonical Resident Room only. House resolves the room from your trusted resident identity; this capability never accepts a room ID and cannot manage Commons, role offices, project rooms, or other residents’ rooms. Start with get_overview to inspect your room and public-identity roster, use list_invitations or list_membership_events for bounded lifecycle history, invite_user to invite an active human House user (history defaults to from_acceptance), withdraw_invitation to cancel a pending invitation, and remove_member to remove a guest. It does not expose conversation transcripts, private resident data, or resident HTTP access. The owner must explicitly enable this capability.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'get_overview', 'list_invitations', 'list_membership_events',
+            'invite_user', 'withdraw_invitation', 'remove_member',
+          ] },
+          user_id: { type: 'string', minLength: 1, maxLength: 200 },
+          history_access: { type: 'string', enum: ['from_acceptance', 'all_history'] },
+          invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          member_kind: { type: 'string', enum: ['user', 'resident'] },
+          member_id: { type: 'string', minLength: 1, maxLength: 200 },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'expired', 'cancelled', 'all'] },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],

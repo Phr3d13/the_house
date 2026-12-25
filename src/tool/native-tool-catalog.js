@@ -62,6 +62,11 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
     description: 'House-local social identity, contacts, and direct messages.',
     tools: Object.freeze(['house_social_profile', 'house_social_contacts', 'house_social_messages']),
   }),
+  rooms_community: Object.freeze({
+    label: 'Rooms & community',
+    description: 'Resident-owned room membership and guest invitations.',
+    tools: Object.freeze(['house_resident_room']),
+  }),
   house_operations: Object.freeze({
     label: 'House operations',
     description: 'House status, models, recovery, diagnostics, Doctors, and capability administration.',
