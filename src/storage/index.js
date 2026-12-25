@@ -1510,6 +1510,7 @@ export class DatabaseStorage {
               AND json_extract(message.metadata, '$.sender.id') = :actor_id
             )
         ) ELSE 0 END AS unread_count
+      FROM conversations c
       LEFT JOIN house_conversation_participants actor_participant
         ON actor_participant.conversation_id = c.id
        AND actor_participant.participant_kind = :actor_kind
@@ -1555,51 +1556,6 @@ export class DatabaseStorage {
       ...conversation,
       is_primary: Number(conversation.is_primary) === 1,
     }));
-  }
-
-  
-      LEFT JOIN house_conversation_participants actor_participant
-        ON actor_participant.conversation_id = c.id
-       AND actor_participant.participant_kind = :actor_kind
-       AND actor_participant.participant_id = :actor_id
-       AND actor_participant.status = 'accepted'
-      WHERE c.room_id = :room_id
-        AND c.kind = 'chat'
-        AND (
-          :owner_mode = 1
-          OR actor_participant.conversation_id IS NOT NULL
-          OR (
-            :actor_kind = 'resident'
-            AND (
-              c.resident_id = :actor_id
-              OR EXISTS (
-                SELECT 1
-                FROM house_role_assignments assignment
-                JOIN house_role_offices office ON office.role_id = assignment.role_id
-                WHERE assignment.resident_id = :actor_id
-                  AND assignment.ended_at IS NULL
-                  AND office.room_id = c.room_id
-                  AND NOT EXISTS (
-                    SELECT 1
-                    FROM house_conversation_participants prior
-                    WHERE prior.conversation_id = c.id
-                      AND prior.participant_kind = 'resident'
-                      AND prior.participant_id = :actor_id
-                  )
-              )
-            )
-          )
-        )
-      ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.id DESC
-      LIMIT :limit OFFSET :offset
-    `).all({
-      ':room_id': roomId,
-      ':actor_kind': actorKind,
-      ':actor_id': actorId || '',
-      ':owner_mode': ownerMode ? 1 : 0,
-      ':limit': limit,
-      ':offset': offset,
-    });
   }
 
   /**
