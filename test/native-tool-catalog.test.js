@@ -237,6 +237,56 @@ test('every resident capability belongs to exactly one catalog category', () => 
   assert.deepEqual([...categorized].sort(), [...RESIDENT_CAPABILITIES].sort(),
     'every enabled House-native capability has one category and no unknown tool is listed');
 });
+
+test('Librarian curation tools require an active appointment and a separate owner grant', () => {
+  const residentId = 'resident-librarian-catalog-test';
+  let appointed = false;
+  let enabled = false;
+  const role = {
+    id: 'role-house-librarian',
+    slug: 'house-librarian',
+    status: 'active',
+    current_assignment: { resident_id: residentId },
+    office: { room_id: 'librarian-office' },
+  };
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: id => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_id, capability) =>
+        capability === 'house_librarian' && enabled,
+      listRoles: () => appointed ? [role] : [],
+    },
+  });
+
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_librarian'));
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_librarian'));
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_librarian']), [],
+    'the Librarian tool is hidden before appointment');
+  appointed = true;
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_librarian']), [],
+    'an appointment does not grant the capability');
+  enabled = true;
+  const definition = executor.getNativeToolDefinitions(residentId, ['house_librarian'])
+    .find(item => item.function.name === 'house_librarian');
+  assert.ok(definition);
+  assert.deepEqual(
+    definition.function.parameters.properties.action.enum,
+    ['overview', 'search', 'inspect', 'list_shelves', 'find_duplicates', 'update_metadata', 'curate_shelf'],
+  );
+  assert.match(definition.function.description, /only from that role’s private office/);
+  assert.match(definition.function.description, /never modify, move, rename, or delete original files/);
+  assert.match(definition.function.description, /private reading progress or bookmarks/);
+  assert.equal(getCapabilityExecutionPolicy('house_librarian').effect_class, 'house_mutation');
+  for (const action of ['overview', 'search', 'inspect', 'list_shelves', 'find_duplicates']) {
+    assert.equal(isReadOnlyCapabilityAction('house_librarian', { action }), true);
+    assert.equal(isMutatingResidentCapabilityInvocation('house_librarian', { action }), false);
+  }
+  for (const action of ['update_metadata', 'curate_shelf']) {
+    assert.equal(isReadOnlyCapabilityAction('house_librarian', { action }), false);
+    assert.equal(isMutatingResidentCapabilityInvocation('house_librarian', { action }), true);
+  }
+});
+
 test('catalog resolves exact capability identifiers before broad relevance scoring', () => {
   const definitions = [
     { type: 'function', function: { name: 'house_datetime', description: 'Return the current date and time.' } },
