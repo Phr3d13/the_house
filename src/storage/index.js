@@ -5215,9 +5215,13 @@ export class DatabaseStorage {
       planned_action: row.planned_action,
       review_checkpoint_cursor: Number(row.review_checkpoint_cursor),
       review_checkpoint_revision: Number(row.review_checkpoint_revision),
-      verification_status: row.verification_status,
-      verification_summary: row.verification_summary || null,
-      verification_event_ids: JSON.parse(row.verification_event_ids_json),
+      verification_status: row.current_verification_status || row.verification_status,
+      verification_summary: row.current_verification_status
+        ? row.current_verification_summary
+        : (row.verification_summary || null),
+      verification_event_ids: row.current_verification_event_id
+        ? [row.current_verification_event_id]
+        : JSON.parse(row.verification_event_ids_json),
       originating_turn_id: row.originating_turn_id,
       originating_call_id: row.originating_call_id,
       created_by_resident_id: row.created_by_resident_id || null,
@@ -5230,10 +5234,20 @@ export class DatabaseStorage {
       typeof value === 'string' && value.trim()
     )) return null;
     const row = this.db.prepare(`
-      SELECT * FROM house_role_steward_decisions
-      WHERE role_id = :role_id
-        AND originating_turn_id = :turn_id
-        AND originating_call_id = :call_id
+      SELECT d.*,
+        (SELECT v.status FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_status,
+        (SELECT v.summary FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_summary,
+        (SELECT v.event_id FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_event_id
+      FROM house_role_steward_decisions d
+      WHERE d.role_id = :role_id
+        AND d.originating_turn_id = :turn_id
+        AND d.originating_call_id = :call_id
     `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
     return this.#mapRoleStewardDecision(row);
   }
@@ -5246,10 +5260,20 @@ export class DatabaseStorage {
       throw new TypeError('Steward decision pagination or issue filter is invalid');
     }
     const rows = this.db.prepare(`
-      SELECT * FROM house_role_steward_decisions
-      WHERE role_id = :role_id
-        AND (:issue_id IS NULL OR issue_id = :issue_id)
-      ORDER BY created_at DESC, id DESC
+      SELECT d.*,
+        (SELECT v.status FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_status,
+        (SELECT v.summary FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_summary,
+        (SELECT v.event_id FROM house_role_steward_decision_verifications v
+          WHERE v.decision_id = d.id ORDER BY v.event_cursor DESC, v.id DESC LIMIT 1)
+          AS current_verification_event_id
+      FROM house_role_steward_decisions d
+      WHERE d.role_id = :role_id
+        AND (:issue_id IS NULL OR d.issue_id = :issue_id)
+      ORDER BY d.created_at DESC, d.id DESC
       LIMIT :limit OFFSET :offset
     `).all({
       ':role_id': roleId,
@@ -5310,14 +5334,8 @@ export class DatabaseStorage {
 
       // A response-lost retry of the exact committed turn/call is a no-op,
       // even if the issue has since advanced or its old source events expired.
-      const existingRow = this.db.prepare(`
-        SELECT * FROM house_role_steward_decisions
-        WHERE role_id = :role_id
-          AND originating_turn_id = :turn_id
-          AND originating_call_id = :call_id
-      `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
-      if (existingRow) {
-        const existing = this.#mapRoleStewardDecision(existingRow);
+      const existing = this.getRoleStewardDecisionByInvocation(roleId, turnId, callId);
+      if (existing) {
         const sameSources = existing.source_event_ids.length === sourceEventIds.length &&
           existing.source_event_ids.every(id => sourceEventIds.includes(id));
         const samePayload =
@@ -5427,9 +5445,7 @@ export class DatabaseStorage {
         ':call_id': callId,
         ':resident_id': residentId,
       });
-      const row = this.db.prepare('SELECT * FROM house_role_steward_decisions WHERE id = :id')
-        .get({ ':id': id });
-      const saved = this.#mapRoleStewardDecision(row);
+      const saved = this.getRoleStewardDecisionByInvocation(roleId, turnId, callId);
       this.db.exec('COMMIT');
       return { ...saved, duplicate: false };
     } catch (error) {
@@ -5467,6 +5483,150 @@ export class DatabaseStorage {
       issue_revision: revision,
       occurred_at: event.timestamp || null,
     };
+  }
+
+  recordRoleStewardDecisionVerificationFromIssueEvent(eventId) {
+    if (typeof eventId !== 'string' || !eventId.trim() || eventId.length > 200) return [];
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const eventRow = this.db.prepare(`
+        SELECT cursor, event_id, event_scope, event_type, payload
+        FROM house_runtime_events WHERE event_id = :event_id
+      `).get({ ':event_id': eventId });
+      if (!eventRow || eventRow.event_scope !== 'runtime' ||
+          !['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(eventRow.event_type)) {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      let event;
+      try { event = JSON.parse(eventRow.payload); } catch {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      const issue = event?.data?.issue;
+      const cursor = Number(eventRow.cursor);
+      const revision = Number(issue?.revision);
+      const issueId = issue?.issue_id;
+      if (event?.event_id !== eventRow.event_id || event?.type !== eventRow.event_type ||
+          typeof issueId !== 'string' || !issueId.trim() ||
+          !Number.isSafeInteger(cursor) || cursor < 1 ||
+          !Number.isSafeInteger(revision) || revision < 1) {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      const latestEvent = this.db.prepare(`
+        SELECT cursor, event_id FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+          AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+        ORDER BY cursor DESC LIMIT 1
+      `).get({ ':issue_id': issueId });
+      if (!latestEvent || latestEvent.event_id !== eventId || Number(latestEvent.cursor) !== cursor) {
+        this.db.exec('COMMIT');
+        return [];
+      }
+      const decisions = this.db.prepare(`
+        SELECT * FROM house_role_steward_decisions
+        WHERE issue_id = :issue_id AND review_checkpoint_cursor < :cursor
+          AND issue_revision < :revision
+        ORDER BY created_at ASC, id ASC
+      `).all({ ':issue_id': issueId, ':cursor': cursor, ':revision': revision });
+      const appended = [];
+      for (const decision of decisions) {
+        const priorResolution = this.db.prepare(`
+          SELECT event_id, payload FROM house_runtime_events
+          WHERE event_scope = 'runtime' AND event_type = 'house.issue.resolved'
+            AND cursor > :after_cursor AND cursor < :before_cursor
+            AND json_extract(payload, '$.data.issue.issue_id') = :issue_id
+          ORDER BY cursor DESC LIMIT 1
+        `).get({
+          ':after_cursor': Number(decision.review_checkpoint_cursor),
+          ':before_cursor': cursor,
+          ':issue_id': issueId,
+        });
+        let hadHealthyResolution = false;
+        if (priorResolution) {
+          try {
+            const prior = JSON.parse(priorResolution.payload);
+            hadHealthyResolution = prior?.event_id === priorResolution.event_id &&
+              prior?.type === 'house.issue.resolved' &&
+              prior?.data?.issue?.issue_id === issueId &&
+              prior?.data?.issue?.status === 'resolved' &&
+              prior?.data?.issue?.observed_status === 'healthy';
+          } catch { hadHealthyResolution = false; }
+        }
+        let status;
+        let summary;
+        if (eventRow.event_type === 'house.issue.resolved' &&
+            issue.status === 'resolved' && issue.observed_status === 'healthy') {
+          status = 'verified';
+          summary = 'House recorded a durable healthy resolution for the linked issue after this Steward decision. This verifies the issue outcome, not execution of the planned action.';
+        } else if (issue.observed_status === 'unknown') {
+          status = 'inconclusive';
+          summary = 'The latest canonical assessment is unknown, so House cannot currently confirm the linked issue outcome.';
+        } else if (hadHealthyResolution) {
+          status = 'failed';
+          summary = 'The linked issue became active again after a healthy resolution recorded after this decision; the earlier outcome is no longer current.';
+        } else {
+          status = 'pending';
+          summary = 'A later canonical issue assessment exists, but House has not yet recorded a healthy resolution.';
+        }
+        const latestVerification = this.db.prepare(`
+          SELECT status FROM house_role_steward_decision_verifications
+          WHERE decision_id = :decision_id
+          ORDER BY event_cursor DESC, id DESC LIMIT 1
+        `).get({ ':decision_id': decision.id });
+        if (latestVerification?.status === status) continue;
+        const verificationId = createId();
+        this.db.prepare(`
+          INSERT INTO house_role_steward_decision_verifications (
+            id, decision_id, role_id, issue_id, status, summary, event_id,
+            event_cursor, issue_revision, issue_status, observed_status, created_at
+          ) VALUES (
+            :id, :decision_id, :role_id, :issue_id, :status, :summary, :event_id,
+            :event_cursor, :issue_revision, :issue_status, :observed_status, CURRENT_TIMESTAMP
+          )
+        `).run({
+          ':id': verificationId,
+          ':decision_id': decision.id,
+          ':role_id': decision.role_id,
+          ':issue_id': issueId,
+          ':status': status,
+          ':summary': summary,
+          ':event_id': eventId,
+          ':event_cursor': cursor,
+          ':issue_revision': revision,
+          ':issue_status': String(issue.status || 'unknown').slice(0, 80),
+          ':observed_status': typeof issue.observed_status === 'string'
+            ? issue.observed_status.slice(0, 80) : null,
+        });
+        appended.push({
+          id: verificationId, decision_id: decision.id, status, summary,
+          event_id: eventId, event_cursor: cursor, issue_revision: revision,
+        });
+      }
+      this.db.exec('COMMIT');
+      return appended;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  listRoleStewardDecisionVerifications(decisionId, { limit = 20 } = {}) {
+    if (typeof decisionId !== 'string' || !decisionId.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Steward verification history query is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT id, decision_id, role_id, issue_id, status, summary, event_id,
+        event_cursor, issue_revision, issue_status, observed_status, created_at
+      FROM house_role_steward_decision_verifications
+      WHERE decision_id = :decision_id
+      ORDER BY event_cursor DESC, id DESC LIMIT :limit
+    `).all({ ':decision_id': decisionId, ':limit': limit });
+    return rows.map(row => ({ ...row, event_cursor: Number(row.event_cursor),
+      issue_revision: Number(row.issue_revision) }));
   }
 
   getRoleReviewCheckpoint(roleId) {
