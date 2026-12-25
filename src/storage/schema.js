@@ -2847,9 +2847,7 @@ export const DATABASE_MIGRATIONS = [
         resolution_note TEXT CHECK(resolution_note IS NULL OR length(resolution_note) <= 1000),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(issue_id, episode_started_at),
-        FOREIGN KEY (acknowledged_by_user_id) REFERENCES house_users(id) ON DELETE SET NULL,
-        FOREIGN KEY (resolved_by_user_id) REFERENCES house_users(id) ON DELETE SET NULL
+        UNIQUE(issue_id, episode_started_at)
       );
       CREATE INDEX idx_house_owner_summons_status_recent
         ON house_owner_summons(status, severity, updated_at DESC, id DESC);
