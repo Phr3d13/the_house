@@ -353,3 +353,91 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(unappointedResult.success, false);
   assert.equal(unappointedResult.not_executed, true);
 });
+
+test('Steward review checkpoint is durable, monotonic, and compare-and-swap guarded', async t => {
+  const { server } = await startIsolatedServer(t);
+  const steward = createResident(server, 'Checkpoint Steward');
+  const role = server.storage.createRole({
+    slug: 'house-steward',
+    name: 'House Steward',
+    charter: 'Owns House operational review continuity.',
+    created_by_id: 'house-owner',
+  });
+  server.storage.assignResidentToRole(role.id, steward.id, 'house-owner');
+
+  const initial = server.storage.getRoleReviewCheckpoint(role.id);
+  assert.equal(initial.reviewed_through_cursor, 0);
+  assert.equal(initial.revision, 0);
+
+  const event = {
+    schema_version: 1,
+    event_id: 'steward-review-test:event-1',
+    type: 'house.issue.opened',
+    turn_id: 'health:storage',
+    resident_id: 'house',
+    timestamp: new Date().toISOString(),
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    data: { issue: { issue_id: 'health:storage', revision: 1 } },
+  };
+  const cursor = server.storage.appendHouseRuntimeEvent(event);
+  const advanced = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor,
+    reviewed_through_event_id: event.event_id,
+    expected_revision: 0,
+  });
+  assert.equal(advanced.advanced, true);
+  assert.equal(advanced.revision, 1);
+  assert.equal(advanced.reviewed_through_cursor, cursor);
+
+  const duplicate = server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor,
+    reviewed_through_event_id: event.event_id,
+    expected_revision: 0,
+  });
+  assert.equal(duplicate.already_current, true);
+  assert.equal(duplicate.revision, 1);
+
+  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor + 1,
+    reviewed_through_event_id: 'not-in-journal',
+    expected_revision: 1,
+  }), error => error.code === 'REVIEW_CHECKPOINT_EVENT_MISMATCH');
+
+  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor,
+    reviewed_through_event_id: event.event_id,
+    expected_revision: 0,
+  }), error => error.code === 'REVIEW_CHECKPOINT_CONFLICT');
+
+  const nextEvent = { ...event, event_id: 'steward-review-test:event-2', type: 'house.issue.updated' };
+  const nextCursor = server.storage.appendHouseRuntimeEvent(nextEvent);
+  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: cursor - 1,
+    reviewed_through_event_id: event.event_id,
+    expected_revision: 1,
+  }), error => error.code === 'REVIEW_CHECKPOINT_REGRESSION');
+
+  await server.storage.close();
+  await server.storage.initialize();
+  const restored = server.storage.getRoleReviewCheckpoint(role.id);
+  assert.equal(restored.reviewed_through_cursor, cursor);
+  assert.equal(restored.reviewed_through_event_id, event.event_id);
+  assert.equal(restored.revision, 1);
+
+  const replacement = createResident(server, 'Replacement Steward');
+  server.storage.endRoleAssignment(role.id, 'house-owner', 'handoff');
+  server.storage.assignResidentToRole(role.id, replacement.id, 'house-owner');
+  assert.throws(() => server.storage.advanceRoleReviewCheckpoint(role.id, steward.id, {
+    reviewed_through_cursor: nextCursor,
+    reviewed_through_event_id: nextEvent.event_id,
+    expected_revision: 1,
+  }), error => error.code === 'STEWARD_HOLDER_REQUIRED');
+  const resumed = server.storage.advanceRoleReviewCheckpoint(role.id, replacement.id, {
+    reviewed_through_cursor: nextCursor,
+    reviewed_through_event_id: nextEvent.event_id,
+    expected_revision: 1,
+  });
+  assert.equal(resumed.revision, 2);
+  assert.equal(resumed.reviewed_through_event_id, nextEvent.event_id);
+});
