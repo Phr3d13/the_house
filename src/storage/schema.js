@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.66.0';
+export const SCHEMA_VERSION = '1.67.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3019,6 +3019,46 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_library_metadata_events;
       -- SQLite cannot remove an added column on all supported SQLite builds;
       -- retaining curated_shelf after rollback is safe and backward compatible.
+    `,
+  },
+
+  {
+    version: '1.67.0',
+    transactional: true,
+    up: `
+      -- Reading state is private to its resident. The Librarian has no API
+      -- to inspect these tables; deleting a resident cascades their records.
+      CREATE TABLE house_library_reading_progress (
+        resident_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 1000000000),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(resident_id, item_id),
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES house_library_items(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_library_reading_progress_resident_recent
+        ON house_library_reading_progress(resident_id, updated_at DESC, item_id);
+
+      CREATE TABLE house_library_bookmarks (
+        id TEXT PRIMARY KEY NOT NULL,
+        resident_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 1000000000),
+        label TEXT NOT NULL DEFAULT '' CHECK(length(label) <= 250),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES house_library_items(id) ON DELETE CASCADE,
+        UNIQUE(resident_id, item_id, position, label)
+      );
+      CREATE INDEX idx_house_library_bookmarks_resident_item
+        ON house_library_bookmarks(resident_id, item_id, created_at, id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_library_bookmarks_resident_item;
+      DROP TABLE IF EXISTS house_library_bookmarks;
+      DROP INDEX IF EXISTS idx_house_library_reading_progress_resident_recent;
+      DROP TABLE IF EXISTS house_library_reading_progress;
     `,
   },
 ];
