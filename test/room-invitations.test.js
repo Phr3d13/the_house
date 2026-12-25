@@ -830,14 +830,18 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   const unauthorizedRename = await fetch(conversationUrl, {
     method: 'PATCH', headers: bobHeaders, body: JSON.stringify({ title: 'Not my thread' }),
   });
-  assert.equal(unauthorizedRename.status, 403,
-    'room membership alone does not grant management rights over another participant’s thread');
+  assert.equal(unauthorizedRename.status, 404,
+    'room membership alone does not disclose or grant management rights over another participant’s thread');
 
   const renamed = await fetch(conversationUrl, {
     method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'House announcements' }),
   });
   assert.equal(renamed.status, 200);
-  assert.equal((await renamed.json()).data.title, 'House announcements');
+  assert.equal((await renamed.json()).data.renamed, true);
+  const renamedConversation = await fetch(baseUrl + '/api/v1/conversations/' + main.id, {
+    headers: aliceHeaders,
+  });
+  assert.equal((await renamedConversation.json()).data.title, 'House announcements');
   const invalidRename = await fetch(conversationUrl, {
     method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: '   ' }),
   });
@@ -858,10 +862,15 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   const archivedResponse = await fetch(archiveUrl, { method: 'POST', headers: aliceHeaders });
   assert.equal(archivedResponse.status, 200);
   const archived = (await archivedResponse.json()).data;
-  assert.equal(archived.conversation.is_archived, true);
-  assert.equal(archived.conversation.is_primary, false);
-  assert.equal(archived.primary_conversation_id, breakout.id,
+  assert.equal(archived.archived, true);
+  assert.equal(archived.primary_changed, true,
     'archiving the primary stream promotes the earliest remaining active stream');
+  const archivedConversation = await fetch(baseUrl + '/api/v1/conversations/' + main.id, {
+    headers: aliceHeaders,
+  });
+  const archivedConversationData = (await archivedConversation.json()).data;
+  assert.equal(archivedConversationData.is_archived, true);
+  assert.equal(archivedConversationData.is_primary, false);
 
   const activeStreams = await (await fetch(conversationsUrl, { headers: aliceHeaders })).json();
   assert.deepEqual(activeStreams.data.map(item => item.id), [breakout.id]);
@@ -893,9 +902,14 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   });
   assert.equal(restoredResponse.status, 200);
   const restored = (await restoredResponse.json()).data;
-  assert.equal(restored.is_archived, false);
-  assert.equal(restored.title, 'House announcements');
-  assert.equal(restored.is_primary, false,
+  assert.equal(restored.restored, true);
+  const restoredConversation = await fetch(baseUrl + '/api/v1/conversations/' + main.id, {
+    headers: aliceHeaders,
+  });
+  const restoredConversationData = (await restoredConversation.json()).data;
+  assert.equal(restoredConversationData.is_archived, false);
+  assert.equal(restoredConversationData.title, 'House announcements');
+  assert.equal(restoredConversationData.is_primary, false,
     'restoring a conversation does not steal primary status from an existing active stream');
 
   const events = server.storage.db.prepare(`
