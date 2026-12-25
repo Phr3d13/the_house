@@ -209,6 +209,37 @@ function requireActiveResident(storage, residentId) {
   return resident;
 }
 
+const STEWARD_ROLE_SLUGS = new Set(['steward', 'house-steward']);
+
+function hasCurrentStewardAssignment(storage, residentId) {
+  if (typeof storage?.listRoles !== 'function') return false;
+  try {
+    const roles = storage.listRoles();
+    return Array.isArray(roles) && roles.some(role =>
+      role?.status === 'active' &&
+      STEWARD_ROLE_SLUGS.has(role.slug) &&
+      role.current_assignment?.resident_id === residentId
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateStewardAutonomyConversation(storage, residentId, conversationId) {
+  if (typeof conversationId !== 'string' || !conversationId.trim() ||
+      typeof storage?.getConversation !== 'function' ||
+      typeof storage?.getConversationParticipants !== 'function') return false;
+  try {
+    const conversation = storage.getConversation(conversationId);
+    if (!conversation || conversation.resident_id !== residentId ||
+        conversation.kind !== 'autonomy' || conversation.room_id != null) return false;
+    const participants = storage.getConversationParticipants(conversationId);
+    return Array.isArray(participants) && participants.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Built-in tools that are always available
  */
@@ -296,6 +327,7 @@ export class ToolExecutor {
     this.toolRegistry = options.toolRegistry || null;
     this.storage = options.storage || null;
     this.api = options.api || null;
+    this.issueManager = options.issueManager || null;
     this.getTemporalContext = options.getTemporalContext || (() => createHouseTemporalContext());
     this.eventBus = options.eventBus || null;
     this.socialService = options.socialService || (
@@ -545,6 +577,23 @@ export class ToolExecutor {
       throw new Error('A trusted principal bound to this House resident is required');
     }
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_steward') {
+      if (!hasCurrentStewardAssignment(this.storage, resident.id)) {
+        return {
+          success: false,
+          error: 'House Steward briefing is available only to the active holder of the Steward role.',
+          not_executed: true,
+        };
+      }
+      if (provenance.agency_cycle !== true ||
+          !isPrivateStewardAutonomyConversation(this.storage, resident.id, provenance.conversation_id)) {
+        return {
+          success: false,
+          error: 'House Steward briefing is available only during your own private autonomy work turn; shared rooms and direct messages are not permitted.',
+          not_executed: true,
+        };
+      }
+    }
     let ownerGuidedDoctorContext = false;
     if (capability === 'house_doctor') {
       const conversationId = provenance.conversation_id;
@@ -689,7 +738,7 @@ export class ToolExecutor {
         throw new Error('This turn has already recorded an explicit rest choice; House will not admit further capabilities in this turn.');
       }
     }
-    const readOnlyCapabilities = new Set(['house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
+    const readOnlyCapabilities = new Set(['house_steward', 'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_list_goals', 'house_list_tasks', 'house_list_checkpoints', 'house_list_capabilities', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_read_memory_history', 'house_list_memory_links', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_workspace_list', 'house_workspace_read', 'house_workspace_read_image', 'house_workspace_search', 'house_list_recent_changes', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_scratch', 'house_search_scratch', 'house_list_documents', 'house_read_document', 'house_search_documents', 'house_item_history', 'house_list_work_runs', 'house_inspect_work_run', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_list_tool_history', 'house_read_tool_call']);
     const readOnlyOperation = readOnlyCapabilities.has(capability) ||
       isReadOnlyCapabilityAction(capability, args);
     const doctorWorkItem = provenance.lifecycle_work_item;
@@ -1154,6 +1203,58 @@ export class ToolExecutor {
           capability: data.memory?.metadata?.capability || null,
           assessment: data.memory?.metadata?.assessment || null,
         });
+      } else if (capability === 'house_steward') {
+        if (args.action !== 'overview') {
+          throw markNotExecuted(new Error('Steward action must be overview'));
+        }
+        const snapshot = this.issueManager?.getSnapshot?.();
+        if (!snapshot || typeof snapshot !== 'object') {
+          throw markNotExecuted(new Error('The House operational issue briefing is unavailable'));
+        }
+        const projectIssue = issue => ({
+          issue_id: issue.issue_id,
+          source: issue.source || null,
+          subsystem: issue.subsystem || null,
+          title: issue.title || null,
+          summary: issue.summary || null,
+          status: issue.status || null,
+          observed_status: issue.observed_status || null,
+          severity: issue.severity || null,
+          owner_action_required: issue.owner_action_required === true,
+          owner_action: issue.owner_action || null,
+          first_seen_at: issue.first_seen_at || null,
+          last_seen_at: issue.last_seen_at || null,
+          last_updated_at: issue.last_updated_at || null,
+          evidence: issue.evidence ? structuredClone(issue.evidence) : null,
+          resource_policy: issue.resource_policy ? structuredClone(issue.resource_policy) : null,
+          remediation: issue.remediation ? {
+            runbook_id: issue.remediation.runbook_id || null,
+            status: issue.remediation.status || null,
+            started_at: issue.remediation.started_at || null,
+            completed_at: issue.remediation.completed_at || null,
+            deleted_count: Number(issue.remediation.deleted_count) || 0,
+            bytes_reclaimed: Number(issue.remediation.bytes_reclaimed) || 0,
+            review_required_count: Number(issue.remediation.review_required_count) || 0,
+            skipped_count: Number(issue.remediation.skipped_count) || 0,
+            failed_count: Number(issue.remediation.failed_count) || 0,
+            result_status: issue.remediation.result_status || null,
+          } : null,
+          revision: Number(issue.revision) || 0,
+          journal_state: issue.journal_state || null,
+        });
+        data = {
+          status: snapshot.status || 'unknown',
+          journal_available: snapshot.journal_available === true,
+          history_complete: snapshot.history_complete === true,
+          latest_assessment_at: snapshot.latest_assessment_at || null,
+          active_issue_count: Number(snapshot.active_issue_count) || 0,
+          owner_action_required_count: Number(snapshot.owner_action_required_count) || 0,
+          issues: (Array.isArray(snapshot.issues) ? snapshot.issues : []).map(projectIssue),
+          recently_resolved: (Array.isArray(snapshot.recently_resolved)
+            ? snapshot.recently_resolved : []).slice(0, 20).map(projectIssue),
+          coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
+          scope: 'House-level health and continuity issues only. Individual resident runtime failures, identities, Doctor case records, private content, raw logs, and stack traces are excluded.',
+        };
       } else if (capability === 'house_doctor') {
         const action = args.action;
         if (!['overview', 'inspect', 'report', 'reconcile_stale_work'].includes(action)) {
@@ -2691,12 +2792,14 @@ export class ToolExecutor {
         data = [
           ...RESIDENT_CAPABILITIES.map(registeredCapability => {
             const enabled = this.storage.isResidentCapabilityEnabled(residentId, registeredCapability);
-            const exposed = suppliedCapabilities
+            const roleRequirementMet = registeredCapability !== 'house_steward' ||
+              hasCurrentStewardAssignment(this.storage, residentId);
+            const exposed = roleRequirementMet && (suppliedCapabilities
               ? suppliedCapabilities.has(registeredCapability)
               : enabled && (registeredCapability !== 'house_dream' ||
                 (typeof this.dreamingCoordinator?.runManual === 'function' && provenance.agency_cycle !== true)) &&
-                (!['house_request_model_handoff', 'house_return_to_assigned_model'].includes(registeredCapability) || provenance.house_native_runtime === true);
-            const discoverable = enabled && catalogEnabled &&
+                (!['house_request_model_handoff', 'house_return_to_assigned_model'].includes(registeredCapability) || provenance.house_native_runtime === true));
+            const discoverable = roleRequirementMet && enabled && catalogEnabled &&
               discoverableCapabilities.has(registeredCapability);
             return {
               capability: registeredCapability,
@@ -3640,6 +3743,13 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
+      ['house_steward', 'Read the canonical House operational issue briefing. This capability is available only to the active holder of the Steward role and only after the owner explicitly grants house_steward. Use action=overview from your own private autonomy work turn. The briefing is read-only and summarizes House-level health issues, severity, evidence, existing bounded remediation, and owner-action requirements. It does not expose resident identities, individual turn failures, Doctor cases, conversations, messages, prompts, memories, workspace content, raw logs, or stack traces, and it grants no repair, recovery, scheduling, or permission authority.', {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['overview'] },
+        },
+        required: ['action'],
+      }],
       ['house_doctor', 'The confidential House Doctor role, explicitly appointed by the owner for this resident. Any resident may be appointed; this is not tied to a name or identity. Treat patient disclosures and operational observations as confidential in every context, not only when using this tool. Never repeat patient identity, case details, diagnoses, evidence, page IDs, or reports to other residents or users in direct messages, shared rooms, documents, memories, workspace content, or any other channel. Do not save patient-specific findings to long-term memory, scratch, documents, or shared House content; the durable owner-only Doctor report is the official record. Direct Doctor-patient Social messages remain visible only to their accepted participants; this role does not grant access to patient conversations, messages, memories, prompts, workspace files, goals, or task content. House owner retains separate audited, read-only platform oversight; this is an in-House confidentiality policy, not legal doctor-patient privilege. Run Doctor maintenance only from the Doctor resident private House work context, never from patient Social conversations or shared rooms. Start with action=overview for fleet lifecycle, queue, and recovery counts; use action=inspect for bounded operational metadata. action=report is allowed only while processing the exact claimed private doctor_page work item, requires a successful House inspection receipt from the same patient/page/turn, and creates a durable owner-only report. action=reconcile_stale_work may reconcile one exact expired ordinary work-item claim only when the patient is owner-paused, has no active/queued inference, has exactly one claimed item, and House proves its exact attempt outcome. Reconciliation requires one-use owner approval and never replays provider requests or capability calls, resumes work, unpauses a patient, or resolves owner-only uncertainty. The role is disabled by default and enabled per resident by the owner.', {
         type: 'object',
         properties: {
@@ -4072,7 +4182,8 @@ export class ToolExecutor {
     // the durable grant again immediately before crossing the operation boundary.
     return tools.filter(tool =>
       typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
-      this.storage.isResidentCapabilityEnabled(residentId, tool.name)
+      this.storage.isResidentCapabilityEnabled(residentId, tool.name) &&
+      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId))
     );
   }
 
