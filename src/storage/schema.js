@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.58.0';
+export const SCHEMA_VERSION = '1.59.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2499,13 +2499,43 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_conversation_participants DROP COLUMN invited_by_resident_id;
     `,
   },
+
+  {
+    version: '1.59.0',
+    transactional: true,
+    up: `
+      -- The Steward's review position belongs to the continuing role, not
+      -- its current holder. The cursor references the canonical House event
+      -- journal; no parallel incident/event ledger is introduced.
+      CREATE TABLE house_role_review_checkpoints (
+        role_id TEXT PRIMARY KEY NOT NULL,
+        reviewed_through_cursor INTEGER NOT NULL DEFAULT 0 CHECK(reviewed_through_cursor >= 0),
+        reviewed_through_event_id TEXT,
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+        updated_by_resident_id TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(
+          (reviewed_through_cursor = 0 AND reviewed_through_event_id IS NULL) OR
+          (reviewed_through_cursor > 0 AND reviewed_through_event_id IS NOT NULL)
+        ),
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE CASCADE,
+        FOREIGN KEY (updated_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_role_review_checkpoint_updated
+        ON house_role_review_checkpoints(updated_at DESC, role_id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_role_review_checkpoint_updated;
+      DROP TABLE IF EXISTS house_role_review_checkpoints;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.58.0',
+      version: '1.59.0',
     },
   },
 ];
