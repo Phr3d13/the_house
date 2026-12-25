@@ -44,7 +44,7 @@ function safeTitle(relativePath) {
     .slice(0, 500) || 'Untitled';
 }
 
-async function fingerprintFile(absolutePath, rootPath, expectedStat) {
+async function fingerprintFile(absolutePath, rootPath, expectedStat, maxFileBytes = MAX_FILE_BYTES) {
   const resolved = await fs.realpath(absolutePath);
   if (!isWithin(rootPath, resolved)) {
     throw Object.assign(new Error('A Library source file resolved outside the selected root'), {
@@ -70,7 +70,7 @@ async function fingerprintFile(absolutePath, rootPath, expectedStat) {
     const stream = handle.createReadStream({ autoClose: false });
     for await (const chunk of stream) {
       bytes += chunk.length;
-      if (bytes > MAX_FILE_BYTES) {
+      if (bytes > maxFileBytes) {
         throw Object.assign(new Error('A Library source file exceeds the scan size limit'), {
           code: 'LIBRARY_FILE_TOO_LARGE',
         });
@@ -350,7 +350,7 @@ export class LibraryService {
         }
 
         try {
-          const fingerprint = await fingerprintFile(absolutePath, rootRealPath, stat);
+          const fingerprint = await fingerprintFile(absolutePath, rootRealPath, stat, this.maxFileBytes);
           items.push({
             source_relative_path: relativePath,
             source_fingerprint: fingerprint.fingerprint,
