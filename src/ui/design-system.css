@@ -577,6 +577,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 .owner-admin-tab:hover,
 .owner-admin-tab:focus-visible {
     color: var(--house-text);
+    background: var(--house-assistant-message);
     background: color-mix(in srgb, var(--house-surface) 78%, var(--house-primary) 22%);
 }
 .owner-admin-tab.is-active {
@@ -603,6 +604,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
     padding: 14px;
     border: 1px solid var(--house-border);
     border-radius: 11px;
+    background: var(--house-surface);
     background: color-mix(in srgb, var(--house-surface) 88%, var(--house-bg) 12%);
 }
 .owner-admin-section h3 {
@@ -672,6 +674,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 }
 .owner-admin-badge[data-state="attention"] {
     border-color: var(--house-accent);
+    background: var(--house-assistant-message);
     background: color-mix(in srgb, var(--house-accent) 16%, var(--house-surface));
 }
 .owner-admin-badge[data-state="good"] {
@@ -686,6 +689,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
     margin-left: 5px;
     padding: 1px 6px;
     border-color: var(--house-accent);
+    background: var(--house-assistant-message);
     background: color-mix(in srgb, var(--house-accent) 18%, var(--house-surface));
 }
 .owner-admin-text-button {
