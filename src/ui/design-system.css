@@ -498,3 +498,404 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
                 font-size: .64rem;
             }
         }
+
+
+/* Owner stewardship and role administration */
+.owner-admin-modal-content {
+    display: block;
+    width: 100%;
+    max-width: none;
+    padding: clamp(14px, 2vw, 24px);
+    border: 1px solid var(--house-border);
+    border-radius: 14px;
+    background: var(--house-surface);
+}
+.owner-admin-page {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    color: var(--house-text);
+}
+.owner-admin-page-header,
+.owner-admin-section-heading,
+.owner-admin-request-top,
+.owner-admin-role-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+.owner-admin-page-header {
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--house-border);
+}
+.owner-admin-page-header h2 {
+    margin: 2px 0 4px;
+    font-size: clamp(1.25rem, 2vw, 1.65rem);
+}
+.owner-admin-eyebrow {
+    margin: 0;
+    color: var(--house-muted);
+    font-size: .76rem;
+    font-weight: 700;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+.owner-admin-intro,
+.owner-admin-muted {
+    margin: 0;
+    color: var(--house-muted);
+    font-size: .88rem;
+    line-height: 1.5;
+}
+.owner-admin-header-actions,
+.owner-admin-card-actions,
+.owner-admin-role-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.owner-admin-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border-bottom: 1px solid var(--house-border);
+}
+.owner-admin-tab {
+    min-height: 40px;
+    padding: 8px 13px;
+    border: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: var(--house-muted);
+    cursor: pointer;
+    font: inherit;
+}
+.owner-admin-tab:hover,
+.owner-admin-tab:focus-visible {
+    color: var(--house-text);
+    background: color-mix(in srgb, var(--house-surface) 78%, var(--house-primary) 22%);
+}
+.owner-admin-tab.is-active {
+    color: var(--house-text);
+    border-bottom-color: var(--house-primary);
+    background: var(--house-assistant-message);
+}
+.owner-admin-page-status {
+    min-height: 1.2em;
+    margin: -6px 0 0;
+    color: var(--house-muted);
+    font-size: .82rem;
+}
+.owner-admin-page-status[data-state="error"] {
+    color: var(--house-accent);
+}
+.owner-admin-page-body,
+.owner-admin-section {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+.owner-admin-section {
+    padding: 14px;
+    border: 1px solid var(--house-border);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--house-surface) 88%, var(--house-bg) 12%);
+}
+.owner-admin-section h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+.owner-admin-section-heading {
+    align-items: center;
+}
+.owner-admin-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 9px;
+}
+.owner-admin-metric {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--house-border);
+    border-radius: 9px;
+    background: var(--house-surface);
+}
+.owner-admin-metric-label {
+    color: var(--house-muted);
+    font-size: .78rem;
+    line-height: 1.35;
+}
+.owner-admin-metric-value {
+    font-size: clamp(1.1rem, 2vw, 1.45rem);
+    overflow-wrap: anywhere;
+}
+.owner-admin-summary-card,
+.owner-admin-request-card,
+.owner-admin-role-card,
+.owner-admin-activity-row {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid var(--house-border);
+    border-radius: 10px;
+    background: var(--house-surface);
+}
+.owner-admin-summary-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.owner-admin-badge,
+.owner-admin-count {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 23px;
+    padding: 2px 8px;
+    border: 1px solid var(--house-border);
+    border-radius: 999px;
+    background: var(--house-assistant-message);
+    color: var(--house-text);
+    font-size: .72rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+.owner-admin-badge[data-state="attention"] {
+    border-color: var(--house-accent);
+    background: color-mix(in srgb, var(--house-accent) 16%, var(--house-surface));
+}
+.owner-admin-badge[data-state="good"] {
+    border-color: var(--house-primary);
+}
+.owner-admin-badge[data-state="muted"] {
+    color: var(--house-muted);
+}
+.owner-admin-count {
+    min-width: 22px;
+    min-height: 22px;
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-color: var(--house-accent);
+    background: color-mix(in srgb, var(--house-accent) 18%, var(--house-surface));
+}
+.owner-admin-text-button {
+    border: 0;
+    background: transparent;
+    color: var(--house-link);
+    cursor: pointer;
+    font: inherit;
+    font-size: .84rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.owner-admin-empty-state {
+    display: grid;
+    gap: 5px;
+    padding: 16px;
+    border: 1px dashed var(--house-border);
+    border-radius: 9px;
+    background: var(--house-surface);
+}
+.owner-admin-empty-state h3 {
+    margin: 0;
+    font-size: .98rem;
+}
+.owner-admin-empty-state p {
+    margin: 0;
+    color: var(--house-muted);
+    font-size: .86rem;
+    line-height: 1.5;
+}
+.owner-admin-request-card[data-status="open"] {
+    border-left: 3px solid var(--house-accent);
+}
+.owner-admin-request-top {
+    align-items: center;
+}
+.owner-admin-request-top h4 {
+    min-width: 0;
+    margin: 0;
+    font-size: .98rem;
+    overflow-wrap: anywhere;
+}
+.owner-admin-request-meta,
+.owner-admin-timestamp {
+    margin: -4px 0 0;
+    color: var(--house-muted);
+    font-size: .76rem;
+}
+.owner-admin-request-summary,
+.owner-admin-decision-needed p,
+.owner-admin-safe-state p {
+    margin: 0;
+    font-size: .88rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.owner-admin-decision-needed,
+.owner-admin-safe-state {
+    display: grid;
+    gap: 5px;
+    padding: 10px 11px;
+    border-radius: 8px;
+    background: var(--house-assistant-message);
+}
+.owner-admin-decision-needed {
+    border-left: 3px solid var(--house-primary);
+}
+.owner-admin-safe-state {
+    border-left: 3px solid var(--house-border);
+}
+.owner-admin-decision-needed strong,
+.owner-admin-safe-state strong {
+    font-size: .8rem;
+}
+.owner-admin-filter-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    color: var(--house-muted);
+    font-size: .84rem;
+}
+.owner-admin-filter-toolbar select {
+    width: auto;
+    min-width: 170px;
+}
+.owner-admin-resolve-form,
+.owner-admin-appoint-form {
+    display: grid;
+    gap: 9px;
+    padding-top: 10px;
+    border-top: 1px solid var(--house-border);
+}
+.owner-admin-resolve-form label,
+.owner-admin-appoint-form label {
+    display: grid;
+    gap: 6px;
+    color: var(--house-muted);
+    font-size: .82rem;
+}
+.owner-admin-request-history summary,
+.owner-admin-role-charter summary {
+    color: var(--house-link);
+    cursor: pointer;
+    font-size: .82rem;
+}
+.owner-admin-history-content,
+.owner-admin-assignment-history {
+    display: grid;
+    gap: 9px;
+    padding-top: 10px;
+}
+.owner-admin-history-row,
+.owner-admin-assignment-row {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 10px;
+    align-items: center;
+    padding: 8px 0;
+    border-top: 1px solid var(--house-border);
+    font-size: .8rem;
+}
+.owner-admin-history-row p,
+.owner-admin-assignment-row p {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+.owner-admin-activity-list,
+.owner-admin-role-grid {
+    display: grid;
+    gap: 10px;
+}
+.owner-admin-activity-row p {
+    margin: 0;
+    font-size: .86rem;
+    line-height: 1.45;
+}
+.owner-admin-role-card h3 {
+    margin: 0 0 3px;
+    font-size: 1rem;
+}
+.owner-admin-role-card-heading > div {
+    min-width: 0;
+}
+.owner-admin-role-card-heading .owner-admin-muted {
+    font-size: .8rem;
+}
+.owner-admin-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+.owner-admin-detail-row {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    padding: 9px;
+    border-radius: 8px;
+    background: var(--house-assistant-message);
+}
+.owner-admin-detail-label {
+    color: var(--house-muted);
+    font-size: .72rem;
+}
+.owner-admin-detail-value {
+    font-size: .82rem;
+    overflow-wrap: anywhere;
+}
+.owner-admin-role-charter {
+    padding-top: 8px;
+    border-top: 1px solid var(--house-border);
+}
+.owner-admin-role-charter > p {
+    margin: 9px 0 0;
+    font-size: .84rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+.owner-admin-assignment-history h4 {
+    margin: 0;
+    font-size: .84rem;
+}
+.owner-admin-assignment-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+@media (max-width: 760px) {
+    .owner-admin-metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 520px) {
+    .owner-admin-modal-content {
+        padding: 12px;
+    }
+    .owner-admin-detail-grid {
+        grid-template-columns: 1fr;
+    }
+    .owner-admin-request-top,
+    .owner-admin-role-card-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .owner-admin-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .owner-admin-tab {
+        padding-inline: 6px;
+        font-size: .82rem;
+    }
+}
