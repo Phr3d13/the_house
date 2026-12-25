@@ -4128,8 +4128,9 @@ export class HouseServer {
         const createInviteMatch = path.match(/^conversations\/([^/]+)\/invitations$/);
         if (createInviteMatch && method === 'POST' &&
             (principal?.kind === 'user' || principal?.kind === 'owner')) {
+          const residentInvitation = principal.kind === 'user' && typeof body?.resident_id === 'string';
           const result = principal.kind === 'user'
-            ? typeof body?.resident_id === 'string'
+            ? residentInvitation
               ? this.api.inviteResidentToConversation(
                 principal.subjectId, createInviteMatch[1], body.resident_id,
               )
@@ -4138,8 +4139,9 @@ export class HouseServer {
               )
             : this.api.inviteOwnerToConversation(createInviteMatch[1], body?.user_id);
           const statusCode = result.success ? 201
-            : ['CONVERSATION_NOT_FOUND'].includes(result.code) ? 404
-              : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403 : 400;
+            : !residentInvitation ? 403
+              : result.code === 'CONVERSATION_NOT_FOUND' ? 404
+                : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403 : 400;
           return { statusCode, body: result };
         }
       }
