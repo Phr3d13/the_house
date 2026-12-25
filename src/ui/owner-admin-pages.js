@@ -750,15 +750,26 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const revision = ++roleLoadRevision;
         rolesLoading = true;
         try {
-            const [roles, residentsResult] = await Promise.all([
+            const [roles, firstResidentPage] = await Promise.all([
                 api("/roles?include_retired=true"),
                 api("/residents?page=1&perPage=200"),
             ]);
             if (revision !== roleLoadRevision || !isOwner()) return;
             roleRecords = Array.isArray(roles) ? roles : [];
-            const residentList = Array.isArray(residentsResult?.data)
-                ? residentsResult.data
-                : (Array.isArray(residentsResult) ? residentsResult : []);
+            const firstPageResidents = Array.isArray(firstResidentPage?.data)
+                ? firstResidentPage.data
+                : (Array.isArray(firstResidentPage) ? firstResidentPage : []);
+            const totalResidentPages = Math.max(1, Number(firstResidentPage?.pagination?.total_pages) || 1);
+            const additionalPages = await Promise.all(
+                Array.from({ length: totalResidentPages - 1 }, (_, index) =>
+                    api("/residents?page=" + (index + 2) + "&perPage=200")
+                )
+            );
+            const residentList = [...firstPageResidents];
+            for (const page of additionalPages) {
+                const pageResidents = Array.isArray(page?.data) ? page.data : (Array.isArray(page) ? page : []);
+                residentList.push(...pageResidents);
+            }
             activeResidents = residentList.filter(resident =>
                 resident && resident.id && (!resident.status || resident.status === "active")
             );
@@ -780,7 +791,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     function openRoles() {
         if (!isOwner()) return;
         rolesRoot.classList.remove("hidden");
-        renderRoles();
+        rolesHost.replaceChildren(emptyState(
+            "Loading roles and appointments…",
+            "House is retrieving role holders, capability grants, office references, and appointment history."
+        ));
         void loadRoles();
     }
 
