@@ -1742,7 +1742,7 @@ export class DatabaseStorage {
         participant.joined_after_sequence !== undefined) {
       afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
     } else {
-      let joinedAt = participant?.joined_at || null;
+      let joinedAt = participant?.joined_at || conversation.created_at;
       if (!participant) {
         const assignment = this.db.prepare(`
           SELECT assignment.assigned_at
