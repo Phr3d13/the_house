@@ -84,6 +84,41 @@ export function classifyDurableHouseMutationOutcome(storage, turn, call) {
 
   const args = readRecord(call.arguments);
 
+  if (call.capability === 'house_steward' && args.action === 'complete_review') {
+    if (typeof args.role_id !== 'string' || !args.role_id.trim() ||
+        !Array.isArray(args.reviewed_event_ids) ||
+        !Number.isSafeInteger(args.reviewed_through_cursor) ||
+        !Number.isSafeInteger(args.expected_revision) ||
+        typeof storage.getRole !== 'function' ||
+        typeof storage.getRoleReviewCheckpoint !== 'function') {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    let checkpoint;
+    try {
+      const role = storage.getRole(args.role_id);
+      if (!role || !['steward', 'house-steward'].includes(role.slug)) {
+        return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+      }
+      checkpoint = storage.getRoleReviewCheckpoint(role.id);
+    } catch {
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+    }
+    if (checkpoint.reviewed_through_cursor === args.reviewed_through_cursor &&
+        checkpoint.reviewed_through_event_id ===
+          (args.reviewed_through_event_id ?? null)) {
+      // The transactional checkpoint itself proves that this exact batch (or
+      // an equivalent earlier acknowledgement) committed.
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.COMPLETED;
+    }
+    if (checkpoint.revision === args.expected_revision &&
+        checkpoint.reviewed_through_cursor < args.reviewed_through_cursor) {
+      // The exact precondition remains intact, so the atomic checkpoint write
+      // did not commit. No replay or owner review is needed.
+      return RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED;
+    }
+    return RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN;
+  }
+
   if (call.capability === 'house_manage_intention') {
     if (!['create', 'update', 'complete', 'abandon'].includes(args.action)) return null;
     const lifecycle = getResidentLifecycle(storage, turn.resident_id);

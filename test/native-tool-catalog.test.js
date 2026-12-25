@@ -12,7 +12,8 @@ import {
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
-import { getCapabilityExecutionPolicy } from '../src/tool/idempotency.js';
+import { getCapabilityExecutionPolicy, isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
+import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
 import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
 
 test('House advertises one compact catalog tool and validates focused search', () => {
@@ -282,10 +283,32 @@ test('Steward briefing is discoverable only with an active appointment and expli
   const definition = executor.getNativeToolDefinitions(residentId, ['house_steward'])
     .find(item => item.function.name === 'house_steward');
   assert.ok(definition);
-  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview']);
-  assert.match(definition.function.description, /read-only/);
+  assert.deepEqual(definition.function.parameters.properties.action.enum, ['overview', 'complete_review']);
+  assert.equal(definition.function.parameters.properties.reviewed_event_ids.maxItems, 100);
   assert.match(definition.function.description, /private autonomy work turn/);
-  assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'read_only');
+  assert.match(definition.function.description, /complete_review/);
+  assert.match(definition.function.description, /no repair, recovery, scheduling, or permission authority/);
+  assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'house_mutation');
+  assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'overview' }), true);
+  assert.equal(isReadOnlyCapabilityAction('house_steward', { action: 'complete_review' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_steward', { action: 'overview' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_steward', { action: 'complete_review' }), true);
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_steward',
+    arguments: { action: 'overview' },
+    status: 'failed',
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.SAFE_TO_REPEAT);
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_steward',
+    arguments: { action: 'complete_review' },
+    status: 'failed',
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.UNKNOWN);
+  assert.equal(classifyCapabilityRecoveryAttempt({
+    capability: 'house_steward',
+    arguments: { action: 'complete_review' },
+    status: 'failed',
+    result: { not_executed: true },
+  }), RECOVERY_ATTEMPT_CLASSIFICATIONS.NOT_EXECUTED);
   assert.equal(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_steward'), true);
   appointed = false;
   assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
