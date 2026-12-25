@@ -74,7 +74,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
       'house_datetime', 'house_system_info', 'house_system_resources', 'house_model_inventory',
       'house_model_store_triage', 'house_process_snapshot', 'house_request_model_residency',
       'house_request_model_handoff', 'house_return_to_assigned_model', 'house_list_capabilities',
-      'house_doctor', 'house_list_recovery_operations', 'house_inspect_recovery_operation',
+      'house_doctor', 'house_steward', 'house_list_recovery_operations', 'house_inspect_recovery_operation',
       'house_resolve_recovery_operation', 'house_resolve_provider_outcome', 'house_propose_tool',
     ]),
   }),
