@@ -5368,7 +5368,7 @@ export class HouseAPI {
 
   // ==================== Owner-supplied House Library API ====================
 
-  getLibrary(principal, query = {}) {
+  async getLibrary(principal, query = {}) {
     const timestamp = new Date().toISOString();
     if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
       return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to manage the Library', timestamp };
@@ -5379,10 +5379,13 @@ export class HouseAPI {
     try {
       return {
         success: true,
-        data: this.libraryService.getOverview({
-          limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
-          offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
-        }),
+        data: {
+          ...this.libraryService.getOverview({
+            limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100),
+            offset: Math.max(Number.parseInt(query.offset, 10) || 0, 0),
+          }),
+          converter: await this.libraryService.getConversionToolStatus(),
+        },
         timestamp,
       };
     } catch (error) {
@@ -5431,6 +5434,31 @@ export class HouseAPI {
       };
     } catch (error) {
       return { success: false, code: error.code || 'LIBRARY_SCAN_FAILED', error: error.message, timestamp };
+    }
+  }
+
+
+  async convertLibraryItem(itemId, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to convert a Library book', timestamp };
+    }
+    if (!this.libraryService) {
+      return { success: false, code: 'LIBRARY_UNAVAILABLE', error: 'The House Library service is unavailable', timestamp };
+    }
+    try {
+      return {
+        success: true,
+        data: await this.libraryService.convertMobiItem(itemId),
+        timestamp,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        code: error.code || 'LIBRARY_CONVERSION_FAILED',
+        error: error.message,
+        timestamp,
+      };
     }
   }
 
