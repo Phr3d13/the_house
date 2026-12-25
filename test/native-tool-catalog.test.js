@@ -317,15 +317,13 @@ test('Librarian tools execute only from the appointed role private office', asyn
     isResidentAuthorizedForConversation: () => true,
     addAgencyActivity: () => ({}),
   };
-  const executor = new ToolExecutor({
-    storage,
-    libraryService: {
-      getLibrarianOverview: () => {
-        overviewCalls += 1;
-        return { configured: true };
-      },
+  const executor = new ToolExecutor({ storage });
+  executor.libraryService = {
+    getLibrarianOverview: () => {
+      overviewCalls += 1;
+      return { configured: true };
     },
-  });
+  };
   const blocked = await executor.executeResidentCapability(
     residentId,
     'house_librarian',
