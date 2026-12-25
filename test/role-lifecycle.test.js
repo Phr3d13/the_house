@@ -331,6 +331,8 @@ test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and r
   assert.equal(migration.transactional, true);
   assert.match(migration.up, /CREATE TABLE house_role_steward_doctor_consultations/);
   assert.match(migration.up, /UNIQUE\(decision_id\)/);
+  assert.match(migration.up, /FOREIGN KEY \(decision_id, steward_role_id\)/);
+  assert.match(migration.up, /FOREIGN KEY \(consultation_id, doctor_role_id\)/);
   assert.match(migration.up, /UNIQUE\(steward_role_id, originating_turn_id, originating_call_id\)/);
   assert.match(migration.up, /CREATE TABLE house_role_doctor_consultation_responses/);
   assert.match(migration.up, /UNIQUE\(consultation_id\)/);
