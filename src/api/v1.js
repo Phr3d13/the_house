@@ -6050,11 +6050,11 @@ export class HouseAPI {
         });
       }
 
-      // The storage transaction has already committed the exact invitation
-      // event payloads to the House journal. Publish those immutable payloads;
-      // a retry republishes the same event ID and bytes without changing its
-      // timestamp or attribution.
-      for (const event of result.events || []) {
+      // Keep the internal House journal payload out of the resident-facing
+      // tool result. The storage transaction has committed these exact event
+      // payloads; retries reuse the same immutable event IDs and bytes.
+      const { events = [], ...responseData } = result;
+      for (const event of events) {
         if (typeof this.eventBus?.publish !== 'function') continue;
         try {
           const publication = this.eventBus.publish(event);
@@ -6082,7 +6082,7 @@ export class HouseAPI {
 
       return ApiResponseSchema.parse({
         success: true,
-        data: result,
+        data: responseData,
         timestamp,
       });
     } catch (error) {
