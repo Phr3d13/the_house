@@ -4129,11 +4129,18 @@ export class HouseServer {
         if (createInviteMatch && method === 'POST' &&
             (principal?.kind === 'user' || principal?.kind === 'owner')) {
           const result = principal.kind === 'user'
-            ? this.api.inviteUserToConversation(
-              principal.subjectId, createInviteMatch[1], body?.user_id,
-            )
+            ? typeof body?.resident_id === 'string'
+              ? this.api.inviteResidentToConversation(
+                principal.subjectId, createInviteMatch[1], body.resident_id,
+              )
+              : this.api.inviteUserToConversation(
+                principal.subjectId, createInviteMatch[1], body?.user_id,
+              )
             : this.api.inviteOwnerToConversation(createInviteMatch[1], body?.user_id);
-          return { statusCode: result.success ? 201 : 403, body: result };
+          const statusCode = result.success ? 201
+            : ['CONVERSATION_NOT_FOUND'].includes(result.code) ? 404
+              : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403 : 400;
+          return { statusCode, body: result };
         }
       }
 
