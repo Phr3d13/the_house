@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.54.0';
+export const SCHEMA_VERSION = '1.55.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -2331,13 +2331,52 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE conversations DROP COLUMN is_primary;
     `,
   },
+  {
+    version: '1.55.0',
+    transactional: true,
+    up: `
+      ALTER TABLE conversations ADD COLUMN title TEXT
+        CHECK(title IS NULL OR length(trim(title)) BETWEEN 1 AND 100);
+      ALTER TABLE conversations ADD COLUMN archived_at TEXT;
+      ALTER TABLE conversations ADD COLUMN archived_by_kind TEXT
+        CHECK(archived_by_kind IS NULL OR archived_by_kind IN ('owner','user','resident'));
+      ALTER TABLE conversations ADD COLUMN archived_by_id TEXT;
+
+      CREATE TABLE house_room_conversation_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK(event_type IN ('renamed','archived','restored')),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('owner','user','resident')),
+        actor_id TEXT NOT NULL,
+        previous_title TEXT,
+        title TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_room_conversation_events_room
+        ON house_room_conversation_events(room_id, created_at, id);
+      CREATE INDEX idx_room_conversation_events_conversation
+        ON house_room_conversation_events(conversation_id, created_at, id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_room_conversation_events_conversation;
+      DROP INDEX IF EXISTS idx_room_conversation_events_room;
+      DROP TABLE IF EXISTS house_room_conversation_events;
+      ALTER TABLE conversations DROP COLUMN archived_by_id;
+      ALTER TABLE conversations DROP COLUMN archived_by_kind;
+      ALTER TABLE conversations DROP COLUMN archived_at;
+      ALTER TABLE conversations DROP COLUMN title;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.54.0',
+      version: '1.55.0',
     },
   },
 ];
