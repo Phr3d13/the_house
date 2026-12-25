@@ -2958,6 +2958,30 @@ export class ToolExecutor {
           if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
           throw error;
         }
+      } else if (capability === 'house_room_conversations') {
+        const actions = new Set(['list_invitations', 'accept_invitation', 'decline_invitation']);
+        if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
+        if (args.action === 'list_invitations') {
+          data = this.storage.listPendingRoomConversationInvitations(residentId, {
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+          });
+        } else {
+          if (typeof args.invitation_id !== 'string' || !args.invitation_id.trim()) {
+            throw markNotExecuted(new Error('A specific invitation_id from your pending invitation list is required'));
+          }
+          beginEffect();
+          try {
+            data = this.storage.respondToRoomConversationInvitation(
+              args.invitation_id, residentId,
+              args.action === 'accept_invitation' ? 'accept' : 'decline',
+            );
+            if (!data) throw markNotExecuted(new Error('That room conversation invitation is no longer pending or available to you'));
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
+        }
       } else if (capability === 'house_social_profile') {
         if (!this.socialService) throw new Error('House social service is unavailable');
         const actor = { kind: 'resident', id: residentId };
@@ -3793,6 +3817,14 @@ export class ToolExecutor {
           direction: { type: 'string', enum: ['incoming', 'outgoing'] },
           status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
           request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_room_conversations', 'Review invitations to join room conversations and make your own participation decision. Start with list_invitations to inspect only invitations addressed to you; this returns conversation and room display metadata but no transcript, private resident context, or summary. Use accept_invitation or decline_invitation with the exact invitation_id you reviewed. Accepting grants participation in that one room conversation only; it does not grant access to other room conversations, resident-private data, or work. Leaving an invitation pending is also a valid choice. The owner must explicitly enable this capability.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['list_invitations', 'accept_invitation', 'decline_invitation'] },
+          invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
