@@ -784,3 +784,155 @@ test('a room contains independent conversations and each actor discovers only ac
     body: JSON.stringify({ conversation_id: main.id }),
   })).status, 404, 'owner governance cannot administer private-room conversation selection');
 });
+
+
+test('room conversation lifecycle supports rename, archive, safe restore, and primary promotion', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-lifecycle-alice');
+  const bob = createUser(server, 'room-lifecycle-bob');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, aliceHeaders, 'Conversation lifecycle room');
+  const resident = server.storage.createResident({
+    id: 'room-lifecycle-resident',
+    name: 'Lifecycle Resident',
+    system_prompt: 'Room lifecycle test resident.',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+
+  const roomInvite = await invite(baseUrl, aliceHeaders, room.id, bob.user.id);
+  assert.equal(roomInvite.status, 201);
+  const roomInvitation = (await roomInvite.json()).data;
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + roomInvitation.id + '/accept', {
+    method: 'POST', headers: bobHeaders,
+  })).status, 200);
+
+  const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
+  const createdMain = await fetch(conversationsUrl, {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ resident_id: resident.id, summary: 'Context stays separate', title: 'Main discussion' }),
+  });
+  assert.equal(createdMain.status, 201);
+  const main = (await createdMain.json()).data;
+  assert.equal(main.title, 'Main discussion');
+  assert.equal(main.is_primary, true);
+
+  const createdBreakout = await fetch(conversationsUrl, {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ resident_id: resident.id, summary: 'A focused side topic' }),
+  });
+  assert.equal(createdBreakout.status, 201);
+  const breakout = (await createdBreakout.json()).data;
+  assert.equal(breakout.is_primary, false);
+
+  const conversationUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations/' + main.id;
+  const unauthorizedRename = await fetch(conversationUrl, {
+    method: 'PATCH', headers: bobHeaders, body: JSON.stringify({ title: 'Not my thread' }),
+  });
+  assert.equal(unauthorizedRename.status, 403,
+    'room membership alone does not grant management rights over another participant’s thread');
+
+  const renamed = await fetch(conversationUrl, {
+    method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'House announcements' }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal((await renamed.json()).data.title, 'House announcements');
+  const invalidRename = await fetch(conversationUrl, {
+    method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: '   ' }),
+  });
+  assert.equal(invalidRename.status, 400);
+
+  const activeTurn = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: main.id,
+    idempotency_key: 'room-lifecycle-active-turn',
+    user_message: { id: 'room-lifecycle-active-message', content: 'A turn must settle first.' },
+  });
+  const archiveUrl = conversationUrl + '/archive';
+  const blockedArchive = await fetch(archiveUrl, { method: 'POST', headers: aliceHeaders });
+  assert.equal(blockedArchive.status, 409);
+  assert.equal((await blockedArchive.json()).code, 'CONVERSATION_ACTIVE_TURN');
+  server.storage.cancelConversationTurn(activeTurn.turn.id, 'Cancelled by lifecycle test');
+
+  const archivedResponse = await fetch(archiveUrl, { method: 'POST', headers: aliceHeaders });
+  assert.equal(archivedResponse.status, 200);
+  const archived = (await archivedResponse.json()).data;
+  assert.equal(archived.conversation.is_archived, true);
+  assert.equal(archived.conversation.is_primary, false);
+  assert.equal(archived.primary_conversation_id, breakout.id,
+    'archiving the primary stream promotes the earliest remaining active stream');
+
+  const activeStreams = await (await fetch(conversationsUrl, { headers: aliceHeaders })).json();
+  assert.deepEqual(activeStreams.data.map(item => item.id), [breakout.id]);
+  const allStreams = await (await fetch(conversationsUrl + '?include_archived=true', {
+    headers: aliceHeaders,
+  })).json();
+  assert.deepEqual(new Set(allStreams.data.map(item => item.id)), new Set([main.id, breakout.id]));
+  assert.equal(allStreams.data.find(item => item.id === main.id).is_archived, true);
+
+  const rejectedPost = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/messages', {
+    method: 'POST', headers: aliceHeaders,
+    body: JSON.stringify({ role: 'user', content: 'This must remain read-only.' }),
+  });
+  assert.equal(rejectedPost.status, 409);
+  assert.equal((await rejectedPost.json()).code, 'CONVERSATION_ARCHIVED');
+  const readableHistory = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/messages', {
+    headers: aliceHeaders,
+  });
+  assert.equal(readableHistory.status, 200,
+    'archiving preserves history for participants who already had access');
+
+  const rejectedArchivedRename = await fetch(conversationUrl, {
+    method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'Rename while archived' }),
+  });
+  assert.equal(rejectedArchivedRename.status, 409);
+
+  const restoredResponse = await fetch(conversationUrl + '/restore', {
+    method: 'POST', headers: aliceHeaders,
+  });
+  assert.equal(restoredResponse.status, 200);
+  const restored = (await restoredResponse.json()).data;
+  assert.equal(restored.is_archived, false);
+  assert.equal(restored.title, 'House announcements');
+  assert.equal(restored.is_primary, false,
+    'restoring a conversation does not steal primary status from an existing active stream');
+
+  const events = server.storage.db.prepare(`
+    SELECT event_type, actor_kind, actor_id, previous_title, title
+    FROM house_room_conversation_events
+    WHERE conversation_id = ?
+    ORDER BY created_at, rowid
+  `).all(main.id);
+  assert.deepEqual(events.map(event => event.event_type), ['renamed', 'archived', 'restored']);
+  assert.ok(events.every(event => event.actor_kind === 'user' && event.actor_id === alice.user.id));
+  assert.equal(events[0].previous_title, 'Main discussion');
+  assert.equal(events[0].title, 'House announcements');
+});
+
+test('a restored room conversation becomes primary when its room has no active primary stream', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-lifecycle-single-primary');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Single stream lifecycle room');
+  const resident = server.storage.createResident({
+    id: 'room-lifecycle-single-resident',
+    name: 'Single Lifecycle Resident',
+    system_prompt: 'Test resident.',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers,
+    body: JSON.stringify({ resident_id: resident.id, title: 'Only stream' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+  const root = baseUrl + '/api/v1/rooms/' + room.id + '/conversations/' + conversation.id;
+  assert.equal((await fetch(root + '/archive', { method: 'POST', headers })).status, 200);
+  assert.equal((await fetch(root + '/restore', { method: 'POST', headers })).status, 200);
+  const restored = server.storage.getConversation(conversation.id);
+  assert.equal(restored.is_archived, false);
+  assert.equal(restored.is_primary, true,
+    'restoration fills the room primary slot when no other active stream owns it');
+});
