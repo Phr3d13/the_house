@@ -318,6 +318,21 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.equal(server.libraryService.deleteReaderBookmark(readerTwo.id, bookmark.id).deleted, false);
   assert.equal(server.libraryService.listReaderBookmarks(readerOne.id)[0].id, bookmark.id);
 
+  const previousRoot = root;
+  const replacementRoot = join(fixtures, 'replacement-collection');
+  await mkdir(replacementRoot);
+  await writeFile(join(replacementRoot, 'New Shelf.txt'), 'new catalog');
+  await server.libraryService.configureSource({ path: replacementRoot });
+  await server.libraryService.scan();
+  assert.equal(server.libraryService.getReaderProgress(readerOne.id, item.id), null);
+  assert.equal(server.libraryService.listReaderProgress(readerOne.id).length, 0);
+  assert.equal(server.libraryService.listReaderBookmarks(readerOne.id).length, 0);
+  assert.throws(
+    () => server.libraryService.saveReaderProgress(readerOne.id, item.id, 8),
+    error => error.code === 'LIBRARY_ITEM_NOT_FOUND',
+  );
+  assert.ok(previousRoot !== replacementRoot);
+
   const librarianOverview = server.libraryService.getLibrarianOverview();
   assert.ok(!JSON.stringify(librarianOverview).includes('First launch'));
   assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
