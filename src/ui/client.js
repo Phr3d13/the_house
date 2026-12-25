@@ -321,6 +321,15 @@ sidebarMenu?.addEventListener("click", event => {
         closeSidebarMenu({ restoreFocus: true });
         return;
     }
+    // Dynamic admin views may replace the clicked control during its own
+    // handler. In that case closest() no longer sees the detached view-host
+    // ancestor, even though the click originally came from inside the view.
+    // Use the dispatch-time path so those interactions never dismiss the menu.
+    const originatedInViewHost = event.composedPath().some(
+        target => target?.classList?.contains("sidebar-menu-view-host"),
+    );
+    if (originatedInViewHost) return;
+
     const action = event.target.closest("button");
     if (!action || action.disabled || action.hidden || action.closest("[hidden]")) return;
     if (action.hasAttribute("data-sidebar-menu-category")) return;
