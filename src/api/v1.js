@@ -360,7 +360,12 @@ function roomConversationManagementError(storage, roomId, conversationId, princi
   }
 
   const conversation = storage.getConversation(conversationId);
-  if (!conversation || conversation.kind !== 'chat' || conversation.room_id !== roomId) {
+  // getConversation intentionally omits "kind" from ordinary chat records to
+  // preserve its historical response shape. A room_id is itself sufficient
+  // to distinguish these room-scoped chat records: autonomy conversations
+  // cannot belong to rooms.
+  if (!conversation || conversation.room_id !== roomId ||
+      (conversation.kind !== undefined && conversation.kind !== 'chat')) {
     return 'CONVERSATION_NOT_FOUND';
   }
   if (principal.kind === 'owner') return null;
