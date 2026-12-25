@@ -2457,13 +2457,54 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_conversation_participants DROP COLUMN joined_after_sequence;
     `,
   },
+  {
+    version: '1.58.0',
+    transactional: true,
+    up: `
+      -- Conversation invitations may be initiated by an accepted resident,
+      -- without assigning the invitation to a human on whose behalf they act.
+      ALTER TABLE house_conversation_participants ADD COLUMN invited_by_resident_id TEXT;
+
+      -- Preserve the exact private autonomy turn/tool-call that created a
+      -- shared room discussion. This is House-local audit provenance, not a
+      -- portable resident record or a shared transcript field.
+      CREATE TABLE house_room_conversation_origins (
+        conversation_id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        creator_resident_id TEXT NOT NULL,
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        source_conversation_id TEXT NOT NULL,
+        source_message_id TEXT NOT NULL,
+        source_work_item_id TEXT,
+        source_work_item_type TEXT,
+        trigger_type TEXT NOT NULL CHECK(trigger_type = 'autonomy_opportunity'),
+        payload_hash TEXT NOT NULL CHECK(length(payload_hash) = 64),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (creator_resident_id) REFERENCES residents(id) ON DELETE CASCADE,
+        FOREIGN KEY (originating_turn_id) REFERENCES conversation_turns(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_message_id) REFERENCES conversation_messages(id) ON DELETE CASCADE,
+        UNIQUE(originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_room_conversation_origins_creator
+        ON house_room_conversation_origins(creator_resident_id, created_at DESC);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_room_conversation_origins_creator;
+      DROP TABLE IF EXISTS house_room_conversation_origins;
+      ALTER TABLE house_conversation_participants DROP COLUMN invited_by_resident_id;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
   {
     table: 'schema_version',
     data: {
-      version: '1.57.0',
+      version: '1.58.0',
     },
   },
 ];
