@@ -555,7 +555,7 @@ export function sliceEpubText(value, offset = 0, limit = 12_000) {
   };
 }
 
-export function extractEpubPublication(buffer) {
+function resolveEpubPackage(buffer) {
   const archive = parseArchive(buffer);
   const mimetype = archive.read('mimetype', 64);
   if (mimetype.toString('ascii') !== EPubMimeType) {
@@ -574,8 +574,99 @@ export function extractEpubPublication(buffer) {
     },
   });
   if (!packagePath) fail('EPUB container.xml does not identify a package document');
+  return { archive, packagePath, packageBytes: archive.read(packagePath, MAX_XML_BYTES) };
+}
 
-  const packageBytes = archive.read(packagePath, MAX_XML_BYTES);
+function extractPackageMetadata(packageBytes) {
+  const fields = {
+    title: [],
+    creator: [],
+    language: [],
+    description: [],
+    identifier: [],
+  };
+  const collectionMetadata = [];
+  let metadataDepth = null;
+  let depth = 0;
+  let fieldCapture = null;
+  let metaCapture = null;
+  parseXml(utf8.decode(packageBytes), {
+    start(name, attributes) {
+      depth += 1;
+      const tag = localName(name);
+      if (tag === 'metadata' && metadataDepth === null) {
+        metadataDepth = depth;
+        return;
+      }
+      if (metadataDepth === null) return;
+      if (Object.hasOwn(fields, tag) && !fieldCapture) {
+        fieldCapture = { tag, depth, text: '' };
+      }
+      if (tag === 'meta' && !metaCapture) {
+        const property = String(attributes.property || '').trim().toLowerCase();
+        if (property === 'belongs-to-collection' || property === 'collection-type') {
+          metaCapture = {
+            property,
+            refines: String(attributes.refines || '').trim(),
+            depth,
+            text: '',
+          };
+        }
+      }
+    },
+    text(value) {
+      if (fieldCapture) fieldCapture.text += value;
+      if (metaCapture) metaCapture.text += value;
+    },
+    end(name) {
+      const tag = localName(name);
+      if (fieldCapture && fieldCapture.depth === depth && fieldCapture.tag === tag) {
+        const value = fieldCapture.text.replace(/\\s+/g, ' ').trim();
+        if (value) fields[tag].push(value);
+        fieldCapture = null;
+      }
+      if (metaCapture && metaCapture.depth === depth && tag === 'meta') {
+        const value = metaCapture.text.replace(/\\s+/g, ' ').trim();
+        if (value) collectionMetadata.push({ ...metaCapture, text: value });
+        metaCapture = null;
+      }
+      if (metadataDepth === depth && tag === 'metadata') metadataDepth = null;
+      depth -= 1;
+    },
+  });
+
+  const collectionTypes = new Map(collectionMetadata
+    .filter(entry => entry.property === 'collection-type' && entry.refines.startsWith('#'))
+    .map(entry => [entry.refines.slice(1), entry.text.toLowerCase()]));
+  const series = collectionMetadata.find(entry =>
+    entry.property === 'belongs-to-collection' &&
+    (!entry.refines || collectionTypes.get(entry.refines.slice(1)) === 'series'));
+  const normalize = (value, limit) => value.replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, '').slice(0, limit);
+  const metadata = {};
+  const title = fields.title[0];
+  const creator = fields.creator.join('; ');
+  const language = fields.language[0];
+  const description = fields.description[0];
+  const identifiers = [...new Set(fields.identifier.map(value => normalize(value, 300)).filter(Boolean))].slice(0, 20);
+  if (title) metadata.title = normalize(title, 500);
+  if (creator) metadata.creator = normalize(creator, 500);
+  if (language) metadata.language = normalize(language, 64);
+  if (description) metadata.description = normalize(description, 12_000);
+  if (series) metadata.series = normalize(series.text, 500);
+  if (identifiers.length) metadata.identifiers = identifiers;
+  return metadata;
+}
+
+export function extractEpubMetadata(buffer) {
+  const publication = resolveEpubPackage(buffer);
+  return {
+    ...extractPackageMetadata(publication.packageBytes),
+    package_path: publication.packagePath,
+  };
+}
+
+export function extractEpubPublication(buffer) {
+  const { archive, packagePath, packageBytes } = resolveEpubPackage(buffer);
   const manifest = new Map();
   const spine = [];
   parseXml(utf8.decode(packageBytes), {
@@ -643,6 +734,7 @@ export function extractEpubPublication(buffer) {
     text,
     chapters,
     total_characters: totalCharacters,
+    metadata: extractPackageMetadata(packageBytes),
   };
 }
 
