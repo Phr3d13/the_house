@@ -362,6 +362,10 @@ Request body: `{ "title": "A short display title" }`. Titles are optional at cre
 
 **POST** /api/v1/rooms/{room_id}/conversations/{conversation_id}/restore
 
+**GET** /api/v1/rooms/{room_id}/conversations/{conversation_id}/events?limit=100&offset=0
+
+The lifecycle journal is available to accepted conversation participants and authorized room managers. Participants see prior/current display titles; a manager who is not a participant sees event type, actor, and time while title fields are redacted. Unauthorized actors receive the same not-found response as an unknown conversation. Events are returned newest first with bounded pagination.
+
 **PUT** /api/v1/rooms/{room_id}/primary-conversation
 
 Request body: `{ "conversation_id": "active room chat conversation ID" }`. Only the room owner or an accepted room administrator may change the primary stream. The House owner may manage the Common Room; owner governance does not grant private-room conversation access. This operation changes room metadata only and never adds participants or widens transcript visibility.
