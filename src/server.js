@@ -4967,7 +4967,7 @@ export class HouseServer {
           const result = await this.api.scanLibrary(principal);
           return { statusCode: result.success ? 200 : libraryStatus(result), body: result };
         }
-        const conversionMatch = path.match(/^library\\/items\\/([^/]+)\\/convert$/);
+        const conversionMatch = path.match(/^library\/items\/([^/]+)\/convert$/);
         if (conversionMatch && method === 'POST') {
           const result = await this.api.convertLibraryItem(
             decodeURIComponent(conversionMatch[1]), principal,
