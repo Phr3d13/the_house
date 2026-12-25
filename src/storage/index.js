@@ -1620,6 +1620,60 @@ export class DatabaseStorage {
       }));
   }
 
+  listResidentRoomConversationMembers(residentId, roomId, options = {}) {
+    const resident = this.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active') ||
+        this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
+    if (typeof roomId !== 'string' || !roomId.trim() ||
+        !this.isRoomAccessibleToActor(roomId, 'resident', residentId)) return null;
+
+    const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
+    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    const room = this.getRoom(roomId);
+    if (!room) return null;
+    const canonical = this.db.prepare(
+      'SELECT purpose FROM house_canonical_rooms WHERE room_id = :room_id'
+    ).get({ ':room_id': roomId });
+    let members;
+    if (canonical?.purpose === 'common') {
+      // Commons access is House-wide rather than represented by one membership
+      // row per resident. Enumerate only active public resident identities.
+      members = this.db.prepare(`
+        SELECT id AS resident_id, name, 'member' AS role
+        FROM residents
+        WHERE status = 'active'
+        ORDER BY lower(name), id
+      `).all();
+    } else {
+      members = this.db.prepare(`
+        SELECT resident.id AS resident_id, resident.name, member.role
+        FROM house_room_members member
+        JOIN residents resident ON resident.id = member.member_id
+        WHERE member.room_id = :room_id AND member.member_kind = 'resident'
+          AND resident.status = 'active'
+        ORDER BY lower(resident.name), resident.id
+      `).all({ ':room_id': roomId });
+      if (room.owner_kind === 'resident' && room.owner_id) {
+        const owner = this.getResident(room.owner_id);
+        if (owner && (!owner.status || owner.status === 'active')) {
+          const existing = members.find(item => item.resident_id === owner.id);
+          if (existing) existing.role = 'owner';
+          else members.unshift({ resident_id: owner.id, name: owner.name, role: 'owner' });
+        }
+      }
+    }
+    return {
+      room_id: roomId,
+      members: members.slice(offset, offset + limit).map(item => ({
+        resident_id: item.resident_id,
+        name: item.name,
+        role: item.role,
+        is_room_owner: item.role === 'owner',
+      })),
+    };
+  }
+
+
   /**
    * Create a room discussion from the resident's own internal autonomy turn.
    * Invitees remain pending until each resident accepts. The room origin and
