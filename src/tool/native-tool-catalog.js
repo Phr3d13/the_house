@@ -69,8 +69,8 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
   }),
   library_knowledge: Object.freeze({
     label: 'Library & knowledge',
-    description: 'Discover, inspect, curate, and organize the shared House Library catalog.',
-    tools: Object.freeze(['house_librarian']),
+    description: 'Read the shared House Library and manage private reading progress and bookmarks; curate shared catalog metadata.',
+    tools: Object.freeze(['house_librarian', 'house_library_reader']),
   }),
   house_operations: Object.freeze({
     label: 'House operations',
