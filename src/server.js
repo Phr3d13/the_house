@@ -363,6 +363,9 @@ export class HouseServer {
     });
     this.libraryService = new LibraryService({
       storage: this.storage,
+      dataDir: this.dataDir,
+      ebookConvertPath: options.ebookConvertPath ?? process.env.HOUSE_LIBRARY_EBOOK_CONVERT,
+      converter: options.libraryConverter || null,
       protectedPaths: [
         resolve(this.dataDir),
         houseConfiguration.directoryPath,
@@ -4943,13 +4946,17 @@ export class HouseServer {
           if ([
             'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
             'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SCAN_IN_PROGRESS',
-            'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
+            'LIBRARY_CONVERSION_IN_PROGRESS', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
             'LIBRARY_SCAN_LIMIT_REACHED', 'LIBRARY_SOURCE_CHANGED',
           ].includes(result.code)) return 409;
-          return result.code === 'LIBRARY_UNAVAILABLE' ? 503 : 400;
+          if (result.code === 'LIBRARY_ITEM_NOT_FOUND') return 404;
+          if (['LIBRARY_UNAVAILABLE', 'LIBRARY_CONVERTER_UNAVAILABLE'].includes(result.code)) return 503;
+          if (result.code === 'LIBRARY_CONVERSION_TIMEOUT') return 504;
+          return ['LIBRARY_CONVERSION_FAILED', 'LIBRARY_CONVERSION_OUTPUT_INVALID'].includes(result.code)
+            ? 422 : 400;
         };
         if (path === 'library' && method === 'GET') {
-          const result = this.api.getLibrary(principal, query);
+          const result = await this.api.getLibrary(principal, query);
           return { statusCode: libraryStatus(result), body: result };
         }
         if (path === 'library/source' && method === 'PUT') {
@@ -4958,6 +4965,13 @@ export class HouseServer {
         }
         if (path === 'library/scan' && method === 'POST') {
           const result = await this.api.scanLibrary(principal);
+          return { statusCode: result.success ? 200 : libraryStatus(result), body: result };
+        }
+        const conversionMatch = path.match(/^library\\/items\\/([^/]+)\\/convert$/);
+        if (conversionMatch && method === 'POST') {
+          const result = await this.api.convertLibraryItem(
+            decodeURIComponent(conversionMatch[1]), principal,
+          );
           return { statusCode: result.success ? 200 : libraryStatus(result), body: result };
         }
       }
