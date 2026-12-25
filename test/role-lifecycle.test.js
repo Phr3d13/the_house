@@ -349,7 +349,6 @@ test('Steward briefing reads only the House issue summary from its own private a
   };
   server.storage.appendHouseRuntimeEvent(openedEvent);
   server.storage.appendHouseRuntimeEvent(updatedEvent);
-  server.storage.appendHouseRuntimeEvent(unrelatedEvent);
   const result = await server.toolExecutor.executeResidentCapability(
     steward.id,
     'house_steward',
@@ -362,6 +361,8 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(result.data.status, 'owner_action_required');
   assert.equal(result.data.active_issue_count, 1);
   assert.equal(result.data.issues[0].issue_id, 'health:storage');
+  // A later unrelated runtime event must remain beyond the exact review prefix.
+  server.storage.appendHouseRuntimeEvent(unrelatedEvent);
   assert.deepEqual(result.data.issues[0].remediation, {
     runbook_id: 'prune_expired_disposable_space_scratch',
     status: 'completed',
@@ -384,8 +385,10 @@ test('Steward briefing reads only the House issue summary from its own private a
   const reviewBatch = result.data.review_batch;
   assert.equal(reviewBatch.available, true);
   assert.equal(reviewBatch.history_gap, false);
-  assert.equal(reviewBatch.through_event_id, unrelatedEvent.event_id,
-    'the cursor is pinned to the last event in the bounded journal page, not only issue events');
+  assert.equal(reviewBatch.through_event_id, updatedEvent.event_id,
+    'the cursor is pinned to the exact event shown in the original batch');
+  assert.ok(server.storage.getHouseRuntimeEventBounds().latest_cursor > reviewBatch.through_cursor,
+    'events that arrive after overview remain outside the acknowledged prefix');
   assert.deepEqual(
     [...reviewBatch.reviewed_event_ids].sort(),
     [openedEvent.event_id, updatedEvent.event_id].sort(),
