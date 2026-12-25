@@ -200,7 +200,7 @@ function parseArchive(buffer) {
     const extraLength = buffer.readUInt16LE(local + 28);
     const dataOffset = local + 30 + nameLength + extraLength;
     if (entry.name === 'mimetype' &&
-        (method !== 0 || extraLength !== 0 || (flags & 0x0008) !== 0 ||
+        (method !== 0 || extraLength !== 0 || (flags & (0x0008 | 0x0006)) !== 0 ||
           entry.compressedSize !== entry.uncompressedSize)) {
       fail('EPUB mimetype must be first, stored, and have no ZIP extra field');
     }
@@ -288,6 +288,9 @@ const NAMED_XML_ENTITIES = Object.freeze({
 });
 
 function decodeEntities(value) {
+  if (/&(?!#(?:x[0-9a-fA-F]+|[0-9]+);|[a-zA-Z][\\w.-]*;)/.test(value)) {
+    fail('EPUB XML contains a malformed entity reference');
+  }
   return value.replace(/&(#(?:x[0-9a-fA-F]+|[0-9]+)|[a-zA-Z][\w.-]*);/g, (match, entity) => {
     if (entity[0] !== '#') {
       if (Object.hasOwn(NAMED_XML_ENTITIES, entity)) return NAMED_XML_ENTITIES[entity];
