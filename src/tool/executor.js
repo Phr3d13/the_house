@@ -2303,7 +2303,12 @@ export class ToolExecutor {
             throw markNotExecuted(new Error('save_progress requires item_id and a non-negative integer position'));
           }
           beginEffect();
-          data = this.libraryService.saveReaderProgress(residentId, args.item_id, args.position);
+          try {
+            data = this.libraryService.saveReaderProgress(residentId, args.item_id, args.position);
+          } catch (error) {
+            if (error?.code === 'LIBRARY_ITEM_NOT_FOUND') markNotExecuted(error);
+            throw error;
+          }
         } else if (action === 'list_bookmarks') {
           data = this.libraryService.listReaderBookmarks(residentId, {
             itemId: args.item_id ?? null,
@@ -2317,9 +2322,14 @@ export class ToolExecutor {
             throw markNotExecuted(new Error('save_bookmark requires item_id, a non-negative integer position, and an optional label of at most 250 characters'));
           }
           beginEffect();
-          data = this.libraryService.saveReaderBookmark(
-            residentId, args.item_id, args.position, args.label ?? '',
-          );
+          try {
+            data = this.libraryService.saveReaderBookmark(
+              residentId, args.item_id, args.position, args.label ?? '',
+            );
+          } catch (error) {
+            if (error?.code === 'LIBRARY_ITEM_NOT_FOUND') markNotExecuted(error);
+            throw error;
+          }
         } else if (action === 'delete_bookmark') {
           if (typeof args.bookmark_id !== 'string' || !args.bookmark_id.trim()) {
             throw markNotExecuted(new Error('bookmark_id is required to delete one of your own bookmarks'));
