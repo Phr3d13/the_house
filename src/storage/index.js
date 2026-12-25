@@ -1898,8 +1898,10 @@ export class DatabaseStorage {
     if (!resident || (resident.status && resident.status !== 'active') ||
         this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
 
-    this.db.exec('BEGIN IMMEDIATE');
+    let transactionOpen = false;
     try {
+      this.db.exec('BEGIN IMMEDIATE');
+      transactionOpen = true;
       const conversation = this.db.prepare(`
         SELECT id, room_id, kind, archived_at
         FROM conversations WHERE id = :conversation_id
@@ -1908,6 +1910,7 @@ export class DatabaseStorage {
           conversation.archived_at ||
           !this.isResidentAuthorizedForConversation(residentId, conversationId)) {
         this.db.exec('COMMIT');
+        transactionOpen = false;
         return null;
       }
 
@@ -1919,6 +1922,7 @@ export class DatabaseStorage {
           originTurn.conversation_id !== sourceConversationId ||
           originTurn.user_message_id !== sourceMessageId) {
         this.db.exec('COMMIT');
+        transactionOpen = false;
         return null;
       }
 
@@ -1969,6 +1973,7 @@ export class DatabaseStorage {
           throw new Error('This room contribution ID is already used by a different message or originating tool call');
         }
         this.db.exec('COMMIT');
+        transactionOpen = false;
         return { created: false, message: this.getConversationMessage(id) };
       }
 
@@ -1976,6 +1981,7 @@ export class DatabaseStorage {
       // A completed/interrupted turn may only retrieve its exact prior write.
       if (originTurn.status !== 'running') {
         this.db.exec('COMMIT');
+        transactionOpen = false;
         return null;
       }
 
@@ -1992,9 +1998,10 @@ export class DatabaseStorage {
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversationId });
       this.db.exec('COMMIT');
+        transactionOpen = false;
       return { created: true, message: this.getConversationMessage(id) };
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      if (transactionOpen) this.db.exec('ROLLBACK');
       throw error;
     }
   }
