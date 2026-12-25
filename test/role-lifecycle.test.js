@@ -403,6 +403,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       action: 'complete_review',
+      role_id: role.id,
       reviewed_through_cursor: reviewBatch.through_cursor,
       reviewed_through_event_id: reviewBatch.through_event_id,
       expected_revision: reviewBatch.expected_revision,
@@ -420,6 +421,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     capability: 'house_steward',
     arguments: {
       action: 'complete_review',
+      role_id: role.id,
       reviewed_through_cursor: reviewBatch.through_cursor,
       reviewed_through_event_id: reviewBatch.through_event_id,
       expected_revision: reviewBatch.expected_revision,
@@ -442,6 +444,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       action: 'complete_review',
+      role_id: role.id,
       reviewed_through_cursor: reviewBatch.through_cursor,
       reviewed_through_event_id: reviewBatch.through_event_id,
       expected_revision: reviewBatch.expected_revision,
@@ -469,6 +472,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       action: 'complete_review',
+      role_id: role.id,
       reviewed_through_cursor: reviewBatch.through_cursor,
       reviewed_through_event_id: reviewBatch.through_event_id,
       expected_revision: reviewBatch.expected_revision,
@@ -503,6 +507,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     'house_steward',
     {
       action: 'complete_review',
+      role_id: role.id,
       reviewed_through_cursor: reviewBatch.through_cursor,
       reviewed_through_event_id: reviewBatch.through_event_id,
       expected_revision: reviewBatch.expected_revision,
