@@ -2978,8 +2978,7 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_library_scans;
       DROP TABLE IF EXISTS house_library_sources;
     `,
-  },,
-
+  },
   {
     version: '1.66.0',
     transactional: true,
