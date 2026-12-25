@@ -119,6 +119,19 @@ test('EPUB reader rejects DTDs, malformed XML, bad mimetype ordering, and archiv
   assert.throws(() => extractEpubText(traversal), /unsafe path/i);
 });
 
+test('EPUB reader rejects inconsistent local headers and corrupted entry payloads', () => {
+  const badLocalHeader = Buffer.from(sampleEpub());
+  badLocalHeader.writeUInt32LE(1, 14);
+  assert.throws(
+    () => extractEpubText(badLocalHeader),
+    /local ZIP sizes or checksum do not match/i,
+  );
+
+  const badPayload = Buffer.from(sampleEpub());
+  badPayload[38] ^= 0x01; // First stored entry's mimetype payload.
+  assert.throws(() => extractEpubText(badPayload), /size or checksum is invalid/i);
+});
+
 test('EPUB reader enforces entry size and filesystem-object restrictions', () => {
   const oversized = makeZip([
     { name: 'mimetype', data: 'application/epub+zip', method: 0 },
