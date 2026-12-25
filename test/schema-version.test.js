@@ -9,6 +9,56 @@ test("House schema version tracks the final migration and initial fallback marke
     'fresh databases start at the last pre-bootstrap version so the final migration runs');
 });
 
+test("schema 1.65 stores owner-supplied Library source, scan history, and catalog metadata", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.65.0");
+  assert.ok(migration, "Library catalog migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_library_sources/);
+  assert.match(migration.up, /CREATE TABLE house_library_scans/);
+  assert.match(migration.up, /CREATE TABLE house_library_items/);
+  assert.match(migration.up, /UNIQUE\(source_root, source_relative_path\)/);
+  assert.match(migration.up, /format IN \('epub','txt','mobi'\)/);
+  assert.doesNotMatch(migration.up, /pdf/i);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(migration.up);
+    db.prepare("INSERT INTO house_library_sources (id, root_path, configured_by_id) VALUES ('primary', '/books', 'owner')").run();
+    db.prepare("INSERT INTO house_library_scans (id, source_root, status, started_at, completed_at, item_count) VALUES ('scan-1', '/books', 'completed', 'start', 'end', 1)").run();
+    db.prepare(`
+      INSERT INTO house_library_items (
+        id, source_root, source_relative_path, source_fingerprint, format,
+        size_bytes, source_modified_at, title, last_seen_scan_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("book-1", "/books", "Shelf/Book.epub", "a".repeat(64), "epub", 12, "modified", "Book", "scan-1");
+    assert.throws(
+      () => db.prepare(`
+        INSERT INTO house_library_items (
+          id, source_root, source_relative_path, source_fingerprint, format,
+          size_bytes, source_modified_at, title
+        ) VALUES ('book-2', '/books', 'Shelf/Book.epub', ?, 'epub', 12, 'modified', 'Duplicate')
+      `).run("b".repeat(64)),
+      /UNIQUE constraint failed/i,
+    );
+    assert.throws(
+      () => db.prepare(`
+        INSERT INTO house_library_items (
+          id, source_root, source_relative_path, source_fingerprint, format,
+          size_bytes, source_modified_at, title
+        ) VALUES ('pdf-1', '/books', 'Book.pdf', ?, 'pdf', 12, 'modified', 'PDF')
+      `).run("c".repeat(64)),
+      /CHECK constraint failed/i,
+    );
+    db.exec(migration.down);
+    assert.equal(
+      db.prepare("SELECT name FROM sqlite_master WHERE name = 'house_library_items'").get(),
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test("migration registry contains no sparse entries", () => {
   assert.equal(
     Object.keys(DATABASE_MIGRATIONS).length,
