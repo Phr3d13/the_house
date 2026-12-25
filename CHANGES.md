@@ -1,3 +1,11 @@
+## 2026-12-24 - Resident room conversation invitations
+
+- Added schema 1.56.0 with durable per-resident invitation IDs and an actor-attributed invitation decision journal.
+- Allowed authorized conversation owners and room managers to invite residents who already have access to the containing room.
+- Added the owner-granted `house_room_conversations` capability so each resident can inspect its own pending invitations and accept or decline one exact invitation.
+- Kept invitation events and autonomy work metadata-only. Resident decisions do not interrupt resident-chosen rest; House rechecks capability, room access, and invitation state before admission.
+- Kept resident invitation and event records House-local and out of portable resident exports.
+
 ## 2026-12-24 - Room conversation lifecycle audit reads
 
 - Exposed the existing rename/archive/restore journal through a paginated, conversation-scoped read endpoint.
