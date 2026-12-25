@@ -4940,8 +4940,8 @@ export class HouseServer {
           if (result.success) return 200;
           if (result.code === 'OWNER_REQUIRED') return 403;
           if ([
-            'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED',
-            'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH',
+            'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
+            'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SCAN_IN_PROGRESS',
             'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
             'LIBRARY_SCAN_LIMIT_REACHED', 'LIBRARY_SOURCE_CHANGED',
           ].includes(result.code)) return 409;
