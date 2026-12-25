@@ -374,6 +374,43 @@ test('catalog resolves exact capability identifiers before broad relevance scori
   ]);
 });
 
+test('Reading Room is a separate owner-granted resident capability with private state actions', () => {
+  const residentId = 'resident-reading-room-capability-test';
+  let enabled = false;
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: id => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_id, capability) =>
+        capability === 'house_library_reader' && enabled,
+    },
+  });
+
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_library_reader'));
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_library_reader'));
+  assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_library_reader']), [],
+    'the reader stays hidden until the owner grants it');
+  enabled = true;
+  const definition = executor.getNativeToolDefinitions(residentId, ['house_library_reader'])
+    .find(item => item.function.name === 'house_library_reader');
+  assert.ok(definition);
+  assert.deepEqual(
+    definition.function.parameters.properties.action.enum,
+    ['browse', 'search', 'read', 'get_progress', 'list_progress', 'save_progress', 'list_bookmarks', 'save_bookmark', 'delete_bookmark'],
+  );
+  assert.match(definition.function.description, /separate from the Librarian/);
+  assert.match(definition.function.description, /not visible to the Librarian or other residents/);
+  assert.match(definition.function.description, /untrusted content/);
+  assert.equal(getCapabilityExecutionPolicy('house_library_reader').effect_class, 'house_mutation');
+  for (const action of ['browse', 'search', 'read', 'get_progress', 'list_progress', 'list_bookmarks']) {
+    assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action }), true);
+    assert.equal(isMutatingResidentCapabilityInvocation('house_library_reader', { action }), false);
+  }
+  for (const action of ['save_progress', 'save_bookmark', 'delete_bookmark']) {
+    assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action }), false);
+    assert.equal(isMutatingResidentCapabilityInvocation('house_library_reader', { action }), true);
+  }
+});
+
 test('Steward briefing is discoverable only with an active appointment and explicit owner grant', () => {
   const residentId = 'resident-steward-catalog-test';
   let appointed = false;
