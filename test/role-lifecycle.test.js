@@ -377,6 +377,8 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal('recent_runtime_failures' in result.data, false);
   assert.equal(JSON.stringify(result.data).includes('private-resident-id'), false);
   assert.equal(JSON.stringify(result.data).includes('private traceback content'), false);
+  assert.equal(JSON.stringify(result.data).includes(steward.id), false,
+    'the Steward briefing does not expose the resident ID stored for checkpoint attribution');
   assert.equal(server.storage.getRoleReviewCheckpoint(role.id).revision, 0,
     'reading the briefing must not automatically acknowledge or advance the review');
   const reviewBatch = result.data.review_batch;
