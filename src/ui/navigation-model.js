@@ -20,11 +20,13 @@ export const SERVER_ADMIN_DESTINATIONS = freezeEntries([
     { id: "directory-access-manager", buttonId: "directoryAccessManagerBtn", category: "house", modalId: "directoryAccessManagerModal", access: "owner" },
     { id: "terminal-configurator", buttonId: "terminalConfiguratorBtn", category: "operations", modalId: "terminalHudModal", access: "owner" },
     { id: "tool-proposals", buttonId: "toolProposalsBtn", category: "operations", modalId: "toolProposalsModal", access: "owner" },
+    { id: "owner-stewardship", buttonId: "ownerStewardshipBtn", category: "operations", modalId: "ownerStewardshipModal", access: "owner" },
     { id: "manage-users", buttonId: "manageUsersBtn", category: "people-memory", modalId: "manageUsersModal", access: "owner" },
     { id: "resident-manager", buttonId: "residentManagerBtn", category: "people-memory", modalId: "residentManagerModal", access: "owner" },
     { id: "resident-import", buttonId: "residentImportBtn", category: "people-memory", modalId: "residentImportModal", access: "owner" },
     { id: "resident-export", buttonId: "residentExportBtn", category: "people-memory", modalId: "residentExportModal", access: "owner" },
     { id: "memory-palace", buttonId: "memoryPalaceBtn", category: "people-memory", modalId: "memoryPalaceModal", access: "owner" },
+    { id: "roles-offices", buttonId: "rolesOfficesBtn", category: "people-memory", modalId: "rolesOfficesModal", access: "owner" },
 ]);
 
 export const SERVER_OWNER_ONLY_ELEMENT_IDS = Object.freeze([
