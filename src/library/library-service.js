@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
+import { extractEpubText, sliceEpubText } from './epub-reader.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -23,6 +24,7 @@ const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const MAX_RELATIVE_PATH = 1024;
 
 const MAX_READER_TEXT_BYTES = 16 * 1024 * 1024;
+const MAX_READER_EPUB_BYTES = 64 * 1024 * 1024;
 const MAX_READER_CHUNK_CHARACTERS = 16_000;
 
 function readerItemProjection(item) {
@@ -295,30 +297,7 @@ export class LibraryService {
     };
   }
 
-  async readTextItem({ itemId, offset = 0, limit = 12_000 } = {}) {
-    if (typeof itemId !== 'string' || !itemId.trim() ||
-        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
-        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
-      throw new TypeError('Library text reading parameters are invalid');
-    }
-    const source = this.#configuredSource();
-    const item = this.storage.getLibraryItem(source.root_path, itemId);
-    if (!item || item.availability !== 'present') {
-      throw Object.assign(new Error('The requested Library item is not currently available'), {
-        code: 'LIBRARY_ITEM_NOT_FOUND',
-      });
-    }
-    if (item.format !== 'txt') {
-      throw Object.assign(new Error('This reader slice supports plain-text TXT items; EPUB rendering is handled by a separate reader parser slice'), {
-        code: 'LIBRARY_FORMAT_NOT_SUPPORTED',
-      });
-    }
-    if (item.size_bytes > MAX_READER_TEXT_BYTES) {
-      throw Object.assign(new Error('This text item exceeds the bounded direct-reading size limit'), {
-        code: 'LIBRARY_TEXT_TOO_LARGE',
-      });
-    }
-
+  async #readVerifiedSourceBytes(source, item, maxBytes) {
     let handle = null;
     try {
       const canonicalRoot = await this.#validateRoot(source.root_path);
@@ -351,7 +330,7 @@ export class LibraryService {
         }
       }
       if (!expectedStat || expectedStat.size !== item.size_bytes ||
-          expectedStat.size > MAX_READER_TEXT_BYTES) {
+          expectedStat.size > maxBytes) {
         throw new Error('The catalog source changed after the last scan');
       }
       const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
@@ -380,6 +359,41 @@ export class LibraryService {
           createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
         throw new Error('The catalog source changed while reading');
       }
+      return bytes;
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
+  async readTextItem({ itemId, offset = 0, limit = 12_000 } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
+      throw new TypeError('Library text reading parameters are invalid');
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present') {
+      throw Object.assign(new Error('The requested Library item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.format === 'epub') {
+      return this.readEpubItem({ itemId, offset, limit });
+    }
+    if (item.format !== 'txt') {
+      throw Object.assign(new Error('This reader slice supports TXT and EPUB text; MOBI content is not supported'), {
+        code: 'LIBRARY_FORMAT_NOT_SUPPORTED',
+      });
+    }
+    if (item.size_bytes > MAX_READER_TEXT_BYTES) {
+      throw Object.assign(new Error('This text item exceeds the bounded direct-reading size limit'), {
+        code: 'LIBRARY_TEXT_TOO_LARGE',
+      });
+    }
+
+    try {
+      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_TEXT_BYTES);
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
       if (text.includes('\0')) throw new Error('The catalog item is not plain UTF-8 text');
       const totalCharacters = countCodePoints(text);
@@ -406,8 +420,51 @@ export class LibraryService {
           ? 'The requested Library item is no longer available'
           : 'House could not safely verify and read this Library text item',
       ), { code });
-    } finally {
-      await handle?.close().catch(() => {});
+    }
+  }
+
+  async readEpubItem({ itemId, offset = 0, limit = 12_000 } = {}) {
+    if (typeof itemId !== 'string' || !itemId.trim() ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
+      throw new TypeError('Library EPUB reading parameters are invalid');
+    }
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present' || item.format !== 'epub') {
+      throw Object.assign(new Error('The requested EPUB item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    if (item.size_bytes > MAX_READER_EPUB_BYTES) {
+      throw Object.assign(new Error('This EPUB exceeds the bounded 64 MiB archive size limit'), {
+        code: 'LIBRARY_EPUB_TOO_LARGE',
+      });
+    }
+
+    try {
+      const bytes = await this.#readVerifiedSourceBytes(source, item, MAX_READER_EPUB_BYTES);
+      const text = extractEpubText(bytes);
+      const chunk = sliceEpubText(text, offset, limit);
+      return {
+        item: readerItemProjection(item),
+        text: chunk.text,
+        offset,
+        next_offset: chunk.next_offset,
+        total_characters: chunk.total_characters,
+        done: chunk.next_offset >= chunk.total_characters,
+        content_trust: 'untrusted_library_text',
+      };
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+        ? error.code
+        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      throw Object.assign(new Error(
+        code === 'LIBRARY_ITEM_NOT_FOUND'
+          ? 'The requested Library EPUB is no longer available'
+          : 'House could not safely verify, unpack, and read this EPUB item',
+      ), { code });
     }
   }
 

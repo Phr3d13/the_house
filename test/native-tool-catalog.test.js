@@ -400,6 +400,9 @@ test('Reading Room is a separate owner-granted resident capability with private 
   assert.match(definition.function.description, /separate from the Librarian/);
   assert.match(definition.function.description, /not visible to the Librarian or other residents/);
   assert.match(definition.function.description, /untrusted content/);
+  assert.match(definition.function.description, /EPUB text/);
+  assert.match(definition.function.description, /ZIP64/);
+  assert.match(definition.function.description, /MOBI content is not supported/);
   assert.equal(getCapabilityExecutionPolicy('house_library_reader').effect_class, 'house_mutation');
   for (const action of ['browse', 'search', 'read', 'get_progress', 'list_progress', 'list_bookmarks']) {
     assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action }), true);
