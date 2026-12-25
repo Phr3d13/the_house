@@ -5714,7 +5714,7 @@ export class DatabaseStorage {
         ':turn_id': turnId,
         ':call_id': callId,
       });
-      const saved = this.getRoleDoctorConsultationResponse(consultationId);
+      const saved = this.getRoleDoctorConsultationResponse(consultationId, doctorRoleId);
       this.db.exec('COMMIT');
       return { ...saved, duplicate: false };
     } catch (error) {
