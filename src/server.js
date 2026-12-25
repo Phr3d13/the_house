@@ -583,6 +583,8 @@ export class HouseServer {
       maintenanceRunbooks: this.maintenanceRunbooks,
       getResourceDecision: () => this.resourceGovernor?.getDecision?.() || null,
     });
+    // Steward reads the canonical issue manager through the same bounded executor boundary.
+    this.toolExecutor.issueManager = this.issueManager;
     // The HUD is a read-only view over existing diagnostics and runtime state.
     // It never starts, stops, or otherwise owns either House or inference.
     this.terminalHud = options.terminalHud || new TerminalHud({
