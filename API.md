@@ -346,22 +346,37 @@ A user can leave a room; a room owner cannot leave without transferring ownershi
 
 #### Conversations within a room
 
-A room may contain multiple independent chat conversations. Each conversation has its own ID, transcript, participant list, read state, and lifecycle. Exactly one room chat conversation is designated as the primary/main stream. The first conversation created in a room becomes primary automatically; later conversations are breakouts until a room manager promotes one. The primary stream is listed first for actors authorized to see it. Primary designation does not grant conversation participation or transcript access.
+A room may contain multiple independent chat conversations. Each conversation has its own ID, title, context summary, transcript, participant list, read state, and lifecycle. Exactly one active room chat conversation is designated as the primary/main stream when an active conversation exists. The first active conversation created in a room becomes primary automatically; later conversations are breakouts until a room manager promotes one. The primary stream is listed first for actors authorized to see it. Primary designation does not grant conversation participation or transcript access.
 
 **GET** /api/v1/rooms/{room_id}/conversations?limit=100&offset=0
 
+Append `&include_archived=true` to include archived conversations the actor is already authorized to discover. This never reveals a stream to a room member who is not an accepted conversation participant.
+
 **POST** /api/v1/rooms/{room_id}/conversations
+
+**PATCH** /api/v1/rooms/{room_id}/conversations/{conversation_id}
+
+Request body: `{ "title": "A short display title" }`. Titles are optional at creation and limited to 100 characters. The context `summary` remains separate and is not changed by renaming.
+
+**POST** /api/v1/rooms/{room_id}/conversations/{conversation_id}/archive
+
+**POST** /api/v1/rooms/{room_id}/conversations/{conversation_id}/restore
 
 **PUT** /api/v1/rooms/{room_id}/primary-conversation
 
-Request body: `{ "conversation_id": "accepted room chat conversation ID" }`. Only the room owner or an accepted room administrator may change the primary stream. The House owner may manage the Common Room; owner governance does not grant private-room conversation access. This operation changes room metadata only and never adds participants or widens transcript visibility.
+Request body: `{ "conversation_id": "active room chat conversation ID" }`. Only the room owner or an accepted room administrator may change the primary stream. The House owner may manage the Common Room; owner governance does not grant private-room conversation access. This operation changes room metadata only and never adds participants or widens transcript visibility.
+
+Rename, archive, and restore operations are available to the accepted conversation owner or a room owner/administrator. A resident host may manage conversations in its own Resident Room only while the explicit `house_resident_room` capability is enabled. The House owner may manage the Common Room, but not private-room conversations. A non-participant room manager's mutation response contains only the operation result and IDs; it does not disclose the conversation title, summary, or transcript.
+
+Archiving makes a conversation read-only and prevents new messages, new invitations, and pending-invitation acceptance. Existing participants retain access to the history they were already allowed to read. A pending or running turn blocks archiving with HTTP 409; let it settle before retrying. Archiving the primary stream promotes the earliest-created remaining active stream. Restoring a stream does not displace an existing primary; it becomes primary only when the room has no active primary stream. Rename is unavailable while archived; restore it first.
 
 The request body for conversation creation accepts:
 
 - **resident_id**: required primary resident ID.
 - **resident_ids**: optional additional resident IDs.
 - **user_ids**: optional House user IDs to invite into this conversation.
-- **summary**: optional conversation title/summary.
+- **title**: optional display title, 1–100 characters.
+- **summary**: optional conversation context summary, independent of its display title.
 
 The creator must already own or belong to the room. The primary resident and any additional residents must also already have room access; a private resident grant is not required for a room conversation. The primary resident remains a real participant for the existing House turn/runtime contract and cannot be omitted or synthesized. Every user_ids entry must already be admitted to the room; those users receive a separate pending invitation to this conversation, visible in their conversation-invitation inbox while they retain room access. The creator is accepted automatically.
 
