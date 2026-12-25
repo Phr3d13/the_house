@@ -371,6 +371,13 @@ test('Steward briefing reads only the House issue summary from its own private a
   assert.equal(result.data.status, 'owner_action_required');
   assert.equal(result.data.active_issue_count, 1);
   assert.equal(result.data.issues[0].issue_id, 'health:storage');
+  assert.equal(result.data.issues[0].latest_event_id, updatedEvent.event_id);
+  assert.equal(result.data.issues[0].latest_event_revision, 2);
+  const latestIssueTransition = server.storage.getLatestHouseIssueTransition('health:storage');
+  assert.equal(latestIssueTransition.event_id, updatedEvent.event_id);
+  assert.equal(latestIssueTransition.event_type, 'house.issue.updated');
+  assert.equal(latestIssueTransition.issue_revision, 2);
+  assert.equal(typeof latestIssueTransition.cursor, 'number');
   // A later unrelated runtime event must remain beyond the exact review prefix.
   server.storage.appendHouseRuntimeEvent(unrelatedEvent);
   assert.deepEqual(result.data.issues[0].remediation, {
@@ -507,7 +514,7 @@ test('Steward briefing reads only the House issue summary from its own private a
     role_id: role.id,
     issue_id: 'health:storage',
     issue_revision: 2,
-    source_event_ids: [openedEvent.event_id, updatedEvent.event_id],
+    source_event_ids: [openedEvent.event_id, result.data.issues[0].latest_event_id],
     decision: 'maintain_safe_hold',
     rationale: 'Storage remains below the configured threshold and the canonical review has no safe in-House way to create physical capacity.',
     authority_basis: 'The Steward may preserve safe containment and continue investigation, but this role grant does not authorize destructive storage operations.',
@@ -603,6 +610,8 @@ test('Steward briefing reads only the House issue summary from its own private a
     { agency_cycle: true, conversation_id: autonomy.id },
   );
   assert.equal(overviewAfterDecision.success, true);
+  assert.equal(overviewAfterDecision.data.issues[0].latest_event_id, updatedEvent.event_id,
+    'the current issue retains its latest canonical evidence reference after its event is behind the checkpoint');
   assert.equal(overviewAfterDecision.data.decisions.length, 1);
   assert.equal(overviewAfterDecision.data.decisions[0].id, recordedDecision.data.id);
   assert.equal(overviewAfterDecision.data.decisions[0].verification_status, 'not_started');
