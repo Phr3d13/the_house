@@ -1876,8 +1876,6 @@ export class DatabaseStorage {
       originating_call_id: callId,
       originating_conversation_id: sourceConversationId,
       originating_message_id: sourceMessageId,
-      work_item_id: workItemId = null,
-      work_item_type: workItemType = null,
       agency_cycle: agencyCycle = false,
     } = input;
 
@@ -1888,12 +1886,6 @@ export class DatabaseStorage {
         typeof sourceConversationId !== 'string' || !sourceConversationId.trim() ||
         typeof sourceMessageId !== 'string' || !sourceMessageId.trim()) {
       throw new TypeError('A bounded message and exact originating House turn/tool-call provenance are required');
-    }
-    if (workItemId !== null && (typeof workItemId !== 'string' || !workItemId.trim() || workItemId.length > 200)) {
-      throw new TypeError('Originating work item ID must be non-empty text no longer than 200 characters');
-    }
-    if (workItemType !== null && (typeof workItemType !== 'string' || !workItemType.trim() || workItemType.length > 80)) {
-      throw new TypeError('Originating work item type must be non-empty text no longer than 80 characters');
     }
     if (!resident || (resident.status && resident.status !== 'active') ||
         this.isResidentCapabilityEnabled(residentId, 'house_room_conversations') !== true) return null;
@@ -1926,6 +1918,8 @@ export class DatabaseStorage {
         return null;
       }
 
+      // Do not publish private source-conversation/message IDs into the shared
+      // room transcript. The exact turn/call pair is sufficient attribution.
       const metadata = {
         source: 'house_room_conversation_contribution',
         sender: {
@@ -1937,10 +1931,6 @@ export class DatabaseStorage {
           kind: 'resident_turn_tool_call',
           turn_id: turnId,
           call_id: callId,
-          conversation_id: sourceConversationId,
-          message_id: sourceMessageId,
-          ...(workItemId ? { work_item_id: workItemId } : {}),
-          ...(workItemType ? { work_item_type: workItemType } : {}),
           agency_cycle: agencyCycle === true,
         },
       };
@@ -1964,10 +1954,6 @@ export class DatabaseStorage {
           existingOrigin?.kind === 'resident_turn_tool_call' &&
           existingOrigin?.turn_id === turnId &&
           existingOrigin?.call_id === callId &&
-          existingOrigin?.conversation_id === sourceConversationId &&
-          existingOrigin?.message_id === sourceMessageId &&
-          (existingOrigin?.work_item_id || null) === workItemId &&
-          (existingOrigin?.work_item_type || null) === workItemType &&
           existingOrigin?.agency_cycle === (agencyCycle === true);
         if (!sameCall) {
           throw new Error('This room contribution ID is already used by a different message or originating tool call');
@@ -1998,14 +1984,13 @@ export class DatabaseStorage {
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversationId });
       this.db.exec('COMMIT');
-        transactionOpen = false;
+      transactionOpen = false;
       return { created: true, message: this.getConversationMessage(id) };
     } catch (error) {
       if (transactionOpen) this.db.exec('ROLLBACK');
       throw error;
     }
   }
-
 
   setRoomPrimaryConversation(roomId, conversationId, actorKind, actorId) {
     const canManage = actorKind === 'owner'
