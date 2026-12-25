@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-24 - Primary conversations within rooms
+
+- Added schema 1.54.0 with a single primary/main chat stream per room. Existing rooms are backfilled to their earliest chat stream; internal autonomy conversations are excluded.
+- The first new room chat stream becomes primary automatically. Room owners and administrators can promote another room stream, and authorized lists place the primary stream first.
+- Promotion changes room metadata only. It does not add participants, reveal a hidden conversation, or widen transcript/history access.
+- Kept resident export/import compatibility current while leaving room-specific primary designation out of portable resident data.
+
 ## 2026-12-24 - Independent conversations within rooms
 
 - Added room-scoped conversation discovery and creation for active human room members. Every creation starts a distinct conversation record within the selected room.
