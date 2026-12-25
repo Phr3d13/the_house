@@ -1730,6 +1730,39 @@ export class DatabaseStorage {
     };
   }
 
+  setLibraryConversionStatus({
+    source_root: sourceRoot,
+    item_id: itemId,
+    source_fingerprint: sourceFingerprint,
+    status,
+  } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        typeof itemId !== 'string' || !itemId.trim() ||
+        typeof sourceFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(sourceFingerprint) ||
+        !['ready', 'failed'].includes(status)) {
+      throw new TypeError('Library conversion status update is invalid');
+    }
+    const result = this.db.prepare(`
+      UPDATE house_library_items SET
+        conversion_status = :status,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE source_root = :source_root AND id = :item_id
+        AND source_fingerprint = :source_fingerprint
+        AND format = 'mobi' AND availability = 'present'
+    `).run({
+      ':status': status,
+      ':source_root': sourceRoot,
+      ':item_id': itemId,
+      ':source_fingerprint': sourceFingerprint,
+    });
+    if (result.changes !== 1) {
+      throw Object.assign(new Error('The MOBI source changed before its conversion status could be recorded'), {
+        code: 'LIBRARY_SOURCE_CHANGED',
+      });
+    }
+    return this.getLibraryItem(sourceRoot, itemId);
+  }
+
   searchLibraryItems(sourceRoot, { query, limit = 25, offset = 0 } = {}) {
     if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         typeof query !== 'string' || query.trim().length < 2 || query.length > 200 ||
