@@ -193,6 +193,9 @@ function parseArchive(buffer) {
     }
     const flags = buffer.readUInt16LE(local + 6);
     const method = buffer.readUInt16LE(local + 8);
+    const localCrc = buffer.readUInt32LE(local + 14);
+    const localCompressedSize = buffer.readUInt32LE(local + 18);
+    const localUncompressedSize = buffer.readUInt32LE(local + 22);
     const nameLength = buffer.readUInt16LE(local + 26);
     const extraLength = buffer.readUInt16LE(local + 28);
     const dataOffset = local + 30 + nameLength + extraLength;
@@ -204,6 +207,12 @@ function parseArchive(buffer) {
     if (flags !== entry.flags || method !== entry.method ||
         dataOffset + entry.compressedSize > centralOffset) {
       fail('EPUB local ZIP headers do not match the central directory');
+    }
+    if (!(flags & 0x0008) &&
+        (localCrc !== entry.crc ||
+          localCompressedSize !== entry.compressedSize ||
+          localUncompressedSize !== entry.uncompressedSize)) {
+      fail('EPUB local ZIP sizes or checksum do not match the central directory');
     }
     parseExtraFields(buffer, local + 30 + nameLength, extraLength);
     const localName = decodeZipName(
