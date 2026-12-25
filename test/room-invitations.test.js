@@ -1506,7 +1506,7 @@ test('accepted room residents can contribute with exact turn attribution and ide
     id: 'room-contribution-origin-assistant',
     content: 'I added a useful contribution to the room.',
     metadata: { source: 'house_runtime' },
-  }).status, 'completed');
+  }).turn.status, 'completed');
 
   const retried = await server.toolExecutor.executeResidentCapability(
     sender.id, capability, args, createResidentPrincipal(sender.id), null, provenance,
