@@ -711,6 +711,27 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 controls.append(form);
             }
             card.append(controls);
+            if (assignment && capabilityName === "house_librarian") {
+                const granted = detail.capability?.enabled === true;
+                controls.append(button(granted ? "Revoke Librarian capability" : "Grant Librarian capability",
+                    "btn btn-secondary", async event => {
+                        if (granted && !window.confirm("Revoke the Librarian catalogue-curation capability? The appointment and private office will remain in place.")) return;
+                        const actionButton = event.currentTarget;
+                        actionButton.disabled = true;
+                        try {
+                            await api("/residents/" + encodeURIComponent(assignment.resident_id) +
+                                "/capabilities/" + encodeURIComponent(capabilityName), {
+                                    method: "PATCH",
+                                    body: JSON.stringify({ enabled: !granted }),
+                                });
+                            await loadRoles();
+                        } catch (error) {
+                            actionButton.disabled = false;
+                            setRoleStatus("Could not " + (granted ? "revoke" : "grant") +
+                                " the Librarian capability: " + error.message, "error");
+                        }
+                    }));
+            }
         }
         return card;
     }
