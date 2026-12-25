@@ -102,6 +102,50 @@ test("schema 1.66 adds curated shelf assignments and immutable metadata audit ev
   }
 });
 
+test("schema 1.67 stores resident-private reading positions and bookmarks", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.67.0");
+  assert.ok(migration, "Reading Room state migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_library_reading_progress/);
+  assert.match(migration.up, /CREATE TABLE house_library_bookmarks/);
+  assert.match(migration.up, /FOREIGN KEY \(resident_id\) REFERENCES residents\(id\) ON DELETE CASCADE/);
+  assert.match(migration.up, /UNIQUE\(resident_id, item_id, position, label\)/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec("CREATE TABLE residents (id TEXT PRIMARY KEY)");
+    db.exec("CREATE TABLE house_library_items (id TEXT PRIMARY KEY)");
+    db.exec(migration.up);
+    db.prepare("INSERT INTO residents (id) VALUES ('reader-one'), ('reader-two')").run();
+    db.prepare("INSERT INTO house_library_items (id) VALUES ('book-one')").run();
+    db.prepare("INSERT INTO house_library_reading_progress (resident_id, item_id, position) VALUES (?, ?, ?)")
+      .run("reader-one", "book-one", 42);
+    db.prepare("INSERT INTO house_library_bookmarks (id, resident_id, item_id, position, label) VALUES (?, ?, ?, ?, ?)")
+      .run("bookmark-one", "reader-one", "book-one", 42, "Private note");
+
+    assert.equal(
+      db.prepare("SELECT position FROM house_library_reading_progress WHERE resident_id = 'reader-one'").get().position,
+      42,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM house_library_reading_progress WHERE resident_id = 'reader-two'").get().count,
+      0,
+    );
+    assert.throws(
+      () => db.prepare("INSERT INTO house_library_bookmarks (id, resident_id, item_id, position, label) VALUES (?, ?, ?, ?, ?)")
+        .run("bookmark-duplicate", "reader-one", "book-one", 42, "Private note"),
+      /UNIQUE constraint failed/i,
+    );
+    db.prepare("DELETE FROM residents WHERE id = 'reader-one'").run();
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM house_library_reading_progress").get().count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM house_library_bookmarks").get().count, 0);
+    db.exec(migration.down);
+  } finally {
+    db.close();
+  }
+});
+
 test("migration registry contains no sparse entries", () => {
   assert.equal(
     Object.keys(DATABASE_MIGRATIONS).length,
