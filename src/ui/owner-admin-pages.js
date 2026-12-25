@@ -141,11 +141,26 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             ["activity", "Activity"],
         ];
         for (const [id, label] of entries) {
+            const selected = id === activeStewardshipView;
             const tab = button(label, "owner-admin-tab", () => {
                 activeStewardshipView = id;
                 renderStewardship();
-            }, { role: "tab", "aria-selected": id === activeStewardshipView });
-            tab.classList.toggle("is-active", id === activeStewardshipView);
+                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+            }, { role: "tab", "aria-selected": selected, tabindex: selected ? "0" : "-1" });
+            tab.classList.toggle("is-active", selected);
+            tab.addEventListener("keydown", event => {
+                const currentIndex = entries.findIndex(entry => entry[0] === id);
+                let nextIndex = currentIndex;
+                if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % entries.length;
+                else if (event.key === "ArrowLeft") nextIndex = (currentIndex + entries.length - 1) % entries.length;
+                else if (event.key === "Home") nextIndex = 0;
+                else if (event.key === "End") nextIndex = entries.length - 1;
+                else return;
+                event.preventDefault();
+                activeStewardshipView = entries[nextIndex][0];
+                renderStewardship();
+                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+            });
             tabs.append(tab);
         }
         return tabs;
