@@ -1331,7 +1331,7 @@ export const DATABASE_MIGRATIONS = [
       -- House-local social identity is separate from resident homes and
       -- existing resident-pair relationship records. Polymorphic actor IDs
       -- are validated by House storage because actors may be users or residents.
-      CREATE TABLE IF NOT EXISTS house_social_instance (
+      CREATE TABLE house_social_instance (
         id TEXT PRIMARY KEY NOT NULL CHECK(id = 'primary'),
         instance_uuid TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
