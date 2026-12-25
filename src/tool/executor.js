@@ -4594,7 +4594,7 @@ export class ToolExecutor {
           risk_notes: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 8 },
 
           severity: { type: 'string', enum: ['issue', 'emergency'] },
-          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high', 'unknown'] },
           diagnosis: { type: 'string', minLength: 1, maxLength: 2000 },
           evidence: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 }, maxItems: 8 },
           recommendation: { type: 'string', minLength: 1, maxLength: 2000, description: 'Advice only; never an authorization or request to execute an operation.' },
