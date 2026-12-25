@@ -286,6 +286,7 @@ test('Steward briefing is discoverable only with an active appointment and expli
   assert.match(definition.function.description, /read-only/);
   assert.match(definition.function.description, /private autonomy work turn/);
   assert.equal(getCapabilityExecutionPolicy('house_steward').effect_class, 'read_only');
+  assert.equal(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes('house_steward'), true);
   appointed = false;
   assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
     'ending the appointment removes the tool even when its owner grant remains enabled');
