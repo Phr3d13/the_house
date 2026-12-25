@@ -383,6 +383,20 @@ test('Library cover endpoint extracts, privately caches, and invalidates source-
   const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
   assert.equal(item.cover_cache_key, null);
 
+  // A scan or source switch cannot race a cover read against another source
+  // fingerprint; both operations are rejected until the image read settles.
+  const inFlightCover = server.libraryService.readCoverItem({ itemId: item.id });
+  await assert.rejects(
+    server.libraryService.scan(),
+    error => error.code === 'LIBRARY_COVER_READ_IN_PROGRESS',
+  );
+  await assert.rejects(
+    server.libraryService.configureSource({ path: root }),
+    error => error.code === 'LIBRARY_COVER_READ_IN_PROGRESS',
+  );
+  const extractedCover = await inFlightCover;
+  assert.equal(extractedCover.mime_type, 'image/png');
+
   const unauthorisedUser = server.storage.createHouseUser({
     login_name: 'cover-reader',
     display_name: 'Cover Reader',
