@@ -1675,7 +1675,7 @@ export class DatabaseStorage {
     }
     return this.db.prepare(`
       SELECT id, source_relative_path, format, size_bytes, source_modified_at,
-        title, creator, language, series, description, availability, curated_shelf
+        title, creator, language, series, description, availability, conversion_status, curated_shelf
       FROM house_library_items
       WHERE source_root = :source_root AND availability = 'present'
       ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
