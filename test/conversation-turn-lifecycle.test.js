@@ -1134,6 +1134,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // Recreate the pre-1.48 layout: the migration has not yet been recorded and
   // the append-only chunk table does not exist. Rewind later migrations first
   // so initialization replays the complete forward chain.
+  const lifecycleMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.55.0'
+  );
+  storage.getDatabase().exec(lifecycleMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.55.0');
   const primaryConversationMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.54.0'
   );
