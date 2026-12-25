@@ -1366,6 +1366,7 @@ export class HouseServer {
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/members$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/conversations$/.test(path) && ['GET', 'POST'].includes(req.method) ||
+              /^rooms\/[^/]+\/primary-conversation$/.test(path) && req.method === 'PUT' ||
               /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
               /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
@@ -4922,6 +4923,14 @@ export class HouseServer {
             room_id: match[1],
           });
           const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
+          return { statusCode, body: result };
+        }
+        const primaryMatch = path.match(/^rooms\/([^/]+)\/primary-conversation$/);
+        if (primaryMatch && method === 'PUT') {
+          const result = this.api.setRoomPrimaryConversation(primaryMatch[1], body || {}, principal);
+          const statusCode = result.success ? 200
+            : result.code === 'ROOM_MANAGE_REQUIRED' ? 403
+              : ['ROOM_NOT_FOUND', 'CONVERSATION_NOT_FOUND'].includes(result.code) ? 404 : 400;
           return { statusCode, body: result };
         }
       }

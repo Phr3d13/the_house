@@ -346,13 +346,17 @@ A user can leave a room; a room owner cannot leave without transferring ownershi
 
 #### Conversations within a room
 
-A room may contain multiple independent chat conversations. Each conversation has its own ID, transcript, participant list, read state, and lifecycle. Creating a conversation never reuses or appends to another conversation in the same room.
+A room may contain multiple independent chat conversations. Each conversation has its own ID, transcript, participant list, read state, and lifecycle. Exactly one room chat conversation is designated as the primary/main stream. The first conversation created in a room becomes primary automatically; later conversations are breakouts until a room manager promotes one. The primary stream is listed first for actors authorized to see it. Primary designation does not grant conversation participation or transcript access.
 
 **GET** /api/v1/rooms/{room_id}/conversations?limit=100&offset=0
 
 **POST** /api/v1/rooms/{room_id}/conversations
 
-The request body accepts:
+**PUT** /api/v1/rooms/{room_id}/primary-conversation
+
+Request body: `{ "conversation_id": "accepted room chat conversation ID" }`. Only the room owner or an accepted room administrator may change the primary stream. The House owner may manage the Common Room; owner governance does not grant private-room conversation access. This operation changes room metadata only and never adds participants or widens transcript visibility.
+
+The request body for conversation creation accepts:
 
 - **resident_id**: required primary resident ID.
 - **resident_ids**: optional additional resident IDs.

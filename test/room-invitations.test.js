@@ -52,7 +52,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.53.0');
+  assert.equal(SCHEMA_VERSION, '1.54.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -359,7 +359,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.53.0');
+  assert.equal(SCHEMA_VERSION, '1.54.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -687,6 +687,9 @@ test('a room contains independent conversations and each actor discovers only ac
   assert.deepEqual(new Set(aliceStreams.data.map(item => item.id)), new Set([main.id, breakout.id]));
   assert.equal(aliceStreams.data.length, 2);
   assert.ok(aliceStreams.data.every(item => item.room_id === room.id));
+  assert.equal(aliceStreams.data[0].id, main.id, 'the primary conversation is listed before active breakouts');
+  assert.equal(aliceStreams.data.find(item => item.id === main.id).is_primary, true);
+  assert.equal(aliceStreams.data.find(item => item.id === breakout.id).is_primary, false);
 
   const bobBeforeAcceptance = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
   assert.deepEqual(bobBeforeAcceptance.data, [],
@@ -699,6 +702,33 @@ test('a room contains independent conversations and each actor discovers only ac
   assert.equal(accepted.status, 200);
   const bobAfterAcceptance = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
   assert.deepEqual(bobAfterAcceptance.data.map(item => item.id), [main.id]);
+
+  const primaryUrl = baseUrl + '/api/v1/rooms/' + room.id + '/primary-conversation';
+  const bobPromotion = await fetch(primaryUrl, {
+    method: 'PUT', headers: bobHeaders,
+    body: JSON.stringify({ conversation_id: breakout.id }),
+  });
+  assert.equal(bobPromotion.status, 403, 'a room member without manager authority cannot promote a stream');
+
+  const alicePromotion = await fetch(primaryUrl, {
+    method: 'PUT', headers: aliceHeaders,
+    body: JSON.stringify({ conversation_id: breakout.id }),
+  });
+  assert.equal(alicePromotion.status, 200);
+  assert.deepEqual((await alicePromotion.json()).data, {
+    room_id: room.id, conversation_id: breakout.id, is_primary: true,
+  });
+
+  const afterPromotion = await (await fetch(roomConversationsUrl, { headers: aliceHeaders })).json();
+  assert.equal(afterPromotion.data[0].id, breakout.id);
+  assert.equal(afterPromotion.data.find(item => item.id === breakout.id).is_primary, true);
+  assert.equal(afterPromotion.data.find(item => item.id === main.id).is_primary, false);
+
+  const bobAfterPromotion = await (await fetch(roomConversationsUrl, { headers: bobHeaders })).json();
+  assert.deepEqual(bobAfterPromotion.data.map(item => item.id), [main.id],
+    'primary designation does not grant conversation participation');
+  assert.equal(bobAfterPromotion.data[0].is_primary, false,
+    'primary designation does not reveal the hidden stream or its transcript');
 
   const createdBobThread = await fetch(roomConversationsUrl, {
     method: 'POST',
@@ -740,9 +770,17 @@ test('a room contains independent conversations and each actor discovers only ac
     method: 'POST', headers: malloryHeaders,
     body: JSON.stringify({ resident_id: resident.id, summary: 'Unauthorized' }),
   })).status, 404);
+  assert.equal((await fetch(primaryUrl, {
+    method: 'PUT', headers: malloryHeaders,
+    body: JSON.stringify({ conversation_id: main.id }),
+  })).status, 404, 'outsiders cannot change a room primary conversation');
   const ownerPrivateRoom = await fetch(roomConversationsUrl, {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
   assert.equal(ownerPrivateRoom.status, 404,
     'owner governance does not grant access to private room conversation transcripts');
+  assert.equal((await fetch(primaryUrl, {
+    method: 'PUT', headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+    body: JSON.stringify({ conversation_id: main.id }),
+  })).status, 404, 'owner governance cannot administer private-room conversation selection');
 });
