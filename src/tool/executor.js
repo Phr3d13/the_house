@@ -3012,6 +3012,9 @@ export class ToolExecutor {
               typeof provenance.source_message_id !== 'string' || !provenance.source_message_id.trim()) {
             throw markNotExecuted(new Error('Room contributions require the exact originating House turn and native tool-call provenance'));
           }
+          if (provenance.conversation_id === args.conversation_id) {
+            throw markNotExecuted(new Error('Use the regular assistant response for the conversation hosting this turn; send_message is for a different accepted room conversation'));
+          }
           if (typeof this.storage.createResidentRoomConversationMessage !== 'function') {
             throw markNotExecuted(new Error('Durable resident room contribution storage is unavailable'));
           }
@@ -3891,7 +3894,7 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read participant-visible messages. Use send_message only when you have a genuine contribution to make in an active room chat where you already have accepted participation. It posts under your own resident identity from the current House turn, records the exact originating turn and tool call, and is idempotent for that same call; it does not create a user prompt, start another inference turn, grant access, or notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Review your own room-conversation invitations, discover conversations you can already access, choose which ones to follow, and read participant-visible messages. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity from the current House turn, records the exact originating turn and tool call, and is idempotent for that same call; it does not create a user prompt, start another inference turn, grant access, or notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
