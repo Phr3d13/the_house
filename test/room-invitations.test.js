@@ -667,6 +667,11 @@ test('a room contains independent conversations and each actor discovers only ac
   assert.equal(main.room_id, room.id);
   assert.equal(main.resident_id, resident.id);
   assert.equal(main.participants.find(item => item.participant_kind === 'user' && item.participant_id === bob.user.id).status, 'pending');
+  const pendingInbox = await fetch(baseUrl + '/api/v1/conversations/invitations', { headers: bobHeaders });
+  assert.equal(pendingInbox.status, 200);
+  const pendingInboxData = (await pendingInbox.json()).data;
+  assert.ok(pendingInboxData.some(item => item.conversation_id === main.id),
+    'room-scoped conversation invitations appear for admitted users without private resident grants');
 
   const createdBreakout = await fetch(roomConversationsUrl, {
     method: 'POST',
