@@ -6494,6 +6494,365 @@ export class DatabaseStorage {
     }
   }
 
+  #mapHouseOwnerSummon(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      issue_id: row.issue_id,
+      episode_started_at: row.episode_started_at,
+      issue_revision: Number(row.issue_revision),
+      source_event_id: row.source_event_id,
+      source_event_cursor: Number(row.source_event_cursor),
+      subsystem: row.subsystem,
+      title: row.title,
+      severity: row.severity,
+      decision_needed: row.decision_needed,
+      owner_reason: row.owner_reason,
+      safe_state: row.safe_state,
+      status: row.status,
+      acknowledged_by_user_id: row.acknowledged_by_user_id || null,
+      acknowledged_at: row.acknowledged_at || null,
+      resolved_by_user_id: row.resolved_by_user_id || null,
+      resolved_at: row.resolved_at || null,
+      resolution_note: row.resolution_note || null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  #recordHouseOwnerSummonEvent(summonId, {
+    eventType, actorKind = 'house', actorId = null, sourceEventId = null,
+    eventData = {}, createdAt = null,
+  } = {}) {
+    const eventId = createId();
+    this.db.prepare(`
+      INSERT OR IGNORE INTO house_owner_summon_events
+        (id, summon_id, event_id, source_event_id, event_type, actor_kind, actor_id,
+         event_data_json, created_at)
+      VALUES (:id, :summon_id, :event_id, :source_event_id, :event_type, :actor_kind,
+        :actor_id, :event_data_json, COALESCE(:created_at, CURRENT_TIMESTAMP))
+    `).run({
+      ':id': createId(),
+      ':summon_id': summonId,
+      ':event_id': eventId,
+      ':source_event_id': sourceEventId,
+      ':event_type': eventType,
+      ':actor_kind': actorKind,
+      ':actor_id': actorId,
+      ':event_data_json': JSON.stringify(eventData),
+      ':created_at': createdAt,
+    });
+    return eventId;
+  }
+
+  getHouseOwnerSummon(summonId) {
+    if (typeof summonId !== 'string' || !summonId.trim()) return null;
+    return this.#mapHouseOwnerSummon(this.db.prepare(
+      'SELECT * FROM house_owner_summons WHERE id = :id',
+    ).get({ ':id': summonId }));
+  }
+
+  listHouseOwnerSummons({ status = 'open', limit = 50, offset = 0 } = {}) {
+    if (!['open', 'acknowledged', 'resolved', 'withdrawn', 'all'].includes(status) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Owner summon status or pagination is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT * FROM house_owner_summons
+      WHERE (:status = 'all' OR status = :status)
+      ORDER BY
+        CASE status WHEN 'open' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END,
+        CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
+        updated_at DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':status': status, ':limit': limit, ':offset': offset });
+    const total = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM house_owner_summons
+      WHERE (:status = 'all' OR status = :status)
+    `).get({ ':status': status }).count;
+    const counts = this.db.prepare(`
+      SELECT
+        SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_count,
+        SUM(CASE WHEN status = 'acknowledged' THEN 1 ELSE 0 END) AS acknowledged_count,
+        SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END) AS resolved_count,
+        SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END) AS withdrawn_count
+      FROM house_owner_summons
+    `).get();
+    return {
+      summons: rows.map(row => this.#mapHouseOwnerSummon(row)),
+      total: Number(total) || 0,
+      counts: {
+        open: Number(counts.open_count) || 0,
+        acknowledged: Number(counts.acknowledged_count) || 0,
+        resolved: Number(counts.resolved_count) || 0,
+        withdrawn: Number(counts.withdrawn_count) || 0,
+      },
+    };
+  }
+
+  listHouseOwnerSummonEvents(summonId, { limit = 50 } = {}) {
+    if (typeof summonId !== 'string' || !summonId.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Owner summon event query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT event_id, source_event_id, event_type, actor_kind, actor_id,
+        event_data_json, created_at
+      FROM house_owner_summon_events
+      WHERE summon_id = :summon_id
+      ORDER BY created_at DESC, id DESC LIMIT :limit
+    `).all({ ':summon_id': summonId, ':limit': limit }).map(row => ({
+      event_id: row.event_id,
+      source_event_id: row.source_event_id || null,
+      event_type: row.event_type,
+      actor_kind: row.actor_kind,
+      actor_id: row.actor_id || null,
+      event_data: JSON.parse(row.event_data_json),
+      created_at: row.created_at,
+    }));
+  }
+
+  /**
+   * Reconcile one canonical House issue-journal event into the owner inbox.
+   * Only explicit owner_action_required issue revisions create a summons.
+   * Replay is cursor-aware, so old events cannot roll back owner acknowledgments.
+   */
+  syncHouseOwnerSummonFromIssueEvent(eventId) {
+    if (typeof eventId !== 'string' || !eventId.trim() || eventId.length > 200) return null;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const eventRow = this.db.prepare(`
+        SELECT cursor, event_id, event_scope, event_type, payload
+        FROM house_runtime_events WHERE event_id = :event_id
+      `).get({ ':event_id': eventId });
+      if (!eventRow || eventRow.event_scope !== 'runtime' ||
+          !['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(eventRow.event_type)) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      let event;
+      try { event = JSON.parse(eventRow.payload); } catch {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const issue = event?.data?.issue;
+      const cursor = Number(eventRow.cursor);
+      const revision = Number(issue?.revision);
+      const issueId = issue?.issue_id;
+      const episodeStartedAt = typeof issue?.first_seen_at === 'string' && issue.first_seen_at.trim()
+        ? issue.first_seen_at : (event.occurred_at || event.timestamp || null);
+      if (event?.event_id !== eventId || event?.type !== eventRow.event_type ||
+          typeof issueId !== 'string' || !issueId.trim() || issueId.length > 240 ||
+          !episodeStartedAt || !Number.isSafeInteger(cursor) || cursor < 1 ||
+          !Number.isSafeInteger(revision) || revision < 1) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+
+      const existing = this.db.prepare(`
+        SELECT * FROM house_owner_summons
+        WHERE issue_id = :issue_id AND episode_started_at = :episode_started_at
+      `).get({ ':issue_id': issueId, ':episode_started_at': episodeStartedAt });
+      if (existing && cursor <= Number(existing.source_event_cursor)) {
+        const current = this.#mapHouseOwnerSummon(existing);
+        this.db.exec('COMMIT');
+        return current;
+      }
+
+      const needsOwner = issue.owner_action_required === true &&
+        issue.status === 'owner_action_required' &&
+        typeof issue.owner_action === 'string' && issue.owner_action.trim();
+      const occurredAt = typeof event.occurred_at === 'string' ? event.occurred_at
+        : typeof event.timestamp === 'string' ? event.timestamp : null;
+      let summonId = existing?.id || null;
+      let eventType = null;
+
+      if (needsOwner) {
+        const action = issue.owner_action.trim().slice(0, 1000);
+        const title = (typeof issue.title === 'string' && issue.title.trim()
+          ? issue.title.trim() : 'House requires owner intervention').slice(0, 200);
+        const severity = ['critical', 'high', 'warning'].includes(issue.severity)
+          ? issue.severity : 'warning';
+        const subsystem = (typeof issue.subsystem === 'string' && issue.subsystem.trim()
+          ? issue.subsystem.trim() : 'house').slice(0, 40);
+        const ownerReason = 'This crosses House’s current authority boundary and requires human judgment or physical/external intervention.';
+        const safeStates = {
+          memory: 'House continues its resource-safety policy and protects essential work; it will not attempt physical memory repair.',
+          storage: 'House preserves the database, WAL, and durable data; it will not attempt destructive repair or unapproved deletion.',
+          gpu: 'House may defer optional GPU work; it will not change fan, clock, or power controls.',
+          inference: 'House retains provider outcome safeguards and will not replay an uncertain request.',
+          house: 'House maintains the current safety holds and will not bypass approval, capability, or external-control boundaries.',
+        };
+        const safeState = safeStates[subsystem] || safeStates.house;
+
+        if (!existing) {
+          summonId = createId();
+          this.db.prepare(`
+            INSERT INTO house_owner_summons
+              (id, issue_id, episode_started_at, issue_revision, source_event_id,
+               source_event_cursor, subsystem, title, severity, decision_needed,
+               owner_reason, safe_state, status, created_at, updated_at)
+            VALUES (:id, :issue_id, :episode_started_at, :issue_revision, :source_event_id,
+              :source_event_cursor, :subsystem, :title, :severity, :decision_needed,
+              :owner_reason, :safe_state, 'open', COALESCE(:created_at, CURRENT_TIMESTAMP),
+              COALESCE(:created_at, CURRENT_TIMESTAMP))
+          `).run({
+            ':id': summonId, ':issue_id': issueId, ':episode_started_at': episodeStartedAt,
+            ':issue_revision': revision, ':source_event_id': eventId,
+            ':source_event_cursor': cursor, ':subsystem': subsystem, ':title': title,
+            ':severity': severity, ':decision_needed': action, ':owner_reason': ownerReason,
+            ':safe_state': safeState, ':created_at': occurredAt,
+          });
+          eventType = 'created';
+        } else {
+          const reopening = ['resolved', 'withdrawn'].includes(existing.status);
+          this.db.prepare(`
+            UPDATE house_owner_summons
+            SET issue_revision = :issue_revision,
+                source_event_id = :source_event_id,
+                source_event_cursor = :source_event_cursor,
+                subsystem = :subsystem,
+                title = :title,
+                severity = :severity,
+                decision_needed = :decision_needed,
+                owner_reason = :owner_reason,
+                safe_state = :safe_state,
+                status = CASE WHEN :reopening = 1 THEN 'open' ELSE status END,
+                acknowledged_by_user_id = CASE WHEN :reopening = 1 THEN NULL ELSE acknowledged_by_user_id END,
+                acknowledged_at = CASE WHEN :reopening = 1 THEN NULL ELSE acknowledged_at END,
+                resolved_by_user_id = CASE WHEN :reopening = 1 THEN NULL ELSE resolved_by_user_id END,
+                resolved_at = CASE WHEN :reopening = 1 THEN NULL ELSE resolved_at END,
+                resolution_note = CASE WHEN :reopening = 1 THEN NULL ELSE resolution_note END,
+                updated_at = COALESCE(:updated_at, CURRENT_TIMESTAMP)
+            WHERE id = :id
+          `).run({
+            ':id': summonId, ':issue_revision': revision, ':source_event_id': eventId,
+            ':source_event_cursor': cursor, ':subsystem': subsystem, ':title': title,
+            ':severity': severity, ':decision_needed': action, ':owner_reason': ownerReason,
+            ':safe_state': safeState, ':reopening': reopening ? 1 : 0,
+            ':updated_at': occurredAt,
+          });
+          eventType = reopening ? 'reopened' : 'updated';
+        }
+      } else if (existing && ['open', 'acknowledged'].includes(existing.status)) {
+        const nextStatus = issue.status === 'resolved' || eventRow.event_type === 'house.issue.resolved'
+          ? 'resolved' : 'withdrawn';
+        this.db.prepare(`
+          UPDATE house_owner_summons
+          SET issue_revision = :issue_revision,
+              source_event_id = :source_event_id,
+              source_event_cursor = :source_event_cursor,
+              status = :status,
+              updated_at = COALESCE(:updated_at, CURRENT_TIMESTAMP)
+          WHERE id = :id
+        `).run({
+          ':id': existing.id, ':issue_revision': revision, ':source_event_id': eventId,
+          ':source_event_cursor': cursor, ':status': nextStatus, ':updated_at': occurredAt,
+        });
+        summonId = existing.id;
+        eventType = nextStatus;
+      }
+
+      if (summonId && eventType) {
+        this.#recordHouseOwnerSummonEvent(summonId, {
+          eventType,
+          sourceEventId: eventId,
+          eventData: {
+            issue_id: issueId,
+            issue_revision: revision,
+            issue_status: issue.status || null,
+            owner_action_required: needsOwner,
+          },
+          createdAt: occurredAt,
+        });
+      }
+      const saved = summonId ? this.getHouseOwnerSummon(summonId) : null;
+      this.db.exec('COMMIT');
+      return saved;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  acknowledgeHouseOwnerSummon(summonId, userId) {
+    if (typeof summonId !== 'string' || !summonId.trim() ||
+        typeof userId !== 'string' || !userId.trim()) {
+      throw new TypeError('An owner summon and authenticated owner identity are required');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare(
+        'SELECT * FROM house_owner_summons WHERE id = :id',
+      ).get({ ':id': summonId });
+      if (!row) {
+        this.db.exec('COMMIT');
+        return { updated: false, summon: null };
+      }
+      if (row.status !== 'open') {
+        this.db.exec('COMMIT');
+        return { updated: false, summon: this.#mapHouseOwnerSummon(row) };
+      }
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        UPDATE house_owner_summons
+        SET status = 'acknowledged', acknowledged_by_user_id = :user_id,
+            acknowledged_at = :now, updated_at = :now
+        WHERE id = :id AND status = 'open'
+      `).run({ ':id': summonId, ':user_id': userId, ':now': now });
+      this.#recordHouseOwnerSummonEvent(summonId, {
+        eventType: 'acknowledged', actorKind: 'owner', actorId: userId,
+        eventData: { status: 'acknowledged' }, createdAt: now,
+      });
+      const saved = this.getHouseOwnerSummon(summonId);
+      this.db.exec('COMMIT');
+      return { updated: true, summon: saved };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  resolveHouseOwnerSummon(summonId, userId, resolutionNote) {
+    if (typeof summonId !== 'string' || !summonId.trim() ||
+        typeof userId !== 'string' || !userId.trim() ||
+        typeof resolutionNote !== 'string' || !resolutionNote.trim() || resolutionNote.length > 1000) {
+      throw new TypeError('A summon, authenticated owner identity, and resolution note of at most 1000 characters are required');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare(
+        'SELECT * FROM house_owner_summons WHERE id = :id',
+      ).get({ ':id': summonId });
+      if (!row) {
+        this.db.exec('COMMIT');
+        return { updated: false, summon: null };
+      }
+      if (!['open', 'acknowledged'].includes(row.status)) {
+        this.db.exec('COMMIT');
+        return { updated: false, summon: this.#mapHouseOwnerSummon(row) };
+      }
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        UPDATE house_owner_summons
+        SET status = 'resolved', resolved_by_user_id = :user_id,
+            resolved_at = :now, resolution_note = :note, updated_at = :now
+        WHERE id = :id AND status IN ('open','acknowledged')
+      `).run({ ':id': summonId, ':user_id': userId, ':now': now, ':note': resolutionNote.trim() });
+      this.#recordHouseOwnerSummonEvent(summonId, {
+        eventType: 'resolved', actorKind: 'owner', actorId: userId,
+        eventData: { resolution_note: resolutionNote.trim() }, createdAt: now,
+      });
+      const saved = this.getHouseOwnerSummon(summonId);
+      this.db.exec('COMMIT');
+      return { updated: true, summon: saved };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getRoleReviewCheckpoint(roleId) {
     if (typeof roleId !== 'string' || !roleId.trim()) return null;
     const row = this.db.prepare(
