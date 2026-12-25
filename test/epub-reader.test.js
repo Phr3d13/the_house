@@ -404,6 +404,8 @@ test('Library cover endpoint extracts, privately caches, and invalidates source-
   assert.equal(coverResponse.status, 200);
   assert.equal(coverResponse.headers.get('content-type'), 'image/png');
   assert.equal(coverResponse.headers.get('x-content-type-options'), 'nosniff');
+  const etag = coverResponse.headers.get('etag');
+  assert.ok(etag);
   const png = Buffer.from(await coverResponse.arrayBuffer());
   assert.deepEqual(png, samplePng(10));
 
@@ -416,6 +418,22 @@ test('Library cover endpoint extracts, privately caches, and invalidates source-
   const cacheFileStat = await lstat(cachedPath);
   assert.equal(cacheFileStat.mode & 0o777, 0o600);
   assert.deepEqual(await readFile(cachedPath), png);
+
+  // A damaged cache entry must be detected by its digest and rebuilt from
+  // the fingerprint-verified source, never served as image bytes.
+  await writeFile(cachedPath, Buffer.from('corrupt cache data'));
+  const recovered = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(Buffer.from(await recovered.arrayBuffer()), png);
+  assert.deepEqual(await readFile(cachedPath), png);
+
+  const unchanged = await fetch(baseUrl + '/api/v1/library/items/' + encodeURIComponent(item.id) + '/cover', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'If-None-Match': etag },
+  });
+  assert.equal(unchanged.status, 304);
+  assert.equal((await unchanged.arrayBuffer()).byteLength, 0);
 
   const catalog = server.libraryService.getOverview({ limit: 10 });
   assert.equal(catalog.items[0].cover_available, true);
