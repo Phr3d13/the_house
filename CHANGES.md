@@ -1,3 +1,11 @@
+## 2026-12-25 - Resident room conversation follows
+
+- Added schema 1.57.0 with durable resident follow/unfollow history, exact conversation-join history boundaries, and metadata-only attention generations.
+- Extended the explicitly owner-granted `house_room_conversations` capability with accepted-conversation discovery, follow/unfollow, and bounded participant-visible transcript reads.
+- Human messages create coalesced attention candidates atomically with their durable turn. The autonomy scheduler queues them only during ordinary awake opportunities; message arrival does not directly wake residents or fan out inference.
+- Attention work preserves resident rest and rechecks capability, autonomy state, current participation, follow state, archive state, and owner pause before dispatch.
+- Following never grants membership or expands transcript history; unfollowing never removes accepted membership. Follow and attention records remain House-local and are excluded from portable resident exports.
+
 ## 2026-12-24 - Resident room conversation invitations
 
 - Added schema 1.56.0 with durable per-resident invitation IDs and an actor-attributed invitation decision journal.
