@@ -343,6 +343,31 @@ test('Steward dispatches a packet-only Doctor work item and receives the bounded
   assert.equal(replacementNotice.payload.consultation_id, consultationId);
   assert.equal(JSON.stringify(replacementNotice).includes(responseArgs.assessment), false);
 
+  // A resident may hold both roles, but a Steward response notice must not
+  // become a Doctor maintenance context through that second appointment.
+  storage.endCurrentRoleAssignment(doctorRole.id, 'house-owner', 'Multi-role boundary test');
+  storage.assignResidentToRole(doctorRole.id, replacementSteward.id, 'house-owner');
+  storage.setResidentCapabilityEnabled(replacementSteward.id, 'house_doctor', true);
+  const claimedStewardNotice = await toolExecutor.workStack.claimNext(
+    replacementSteward.id, { workItemId: replacementNotice.id },
+  );
+  assert.equal(claimedStewardNotice.status, 'claimed');
+  const multiRoleProvenance = {
+    agency_cycle: true,
+    house_native_runtime: true,
+    conversation_id: replacementStewardConversation.id,
+    turn_id: 'multi-role-steward-notice-turn',
+    call_id: 'multi-role-steward-notice-call',
+    lifecycle_work_item: claimedStewardNotice,
+  };
+  const DoctorFromStewardNotice = await toolExecutor.executeResidentCapability(
+    replacementSteward.id, 'house_doctor',
+    { action: 'overview' },
+    createResidentPrincipal(replacementSteward.id), null, multiRoleProvenance,
+  );
+  assert.equal(DoctorFromStewardNotice.success, false);
+  assert.equal(DoctorFromStewardNotice.not_executed, true);
+
   storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', false);
   assert.equal(hasDoctorConfidentiality(storage, doctor.id), true,
     'confidentiality remains after grant revocation while consultation records/work remain');
