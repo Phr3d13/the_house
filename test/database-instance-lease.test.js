@@ -227,7 +227,7 @@ test('a failed paired backup blocks a pending migration and releases the startup
   const second = new DatabaseStorage(databasePath);
   t.after(async () => { if (second.db) await second.close(); });
   await assert.rejects(second.initialize(), error => {
-    assert.match(error.message, /migration stopped.*paired database \\+ Spaces backup/i);
+    assert.match(error.message, /migration stopped.*paired database \+ Spaces backup/i);
     assert.match(error.cause?.message || '', /symbolic links/i);
     return true;
   });
