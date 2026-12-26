@@ -343,16 +343,28 @@ test('room owners and administrators can edit only name and description, with a 
   assert.equal(stored.owner_id, alice.user.id);
 
   const snapshot = await (await fetch(managementUrl, { headers: headers(bob) })).json();
-  assert.equal(snapshot.data.settings_history.length, 2);
-  const descriptionEvent = snapshot.data.settings_history.find(event =>
-    event.details.previous_description === 'Shared research and notes.');
-  const nameEvent = snapshot.data.settings_history.find(event =>
-    event.details.previous_name === 'Original space');
+  assert.equal(Object.hasOwn(snapshot.data, 'settings_history'), false,
+    'the manager snapshot does not expose raw journal rows');
+  const activity = snapshot.data.activity_history;
+  assert.ok(Array.isArray(activity));
+  const descriptionEvent = activity.find(event =>
+    event.event_type === 'room_details_updated' &&
+    event.actor_label === 'room-details-bob' &&
+    event.summary === 'updated the space description');
+  const nameEvent = activity.find(event =>
+    event.event_type === 'room_details_updated' &&
+    event.actor_label === 'room-details-alice' &&
+    event.summary === 'updated the space name and description');
   assert.ok(descriptionEvent);
-  assert.equal(descriptionEvent.event_type, 'room_details_updated');
-  assert.equal(descriptionEvent.details.description, 'A clearer description.');
   assert.ok(nameEvent);
-  assert.equal(nameEvent.details.name, 'Research team');
+  for (const event of activity) {
+    assert.deepEqual(Object.keys(event).sort(),
+      ['actor_label', 'created_at', 'event_type', 'summary']);
+    assert.equal(Object.hasOwn(event, 'actor_id'), false);
+    assert.equal(Object.hasOwn(event, 'subject_id'), false);
+    assert.equal(Object.hasOwn(event, 'details'), false);
+    assert.equal(Object.hasOwn(event, 'invitation_id'), false);
+  }
 });
 
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
