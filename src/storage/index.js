@@ -3686,11 +3686,10 @@ export class DatabaseStorage {
   getHouseUser(id) {
     const row = this.db.prepare(`
       SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
-        is_owner_participant,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users WHERE id = :id
     `).get({ ':id': id });
-    return row ? { ...row, is_owner_participant: Number(row.is_owner_participant) === 1 } : null;
+    return row ? { ...row, is_owner_participant: row.id === 'house-owner' } : null;
   }
 
   // Account-management listings intentionally exclude the linked owner
@@ -3701,7 +3700,7 @@ export class DatabaseStorage {
       SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users
-      WHERE is_owner_participant = 0
+      WHERE id <> 'house-owner'
       ORDER BY login_name COLLATE NOCASE
     `).all();
   }
@@ -3711,14 +3710,13 @@ export class DatabaseStorage {
   listHouseParticipantUsers() {
     return this.db.prepare(`
       SELECT id,
-        CASE WHEN is_owner_participant = 1 THEN NULL ELSE login_name END AS login_name,
+        CASE WHEN id = 'house-owner' THEN NULL ELSE login_name END AS login_name,
         display_name, status, time_zone, time_zone_mode,
-        is_owner_participant,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users ORDER BY display_name COLLATE NOCASE, id
     `).all().map(row => ({
       ...row,
-      is_owner_participant: Number(row.is_owner_participant) === 1,
+      is_owner_participant: row.id === 'house-owner',
     }));
   }
 
