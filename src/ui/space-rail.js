@@ -40,7 +40,7 @@ export function buildSpaceRailRouteUrl(locationLike, route) {
 }
 
 export function mountSpaceRail({ root = document.getElementById("houseSpaceShell"),
-  getAccessRole = () => null, onOpenAdmin = () => {} } = {}) {
+  getAccessRole = () => null, onOpenAdmin = () => {}, onRouteChange = () => {} } = {}) {
   if (!root) return { setAccessRole() {}, navigate() {}, getRoute: () => "legacy" };
   const buttons = [...root.querySelectorAll("[data-space-route]")];
   const admin = root.querySelector("#houseSpaceAdminButton");
@@ -104,6 +104,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (peoplePanel) peoplePanel.hidden = !peopleOpen || !page[8];
     if (peopleToggle) peopleToggle.setAttribute("aria-expanded", String(peopleOpen && page[8]));
     if (admin) admin.hidden = accessRole !== "owner";
+    onRouteChange(route, shellVisible);
   }
   function navigate(nextRoute, { replace = false, focus = true } = {}) {
     if (!ROUTES.has(nextRoute)) return false;

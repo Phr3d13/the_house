@@ -99,6 +99,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/product-navigation-plan.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/common-room.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.css'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
@@ -3453,6 +3454,17 @@ export class HouseServer {
       }
     }
 
+    // Serve the independently versioned Common Room workspace controller.
+    if (method === 'GET' && pathname === '/src/ui/common-room.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/common-room.js'), 'utf-8');
+        return { statusCode: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }, body: module };
+      } catch (error) {
+        console.error('Failed to serve Common Room module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load Common Room module' } };
+      }
+    }
+
     // Serve the independent Space Rail stylesheet.
     if (method === 'GET' && pathname === '/src/ui/space-rail.css') {
       try {
@@ -3464,7 +3476,7 @@ export class HouseServer {
       }
     }
 
-    // Serve the shared visual-system stylesheet as a first-party, no-store UI asset.    // Serve the shared visual-system stylesheet as a first-party, no-store UI asset.
+    // Serve the shared visual-system stylesheet as a first-party, no-store UI asset.
     if (method === 'GET' && pathname === '/src/ui/design-system.css') {
       try {
         const stylesheet = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'), 'utf-8');
@@ -3650,6 +3662,7 @@ export class HouseServer {
         const clientScript = (await readFile(resolve(SERVER_SOURCE_DIR, 'ui/client.js'), 'utf-8'))
           .replace('from "./active-workspace.js"', `from "./active-workspace.js?v=${await getUiClientVersion()}"`)
           .replace('from "./space-rail.js"', `from "./space-rail.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./common-room.js"', `from "./common-room.js?v=${await getUiClientVersion()}"`)
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
@@ -5271,6 +5284,29 @@ export class HouseServer {
           return { statusCode: result.success ? 200 : 404, body: result };
         }
         if (match && method === 'POST') {
+          if (principal?.kind === 'owner') {
+            // Owner-created room discussions are limited to the canonical
+            // Common Room. The owner must explicitly invite at least one
+            // active House user; invitation acceptance remains separate.
+            if (!this.storage.isCanonicalHouseRoom(match[1])) {
+              return { statusCode: 404, body: { success: false, code: 'ROOM_NOT_FOUND', error: 'Room not found' } };
+            }
+            const invitedUsers = body?.participant_user_ids;
+            if (!Array.isArray(invitedUsers) || invitedUsers.length < 1 ||
+                invitedUsers.some(id => typeof id !== 'string' || !this.storage.getHouseUser(id) ||
+                  this.storage.getHouseUser(id).status !== 'active')) {
+              return { statusCode: 400, body: { success: false, error: 'Owner-created Common Room conversations must invite at least one active House user' } };
+            }
+            const residentIds = [body?.resident_id, ...(Array.isArray(body?.participant_resident_ids) ? body.participant_resident_ids : [])];
+            if (!body?.resident_id || residentIds.some(id => {
+              const resident = typeof id === 'string' ? this.storage.getResident(id) : null;
+              return !resident || (resident.status && resident.status !== 'active');
+            })) {
+              return { statusCode: 400, body: { success: false, error: 'Every conversation resident must be active' } };
+            }
+            const result = this.api.createConversation({ ...(body || {}), room_id: match[1] });
+            return { statusCode: result.success ? 201 : 400, body: result };
+          }
           if (principal?.kind !== 'user') {
             return { statusCode: 403, body: { success: false, error: 'A human room member must create this conversation' } };
           }
@@ -5694,6 +5730,11 @@ export class HouseServer {
         if (principal?.kind === 'user') {
           const result = this.api.createUserConversation(principal.subjectId, body || {});
           return { statusCode: result.success ? 201 : 400, body: result };
+        }
+        if (principal?.kind === 'owner' && body?.room_id) {
+          // Room-scoped owner creation must use the dedicated route, which
+          // enforces the Common Room-only owner policy and explicit invitees.
+          return { statusCode: 404, body: { success: false, code: 'ROOM_NOT_FOUND', error: 'Room not found' } };
         }
         return { statusCode: 201, body: this.api.createConversation(body) };
       }
