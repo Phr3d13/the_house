@@ -45,10 +45,11 @@ The current work is backend-only. UI destinations, broader community presentatio
 
 ## Verification
 
-- GitHub Actions for the Steward event-review/decision handoff PR passed the full House test suite and vendored Ollama tool-parser tests on 2026-12-26.
-- Deleted Personal Space and House Space items can now be recovered from their own retained content-bearing Git history by creating a new commit. The full House test suite and vendored Ollama tool-parser tests passed for the merged recovery PR on 2026-12-26.
-- The full House CI runs Node tests and vendored Go tool-parser tests. This does not replace deployment-specific backup/restore validation.
-- No backup restore has been performed against the owner's live House data. Validate restores only against an isolated copy or new data directory.
+- GitHub Actions for the Steward event-review/decision handoff and deleted Space-item recovery changes passed the full House test suite and vendored Ollama tool-parser tests on 2026-12-26.
+- PR #177 passed the full House suite and vendored Ollama parser check on its exact merged head. Its integration test exercises resident SDK dispatch, live grant/revocation checks, and resident-scoped branch creation through the House tool executor.
+- PR #178 passed the full House suite and vendored Ollama parser check on its exact merged head. Its CLI integration test backs up, verifies, and restores an isolated House, then starts the restored House and verifies resident/instance identity, Spaces content, Git histories, and lease behavior.
+- The full House CI runs Node tests and vendored Go tool-parser tests. Automated restore coverage does not replace validation against the owner's actual data directory.
+- The owner has not yet completed a live resident-authored PR using the private GitHub token or an isolated restore drill from the actual House data directory.
 
 ## Remaining backend work and owner setup
 
