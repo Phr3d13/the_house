@@ -386,3 +386,20 @@ test('write_files rejects file and child-path operations in one change set befor
   assert.equal(calls, 0);
 });
 
+test('write_files rejects actual NUL bytes before contacting GitHub', async () => {
+  let calls = 0;
+  const developer = service(async () => { calls += 1; return response({}); });
+  await assert.rejects(
+    developer.execute('jarvis_ii', {
+      action: 'write_files',
+      repository: 'example/house',
+      branch: 'resident/jarvis_ii/fix-test-20261225123000-abcdef12',
+      expected_head_sha: SHA.base,
+      commit_message: 'Reject binary content',
+      changes: [{ operation: 'create', path: 'src/binary.js', content: 'prefix\0suffix' }],
+    }),
+    /must contain UTF-8 text/,
+  );
+  assert.equal(calls, 0);
+});
+
