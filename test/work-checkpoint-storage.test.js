@@ -569,6 +569,11 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   );
   storage.db.exec(roomDetailsJournalMigration.down);
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.69.0');
+  const roomRoleEventMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.68.0'
+  );
+  storage.db.exec(roomRoleEventMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.68.0');
   const libraryReadingStateMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.67.0'
   );
@@ -1162,6 +1167,11 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   );
   storage.db.exec(roomDetailsJournalMigration.down);
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.69.0');
+  const roomRoleEventMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.68.0'
+  );
+  storage.db.exec(roomRoleEventMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.68.0');
   const libraryReadingStateMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.67.0'
   );
