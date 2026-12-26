@@ -1397,41 +1397,48 @@ export class AutonomyScheduler {
     const snapshot = this.api.issueManager?.getSnapshot?.();
     if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
         typeof this.storage.getRoleReviewCheckpoint !== 'function' ||
-        typeof this.storage.getLatestHouseIssueTransition !== 'function' ||
-        typeof this.storage.listRoleStewardDecisions !== 'function') return 0;
-    const candidates = [
-      ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
-      ...(Array.isArray(snapshot.recently_resolved) ? snapshot.recently_resolved : []),
-    ];
+        typeof this.storage.getHouseRuntimeEventBounds !== 'function' ||
+        typeof this.storage.listHouseRuntimeEventsAfter !== 'function') return 0;
+
     let queued = 0;
     for (const { role, residentId } of this.#listCurrentStewardRoles()) {
       const checkpoint = this.storage.getRoleReviewCheckpoint(role.id);
       if (!checkpoint) continue;
-      for (const issue of candidates) {
-        const latest = this.storage.getLatestHouseIssueTransition(issue.issue_id);
-        if (!latest || latest.cursor <= checkpoint.reviewed_through_cursor) continue;
-        const decisions = this.storage.listRoleStewardDecisions(role.id, {
-          limit: 100, offset: 0, issueId: issue.issue_id,
+      const bounds = this.storage.getHouseRuntimeEventBounds();
+      const historyGap = checkpoint.reviewed_through_cursor > bounds.latest_cursor ||
+        (bounds.oldest_cursor !== null &&
+          checkpoint.reviewed_through_cursor < bounds.oldest_cursor - 1);
+      if (historyGap) {
+        houseDebug.log('steward', 'issue_review_catchup_history_gap', {
+          role_id: role.id,
+          reviewed_through_cursor: checkpoint.reviewed_through_cursor,
+          oldest_cursor: bounds.oldest_cursor,
+          latest_cursor: bounds.latest_cursor,
         });
-        const hasPriorDecision = Array.isArray(decisions) && decisions.length > 0;
-        if (issue.status === 'resolved' && hasPriorDecision) continue;
-        if (issue.status !== 'resolved' && hasPriorDecision &&
-            issue.owner_action_required !== true && issue.severity !== 'critical') continue;
-        const trigger = issue.status === 'resolved' ? 'catchup_resolved'
-          : hasPriorDecision ? 'catchup_escalation' : 'catchup';
-        const syntheticEvent = {
-          event_id: latest.event_id,
-          stream_cursor: latest.cursor,
-          type: latest.event_type,
-          scope: 'owner',
-          source: { kind: 'house', component: 'issue_manager' },
-          data: { issue },
-        };
-        const result = await this.#queueStewardIssueReviewForRole(
-          role, residentId, syntheticEvent, trigger,
-        );
-        if (result?.item) queued += 1;
+        continue;
       }
+
+      // The in-memory issue projection intentionally retains only a bounded
+      // number of resolved incidents. Catch-up must use the canonical event
+      // journal instead, or an unappointed Steward could permanently miss
+      // older resolved incidents when it later becomes eligible.
+      const events = this.storage.listHouseRuntimeEventsAfter(
+        checkpoint.reviewed_through_cursor, 5000,
+      );
+      if (!Array.isArray(events) || events.length === 0) continue;
+      const latestTrigger = events.filter(event =>
+        STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
+        event?.scope === 'owner' &&
+        event?.source?.kind === 'house' &&
+        event?.source?.component === 'issue_manager' &&
+        stewardIssueTrigger(event) !== null
+      ).at(-1);
+      if (!latestTrigger) continue;
+
+      const result = await this.#queueStewardIssueReviewForRole(
+        role, residentId, latestTrigger, 'catchup',
+      );
+      if (result?.item) queued += 1;
     }
     return queued;
   }
