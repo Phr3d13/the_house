@@ -222,6 +222,9 @@ const commonRoomWorkspace = mountCommonRoomWorkspace({
         void inviteOnlySpaces?.refresh();
         spaceRail?.navigate("common-room", { replace: true });
     },
+    onRoomUpdated: () => {
+        void inviteOnlySpaces?.refresh();
+    },
 });
 spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),

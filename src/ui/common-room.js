@@ -26,6 +26,7 @@ export function mountCommonRoomWorkspace({
   getAccessRole = () => null,
   onLeaveRoom = () => {},
   onRoomAccessLost = () => {},
+  onRoomUpdated = () => {},
 } = {}) {
   if (!root) return { setRoute() {}, refresh() {} };
 
@@ -134,6 +135,17 @@ export function mountCommonRoomWorkspace({
       if (!visible || generation !== loadGeneration || currentRoute !== "room") return;
       roomManagement = data;
       members = Array.isArray(data.members) ? data.members : members;
+      const nextRoom = data.room || room;
+      const roomChanged = Boolean(nextRoom && room &&
+        (nextRoom.name !== room.name || nextRoom.description !== room.description));
+      room = nextRoom;
+      if (roomChanged) {
+        const title = room.name || "Invite-only space";
+        if (contextTitle) contextTitle.textContent = title;
+        if (mainTitle) mainTitle.textContent = title;
+        if (mainSummary) mainSummary.textContent = "An invite-only space · " + (room.type || "private");
+        onRoomUpdated(room);
+      }
       renderPeople();
     } catch (error) {
       if (!visible || generation !== loadGeneration || currentRoute !== "room") return;
@@ -157,6 +169,37 @@ export function mountCommonRoomWorkspace({
       return section;
     }
     const data = roomManagement || {};
+    const detailsForm = el("form", "house-room-details-form");
+    const detailsHeading = el("h4", "house-room-management-subtitle", "Space details");
+    const currentRoom = data.room || room || {};
+    const nameLabel = el("label", "house-room-management-label", "Space name");
+    const nameInput = el("input", "house-room-management-input");
+    nameInput.type = "text";
+    nameInput.name = "name";
+    nameInput.required = true;
+    nameInput.minLength = 2;
+    nameInput.maxLength = 80;
+    nameInput.value = currentRoom.name || "";
+    nameLabel.append(nameInput);
+    const descriptionLabel = el("label", "house-room-management-label", "Description");
+    const descriptionInput = el("textarea", "house-room-management-input house-room-management-textarea");
+    descriptionInput.name = "description";
+    descriptionInput.rows = 3;
+    descriptionInput.maxLength = 500;
+    descriptionInput.value = currentRoom.description || "";
+    descriptionLabel.append(descriptionInput);
+    const detailsButton = el("button", "house-room-management-button", "Save details");
+    detailsButton.type = "submit";
+    detailsButton.disabled = Boolean(managementAction);
+    detailsForm.append(detailsHeading, nameLabel, descriptionLabel, detailsButton);
+    detailsForm.addEventListener("submit", event => {
+      event.preventDefault();
+      void saveRoomDetails(nameInput.value, descriptionInput.value);
+    });
+    section.append(detailsForm);
+    section.append(el("p", "house-room-management-intro",
+      "Visibility and ownership cannot be changed here. Name and description updates are recorded in the room journal."));
+
     const inviteForm = el("form", "house-room-management-invite");
     const label = el("label", "house-room-management-label", "Invite a House user");
     const select = el("select", "house-room-management-select");
@@ -213,12 +256,56 @@ export function mountCommonRoomWorkspace({
       pendingSection.append(list);
     }
     section.append(pendingSection);
-    const notice = el("p", "house-room-management-status", managementNotice?.message || "Membership changes are recorded in the room journal.");
+    const settingsHistory = Array.isArray(data.settings_history) ? data.settings_history : [];
+    const historySection = el("div", "house-room-settings-history");
+    historySection.append(el("h4", "house-room-management-subtitle", "Recent detail changes"));
+    if (!settingsHistory.length) {
+      historySection.append(el("p", "house-room-management-empty", "No detail changes recorded yet."));
+    } else {
+      const historyList = el("ul", "house-room-settings-history-list");
+      for (const event of settingsHistory.slice(0, 5)) {
+        const item = el("li", "house-room-settings-history-item");
+        const details = event.details || {};
+        const nameChanged = details.previous_name !== details.name;
+        const descriptionChanged = details.previous_description !== details.description;
+        const changeCopy = nameChanged && descriptionChanged ? "Name and description updated"
+          : nameChanged ? "Name changed from “" + details.previous_name + "” to “" + details.name + "”"
+            : "Description updated";
+        item.append(el("span", "", changeCopy));
+        item.append(el("small", "", messageTime(event.created_at)));
+        historyList.append(item);
+      }
+      historySection.append(historyList);
+    }
+    section.append(historySection);
+
+    const notice = el("p", "house-room-management-status", managementNotice?.message || "Space and membership changes are recorded in the room journal.");
     notice.setAttribute("role", "status");
     notice.setAttribute("aria-live", "polite");
     if (managementNotice?.error) notice.dataset.state = "error";
     section.append(notice);
     return section;
+  }
+
+  async function saveRoomDetails(name, description) {
+    if (!roomManager || !currentRoomId || managementAction) return;
+    managementAction = "details";
+    managementNotice = { message: "Saving space details…" };
+    renderPeople();
+    try {
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/management", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, description }),
+      });
+      managementAction = null;
+      managementNotice = { message: "Space details saved." };
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = { message: error.message || "Space details could not be saved.", error: true };
+      renderPeople();
+    }
   }
 
   async function sendRoomInvitation(inviteeId) {

@@ -1136,6 +1136,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // so initialization replays the complete forward chain.
   // Rewind the current resident discussion and follow schemas before earlier fixtures.
   // Rewind the newest membership journal format before replaying earlier migrations.
+  const roomDetailsJournalMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.69.0'
+  );
+  storage.getDatabase().exec(roomDetailsJournalMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.69.0');
   const roomRoleEventMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.68.0'
   );

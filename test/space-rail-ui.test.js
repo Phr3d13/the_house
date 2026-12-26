@@ -14,6 +14,7 @@ const serverSource = await readFile(new URL("../src/server.js", import.meta.url)
 const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
 const railSource = mountSource;
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
+const storageSource = await readFile(new URL("../src/storage/index.js", import.meta.url), "utf8");
 const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
@@ -148,6 +149,18 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(commonRoomSource.includes('"/members/user/"'));
   assert.ok(commonRoomSource.includes('member.role !== "admin"'));
   assert.ok(commonRoomSource.includes("renderRoomManagement"));
+  assert.ok(commonRoomSource.includes('"/management"'));
+  assert.ok(commonRoomSource.includes('method: "PATCH"'));
+  assert.ok(commonRoomSource.includes("saveRoomDetails(nameInput.value, descriptionInput.value)"));
+  assert.ok(commonRoomSource.includes("settings_history"));
+  assert.ok(commonRoomSource.includes('maxLength = 80'));
+  assert.ok(commonRoomSource.includes('maxLength = 500'));
+  assert.ok(client.includes("onRoomUpdated: () => {"));
+  assert.ok(serverSource.includes("['GET', 'PATCH'].includes(req.method)"));
+  assert.ok(serverSource.includes("updateRoomDetails(match[1], body || {}, principal)"));
+  assert.ok(css.includes(".house-room-details-form{"));
+  assert.ok(css.includes(".house-room-settings-history-list"));
+  assert.ok(storageSource.includes("room_details_updated"));
   assert.ok(commonRoomSource.includes('"/role"'));
   assert.ok(commonRoomSource.includes('nextRole === "admin" ? "Make admin" : "Remove admin"'));
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner()"));
