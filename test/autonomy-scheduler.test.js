@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { AutonomyScheduler as BaseAutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
-import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { ResidentWorkStack, getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
 
 // Keep scheduler intervals from leaking when an assertion fails before a test's
 // explicit stop(). A leaked interval otherwise makes node --test appear hung.
@@ -4854,10 +4854,12 @@ test('canonical Steward verifications queue low-priority immutable retrospective
     decision_id: candidate.decision_id,
     verification_id: candidate.verification_id,
   }, 'the work queue carries identifiers only, not issue history or lessons');
+  assert.equal(getWorkItemPolicy('steward_retrospective')?.priority, 76);
   assert.equal(
-    stack.getItemPolicy?.('steward_retrospective')?.priority ??
-      ResidentWorkStack.ITEM_POLICIES?.steward_retrospective?.priority,
-    76,
+    getWorkItemPolicy('steward_retrospective')?.priority <
+      getWorkItemPolicy('steward_issue_decision')?.priority,
+    true,
+    'retrospectives rank below active incident decisions',
   );
   assert.equal(stack.list(resident.id).mode, 'asleep',
     'retrospective work preserves resident-chosen rest');
