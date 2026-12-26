@@ -171,6 +171,7 @@ export function mountHouseLibraryWorkspace({
     clearSearchButton.addEventListener("click", () => {
       if (searchInput) searchInput.value = "";
       searchQuery = "";
+      if (clearSearchButton) clearSearchButton.hidden = true;
       catalogOffset = 0;
       clearReaderState();
       readerActive = false;
@@ -186,6 +187,7 @@ export function mountHouseLibraryWorkspace({
         return;
       }
       searchQuery = query;
+      if (clearSearchButton) clearSearchButton.hidden = !searchQuery;
       catalogOffset = 0;
       clearReaderState();
       readerActive = false;
@@ -533,6 +535,7 @@ export function mountHouseLibraryWorkspace({
       selectedItemProgress = progressResult || null;
       selectedBookmarks = Array.isArray(bookmarkResult) ? bookmarkResult : [];
       selectedChapters = Array.isArray(chaptersResult?.chapters) ? chaptersResult.chapters : [];
+      busy = false;
       renderBookDetails(item);
       if (resume && selectedItemProgress?.position > 0) {
         busy = false;
