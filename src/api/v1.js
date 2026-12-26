@@ -36,6 +36,7 @@ import { getDoctorPrivateActivityType, isDoctorPrivateActivity } from '../securi
 import { buildHouseResidentContext } from '../context/resident-context.js';
 import { createHouseTemporalContext } from '../context/temporal-context.js';
 import { HouseSocialService } from '../social/social-service.js';
+import { ResidentDelegationService } from '../collaboration/resident-delegation-service.js';
 import { scanHouseDatabaseFile } from '../continuity/resident-database-scanner.js';
 import { importResidentsFromHouseDatabaseFile, getResidentImportSchemaAdapter } from '../continuity/resident-database-importer.js';
 import { importResidentsFromPortablePackage, withResidentPackageSourceDatabase } from '../continuity/resident-package-importer.js';
@@ -395,6 +396,11 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
+    this.delegationService = options.delegationService || (
+      storage?.db?.prepare && typeof storage.getResident === 'function' &&
+      typeof storage.isResidentCapabilityEnabled === 'function'
+        ? new ResidentDelegationService(storage) : null
+    );
     this.issueManager = options.issueManager || null;
     this.socialService = options.socialService || (
       typeof storage?.getHouseUser === 'function' && typeof storage?.getResident === 'function'
@@ -3228,6 +3234,62 @@ export class HouseAPI {
       },
       timestamp: new Date().toISOString(),
     };
+  }
+
+  listResidentDelegations(residentId, query = {}) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    // HouseAPI is constructed before DatabaseStorage.initialize() opens SQLite.
+    // Resolve the service on first use, after the database is ready.
+    if (!this.delegationService && this.storage?.db?.prepare &&
+        typeof this.storage.getResident === 'function' &&
+        typeof this.storage.isResidentCapabilityEnabled === 'function') {
+      this.delegationService = new ResidentDelegationService(this.storage);
+    }
+    if (!this.delegationService) {
+      return { success: false, error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
+    }
+    try {
+      return {
+        success: true,
+        data: {
+          resident_id: residentId,
+          delegations: this.delegationService.listForOwner(residentId, {
+            direction: query.direction || 'all',
+            status: query.status || 'all',
+            limit: Math.min(Math.max(Number(query.limit) || 50, 1), 100),
+            offset: Math.max(Number(query.offset) || 0, 0),
+          }),
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch (error) {
+      return { success: false, error: error.message || 'Delegation overview unavailable', timestamp: new Date().toISOString() };
+    }
+  }
+
+  inspectResidentDelegation(residentId, delegationId) {
+    if (!this.storage.getResident(residentId)) {
+      return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!this.delegationService && this.storage?.db?.prepare &&
+        typeof this.storage.getResident === 'function' &&
+        typeof this.storage.isResidentCapabilityEnabled === 'function') {
+      this.delegationService = new ResidentDelegationService(this.storage);
+    }
+    if (!this.delegationService) {
+      return { success: false, code: 'DELEGATION_SERVICE_UNAVAILABLE', error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
+    }
+    try {
+      return {
+        success: true,
+        data: this.delegationService.inspectForOwner(residentId, delegationId),
+        timestamp: new Date().toISOString(),
+      };
+    } catch {
+      return { success: false, code: 'DELEGATION_NOT_FOUND', error: 'Delegation not found for this resident', timestamp: new Date().toISOString() };
+    }
   }
 
   listResidentWorkRuns(residentId, query = {}) {

@@ -21,6 +21,11 @@ function parseJson(value, fallback) {
   try { return JSON.parse(value); } catch { return fallback; }
 }
 
+function summaryText(value, maxLength = 180) {
+  const text = typeof value === 'string' ? value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim() : '';
+  return text.length > maxLength ? text.slice(0, maxLength - 1).trimEnd() + '…' : text;
+}
+
 /**
  * House-owned resident-to-resident delegation records.
  *
@@ -271,6 +276,67 @@ export class ResidentDelegationService {
         target_resident_id: row.requester_resident_id, phase: 'update',
       };
     });
+  }
+
+  #ownerResidentExists(residentId) {
+    if (typeof residentId !== 'string' || !residentId.trim()) {
+      throw new TypeError('A resident ID is required');
+    }
+    const resident = this.storage.getResident(residentId);
+    if (!resident || resident.id !== residentId) throw new Error('Resident not found');
+    return resident;
+  }
+
+  #ownerSummary(row) {
+    return {
+      id: row.id,
+      requester_resident_id: row.requester_resident_id,
+      recipient_resident_id: row.recipient_resident_id,
+      objective_summary: summaryText(row.objective),
+      status: row.status,
+      outcome: row.outcome || null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      accepted_at: row.accepted_at || null,
+      returned_at: row.returned_at || null,
+      version: Number(row.version || 1),
+    };
+  }
+
+  /**
+   * Owner-only oversight projection. Keep the collection response deliberately
+   * small; bounded context, full results, references, and event history are
+   * available only through the explicit inspectForOwner detail request.
+   */
+  listForOwner(residentId, { direction = 'all', status = 'all', limit = 50, offset = 0 } = {}) {
+    this.#ownerResidentExists(residentId);
+    if (!['incoming', 'outgoing', 'all'].includes(direction)) throw new TypeError('Delegation direction is invalid');
+    if (status !== 'all' && !DELEGATION_STATUSES.has(status)) throw new TypeError('Delegation status is invalid');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Delegation pagination is invalid');
+    }
+    const clauses = [];
+    const params = { ':resident': residentId, ':limit': limit, ':offset': offset };
+    if (direction === 'incoming') clauses.push('recipient_resident_id = :resident');
+    else if (direction === 'outgoing') clauses.push('requester_resident_id = :resident');
+    else clauses.push('(requester_resident_id = :resident OR recipient_resident_id = :resident)');
+    if (status !== 'all') {
+      clauses.push('status = :status');
+      params[':status'] = status;
+    }
+    const sql = 'SELECT * FROM house_resident_delegations WHERE ' + clauses.join(' AND ') +
+      ' ORDER BY updated_at DESC, id DESC LIMIT :limit OFFSET :offset';
+    return this.storage.db.prepare(sql).all(params).map(row => this.#ownerSummary(row));
+  }
+
+  inspectForOwner(residentId, delegationId) {
+    this.#ownerResidentExists(residentId);
+    const row = this.#getRow(delegationId);
+    if (!row || ![row.requester_resident_id, row.recipient_resident_id].includes(residentId)) {
+      throw new Error('Delegation not found');
+    }
+    return this.#detail(row);
   }
 
   list(residentId, { direction = 'all', status = 'all', limit = 50, offset = 0 } = {}) {

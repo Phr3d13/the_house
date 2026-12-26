@@ -4848,13 +4848,41 @@ export class HouseServer {
         }
       }
 
-      // Owner-controlled resident capability grants and revocations. This
-      // route is protected by the existing owner-authenticated /api boundary.
+      // Owner-controlled resident capability grants and revocations.
       {
+        const isCapabilityRoute = /^residents\/[^/]+\/capabilities(?:\/[a-z_]+)?$/.test(path);
+        if (isCapabilityRoute && principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required to inspect or change resident capabilities' } };
+        }
         let match = path.match(/^residents\/([^/]+)\/capabilities$/);
         if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
         match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
         if (match && method === 'PATCH') return { statusCode: 200, body: await this.api.setResidentCapability(match[1], match[2], body || {}) };
+      }
+
+      // Owner-only delegation oversight. List responses are deliberately
+      // summary-only; the immutable bounded context and event history are
+      // fetched separately after an explicit "View full details" request.
+      {
+        const isDelegationRoute = /^residents\/[^/]+\/delegations(?:\/[^/]+)?$/.test(path);
+        if (isDelegationRoute && principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required for resident delegation oversight' } };
+        }
+        let match = path.match(/^residents\/([^/]+)\/delegations$/);
+        if (match && method === 'GET') {
+          const result = this.api.listResidentDelegations(match[1], {
+            direction: query.direction || 'all',
+            status: query.status || 'all',
+            limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 100),
+            offset: Math.max(parseInt(query.offset) || 0, 0),
+          });
+          return { statusCode: result.success ? 200 : result.error === 'Resident not found' ? 404 : 400, body: result };
+        }
+        match = path.match(/^residents\/([^/]+)\/delegations\/([^/]+)$/);
+        if (match && method === 'GET') {
+          const result = this.api.inspectResidentDelegation(match[1], match[2]);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
       }
 
       // Owner-only inference usage telemetry. This returns numeric measurements

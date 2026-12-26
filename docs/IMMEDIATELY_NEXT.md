@@ -12,7 +12,7 @@ This document began as a future-work menu. Several backend foundations have sinc
 - The owner Library catalog, Librarian curation tools, Reading Room resident APIs, bounded EPUB/TXT reader, cover handling, and optional MOBI conversion are implemented.
 - Resident source maintenance is implemented through an explicitly granted, owner-allowlisted GitHub capability that creates branches and pull requests and reads CI status. It cannot merge, alter workflows, or run shell commands.
 
-Still future or deliberately deferred: remaining local Social features (including groups and attachments), richer room/community moderation and accessibility, a dedicated Personal Space UI (pending a safe human/resident authorization contract), a general specialist-delegation lifecycle, the broader Steward investigation/precedent/permanent-improvement cycle, and optional volunteer compute/federation work. The built-in WebUI already includes the room-first shell, Common Room and invite-only navigation, House Space reader, Library/Reading Room, and a distinct Work destination; do not describe those screens as wholly unbuilt.
+Still future or deliberately deferred: remaining local Social features (including groups and attachments), richer room/community moderation and accessibility, a dedicated Personal Space UI (pending a safe human/resident authorization contract), the standalone Client delegation surface and any richer resident-facing collaboration UI, the broader Steward investigation/precedent/permanent-improvement cycle, and optional volunteer compute/federation work. The built-in WebUI already includes the room-first shell, Common Room and invite-only navigation, House Space reader, Library/Reading Room, and a distinct Work destination; do not describe those screens as wholly unbuilt.
 
 The current owner-directed engineering pass includes user-facing completion, resident collaboration, and Steward maturity. Do not reopen completed backend foundations or rebuild existing destinations. Inspect the live code and tests before treating a roadmap bullet as missing.
 
@@ -133,6 +133,8 @@ The first pilot should use a currently unused/test resident. The Steward is a re
 See [Resident Roles, Offices, and Operational Stewardship](RESIDENT_ROLES_AND_OFFICES.md) for the complete proposed role architecture. The existing [Doctor Pager](DOCTOR_PAGER.md) remains the current narrower implementation until this future model is implemented.
 
 ## 3. Resident-to-resident collaboration and specialist delegation
+
+**Status — backend implemented; built-in owner oversight UI in progress.** House has durable resident-to-resident delegation records, immutable lifecycle history, identifier-only work-stack notifications, private-autonomy provenance checks, and owner-granted per-resident collaboration permissions. The built-in WebUI owner surface is being completed with permission controls, compact incoming/outgoing summaries, and explicit read-only detail inspection. Resident acceptance, decline, clarification, progress, and result reporting remain resident-authored decisions. Standalone Client presentation and broader resident-facing collaboration UI remain future work.
 
 **Goal:** Let residents collaborate directly through House-mediated communication, so a resident assigned a smaller model can delegate genuinely specialist work to a resident such as Jarvis without sharing models, tools, or identity.
 
