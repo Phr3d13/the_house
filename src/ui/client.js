@@ -170,7 +170,7 @@ function setAccessRole(role, participant = null) {
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     ownerAdminPages.setAccessRole(currentAccessRole);
-    inviteOnlySpaces?.setAccessRole(currentAccessRole);
+    inviteOnlySpaces?.setAccessRole(currentAccessRole, currentParticipantAvailable);
     spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable);
     houseLibraryWorkspace?.setAccessRole(currentAccessRole);
     houseWorkWorkspace?.setAccessRole(currentAccessRole);
@@ -220,6 +220,7 @@ const commonRoomWorkspace = mountCommonRoomWorkspace({
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
+    getParticipantAvailable: () => currentParticipantAvailable,
     onLeaveRoom: () => {
         void inviteOnlySpaces?.refresh();
         spaceRail?.navigate("common-room");
