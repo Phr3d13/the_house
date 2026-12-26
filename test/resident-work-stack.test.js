@@ -2029,7 +2029,7 @@ test('pending or claimed Steward issue reviews coalesce their cursor and issue r
 
 test('Steward incident review work preserves a resident-chosen rest decision', async () => {
   const stack = new ResidentWorkStack({ storage: createStorage() });
-  await stack.setMode('resident-a', 'asleep', 'resident_rest');
+  await stack.setMode('resident-a', 'asleep', 'resident_rest', { residentChoice: true });
   await stack.enqueue('resident-a', {
     id: 'steward-issue-review-rest',
     type: 'steward_issue_review',
