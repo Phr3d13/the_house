@@ -639,6 +639,12 @@ export function mountCommonRoomWorkspace({
 
   async function loadRoom() {
     const generation = ++loadGeneration;
+    roomManager = false;
+    roomManagement = null;
+    managementNotice = null;
+    managementAction = null;
+    members = [];
+    renderPeople();
     renderLoading();
     try {
       if (currentRoute === "room") {
