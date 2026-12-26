@@ -8970,7 +8970,7 @@ export class HouseAPI {
       // Common Room membership is House-wide, not a collection of explicit
       // membership rows. Return only active public identities; never include
       // account secrets or resident-private fields in this roster projection.
-      const users = this.storage.listHouseParticipantUsers()
+      const users = (this.storage.listHouseParticipantUsers?.() || this.storage.listHouseUsers())
         .filter(user => user.status === 'active')
         .map(user => ({
           room_id, member_kind: 'user', member_id: user.id,
@@ -9102,7 +9102,7 @@ export class HouseAPI {
     const pendingIds = new Set(pendingInvitations
       .filter(invitation => invitation.invitee_kind === 'user')
       .map(invitation => invitation.invitee_id));
-    const invitees = this.storage.listHouseParticipantUsers()
+    const invitees = (this.storage.listHouseParticipantUsers?.() || this.storage.listHouseUsers())
       .filter(user => user.status === 'active' && user.id !== principal.subjectId &&
         !memberIds.has(user.id) && !pendingIds.has(user.id))
       .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
