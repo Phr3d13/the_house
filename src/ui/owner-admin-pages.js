@@ -521,7 +521,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             return content;
         }
         const list = node("div", "owner-admin-activity-list");
-        for (const item of items.slice(0, 40)) {
+        // The digest already bounds each source to its latest 20 records.
+        // Render the complete merged set instead of silently dropping up to
+        // 20 valid decisions/follow-through/resolutions at the UI boundary.
+        for (const item of items) {
             const row = node("article", "owner-admin-activity-row");
             const header = node("div", "owner-admin-section-heading");
             header.append(node("strong", "", item.title), badge(titleCase(item.status || item.kind), statusState(item.status)));

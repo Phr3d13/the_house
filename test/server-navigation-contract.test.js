@@ -407,3 +407,9 @@ test("Roles & Offices exposes safe role editing and retirement controls", () => 
     assert.ok(ownerAdminPages.includes('button("Edit role"'));
     assert.ok(ownerAdminPages.includes('button("Retire role"'));
 });
+
+test("Stewardship Activity renders the complete bounded digest instead of truncating it again", () => {
+    assert.ok(ownerAdminPages.includes("for (const item of items) {"));
+    assert.ok(ownerAdminPages.includes("The digest already bounds each source to its latest 20 records"));
+    assert.ok(!ownerAdminPages.includes("items.slice(0, 40)"));
+});
