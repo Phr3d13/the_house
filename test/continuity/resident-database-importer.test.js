@@ -167,6 +167,15 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  // The current destination schema includes the reserved owner participant
+  // identity. Its rollback intentionally retains the actor row and guards,
+  // but old-source fixtures must not retain the newer 1.73 version marker.
+  const ownerParticipantMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.73.0'
+  );
+  versionDb.exec(ownerParticipantMigration.down);
+  versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.73.0');
+
   const stewardImprovementMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.72.0'
   );
@@ -510,6 +519,11 @@ test('transactional import preserves selected resident history, remaps collision
   assert.equal(result.data.already_imported.length, 0);
   assert.equal(result.data.source_house_id, source.sourceHouseId);
   assert.equal(result.data.source_schema_version, '1.44.0');
+  assert.equal(source.storage?.getHouseUser?.('house-owner')?.is_owner_participant, undefined);
+  assert.equal(destinationDb.prepare("SELECT COUNT(*) AS count FROM house_users WHERE id = 'house-owner'").get().count, 1,
+    'import never copies or remaps the source House owner participant identity');
+  assert.equal(destinationDb.prepare('SELECT COUNT(*) AS count FROM house_users').get().count, 1,
+    'resident imports never create additional human login identities');
 
   const destinationJarvisId = result.data.identity_map['source-jarvis'];
   const destinationDumeId = result.data.identity_map['source-dume'];
