@@ -172,3 +172,13 @@ test("Social unread-count and event refreshes preserve menu nodes while in use",
   assert.equal(source.includes('surface.matches(":hover") || surface.querySelector(":hover")'), false);
 });
 
+test("the linked owner participant edits a Social profile without a separate managed-user account", async () => {
+  const source = await read("src/ui/social-workspace.js");
+  const client = await read("src/ui/client.js");
+  assert.ok(source.includes("includeAccountSettings = true"));
+  assert.ok(source.includes('this.role === "user" && this.includeAccountSettings ? this.api("users/me") : Promise.resolve(null)'));
+  assert.ok(source.includes("...(account ? [field(\"Time zone (IANA identifier)\""));
+  assert.ok(client.includes('includeAccountSettings: currentAccessRole === "user"'));
+  assert.ok(client.includes('{ includeAccountSettings: currentAccessRole === "user" }'));
+  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(currentParticipantAvailable ? \"user\" : null,"));
+});
