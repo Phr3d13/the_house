@@ -1402,6 +1402,48 @@ export class AutonomyScheduler {
     return queued;
   }
 
+  async #reconcilePendingResidentDelegations() {
+    if (typeof this.delegationService?.listDispatchCandidates !== 'function' ||
+        typeof this.workStack?.enqueue !== 'function') return 0;
+    const candidates = this.delegationService.listDispatchCandidates({ limit: 500 });
+    let reconciled = 0;
+    for (const candidate of candidates) {
+      const residentId = candidate.target_resident_id;
+      const target = this.storage.getResident?.(residentId);
+      if (!target || target.status !== 'active' ||
+          this.storage.isResidentCapabilityEnabled?.(residentId, 'house_resident_collaboration') !== true) {
+        continue;
+      }
+      const phase = candidate.phase;
+      const id = `resident-delegation:${candidate.id}:${phase}:v${candidate.version}`;
+      try {
+        // Re-enqueueing the same durable ID is idempotent. This closes the
+        // process-crash window between committing a delegation transition and
+        // creating its work-stack item; ordinary event-driven enqueue remains
+        // the fast path.
+        await this.workStack.enqueue(residentId, {
+          id,
+          type: 'resident_delegation',
+          source_id: id,
+          payload: {
+            delegation_id: candidate.id,
+            phase,
+            version: candidate.version,
+          },
+        });
+        reconciled += 1;
+      } catch (error) {
+        houseDebug.log('collaboration', 'delegation_work_reconciliation_failed', {
+          resident_id: residentId,
+          delegation_id: candidate.id,
+          phase,
+          error: error?.message || String(error),
+        });
+      }
+    }
+    return reconciled;
+  }
+
   async #reconcilePendingStewardIssueReviews() {
     const snapshot = this.api.issueManager?.getSnapshot?.();
     if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
@@ -1703,6 +1745,11 @@ export class AutonomyScheduler {
   async #runDueResidents() {
     const residents = this.#listAllResidents();
     this.pendingWakeResidents.clear();
+    await this.#reconcilePendingResidentDelegations().catch(error => {
+      houseDebug.log('collaboration', 'delegation_tick_reconciliation_failed', {
+        error: error?.message || String(error),
+      });
+    });
     await this.#reconcilePendingRoomConversationAttention().catch(error => {
       houseDebug.log('room_conversations', 'resident_attention_tick_reconciliation_failed', { error: error.message });
     });
