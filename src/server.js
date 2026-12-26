@@ -103,6 +103,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/invite-only-spaces.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/house-space.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/library-reader.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/work-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.css'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
@@ -3460,6 +3461,17 @@ export class HouseServer {
       }
     }
 
+    // Serve the human-facing resident Work overview module.
+    if (method === 'GET' && pathname === '/src/ui/work-workspace.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/work-workspace.js'), 'utf-8');
+        return { statusCode: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }, body: module };
+      } catch (error) {
+        console.error('Failed to serve House Work module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load House Work module' } };
+      }
+    }
+
     // Serve the independently versioned Common Room workspace controller.
     if (method === 'GET' && pathname === '/src/ui/common-room.js') {
       try {
@@ -4849,6 +4861,10 @@ export class HouseServer {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
         if (match) {
           const [, residentId, collection] = match;
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
           const queryOptions = {
             status: query.status,
             goal_id: query.goal_id,
@@ -4879,6 +4895,10 @@ export class HouseServer {
         match = path.match(/^residents\/([^/]+)\/(goals|tasks)\/([^/]+)$/);
         if (match && method === 'PATCH') {
           const [, residentId, collection, recordId] = match;
+          if (principal?.kind === 'user' &&
+              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
           if (collection === 'goals') return { statusCode: 200, body: this.api.updateGoal(residentId, recordId, body) };
           if (collection === 'tasks') return { statusCode: 200, body: this.api.updateTask(residentId, recordId, body) };
         }
