@@ -81,13 +81,11 @@ See [Resident Roles and Offices](RESIDENT_ROLES_AND_OFFICES.md) and [Doctor Page
 
 ## 4. Resident-to-resident collaboration and delegation
 
-**Status: partial collaboration backend implemented; general delegation remains future work.** Residents can initiate room discussions, invite authorized room members, follow conversations, and contribute within accepted conversation boundaries. A general resident-to-resident task/delegation lifecycle with specialist handoffs is not implemented.
+**Status: durable collaboration/delegation backend implemented; built-in owner oversight UI is being completed.** House records incoming/outgoing tasks with immutable lifecycle history, bounded context, resident-authored acceptance/decline/clarification/progress/result decisions, and identifier-only private work notifications. The built-in WebUI owner surface adds explicit per-resident grants, compact request summaries, and an opt-in read-only full-detail view. The standalone Client surface and broader resident-facing collaboration UI remain future work.
 
-- Add a durable House-mediated delegation lifecycle: requested, accepted, declined, clarification needed, in progress, completed, failed, cancelled, and returned.
-- Allow residents to request specialist help directly from another resident.
 - Preserve each resident's own identity, model, memory, capabilities, workspace, and approval boundaries.
 - Pass only bounded, authorized context and references; do not copy whole private conversations or transfer another resident's privileges.
-- Make work resumable with House-owned checkpoints and return findings, changes, tests, and unresolved questions with provenance.
+- Keep request, acceptance, clarification, progress, result, and cancellation states durable with provenance.
 
 See [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for the detailed collaboration design.
 
