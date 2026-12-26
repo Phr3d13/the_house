@@ -589,7 +589,7 @@ export class ToolExecutor {
     this.directoryAccessManager = options.directoryAccessManager || null;
     this.spaces = options.spaces || null;
     this.workStack = options.workStack || null;
-    this.delegationService = options.delegationService || (this.storage ? new ResidentDelegationService(this.storage) : null);
+    this.delegationService = options.delegationService || (this.storage?.db?.prepare && typeof this.storage.getResident === 'function' && typeof this.storage.isResidentCapabilityEnabled === 'function' ? new ResidentDelegationService(this.storage) : null);
     this.turnCoordinator = options.turnCoordinator || null;
     this.autonomyScheduler = options.autonomyScheduler || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -622,7 +622,7 @@ export class ToolExecutor {
       : typeof this.storage?.getHouseUser === 'function' &&
           typeof this.storage?.getResident === 'function'
         ? new HouseSocialService(this.storage, { eventBus: this.eventBus }) : null;
-    this.delegationService = this.storage ? new ResidentDelegationService(this.storage) : null;
+    this.delegationService = this.storage?.db?.prepare && typeof this.storage.getResident === 'function' && typeof this.storage.isResidentCapabilityEnabled === 'function' ? new ResidentDelegationService(this.storage) : null;
   }
 
   setResidencyBroker(broker) {
