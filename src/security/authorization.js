@@ -9,7 +9,7 @@
 const PRINCIPAL_BRAND = Symbol('house.security.principal');
 
 function principal(kind, subjectId, capabilities = []) {
-  if (!['owner', 'resident', 'user', 'service'].includes(kind)) {
+  if (!['owner', 'owner-participant', 'resident', 'user', 'service'].includes(kind)) {
     throw new TypeError('Unsupported House principal kind');
   }
   if (typeof subjectId !== 'string' || !subjectId.trim()) {
@@ -26,6 +26,15 @@ function principal(kind, subjectId, capabilities = []) {
 /** Create an owner principal after successful House owner authentication. */
 export function createOwnerPrincipal(ownerId = 'house-owner') {
   return principal('owner', ownerId, ['house:admin']);
+}
+
+/**
+ * Create the owner's linked human participant identity after House owner
+ * authentication. It is deliberately not an administrator principal and
+ * cannot be created from request-supplied identity data.
+ */
+export function createOwnerParticipantPrincipal() {
+  return principal('owner-participant', 'house-owner', ['participant:act']);
 }
 
 /**
@@ -69,6 +78,28 @@ export function authorize(principalValue, action, target = {}) {
       : { allowed: false, statusCode: 403, reason: 'missing_capability' };
   }
 
+
+  if (principalValue.kind === 'owner-participant') {
+    // The linked owner persona behaves like a human participant only. Unlike
+    // a normal user account, it never receives resident-home grants or access
+    // to resident-only shared-conversation APIs.
+    if (action === 'room:read' || action === 'room:members:read') {
+      const allowed = target.isMember === true || target.isOwner === true || target.isCommonRoom === true;
+      return allowed ? { allowed: true, statusCode: 200, reason: 'participant_room_access' }
+        : { allowed: false, statusCode: 404, reason: 'room_not_found' };
+    }
+    if (action === 'room:manage') {
+      return target.isOwner === true ? { allowed: true, statusCode: 200, reason: 'participant_room_owner' }
+        : { allowed: false, statusCode: 403, reason: 'room_owner_required' };
+    }
+    if (action === 'conversation:read' || action === 'conversation:write' ||
+        action === 'conversation:manage') {
+      return target.isMember === true
+        ? { allowed: true, statusCode: 200, reason: 'conversation_member' }
+        : { allowed: false, statusCode: 403, reason: 'not_a_member' };
+    }
+    return { allowed: false, statusCode: 403, reason: 'owner_participant_action_not_permitted' };
+  }
 
   if (principalValue.kind === 'user') {
     if (action === 'room:read' || action === 'room:members:read') {
