@@ -368,6 +368,7 @@ export function mountInviteOnlySpaces({
       renderRoomRail();
       renderInvitationCount();
     }
+    if (route === "create-space" && visible) renderCreateSpace();
   }
 
   function setRoute(nextRoute, shellVisible, roomId = null) {
