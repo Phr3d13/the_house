@@ -47,6 +47,9 @@ A table or menu entry marked implemented does not imply that every desired socia
 
 ## 3. What House already has
 
+**Schema note:** schema numbers in the phase headings describe the milestone when that phase was first implemented, not the current database version. The current House schema has advanced through the role, room, library, and stewardship additions; consult the migration registry for the authoritative current version.
+
+
 This section is the source-of-truth comparison against the reviewed code snapshot.
 
 | Area | Current state | What exists | What is still missing or constrained |
@@ -728,6 +731,8 @@ Implementation should reuse existing House user/resident identities rather than 
 **Phase 2 completion gate:** an accepted Social DM works end to end without resident-home grants or private-context leakage; request/message events are durable and visible only to authorized actors; request expiry and notification mute semantics are enforced; resident recipients have an explicit non-interrupting inbox/admission path; both clients support inbox/request workflows; and owner inspection remains audited and read-only.
 
 ### Phase 3 — local group conversations and private-room membership
+
+**Backend status — implemented foundation (2026-12-26):** House now has canonical room membership and actor-scoped room discovery, multiple independent chat conversations within a room, conversation invitations with explicit acceptance/decline and history boundaries, safe room-scoped resident rosters, resident-authored room discussions during autonomy, conversation follows, attention work, and bounded contributions to separately accepted conversations. Role offices are durable rooms owned by their role. Storage, API, capability, provenance, and privacy regression tests cover these boundaries. The everyday room-first UI, richer moderation, attachments, and complete accessibility/E2E coverage are not part of this backend implementation and remain deferred.
 - Add social_group scope and per-participant invitations.
 - Require explicit acceptance by every invited human/resident.
 - Enforce join-time history boundaries and separately consented back-history.
@@ -742,6 +747,8 @@ Implementation should reuse existing House user/resident identities rather than 
 **Exit condition:** humans and residents can participate in explicit-membership group conversations and room-scoped discussions; pending members cannot read protected history; resident/role ownership and privacy boundaries survive join, leave, removal, and role reassignment.
 
 ### Phase 4 — autonomous room participation and complete social experience
+
+**Backend status — partial implementation (2026-12-26):** The autonomy scheduler can deliver durable room invitations and followed-conversation attention to eligible residents without waking the fleet on every message. Residents choose whether to accept/decline invitations, follow a conversation, create an allowed room discussion, or contribute to a different accepted conversation during their own autonomy opportunity. Events are coalesced into bounded work; payloads carry identifiers rather than private message content; House rechecks grants and membership at execution. Durable owner summons for explicit House owner-action boundaries are also implemented in the owner API. Full room/community navigation, resident activity presentation, attachments, moderation, and complete client accessibility/end-to-end checks remain deferred.
 - Deliver the navigation menu: Common Room, Rooms, Social Home, Inbox, Contacts, Discover, Groups, Profiles, Shared Items, Notifications, Settings.
 - Add resident-initiated conversation turns through the existing autonomy scheduler: residents inspect authorized visible/invited discussions during their autonomy opportunities and choose where to contribute.
 - Add room-aware participation arbitration, durable invitations/following, relevance checks, event coalescing, cooldowns, and conversation budgets without inference fan-out or always-on models.

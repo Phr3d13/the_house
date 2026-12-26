@@ -314,3 +314,27 @@ This addendum supersedes conflicting historical readiness statements above.
 ### Remaining work
 
 Checkpoint lifecycle hardening is complete. The current decision-semantics implementation adds explicit desire decisions, intention/desire reconciliation, durable resident-chosen rest, scheduler enforcement, and continuation provenance. It is implemented but not yet verified by a full local test run. Remaining autonomy work includes owner-facing lifecycle UI and controls, normalized usage accounting before any inference-spend budget is enforced, and a later review of whether event classifications should affect wake priority. Historical checklist items above should be interpreted in light of this addendum and the current implementation plan.
+
+
+## Current status addendum — 2026-12-26
+
+This addendum supersedes any earlier statement that House CI is unavailable or that the backend maintenance foundations below are still only planned.
+
+### Autonomy and recovery safeguards
+- The current House implementation retains durable desire/intention decisions, resident-chosen rest, bounded sessions, source-event coalescing, work leases/checkpoints, and restart reconciliation.
+- Intention continuation uses evidence-aware stagnation tracking. Rewording an action or repeating near-duplicate checkpoint evidence does not manufacture progress. A genuinely new external experience may reopen a paused intention, without overriding resident pause, resident-chosen rest, or timed session rest.
+- House CI now verifies the server suite and vendored Ollama tool parser. The Steward event-review/decision PR passed the full House test suite and `go test ./tools` on 2026-12-26.
+- A later deleted-Space-item restore change is still under its own CI review at the time of this addendum; do not treat it as merged until the latest PR head passes.
+
+### Steward integration boundary
+- Canonical issue transitions are delivered to the active authorized Steward as durable review work. Catch-up reads the canonical event journal and recovers missed work after appointment/grant eligibility changes.
+- Review completion requires the durable role-owned checkpoint. Decision completion requires a saved evidence-linked decision for the exact current issue revision. Verification comes from subsequent canonical issue events, not resident narrative.
+- The separately appointed Doctor receives only an immutable, bounded operational case packet and can return one advice response. Doctor advice is not authorization.
+- The Steward has one allowlisted maintenance follow-through operation for expired disposable Personal Space scratch. Broader repair and permanent-improvement work remains constrained to separately reviewed House runbooks.
+
+### Operational backup and source-maintenance boundaries
+- A complete backup pairs the SQLite database with the entire `spaces/` tree. Manual verification/restore tooling and a verified pre-migration backup gate are implemented. No restore drill should use the live House data directory; use an isolated copy.
+- The resident developer capability is available only after a private GitHub token, an explicit repository allowlist, and an explicit per-resident grant are configured. It supports branch/commit/PR/CI operations only; it exposes no shell or local process execution and cannot merge PRs.
+
+### Remaining autonomy work
+The remaining items in this area are not blockers to the current backend maintenance baseline: owner-facing lifecycle/activity presentation, normalized provider usage accounting before spend budgets, and optional later wake-priority tuning. Broader Steward improvement cycles and UI reflection are separate deferred work.
