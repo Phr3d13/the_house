@@ -365,3 +365,9 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("independent of role appointments"));
     assert.ok(ownerAdminPages.includes("Revoking access does not erase private reading progress"));
 });
+
+test("MOBI conversion uses the canonical Library API route", () => {
+    const conversionCall = ownerAdminPages.match(/await api\((["'])[^"']*library\/items\/["'] \+ encodeURIComponent\(item\.id\) \+ ["']\/convert["']/);
+    assert.ok(conversionCall, "MOBI conversion is wired to the Library item conversion endpoint");
+    assert.equal(conversionCall[1], '"', "the Library API path begins with a slash");
+});
