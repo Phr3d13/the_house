@@ -23,6 +23,7 @@ export function mountInviteOnlySpaces({
   if (!root) return { setAccessRole() {}, setRoute() {}, refresh: async () => {} };
 
   const roomList = root.querySelector("#houseSpaceInviteRooms");
+  const createSpaceButton = root.querySelector("#houseSpaceCreateSpaceButton");
   const invitationsButton = root.querySelector("#houseSpaceInvitationsButton");
   const invitationsCount = root.querySelector("#houseSpaceInvitationCount");
   const mainContent = root.querySelector("#houseSpaceMainContent");
@@ -59,6 +60,7 @@ export function mountInviteOnlySpaces({
   function renderRoomRail() {
     if (!roomList) return;
     roomList.replaceChildren();
+    if (createSpaceButton) createSpaceButton.hidden = accessRole !== "user";
     if (accessRole !== "user") return;
     const available = rooms.filter(room => room && room.id && room.canonical_purpose !== "common");
     if (!available.length) {
@@ -102,6 +104,111 @@ export function mountInviteOnlySpaces({
       contextEmpty.hidden = false;
       contextEmpty.textContent = "Pending invitations are separate from accepted spaces.";
     }
+  }
+
+  function renderCreateSpace() {
+    if (!mainContent || !visible || route !== "create-space") return;
+    if (mainTitle) mainTitle.textContent = "Create a space";
+    if (mainSummary) mainSummary.textContent = "Create a user-owned space and invite other active House users.";
+    if (contextTitle) contextTitle.textContent = "New space";
+    if (contextLabel) contextLabel.textContent = "SPACE SETUP";
+    if (contextEmpty) {
+      contextEmpty.hidden = false;
+      contextEmpty.textContent = "You will be the space owner and first administrator.";
+    }
+    mainContent.replaceChildren();
+    const page = make("section", "house-room-create-card");
+    page.append(make("p", "house-space-state-label", "INVITE ONLY / NEW SPACE"));
+    if (accessRole !== "user") {
+      page.append(
+        make("h2", "", "Space creation belongs to a human account"),
+        make("p", "house-room-form-intro",
+          "The House owner directory does not create or manage private user spaces. Sign in with the human account that should own the space."),
+      );
+      mainContent.append(page);
+      return;
+    }
+    page.append(
+      make("h2", "", "Create a space"),
+      make("p", "house-room-form-intro",
+        "You will own this space and start as its administrator. Invite other active House users after it is created. Every invitee must accept before becoming a member."),
+    );
+    const form = make("form", "house-room-create-form");
+    const nameLabel = make("label", "house-room-form-label", "Space name");
+    const nameInput = make("input", "house-room-form-input");
+    nameInput.type = "text";
+    nameInput.name = "name";
+    nameInput.required = true;
+    nameInput.minLength = 2;
+    nameInput.maxLength = 80;
+    nameInput.autocomplete = "off";
+    nameInput.placeholder = "e.g. Research group";
+    nameLabel.append(nameInput);
+
+    const descriptionLabel = make("label", "house-room-form-label", "Description (optional)");
+    const descriptionInput = make("textarea", "house-room-form-input house-room-form-textarea");
+    descriptionInput.name = "description";
+    descriptionInput.rows = 3;
+    descriptionInput.maxLength = 500;
+    descriptionInput.placeholder = "What is this space for?";
+    descriptionLabel.append(descriptionInput);
+
+    const typeLabel = make("label", "house-room-form-label", "Space type");
+    const typeSelect = make("select", "house-room-form-select");
+    typeSelect.name = "type";
+    typeSelect.append(
+      new Option("Private", "private"),
+      new Option("Shared", "shared"),
+    );
+    typeLabel.append(typeSelect);
+    form.append(nameLabel, descriptionLabel, typeLabel);
+    form.append(make("p", "house-room-form-note",
+      "Both types require accepted membership. The type is a label for organizing spaces; it does not make a space public."));
+    const actions = make("div", "house-room-form-actions");
+    const submit = make("button", "house-room-action-button", "Create space");
+    submit.type = "submit";
+    const cancel = make("button", "house-room-cancel-button", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => onNavigate("common-room"));
+    actions.append(submit, cancel);
+    const feedback = make("p", "house-room-form-feedback");
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (actionInFlight) return;
+      const name = nameInput.value.trim();
+      if (name.length < 2) {
+        feedback.textContent = "Enter a name with at least two characters.";
+        return;
+      }
+      actionInFlight = "create-space";
+      submit.disabled = true;
+      feedback.textContent = "Creating space…";
+      try {
+        const created = await api("/rooms", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            description: descriptionInput.value.trim() || undefined,
+            type: typeSelect.value,
+          }),
+        });
+        await refresh();
+        onNavigate("room", { roomId: created.id });
+      } catch (error) {
+        feedback.textContent = error.message || "The space could not be created.";
+        feedback.dataset.state = "error";
+      } finally {
+        actionInFlight = null;
+        submit.disabled = false;
+      }
+    });
+    form.append(actions, feedback);
+    page.append(form);
+    mainContent.append(page);
+    nameInput.focus();
   }
 
   function renderInbox() {
@@ -267,7 +374,9 @@ export function mountInviteOnlySpaces({
     route = nextRoute;
     visible = Boolean(shellVisible);
     if (!visible) return;
-    if (route === "invitations") {
+    if (route === "create-space") {
+      renderCreateSpace();
+    } else if (route === "invitations") {
       if (accessRole === "user") void refresh();
       renderInbox();
     } else if (route === "room") {
@@ -275,6 +384,7 @@ export function mountInviteOnlySpaces({
     }
   }
 
+  createSpaceButton?.addEventListener("click", () => onNavigate("create-space"));
   renderRoomRail();
   renderInvitationCount();
 
