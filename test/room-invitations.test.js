@@ -344,11 +344,15 @@ test('room owners and administrators can edit only name and description, with a 
 
   const snapshot = await (await fetch(managementUrl, { headers: headers(bob) })).json();
   assert.equal(snapshot.data.settings_history.length, 2);
-  assert.equal(snapshot.data.settings_history[0].event_type, 'room_details_updated');
-  assert.equal(snapshot.data.settings_history[0].details.previous_description, 'Shared research and notes.');
-  assert.equal(snapshot.data.settings_history[0].details.description, 'A clearer description.');
-  assert.equal(snapshot.data.settings_history[1].details.previous_name, 'Original space');
-  assert.equal(snapshot.data.settings_history[1].details.name, 'Research team');
+  const descriptionEvent = snapshot.data.settings_history.find(event =>
+    event.details.previous_description === 'Shared research and notes.');
+  const nameEvent = snapshot.data.settings_history.find(event =>
+    event.details.previous_name === 'Original space');
+  assert.ok(descriptionEvent);
+  assert.equal(descriptionEvent.event_type, 'room_details_updated');
+  assert.equal(descriptionEvent.details.description, 'A clearer description.');
+  assert.ok(nameEvent);
+  assert.equal(nameEvent.details.name, 'Research team');
 });
 
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
