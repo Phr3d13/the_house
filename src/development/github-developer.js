@@ -411,7 +411,7 @@ export class GitHubResidentDeveloper {
     const expectedHead = cleanText(args.expected_head_sha, 'Expected branch head SHA', 40);
     if (!SAFE_SHA.test(expectedHead)) throw new TypeError('expected_head_sha must be a 40-character Git commit SHA');
     const commitMessage = cleanText(args.commit_message, 'Commit message', 200);
-    if (/[\\r\\n]/.test(commitMessage)) throw new TypeError('Commit message must be a single line');
+    if (/[\r\n]/.test(commitMessage)) throw new TypeError('Commit message must be a single line');
     if (!Array.isArray(args.changes) || args.changes.length < 1 || args.changes.length > MAX_CHANGES) {
       throw new TypeError('changes must contain between 1 and ' + MAX_CHANGES + ' file operations');
     }
