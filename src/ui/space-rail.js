@@ -77,6 +77,8 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
       if (shellVisible) legacyApp.setAttribute("aria-hidden", "true");
       else legacyApp.removeAttribute("aria-hidden");
     }
+    const skipLink = document.querySelector('.house-skip-link');
+    if (skipLink) skipLink.href = shellVisible ? "#houseSpaceMain" : "#mainContent";
     for (const button of buttons) {
       const selected = button.dataset.spaceRoute === route;
       button.classList.toggle("is-active", selected);

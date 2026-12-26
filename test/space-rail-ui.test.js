@@ -68,6 +68,7 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(client.includes("document.body.append(sidebarMenu)"));
   assert.ok(client.includes("houseSpaceAdminButton?.setAttribute(\"aria-expanded\""));
   assert.ok(mountSource.includes("legacyApp.inert = shellVisible"));
+  assert.ok(mountSource.includes('skipLink.href = shellVisible ? "#houseSpaceMain" : "#mainContent"'));
   assert.equal((client.match(/const houseAdminMenuButton =/g) || []).length, 1);
 });
 
