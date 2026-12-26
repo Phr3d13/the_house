@@ -334,3 +334,55 @@ test('a timed-out GitHub write is reported as an unknown outcome, not as a confi
     /write outcome is unknown.*Inspect the branch.*before retrying/i,
   );
 });
+
+test('write_files refuses to replace an existing directory with a file', async () => {
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  let writes = 0;
+  const developer = service(async (url, options = {}) => {
+    const endpoint = repoUrl(url);
+    if (endpoint === '/git/ref/heads/' + branch) return response({ object: { sha: SHA.base } });
+    if (endpoint === '/git/commits/' + SHA.base) return response({ tree: { sha: SHA.tree } });
+    if (endpoint === '/git/trees/' + SHA.tree) return response({ tree: [
+      { path: 'src', type: 'tree', mode: '040000', sha: SHA.nextTree },
+      { path: 'src/keep.js', type: 'blob', mode: '100644', sha: SHA.blob },
+    ] });
+    if (options.method === 'POST' || options.method === 'PATCH') writes += 1;
+    return response({}, 404);
+  });
+
+  await assert.rejects(
+    developer.execute('jarvis_ii', {
+      action: 'write_files',
+      repository: 'example/house',
+      branch,
+      expected_head_sha: SHA.base,
+      commit_message: 'Do not replace source directory',
+      changes: [{ operation: 'create', path: 'src', content: 'export {};\n' }],
+    }),
+    /file or directory already exists/i,
+  );
+  assert.equal(writes, 0);
+});
+
+test('write_files rejects file and child-path operations in one change set before network access', async () => {
+  let calls = 0;
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  const developer = service(async () => { calls += 1; return response({}); });
+
+  await assert.rejects(
+    developer.execute('jarvis_ii', {
+      action: 'write_files',
+      repository: 'example/house',
+      branch,
+      expected_head_sha: SHA.base,
+      commit_message: 'Reject overlapping paths',
+      changes: [
+        { operation: 'create', path: 'src/new.js', content: 'export {};\n' },
+        { operation: 'create', path: 'src/new.js/child.js', content: 'export {};\n' },
+      ],
+    }),
+    /file path as both a file and a parent directory/i,
+  );
+  assert.equal(calls, 0);
+});
+
