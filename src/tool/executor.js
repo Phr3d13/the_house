@@ -5333,9 +5333,13 @@ export class ToolExecutor {
         type: 'object', properties: {
           scope: { type: 'string', enum: ['personal', 'house'] },
           item_id: { type: 'string' },
-          commit_sha: { type: 'string', pattern: '^[a-fA-F0-9]{40}, 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
+          commit_sha: { type: 'string', pattern: '^[a-fA-F0-9]{40}$' },
+        }, required: ['item_id', 'commit_sha'],
+      }],
+      ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
       }],
+
       ['house_propose_color_palette', [
         'Design a coherent palette for your own chat and work interface. Decide whether you want a DARK or LIGHT overall appearance before choosing individual colors.',
         'For a DARK palette: keep large areas dark. background is the darkest base; surface and chat bubbles are usually a little lighter than background so the areas are distinguishable. Main text, muted text, links, primary, and accent are generally lighter/brighter than the dark surfaces. IMPORTANT: dark mode does not mean every color should be dark; foreground text and highlights need to be lighter to show up.',
