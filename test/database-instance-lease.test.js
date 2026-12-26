@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
@@ -192,7 +192,7 @@ test('pending House migrations require a verified paired database and Spaces bac
   assert.ok(verified.schema_versions.includes('1.66.0'));
   assert.equal(verified.schema_versions.includes('1.67.0'), false);
   assert.equal(
-    await (await import('node:fs/promises')).readFile(
+    await readFile(
       join(backupPath, 'spaces', 'ephemeral', 'resident-alpha', 'before-migration.json'),
       'utf8',
     ),
