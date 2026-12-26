@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
+import { createUserApiKey } from '../src/security/user-api-key.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-owner-participant-'));
