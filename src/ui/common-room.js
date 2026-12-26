@@ -32,6 +32,7 @@ export function mountCommonRoomWorkspace({
   const peopleList = $("houseSpacePeopleList");
   const peopleDescription = $("houseSpacePeopleDescription");
   let currentRoute = null;
+  let currentRoomId = null;
   let visible = false;
   let room = null;
   let members = [];
@@ -77,7 +78,7 @@ export function mountCommonRoomWorkspace({
   function startPolling() {
     stopPolling();
     pollTimer = window.setInterval(() => {
-      if (!visible || currentRoute !== "common-room" || !room) return;
+      if (!visible || !["common-room", "room"].includes(currentRoute) || !room) return;
       void refreshConversations(true);
       if (activeConversationId) void refreshMessages(activeConversationId, true);
     }, 8000);
@@ -103,7 +104,9 @@ export function mountCommonRoomWorkspace({
     const residents = residentMembers().sort((a, b) => memberName(a).localeCompare(memberName(b)));
     const humans = humanMembers().sort((a, b) => memberName(a).localeCompare(memberName(b)));
     if (peopleDescription) {
-      peopleDescription.textContent = "Everyone with an active House account or resident identity can enter the Common Room. Individual conversations still have their own participation and history rules.";
+      peopleDescription.textContent = currentRoute === "room"
+        ? "People and residents who have accepted access to this invite-only space. Conversation participation and history access remain separate."
+        : "Everyone with an active House account or resident identity can enter the Common Room. Individual conversations still have their own participation and history rules.";
     }
     const addGroup = (label, list) => {
       const group = el("section", "house-room-people-group");
@@ -424,9 +427,28 @@ export function mountCommonRoomWorkspace({
     const generation = ++loadGeneration;
     renderLoading();
     try {
-      const rooms = await api("/rooms?type=commons");
-      room = Array.isArray(rooms) ? rooms.find(item => item.canonical_purpose === "common") || null : null;
-      if (!room) throw new Error("The canonical Common Room is not available to this account.");
+      if (currentRoute === "room") {
+        if (!currentRoomId) throw new Error("An accepted invite-only room is required.");
+        room = await api("/rooms/" + encodeURIComponent(currentRoomId));
+        if (room.canonical_purpose === "common") throw new Error("Open the Common Room from the main rail.");
+        const roomTitle = room.name || "Invite-only space";
+        const eyebrow = root.querySelector("#houseSpaceContextEyebrow");
+        if (eyebrow) eyebrow.textContent = "INVITE ONLY";
+        if (contextTitle) contextTitle.textContent = roomTitle;
+        if (mainTitle) mainTitle.textContent = roomTitle;
+        if (mainSummary) mainSummary.textContent = "An invite-only space · " + (room.type || "private");
+        if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / INVITE ONLY";
+      } else {
+        const rooms = await api("/rooms?type=commons");
+        room = Array.isArray(rooms) ? rooms.find(item => item.canonical_purpose === "common") || null : null;
+        if (!room) throw new Error("The canonical Common Room is not available to this account.");
+        const eyebrow = root.querySelector("#houseSpaceContextEyebrow");
+        if (eyebrow) eyebrow.textContent = "HOUSE SPACE";
+        if (contextTitle) contextTitle.textContent = "Common Room";
+        if (mainTitle) mainTitle.textContent = "Common Room";
+        if (mainSummary) mainSummary.textContent = "The shared starting point for everyone in the House.";
+        if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / SHARED SPACE";
+      }
       if (contextEmpty) contextEmpty.hidden = true;
       const [roster, streams] = await Promise.all([
         api("/rooms/" + encodeURIComponent(room.id) + "/members"),
@@ -455,12 +477,13 @@ export function mountCommonRoomWorkspace({
   }
 
   async function refresh() {
-    if (visible && currentRoute === "common-room") await loadRoom();
+    if (visible && ["common-room", "room"].includes(currentRoute)) await loadRoom();
   }
 
-  function setRoute(route, shellVisible) {
+  function setRoute(route, shellVisible, roomId = null) {
     currentRoute = route;
-    visible = Boolean(shellVisible && route === "common-room");
+    currentRoomId = route === "room" ? roomId : null;
+    visible = Boolean(shellVisible && ["common-room", "room"].includes(route));
     if (!visible) {
       loadGeneration += 1;
       messageGeneration += 1;

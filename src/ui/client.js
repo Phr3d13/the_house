@@ -14,6 +14,7 @@ import { createDialogFocusManager } from "./dialog-focus.js";
 import { mountProductNavigation } from "./product-navigation.js";
 import { mountSpaceRail } from "./space-rail.js";
 import { mountCommonRoomWorkspace } from "./common-room.js";
+import { mountInviteOnlySpaces } from "./invite-only-spaces.js";
 
 /**
  * The House Client
@@ -39,6 +40,7 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 let socialWorkspace = null;
+let inviteOnlySpaces = null;
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -157,6 +159,7 @@ function setAccessRole(role) {
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     ownerAdminPages.setAccessRole(currentAccessRole);
+    inviteOnlySpaces?.setAccessRole(currentAccessRole);
     spaceRail.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
@@ -204,7 +207,17 @@ const spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),
     getAccessRole: () => currentAccessRole,
     onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden), { restoreFocus: !sidebarMenu?.hidden }),
-    onRouteChange: (route, visible) => commonRoomWorkspace.setRoute(route, visible),
+    onRouteChange: (route, visible, roomId) => {
+        commonRoomWorkspace.setRoute(route, visible, roomId);
+        inviteOnlySpaces?.setRoute(route, visible, roomId);
+    },
+});
+inviteOnlySpaces = mountInviteOnlySpaces({
+    root: document.getElementById("houseSpaceShell"),
+    request: apiFetch,
+    apiBaseUrl: API_BASE_URL,
+    getAccessRole: () => currentAccessRole,
+    onNavigate: (route, options) => spaceRail.navigate(route, options),
 });
 
 // User / Client / Resident navigation is shared product navigation. The

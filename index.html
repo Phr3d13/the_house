@@ -2167,9 +2167,18 @@ html, body { height: 100%; min-height: 0; }
                 <button class="house-space-rail-button" type="button" data-space-route="house-space" aria-current="false" title="House Space"><span class="house-space-rail-icon" aria-hidden="true">⌂</span><span>House<br>Space</span></button>
             </div>
             <div class="house-space-rail-divider" role="separator" aria-orientation="horizontal"></div>
-            <section class="house-space-invites" aria-label="Invite-only spaces"><h2>INVITE ONLY</h2><p>Invited spaces will appear here.</p></section>
+            <section class="house-space-invites" aria-label="Invite-only spaces">
+                <h2>INVITE ONLY</h2>
+                <div id="houseSpaceInviteRooms" class="house-space-invite-room-list">
+                    <p class="house-space-invite-empty">No invite-only spaces yet.</p>
+                </div>
+            </section>
             <div class="house-space-rail-spacer"></div>
             <div class="house-space-rail-utility">
+                <button class="house-space-rail-button house-space-rail-utility-button house-space-invitations-button" id="houseSpaceInvitationsButton" type="button" data-space-route="invitations" title="Room invitations" hidden>
+                    <span class="house-space-rail-icon" aria-hidden="true">✉</span><span>Invitations</span>
+                    <span class="house-space-invitation-count" id="houseSpaceInvitationCount" hidden></span>
+                </button>
                 <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="legacy" title="Open legacy Chat &amp; Work"><span class="house-space-rail-icon" aria-hidden="true">↗</span><span>Legacy<br>Chat &amp; Work</span></button>
                 <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="direct-messages" aria-current="false" title="Direct Messages"><span class="house-space-rail-icon" aria-hidden="true">✉</span><span>Direct<br>Messages</span></button>
                 <button class="house-space-rail-button house-space-admin-button" id="houseSpaceAdminButton" type="button" title="Administration" aria-label="Open administration menu" aria-expanded="false" hidden><span class="house-space-rail-icon" aria-hidden="true">☰</span><span>Admin</span></button>

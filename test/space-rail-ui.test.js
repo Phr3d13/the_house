@@ -11,6 +11,7 @@ const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "
 const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
 const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
+const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 async function startIsolatedSpaceRailServer(t) {
@@ -67,6 +68,12 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpaceConversationList"'));
   assert.ok(html.includes('id="houseSpaceMainContent"'));
   assert.ok(html.includes('id="houseSpacePeopleList"'));
+  assert.ok(html.includes('id="houseSpaceInviteRooms"'));
+  assert.ok(html.includes('id="houseSpaceInvitationsButton"'));
+  assert.ok(client.includes('mountInviteOnlySpaces({'));
+  assert.ok(inviteOnlySource.includes('/room-invitations'));
+  assert.ok(inviteOnlySource.includes('/rooms'));
+  assert.ok(inviteOnlySource.includes('onNavigate("room", { roomId: invitation.room_id })'));
   assert.ok(client.includes('mountCommonRoomWorkspace({'));
   assert.ok(client.includes('onRouteChange: (route, visible) => commonRoomWorkspace.setRoute(route, visible)'));
   assert.ok(commonRoomSource.includes('/rooms?type=commons'));
@@ -105,6 +112,12 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.equal(clientResponse.status, 200);
   assert.match(clientSource, /from "\.\/space-rail\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/common-room\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
+
+  const inviteResponse = await fetch(baseUrl + "/src/ui/invite-only-spaces.js");
+  const inviteSource = await inviteResponse.text();
+  assert.equal(inviteResponse.status, 200);
+  assert.match(inviteSource, /export function mountInviteOnlySpaces/);
 
   const commonRoomResponse = await fetch(baseUrl + "/src/ui/common-room.js");
   const commonRoomModule = await commonRoomResponse.text();

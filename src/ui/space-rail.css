@@ -102,3 +102,35 @@
 .house-room-main-content{display:flex;flex-direction:column}
 .house-room-main-content:has(.house-room-thread){padding-top:18px;padding-bottom:18px}
 @media(max-width:760px){.house-room-thread{min-height:360px}.house-room-main-content:has(.house-room-thread){padding:12px}.house-room-message{max-width:94%}}
+
+.house-space-invite-room-list{display:flex;flex-direction:column;gap:4px;min-width:0}
+.house-space-room-rail-button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;min-height:54px;padding:5px 3px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--house-muted,#9aa5b5);cursor:pointer;font-size:.63rem;font-weight:650;line-height:1.15;text-align:center}
+.house-space-room-rail-button:hover,.house-space-room-rail-button:focus-visible,.house-space-room-rail-button.is-active{border-color:var(--house-border,#3c4858);background:var(--house-panel,#202936);color:var(--house-text,#f2f4f7)}
+.house-space-room-rail-name{display:-webkit-box;max-width:100%;overflow:hidden;line-height:1.15;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.house-space-invite-empty{margin:0;padding:6px 2px;color:var(--house-muted,#7f8a9b);font-size:.58rem;line-height:1.35;text-align:center}
+.house-space-invitations-button{position:relative}
+.house-space-invitations-button[hidden]{display:none!important}
+.house-space-invitation-count{position:absolute;top:2px;right:2px;display:grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:9px;background:var(--house-primary,#4b91d7);color:#fff;font-size:.55rem;font-weight:800}
+.house-space-invitation-count[hidden]{display:none!important}
+.house-room-invitations-page{width:min(100%,760px);margin:clamp(16px,5vh,48px) auto 0}
+.house-room-invitations-page h2{margin:0;color:var(--house-text,#f1f4f8);font-size:clamp(1.4rem,3vw,2rem);letter-spacing:-.035em}
+.house-room-invitations-intro{max-width:62ch;margin:10px 0 22px;color:var(--house-muted,#a5afbc);font-size:.88rem;line-height:1.65}
+.house-room-invitation-list{display:flex;flex-direction:column;gap:12px}
+.house-room-invitation-card{padding:17px 19px;border:1px solid var(--house-border,#354150);border-radius:13px;background:var(--house-surface,#171d26)}
+.house-room-invitation-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.house-room-invitation-heading h3{margin:0;color:var(--house-text,#eef2f7);font-size:.98rem}
+.house-room-invitation-type{padding:3px 7px;border-radius:5px;background:var(--house-panel,#202936);color:var(--house-muted,#9ba7b6);font-size:.58rem;font-weight:750;text-transform:uppercase}
+.house-room-invitation-copy,.house-room-invitation-history,.house-room-invitation-expiry{margin:8px 0 0;color:var(--house-muted,#a1acba);font-size:.78rem;line-height:1.5}
+.house-room-invitation-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+@media(max-width:760px){
+ .house-space-invite-room-list{gap:3px}
+ .house-space-room-rail-button{min-height:50px;font-size:.56rem}
+}
+@media(max-width:480px){
+ .house-space-invites{display:flex;align-items:center;flex:0 0 auto;min-width:0;max-width:240px;padding:0 2px}
+ .house-space-invites h2{display:none}
+ .house-space-invite-room-list{flex-direction:row;gap:3px}
+ .house-space-invite-empty{display:none}
+ .house-space-room-rail-button{flex:0 0 64px;width:64px;min-height:54px;height:54px;font-size:.52rem}
+ .house-space-invitations-button{border:0}
+}
