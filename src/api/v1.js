@@ -5152,6 +5152,9 @@ export class HouseAPI {
             } : null,
           }))
         : [];
+      const improvementProposals = this.storage.listPendingRoleStewardImprovementProposals?.({
+        limit: 25, offset: 0,
+      }) || [];
       const summons = this.storage.listHouseOwnerSummons?.({ status: 'open', limit: 100, offset: 0 }) ||
         { summons: [], total: 0, counts: { open: 0, acknowledged: 0, resolved: 0, withdrawn: 0 } };
       const acknowledged = this.storage.listHouseOwnerSummons?.({
@@ -5192,6 +5195,7 @@ export class HouseAPI {
             } : null,
             decisions,
             follow_through: followThrough,
+            improvement_proposals: improvementProposals,
           },
           summons: {
             open: summons.summons || [],
@@ -5203,6 +5207,47 @@ export class HouseAPI {
       };
     } catch (error) {
       return { success: false, code: 'OWNER_STEWARDSHIP_DIGEST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listOwnerStewardImprovementProposals(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to review Steward proposals', timestamp };
+    }
+    try {
+      const status = typeof query.status === 'string' ? query.status : 'pending_owner_review';
+      const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
+      const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
+      const stewardRole = (this.storage.listRoles?.({ includeRetired: false }) || []).find(role =>
+        role.status === 'active' && ['steward', 'house-steward'].includes(role.slug),
+      );
+      if (!stewardRole) return { success: true, data: { proposals: [], total: 0 }, timestamp };
+      const proposals = this.storage.listRoleStewardImprovementProposals(stewardRole.id, {
+        status, limit, offset,
+      }) || [];
+      return {
+        success: true,
+        data: { proposals, total: proposals.length, status },
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: 'INVALID_STEWARD_IMPROVEMENT_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  reviewOwnerStewardImprovementProposal(proposalId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to decide Steward proposals', timestamp };
+    }
+    try {
+      const data = this.storage.reviewRoleStewardImprovementProposal(
+        proposalId, principal.subjectId, body.decision, body.note || '',
+      );
+      return { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'STEWARD_IMPROVEMENT_REVIEW_FAILED', error: error.message, timestamp };
     }
   }
 
