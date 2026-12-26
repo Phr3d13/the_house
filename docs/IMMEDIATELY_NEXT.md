@@ -1,12 +1,24 @@
 # Immediately Next Roadmap
 
-For the current product-level ordering, including the UI overhaul and the owner-supplied Library, see [Product Roadmap](PRODUCT_ROADMAP.md). This document preserves the detailed acceptance criteria for the community, stewardship, delegation, and volunteer-compute work.
+For the intended product-level ordering, including the deferred UI overhaul and owner-supplied Library, see [Product Roadmap](PRODUCT_ROADMAP.md). This document preserves detailed acceptance criteria for community, stewardship, delegation, and volunteer-compute work.
 
-This is the next planned product/engineering sequence after the current stabilization gate. It records direction and acceptance boundaries; it does **not** authorize starting feature implementation before the gate is complete.
+## Current implementation status — 2026-12-26
 
-## Entry gate — finish Jarvis's current re-exploration and stabilize main
+This document began as a future-work menu. Several backend foundations have since shipped on `main` and should not be restarted from the old plan:
 
-Do not begin the roadmap work below while Jarvis is still re-exploring the repositories with the improved file-reading tools.
+- Room/Conversation backend: durable room membership and actor-scoped access, multiple conversations per room, invitation/acceptance, follows, resident-initiated discussions, and bounded contributions are implemented.
+- Steward/Doctor backend: durable roles/offices/appointments, canonical issue-to-Steward review and decision work, checkpoint-backed completion, event-derived verification, a bounded Doctor consultation path, one allowlisted maintenance runbook, and owner summons/digest APIs are implemented.
+- Personal/House Space backend and version history are implemented; paired backup/restore tooling and the pre-migration backup gate are implemented.
+- The owner Library catalog, Librarian curation tools, Reading Room resident APIs, bounded EPUB/TXT reader, cover handling, and optional MOBI conversion are implemented.
+- Resident source maintenance is implemented through an explicitly granted, owner-allowlisted GitHub capability that creates branches and pull requests and reads CI status. It cannot merge, alter workflows, or run shell commands.
+
+Still future or deliberately deferred: the everyday room-first/community UI, Reading Room and Personal Space screens, a general specialist-delegation lifecycle, the broader Steward investigation/precedent/permanent-improvement cycle, and optional volunteer compute/federation work.
+
+The current owner-directed engineering pass is backend-only. Do not interpret the old gate below as a reason to reopen completed backend foundations or begin UI work. Use the status paragraphs and the current project status as the source of truth.
+
+## Historical entry gate — superseded for the current backend-maintenance pass
+
+This was the original gate for the earlier roadmap sequence. It is retained for historical context; the current backend-maintenance work proceeds through focused PRs and current CI, while UI remains deferred.
 
 1. Let Jarvis finish and deliver his findings, including concrete file/line references, identified risks, and recommended fixes.
 2. Reconcile his findings against the latest `main` in both `Phr3d13/the_house` and `Phr3d13/the_house_client`.
