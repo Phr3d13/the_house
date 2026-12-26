@@ -1499,8 +1499,8 @@ export class HouseServer {
         }
 
         // Authenticated, role-scoped stream of normalized House runtime events.
-        // Human users receive only safe turn events for conversations in which
-        // they are currently accepted members and still hold every resident grant.
+        // Owner streams combine administrator events with only Social and
+        // conversation events addressed to the linked human participant.
         if (pathname === '/api/v1/events' && method === 'GET') {
           const principal = req.housePrincipal || null;
           const userVisibleEventTypes = new Set([
@@ -1531,9 +1531,25 @@ export class HouseServer {
             'social.direct_message.delivery_status_changed',
           ]);
           const filterEvent = principal?.kind === 'owner'
-            ? event => event.scope !== 'social' &&
-              (typeof event.conversation_id !== 'string' ||
-                canAccessConversationForPrincipal(this.storage, principal, event.conversation_id))
+            ? event => {
+              const participantUserId = 'house-owner';
+              if (event.scope === 'social') {
+                if (!userVisibleSocialEventTypes.has(event.type)) return false;
+                const actor = event.data?.actor;
+                const target = event.data?.target;
+                const involved =
+                  (actor?.kind === 'user' && actor.id === participantUserId) ||
+                  (target?.kind === 'user' && target.id === participantUserId);
+                if (!involved) return false;
+                if (typeof event.conversation_id === 'string' &&
+                    !this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id)) return false;
+                if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: participantUserId }, event)) return false;
+                return true;
+              }
+              if (typeof event.conversation_id !== 'string') return true;
+              return canAccessConversationForPrincipal(this.storage, principal, event.conversation_id) ||
+                this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id);
+            }
             : principal?.kind === 'user'
               ? event => {
                 if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
