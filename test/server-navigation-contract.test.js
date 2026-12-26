@@ -417,3 +417,10 @@ test("House Library catalogue exposes next and previous pages beyond the first 5
     assert.ok(ownerAdminPages.includes("void changeLibraryPage(libraryOffset + libraryPageSize)"));
     assert.match(ownerAdminPages, /"Showing " \+ first \+ "–" \+ last \+ " of " \+ total/);
 });
+
+test("House Library page loads cannot commit stale data after the owner session changes", () => {
+    assert.ok(ownerAdminPages.includes("const revision = libraryLoadRevision;"));
+    assert.ok(ownerAdminPages.includes("if (revision !== libraryLoadRevision || !isOwner()) return null;"));
+    assert.match(ownerAdminPages, /if \(revision === libraryLoadRevision\) \{\s+libraryLoading = false;/);
+    assert.ok(ownerAdminPages.includes("libraryLoading = false;\n            libraryOffset = 0;\n            libraryData = null;"));
+});
