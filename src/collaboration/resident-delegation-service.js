@@ -432,6 +432,7 @@ export class ResidentDelegationService {
       }
       return this.#update(row, requesterId, {
         status: 'accepted',
+        acceptedAt: row.accepted_at || this.#timestamp(),
         clarification: text,
         eventType: 'clarification_provided',
         details: { clarification: text },
