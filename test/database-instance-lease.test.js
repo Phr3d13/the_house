@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import sqlite from 'node:sqlite';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { verifyPairedBackup } from '../src/storage/paired-backups.js';
+import { DATABASE_MIGRATIONS } from '../src/storage/schema.js';
 
 async function createStorage(t) {
   const dir = await mkdtemp(join(tmpdir(), 'house-instance-lease-'));
