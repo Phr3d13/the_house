@@ -5649,12 +5649,13 @@ export class HouseServer {
             const linkedOwnerParticipant = this.storage.getHouseUser('house-owner');
             const result = this.api.createConversation({
               ...(body || {}),
-              // This owner-managed Common Room creation flow still enforces
-              // its explicit audience policy, but the linked human persona is
-              // the accepted conversation creator and may participate normally.
-              ...(linkedOwnerParticipant?.is_owner_participant
-                ? { created_by_user_id: 'house-owner' } : {}),
               room_id: match[1],
+            }, {
+              // This attribution comes from the authenticated owner session,
+              // never from request data. The linked human is the accepted
+              // creator; invitees remain pending until they accept.
+              createdByUserId: linkedOwnerParticipant?.is_owner_participant
+                ? 'house-owner' : null,
             });
             return { statusCode: result.success ? 201 : 400, body: result };
           }
