@@ -102,6 +102,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/common-room.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/invite-only-spaces.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/house-space.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/library-reader.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.css'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
@@ -3481,6 +3482,17 @@ export class HouseServer {
       }
     }
 
+    // Serve the resident-scoped Library Reading Room controller.
+    if (method === 'GET' && pathname === '/src/ui/library-reader.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/library-reader.js'), 'utf-8');
+        return { statusCode: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }, body: module };
+      } catch (error) {
+        console.error('Failed to serve Library Reading Room module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load Library Reading Room module' } };
+      }
+    }
+
     // Serve the independent invite-only spaces and room-invitations controller.
     if (method === 'GET' && pathname === '/src/ui/invite-only-spaces.js') {
       try {
@@ -3692,6 +3704,7 @@ export class HouseServer {
           .replace('from "./common-room.js"', `from "./common-room.js?v=${await getUiClientVersion()}"`)
           .replace('from "./invite-only-spaces.js"', `from "./invite-only-spaces.js?v=${await getUiClientVersion()}"`)
           .replace('from "./house-space.js"', `from "./house-space.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./library-reader.js"', `from "./library-reader.js?v=${await getUiClientVersion()}"`)
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
