@@ -126,7 +126,6 @@ test('delegation creation rejects missing grants, self-delegation, and non-priva
 
   const shared = storage.createConversation({
     resident_id: requester.id,
-    room_id: 'room-not-used-here',
     kind: 'chat',
     summary: 'Not a private autonomy context',
   });
