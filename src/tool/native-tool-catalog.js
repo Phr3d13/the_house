@@ -37,7 +37,7 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
       'house_update_scratch', 'house_delete_scratch', 'house_create_document',
       'house_list_documents', 'house_read_document', 'house_search_documents',
       'house_update_document', 'house_delete_document', 'house_publish_to_house_space',
-      'house_item_history',
+      'house_item_history', 'house_restore_item_version',
     ]),
   }),
   development: Object.freeze({
