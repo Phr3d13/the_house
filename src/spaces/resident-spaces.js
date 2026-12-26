@@ -743,6 +743,9 @@ export class ResidentSpaces {
   }
 
   async restoreVersion({ scope = 'personal', residentId, item_id, commit_sha }) {
+    if (!['personal', 'house'].includes(scope)) {
+      throw markNotExecuted(new Error('scope must be personal or house'));
+    }
     const id = validateId(item_id, 'item ID');
     if (typeof commit_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(commit_sha)) {
       throw markNotExecuted(new Error('A 40-character historical Git commit SHA is required'));
@@ -759,7 +762,8 @@ export class ResidentSpaces {
       }
       const item = current.item;
       if (item.id !== id || item.scope !== scope ||
-          (scope === 'personal' && item.resident_id !== safeResidentId)) {
+          (scope === 'personal' &&
+            (item.resident_id !== safeResidentId || item.created_by_resident_id !== safeResidentId))) {
         throw markNotExecuted(new Error('Space item identity does not match its repository scope'));
       }
       if (scope === 'house' && item.created_by_resident_id !== safeResidentId) {
