@@ -3717,6 +3717,7 @@ export class HouseServer {
           .replace('from "./invite-only-spaces.js"', `from "./invite-only-spaces.js?v=${await getUiClientVersion()}"`)
           .replace('from "./house-space.js"', `from "./house-space.js?v=${await getUiClientVersion()}"`)
           .replace('from "./library-reader.js"', `from "./library-reader.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./work-workspace.js"', `from "./work-workspace.js?v=${await getUiClientVersion()}"`)
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
