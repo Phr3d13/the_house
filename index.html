@@ -2166,6 +2166,7 @@ html, body { height: 100%; min-height: 0; }
                 <button class="house-space-rail-button is-active" type="button" data-space-route="common-room" aria-current="page" title="Common Room"><span class="house-space-rail-icon" aria-hidden="true">⌂</span><span>Common<br>Room</span></button>
                 <button class="house-space-rail-button" type="button" data-space-route="library" aria-current="false" title="Library"><span class="house-space-rail-icon" aria-hidden="true">▤</span><span>Library</span></button>
                 <button class="house-space-rail-button" type="button" data-space-route="house-space" aria-current="false" title="House Space"><span class="house-space-rail-icon" aria-hidden="true">⌂</span><span>House<br>Space</span></button>
+                <button class="house-space-rail-button" type="button" data-space-route="work" aria-current="false" title="Work"><span class="house-space-rail-icon" aria-hidden="true">▣</span><span>Work</span></button>
             </div>
             <div class="house-space-rail-divider" role="separator" aria-orientation="horizontal"></div>
             <section class="house-space-invites" aria-label="Invite-only spaces">
@@ -2191,6 +2192,9 @@ html, body { height: 100%; min-height: 0; }
                 <p class="house-space-context-label" id="houseSpaceContextLabel">CONVERSATIONS</p>
                 <div class="house-space-context-empty" id="houseSpaceContextEmpty">Loading Common Room…</div>
                 <div id="houseSpaceConversationList" class="house-room-conversation-list"></div>
+                <div class="house-space-work-context" id="houseSpaceWorkContext" hidden>
+                    <div id="houseSpaceWorkResidentList" class="house-work-resident-list"></div>
+                </div>
             </div>
         </aside>
         <main class="house-space-main" id="houseSpaceMain" tabindex="-1">
@@ -2209,6 +2213,9 @@ html, body { height: 100%; min-height: 0; }
             <section class="house-space-direct-messages-area" id="houseSpaceDirectMessagesArea"
                 aria-label="Direct Messages" hidden>
                 <div class="house-space-direct-messages-root" id="houseSpaceDirectMessagesRoot"></div>
+            </section>
+            <section class="house-space-work-area" id="houseSpaceWorkArea" aria-label="House Work" hidden>
+                <div class="house-space-work-root" id="houseSpaceWorkRoot"></div>
             </section>
             <aside class="house-space-people-panel" id="houseSpacePeoplePanel" aria-label="People in this space" hidden>
                 <header><div><p>SPACE MEMBERS</p><h2>People</h2></div><button type="button" id="houseSpacePeopleClose" aria-label="Close People panel">×</button></header>
