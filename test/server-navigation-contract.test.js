@@ -396,3 +396,13 @@ test("Stewardship owner requests expose older pages beyond the first 100 records
     assert.ok(ownerAdminPages.includes("appendOlderRequestsControl(content)"));
     assert.ok(ownerAdminPages.includes("revision !== stewardshipLoadRevision"));
 });
+
+test("House Library catalogue exposes next and previous pages beyond the first 50 entries", () => {
+    assert.ok(ownerAdminPages.includes("const libraryPageSize = 50"));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
+    assert.ok(ownerAdminPages.includes("function renderLibraryPagination(items)"));
+    assert.ok(ownerAdminPages.includes('button("Previous"'));
+    assert.ok(ownerAdminPages.includes('button("Next"'));
+    assert.ok(ownerAdminPages.includes("void changeLibraryPage(libraryOffset + libraryPageSize)"));
+    assert.match(ownerAdminPages, /"Showing " \+ first \+ "–" \+ last \+ " of " \+ total/);
+});
