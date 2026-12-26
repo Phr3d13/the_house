@@ -340,7 +340,8 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("decision_needed"));
     assert.ok(ownerAdminPages.includes("owner_reason"));
     assert.ok(ownerAdminPages.includes("safe_state"));
-    assert.ok(ownerAdminPages.includes('api("/library?limit=50&offset=0")'));
+    assert.ok(ownerAdminPages.includes("function loadLibraryCataloguePage(requestedOffset = 0)"));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
     assert.ok(ownerAdminPages.includes('api("/library/source"'));
     assert.ok(ownerAdminPages.includes('api("/library/scan"'));
     assert.ok(ownerAdminPages.includes("Original files stay read-only"));
@@ -368,7 +369,8 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
 
 test("Library catalogue and MOBI conversion calls use absolute API paths", () => {
     assert.ok(ownerAdminPages.includes('await api("/library/items/" + encodeURIComponent(item.id) + "/convert"'));
-    assert.ok(ownerAdminPages.includes('libraryData = await api("/library?limit=50&offset=0")'));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
+    assert.ok(ownerAdminPages.includes("await loadLibraryCataloguePage(0);"));
     assert.ok(!ownerAdminPages.includes('await api("library/'));
     assert.ok(!ownerAdminPages.includes('await api("library?'));
 });
@@ -406,6 +408,23 @@ test("Roles & Offices exposes safe role editing and retirement controls", () => 
     assert.ok(ownerAdminPages.includes("Its office, charter, and appointment history will remain"));
     assert.ok(ownerAdminPages.includes('button("Edit role"'));
     assert.ok(ownerAdminPages.includes('button("Retire role"'));
+});
+
+test("House Library catalogue exposes next and previous pages beyond the first 50 entries", () => {
+    assert.ok(ownerAdminPages.includes("const libraryPageSize = 50"));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
+    assert.ok(ownerAdminPages.includes("function renderLibraryPagination(items)"));
+    assert.ok(ownerAdminPages.includes('button("Previous"'));
+    assert.ok(ownerAdminPages.includes('button("Next"'));
+    assert.ok(ownerAdminPages.includes("void changeLibraryPage(libraryOffset + libraryPageSize)"));
+    assert.match(ownerAdminPages, /"Showing " \+ first \+ "–" \+ last \+ " of " \+ total/);
+});
+
+test("House Library page loads cannot commit stale data after the owner session changes", () => {
+    assert.ok(ownerAdminPages.includes("const revision = libraryLoadRevision;"));
+    assert.ok(ownerAdminPages.includes("if (revision !== libraryLoadRevision || !isOwner()) return null;"));
+    assert.match(ownerAdminPages, /if \(revision === libraryLoadRevision\) \{\s+libraryLoading = false;/);
+    assert.ok(ownerAdminPages.includes("libraryLoading = false;\n            libraryOffset = 0;\n            libraryData = null;"));
 });
 
 test("Stewardship Activity renders the complete bounded digest instead of truncating it again", () => {
