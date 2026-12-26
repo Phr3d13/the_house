@@ -16,7 +16,7 @@ const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", impo
 const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
-const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
+
 
 async function startIsolatedSpaceRailServer(t) {
   const directory = await mkdtemp(join(tmpdir(), "house-space-rail-"));
@@ -86,6 +86,10 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="socialWorkspaceRoot"'));
   assert.ok(client.includes('root: directMessagesRoot'));
   assert.ok(client.includes('title: "Direct Messages"'));
+  assert.ok(client.includes('directMessagesWorkspace.show()'));
+  assert.ok(client.includes('if (!directMessagesWorkspace.visible) directMessagesWorkspace.show()'));
+  assert.ok(client.includes('const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace'));
+  assert.ok(html.includes('id="houseSpaceDirectMessagesButton" type="button" data-space-route="direct-messages" aria-current="false" hidden'));
   assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
   assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
   assert.ok(socialWorkspaceSource.includes('title = null, description = null'));

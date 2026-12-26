@@ -238,7 +238,7 @@ spaceRail = mountSpaceRail({
                     description: "Private one-to-one conversations, contact requests, and consent controls.",
                 });
             }
-            directMessagesWorkspace.show();
+            if (!directMessagesWorkspace.visible) directMessagesWorkspace.show();
         } else if (directMessagesWorkspace?.visible) {
             directMessagesWorkspace.hide({ clearContent: true });
         }
