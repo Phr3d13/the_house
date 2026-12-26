@@ -442,6 +442,9 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
   assert.equal(ownerCreate.status, 201);
   const conversation = (await ownerCreate.json()).data;
   assert.equal(conversation.room_id, common.id);
+  assert.equal(conversation.participants.find(p =>
+    p.participant_kind === 'user' && p.participant_id === 'house-owner').status, 'accepted',
+  'the linked human identity participates as the creator of its Common Room thread');
   assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === alice.user.id).status, 'pending');
 
   const userBeforeAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
