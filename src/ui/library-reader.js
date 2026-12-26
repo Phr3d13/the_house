@@ -505,7 +505,6 @@ export function mountHouseLibraryWorkspace({
         jump.addEventListener("click", () => void startReading(bookmark.position));
         const remove = make("button", "house-library-quiet-button", "Remove");
         remove.type = "button";
-        remove.disabled = busy;
         remove.addEventListener("click", () => void deleteBookmark(bookmark));
         row.append(jump, remove);
         list.append(row);
@@ -541,6 +540,7 @@ export function mountHouseLibraryWorkspace({
       selectedChapters = Array.isArray(chaptersResult?.chapters) ? chaptersResult.chapters : [];
       busy = false;
       renderBookDetails(item);
+      setContextStatus(item.title || "Selected book");
       if (resume && selectedItemProgress?.position > 0) {
         busy = false;
         await startReading(selectedItemProgress.position);
@@ -800,6 +800,7 @@ export function mountHouseLibraryWorkspace({
         if (searchInput) searchInput.disabled = false;
         if (clearSearchButton) clearSearchButton.disabled = false;
         if (shelfSelect) shelfSelect.disabled = false;
+        if (loadMoreButton) loadMoreButton.disabled = false;
       }
     }
   }
