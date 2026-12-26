@@ -5685,6 +5685,32 @@ export class HouseAPI {
    * @param {string} id - Room ID
    * @returns {Object} Room or error
    */
+  updateRoomDetails(roomId, body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+      success: false, error: 'A human room owner or administrator is required',
+      code: 'ROOM_MANAGE_REQUIRED', timestamp,
+    });
+    try {
+      const result = this.storage.updateRoomDetailsForActor(
+        roomId, 'user', principal.subjectId, body,
+      );
+      if (result.outcome === 'manage_required') return ApiResponseSchema.parse({
+        success: false, error: 'Room owner or administrator membership is required',
+        code: 'ROOM_MANAGE_REQUIRED', timestamp,
+      });
+      if (result.outcome !== 'updated') return ApiResponseSchema.parse({
+        success: false, error: 'Room not found', code: 'ROOM_NOT_FOUND', timestamp,
+      });
+      return ApiResponseSchema.parse({ success: true, data: result.room, timestamp });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, error: error?.message || 'Room details could not be updated',
+        code: 'INVALID_ROOM_DETAILS', timestamp,
+      });
+    }
+  }
+
   getRoom(id, principal = null) {
     const timestamp = new Date().toISOString();
     if (!canReadRoomForPrincipal(this.storage, id, principal)) {
