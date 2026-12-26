@@ -31,6 +31,10 @@ export function mountCommonRoomWorkspace({
 
   const $ = id => root.querySelector("#" + id);
   const contextEmpty = $("houseSpaceContextEmpty");
+  const contextTitle = $("houseSpaceContextTitle");
+  const mainTitle = $("houseSpaceMainTitle");
+  const mainSummary = $("houseSpaceMainSummary");
+  const mainEyebrow = $("houseSpaceMainEyebrow");
   const conversationList = $("houseSpaceConversationList");
   const mainContent = $("houseSpaceMainContent");
   const peopleList = $("houseSpacePeopleList");
