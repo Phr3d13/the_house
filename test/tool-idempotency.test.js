@@ -77,6 +77,7 @@ test('House mutations require future idempotency support and owner review before
     'house_dream',
     'house_save_scratch', 'house_update_scratch', 'house_delete_scratch', 'house_create_document',
     'house_update_document', 'house_delete_document', 'house_publish_to_house_space',
+    'house_restore_item_version',
     'house_update_memory', 'house_dispute_memory', 'house_archive_memory', 'house_delete_memory',
     'house_restore_memory', 'house_link_memories', 'house_retract_memory_link', 'house_manage_memory_tags',
   ]) {
