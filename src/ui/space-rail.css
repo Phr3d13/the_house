@@ -1,3 +1,4 @@
+.house-space-main-content[hidden]{display:none!important}
 /* Standalone Space Rail shell; legacy .app remains mounted and unchanged beneath it. */
 .house-space-shell{position:fixed;inset:0;z-index:50;display:grid;grid-template-columns:84px 270px minmax(0,1fr);min-width:320px;min-height:0;overflow:hidden;color:var(--house-text,#e5e7eb);background:var(--house-bg,#10151d)}
 .house-space-shell[hidden]{display:none!important}

@@ -155,6 +155,7 @@ test("Direct Messages is an independent user-only Social surface and leaves Lega
   assert.ok(railSource.includes('directMessagesButton.hidden = accessRole !== "user"'));
   assert.ok(railSource.includes('navigate("common-room", { replace: true, focus: false })'));
   assert.ok(css.includes('.house-space-shell.is-social-route .house-space-context{display:none}'));
+  assert.ok(css.includes('.house-space-main-content[hidden]{display:none!important}'));
   assert.ok(socialWorkspaceSource.includes('title = null, description = null'));
   assert.ok(socialWorkspaceSource.includes('this.surfaceTitle || "House Social"'));
   assert.ok(socialWorkspaceSource.includes('hide({ clearContent = false } = {})'));
