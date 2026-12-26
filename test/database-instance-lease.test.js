@@ -231,7 +231,6 @@ test('a failed paired backup blocks a pending migration and releases the startup
     assert.match(error.cause?.message || '', /symbolic links/i);
     return true;
   });
-  );
   assert.equal(second.db, null);
 
   // A failed preflight must not apply the migration or strand the owner lease.
