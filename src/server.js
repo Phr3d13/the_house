@@ -51,7 +51,7 @@ import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { UserSessionStore } from './security/user-session-store.js';
 import { createUserApiKey } from './security/user-api-key.js';
-import { createOwnerPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
+import { createOwnerPrincipal, createOwnerParticipantPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { ModelSpaceRegistry } from './model-space/registry.js';
