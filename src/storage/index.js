@@ -6181,6 +6181,9 @@ export class DatabaseStorage {
       id: row.id,
       role_id: row.role_id,
       issue_id: row.issue_id,
+      issue_source: row.issue_source || null,
+      issue_subsystem: row.issue_subsystem || null,
+      issue_title: row.issue_title || null,
       issue_revision: Number(row.issue_revision),
       source_event_ids: JSON.parse(row.source_event_ids_json),
       decision: row.decision,
@@ -6258,6 +6261,358 @@ export class DatabaseStorage {
     return rows.map(row => this.#mapRoleStewardDecision(row));
   }
 
+
+  #mapRoleStewardRetrospective(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      role_id: row.role_id,
+      decision_id: row.decision_id,
+      verification_id: row.verification_id,
+      issue_id: row.issue_id,
+      outcome: row.outcome,
+      summary: row.summary,
+      lesson: row.lesson,
+      follow_up: row.follow_up,
+      supporting_event_ids: JSON.parse(row.supporting_event_ids_json),
+      originating_turn_id: row.originating_turn_id,
+      originating_call_id: row.originating_call_id,
+      created_by_resident_id: row.created_by_resident_id || null,
+      created_at: row.created_at,
+    };
+  }
+
+  getRoleStewardRetrospectiveByVerification(roleId, verificationId) {
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        typeof verificationId !== 'string' || !verificationId.trim()) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_retrospectives
+      WHERE role_id = :role_id AND verification_id = :verification_id
+    `).get({ ':role_id': roleId, ':verification_id': verificationId });
+    return this.#mapRoleStewardRetrospective(row);
+  }
+
+  getRoleStewardRetrospectiveByInvocation(roleId, turnId, callId) {
+    if (![roleId, turnId, callId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM house_role_steward_retrospectives
+      WHERE role_id = :role_id
+        AND originating_turn_id = :turn_id
+        AND originating_call_id = :call_id
+    `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
+    return this.#mapRoleStewardRetrospective(row);
+  }
+
+  listRoleStewardRetrospectives(roleId, { limit = 20, offset = 0, decisionId = null } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 ||
+        (decisionId !== null && (typeof decisionId !== 'string' || !decisionId.trim()))) {
+      throw new TypeError('Steward retrospective pagination or decision filter is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT * FROM house_role_steward_retrospectives
+      WHERE role_id = :role_id
+        AND (:decision_id IS NULL OR decision_id = :decision_id)
+      ORDER BY created_at DESC, id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({
+      ':role_id': roleId,
+      ':decision_id': decisionId,
+      ':limit': limit,
+      ':offset': offset,
+    });
+    return rows.map(row => this.#mapRoleStewardRetrospective(row));
+  }
+
+  listRoleStewardDecisionPrecedents(roleId, {
+    source, subsystem, excludeIssueId = null, limit = 3,
+  } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (typeof source !== 'string' || !source.trim() || source.length > 120 ||
+        typeof subsystem !== 'string' || !subsystem.trim() || subsystem.length > 120 ||
+        (excludeIssueId !== null &&
+          (typeof excludeIssueId !== 'string' || !excludeIssueId.trim())) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 10) {
+      throw new TypeError('Steward precedent lookup requires exact bounded source and subsystem values');
+    }
+    const rows = this.db.prepare(`
+      SELECT
+        d.id AS decision_id,
+        d.issue_id,
+        d.issue_source,
+        d.issue_subsystem,
+        d.issue_title,
+        d.issue_revision,
+        d.decision,
+        d.rationale,
+        d.planned_action,
+        v.id AS verification_id,
+        v.status AS outcome,
+        v.summary AS verification_summary,
+        v.event_id AS verification_event_id,
+        v.event_cursor AS verification_event_cursor,
+        r.id AS retrospective_id,
+        r.summary AS retrospective_summary,
+        r.lesson,
+        r.follow_up,
+        r.supporting_event_ids_json,
+        r.created_at AS retrospective_created_at
+      FROM house_role_steward_decisions d
+      JOIN house_role_steward_decision_verifications v
+        ON v.id = (
+          SELECT latest.id
+          FROM house_role_steward_decision_verifications latest
+          WHERE latest.decision_id = d.id
+          ORDER BY latest.event_cursor DESC, latest.id DESC
+          LIMIT 1
+        )
+      JOIN house_role_steward_retrospectives r
+        ON r.verification_id = v.id AND r.role_id = d.role_id
+      WHERE d.role_id = :role_id
+        AND d.issue_source = :source
+        AND d.issue_subsystem = :subsystem
+        AND (:exclude_issue_id IS NULL OR d.issue_id <> :exclude_issue_id)
+        AND v.status IN ('verified','failed','inconclusive')
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT :limit
+    `).all({
+      ':role_id': roleId,
+      ':source': source.trim(),
+      ':subsystem': subsystem.trim(),
+      ':exclude_issue_id': excludeIssueId,
+      ':limit': limit,
+    });
+    return rows.map(row => ({
+      decision_id: row.decision_id,
+      issue_id: row.issue_id,
+      issue_source: row.issue_source,
+      issue_subsystem: row.issue_subsystem,
+      issue_title: row.issue_title || null,
+      issue_revision: Number(row.issue_revision),
+      decision: row.decision,
+      rationale: row.rationale,
+      planned_action: row.planned_action,
+      verification_id: row.verification_id,
+      outcome: row.outcome,
+      verification_summary: row.verification_summary,
+      verification_event_id: row.verification_event_id,
+      verification_event_cursor: Number(row.verification_event_cursor),
+      retrospective_id: row.retrospective_id,
+      retrospective_summary: row.retrospective_summary,
+      lesson: row.lesson,
+      follow_up: row.follow_up,
+      supporting_event_ids: JSON.parse(row.supporting_event_ids_json),
+      retrospective_created_at: row.retrospective_created_at,
+      match_basis: 'same_source_and_subsystem',
+    }));
+  }
+
+  listRoleStewardRetrospectiveCandidates(roleId, { limit = 100 } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      throw new TypeError('Steward retrospective candidate limit is invalid');
+    }
+    const checkpoint = this.getRoleReviewCheckpoint(roleId);
+    if (!checkpoint || checkpoint.reviewed_through_cursor < 1) return [];
+    return this.db.prepare(`
+      SELECT
+        d.id AS decision_id,
+        d.role_id,
+        d.issue_id,
+        d.issue_source,
+        d.issue_subsystem,
+        d.issue_title,
+        v.id AS verification_id,
+        v.status AS outcome,
+        v.event_id AS verification_event_id,
+        v.event_cursor AS verification_event_cursor
+      FROM house_role_steward_decisions d
+      JOIN house_role_steward_decision_verifications v
+        ON v.id = (
+          SELECT latest.id
+          FROM house_role_steward_decision_verifications latest
+          WHERE latest.decision_id = d.id
+          ORDER BY latest.event_cursor DESC, latest.id DESC
+          LIMIT 1
+        )
+      LEFT JOIN house_role_steward_retrospectives r
+        ON r.verification_id = v.id
+      WHERE d.role_id = :role_id
+        AND v.status IN ('verified','failed','inconclusive')
+        AND v.event_cursor <= :reviewed_through_cursor
+        AND r.id IS NULL
+      ORDER BY v.event_cursor ASC, v.id ASC
+      LIMIT :limit
+    `).all({
+      ':role_id': roleId,
+      ':reviewed_through_cursor': checkpoint.reviewed_through_cursor,
+      ':limit': limit,
+    }).map(row => ({
+      decision_id: row.decision_id,
+      role_id: row.role_id,
+      issue_id: row.issue_id,
+      issue_source: row.issue_source || null,
+      issue_subsystem: row.issue_subsystem || null,
+      issue_title: row.issue_title || null,
+      verification_id: row.verification_id,
+      outcome: row.outcome,
+      verification_event_id: row.verification_event_id,
+      verification_event_cursor: Number(row.verification_event_cursor),
+    }));
+  }
+
+  recordRoleStewardRetrospective(roleId, residentId, input = {}) {
+    const decisionId = input.decision_id;
+    const verificationId = input.verification_id;
+    const outcome = input.outcome;
+    const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
+    const lesson = typeof input.lesson === 'string' ? input.lesson.trim() : '';
+    const followUp = typeof input.follow_up === 'string' ? input.follow_up.trim() : '';
+    const supportingEventIds = input.supporting_event_ids;
+    const turnId = input.turn_id;
+    const callId = input.call_id;
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim() ||
+        typeof decisionId !== 'string' || !decisionId.trim() ||
+        typeof verificationId !== 'string' || !verificationId.trim() ||
+        !['verified','failed','inconclusive'].includes(outcome) ||
+        !summary || summary.length > 1600 ||
+        !lesson || lesson.length > 2400 ||
+        !followUp || followUp.length > 1200 ||
+        !Array.isArray(supportingEventIds) || supportingEventIds.length < 1 ||
+        supportingEventIds.length > 10 ||
+        supportingEventIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 200) ||
+        new Set(supportingEventIds).size !== supportingEventIds.length ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
+      throw Object.assign(new TypeError('A bounded Steward retrospective with exact verification and turn/call provenance is required'), {
+        code: 'INVALID_STEWARD_RETROSPECTIVE',
+      });
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.getRole(roleId);
+      if (!role || role.status !== 'active' ||
+          !['steward', 'house-steward'].includes(role.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
+      }
+      if (role.current_assignment?.resident_id !== residentId ||
+          this.getResident(residentId)?.status !== 'active' ||
+          this.isResidentCapabilityEnabled(residentId, 'house_steward') !== true) {
+        throw Object.assign(new Error('Only the active, explicitly authorized Steward may record a retrospective'), {
+          code: 'STEWARD_HOLDER_REQUIRED',
+        });
+      }
+
+      const prior = this.getRoleStewardRetrospectiveByInvocation(roleId, turnId, callId);
+      if (prior) {
+        const same = prior.created_by_resident_id === residentId &&
+          prior.decision_id === decisionId &&
+          prior.verification_id === verificationId &&
+          prior.outcome === outcome &&
+          prior.summary === summary &&
+          prior.lesson === lesson &&
+          prior.follow_up === followUp &&
+          JSON.stringify(prior.supporting_event_ids) === JSON.stringify(supportingEventIds);
+        if (!same) {
+          throw Object.assign(new Error('This Steward turn/call identity already records a different retrospective'), {
+            code: 'STEWARD_RETROSPECTIVE_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...prior, duplicate: true };
+      }
+
+      const decision = this.db.prepare(`
+        SELECT * FROM house_role_steward_decisions
+        WHERE id = :decision_id AND role_id = :role_id
+      `).get({ ':decision_id': decisionId, ':role_id': roleId });
+      const verification = this.db.prepare(`
+        SELECT * FROM house_role_steward_decision_verifications
+        WHERE id = :verification_id AND decision_id = :decision_id AND role_id = :role_id
+      `).get({
+        ':verification_id': verificationId,
+        ':decision_id': decisionId,
+        ':role_id': roleId,
+      });
+      if (!decision || !verification ||
+          !['verified','failed','inconclusive'].includes(verification.status) ||
+          verification.status !== outcome) {
+        throw Object.assign(new Error('Retrospective must reference this Steward role\'s exact completed canonical verification'), {
+          code: 'STEWARD_RETROSPECTIVE_VERIFICATION_REQUIRED',
+        });
+      }
+      const latest = this.db.prepare(`
+        SELECT id FROM house_role_steward_decision_verifications
+        WHERE decision_id = :decision_id
+        ORDER BY event_cursor DESC, id DESC LIMIT 1
+      `).get({ ':decision_id': decisionId });
+      if (latest?.id !== verificationId) {
+        throw Object.assign(new Error('A newer canonical verification exists; review it before writing a retrospective'), {
+          code: 'STEWARD_RETROSPECTIVE_VERIFICATION_STALE',
+        });
+      }
+      const checkpoint = this.getRoleReviewCheckpoint(roleId);
+      if (!checkpoint || checkpoint.reviewed_through_cursor < Number(verification.event_cursor)) {
+        throw Object.assign(new Error('The Steward must review through the verification event before recording a retrospective'), {
+          code: 'STEWARD_RETROSPECTIVE_REVIEW_REQUIRED',
+        });
+      }
+      const validEvidence = new Set([
+        ...JSON.parse(decision.source_event_ids_json),
+        verification.event_id,
+      ]);
+      if (!supportingEventIds.includes(verification.event_id) ||
+          supportingEventIds.some(id => !validEvidence.has(id))) {
+        throw Object.assign(new Error('Retrospective evidence must cite the exact verification event and only the decision\'s reviewed canonical issue events'), {
+          code: 'STEWARD_RETROSPECTIVE_EVIDENCE_INVALID',
+        });
+      }
+      const existing = this.getRoleStewardRetrospectiveByVerification(roleId, verificationId);
+      if (existing) {
+        throw Object.assign(new Error('This exact verification already has an immutable Steward retrospective'), {
+          code: 'STEWARD_RETROSPECTIVE_EXISTS',
+        });
+      }
+
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_steward_retrospectives (
+          id, role_id, decision_id, verification_id, issue_id, outcome,
+          summary, lesson, follow_up, supporting_event_ids_json,
+          originating_turn_id, originating_call_id, created_by_resident_id, created_at
+        ) VALUES (
+          :id, :role_id, :decision_id, :verification_id, :issue_id, :outcome,
+          :summary, :lesson, :follow_up, :supporting_event_ids_json,
+          :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':role_id': roleId,
+        ':decision_id': decisionId,
+        ':verification_id': verificationId,
+        ':issue_id': decision.issue_id,
+        ':outcome': outcome,
+        ':summary': summary,
+        ':lesson': lesson,
+        ':follow_up': followUp,
+        ':supporting_event_ids_json': JSON.stringify(supportingEventIds),
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':resident_id': residentId,
+      });
+      const saved = this.getRoleStewardRetrospectiveByVerification(roleId, verificationId);
+      this.db.exec('COMMIT');
+      return { ...saved, duplicate: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   #mapRoleStewardDoctorConsultation(row) {
     if (!row) return null;
