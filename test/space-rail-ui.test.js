@@ -168,7 +168,7 @@ test("Library Space mounts a resident-scoped Reading Room without owner imperson
   assert.ok(libraryReaderSource.includes('"/reading-room?limit=100&offset=0"'));
   assert.ok(libraryReaderSource.includes('"/reading-room/search?q="'));
   assert.ok(libraryReaderSource.includes('"/reading-room/items/"'));
-  assert.ok(libraryReaderSource.includes('"/reading-room/progress?item_id="'));
+  assert.ok(libraryReaderSource.includes('base + "/progress?item_id="'));
   assert.ok(libraryReaderSource.includes('method: "PUT"'));
   assert.ok(libraryReaderSource.includes('method: "POST"'));
   assert.ok(libraryReaderSource.includes('method: "DELETE"'));
