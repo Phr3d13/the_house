@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.71.0';
+export const SCHEMA_VERSION = '1.72.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3338,6 +3338,91 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_title;
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_subsystem;
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_source;
+    `,
+  },
+
+  {
+    version: '1.72.0',
+    transactional: true,
+    up: `
+      -- A retrospective can explicitly identify a systemic House improvement
+      -- need. This remains a recommendation, not implementation permission.
+      ALTER TABLE house_role_steward_retrospectives
+        ADD COLUMN improvement_needed INTEGER NOT NULL DEFAULT 0
+          CHECK(improvement_needed IN (0,1));
+      ALTER TABLE house_role_steward_retrospectives
+        ADD COLUMN improvement_theme TEXT
+          CHECK(improvement_theme IS NULL OR length(improvement_theme) <= 800);
+
+      CREATE TABLE house_role_steward_improvement_proposals (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        retrospective_id TEXT NOT NULL UNIQUE,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_source TEXT NOT NULL CHECK(length(trim(issue_source)) BETWEEN 1 AND 120),
+        issue_subsystem TEXT NOT NULL CHECK(length(trim(issue_subsystem)) BETWEEN 1 AND 120),
+        category TEXT NOT NULL CHECK(category IN (
+          'monitoring','runbook','reliability','policy_review','documentation','other'
+        )),
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        problem TEXT NOT NULL CHECK(length(trim(problem)) BETWEEN 1 AND 1500),
+        proposed_change TEXT NOT NULL CHECK(length(trim(proposed_change)) BETWEEN 1 AND 2500),
+        expected_benefit TEXT NOT NULL CHECK(length(trim(expected_benefit)) BETWEEN 1 AND 1200),
+        risk_notes TEXT NOT NULL DEFAULT '' CHECK(length(risk_notes) <= 1200),
+        implementation_boundary TEXT NOT NULL CHECK(length(trim(implementation_boundary)) BETWEEN 1 AND 1200),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (retrospective_id) REFERENCES house_role_steward_retrospectives(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        UNIQUE(role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_improvements_recent
+        ON house_role_steward_improvement_proposals(role_id, created_at DESC, id DESC);
+      CREATE INDEX idx_role_steward_improvements_subsystem
+        ON house_role_steward_improvement_proposals(issue_source, issue_subsystem, created_at DESC);
+      CREATE TRIGGER house_role_steward_improvements_no_update
+        BEFORE UPDATE ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are immutable'); END;
+      CREATE TRIGGER house_role_steward_improvements_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are immutable'); END;
+
+      -- Proposal disposition is owner-only, append-only, and planning-only.
+      CREATE TABLE house_role_steward_improvement_reviews (
+        id TEXT PRIMARY KEY NOT NULL,
+        proposal_id TEXT NOT NULL,
+        reviewed_by TEXT NOT NULL CHECK(length(trim(reviewed_by)) BETWEEN 1 AND 200),
+        decision TEXT NOT NULL CHECK(decision IN (
+          'accepted_for_planning','deferred','declined'
+        )),
+        note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 1500),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (proposal_id) REFERENCES house_role_steward_improvement_proposals(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_role_steward_improvement_reviews_recent
+        ON house_role_steward_improvement_reviews(proposal_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_role_steward_improvement_reviews_no_update
+        BEFORE UPDATE ON house_role_steward_improvement_reviews
+        BEGIN SELECT RAISE(ABORT, 'Owner improvement review history is append-only'); END;
+      CREATE TRIGGER house_role_steward_improvement_reviews_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_reviews
+        BEGIN SELECT RAISE(ABORT, 'Owner improvement review history is append-only'); END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_reviews_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_reviews_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_improvement_reviews_recent;
+      DROP TABLE IF EXISTS house_role_steward_improvement_reviews;
+      DROP TRIGGER IF EXISTS house_role_steward_improvements_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvements_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_subsystem;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_recent;
+      DROP TABLE IF EXISTS house_role_steward_improvement_proposals;
+      ALTER TABLE house_role_steward_retrospectives DROP COLUMN improvement_theme;
+      ALTER TABLE house_role_steward_retrospectives DROP COLUMN improvement_needed;
     `,
   },
 ];
