@@ -1301,6 +1301,14 @@ export class ToolExecutor {
         const scope = args.scope === 'house' ? 'house' : 'personal';
         if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
         data = await this.spaces.history({ scope, residentId, item_id: args.item_id, limit: args.limit });
+      } else if (capability === 'house_restore_item_version') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw markNotExecuted(new Error('scope must be personal or house'));
+        beginEffect();
+        data = await this.spaces.restoreVersion({
+          scope, residentId, item_id: args.item_id, commit_sha: args.commit_sha,
+        });
       } else if (capability === 'house_publish_to_house_space') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
@@ -5321,9 +5329,17 @@ export class ToolExecutor {
           item_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
         }, required: ['item_id'],
       }],
+      ['house_restore_item_version', 'Restore an earlier version of an existing durable Personal Space or House Space item by creating a new Git commit. Never rewrites history. Use a commit SHA returned by house_item_history for this exact item. Only the creator may restore a House Space item.', {
+        type: 'object', properties: {
+          scope: { type: 'string', enum: ['personal', 'house'] },
+          item_id: { type: 'string' },
+          commit_sha: { type: 'string', pattern: '^[a-fA-F0-9]{40}$' },
+        }, required: ['item_id', 'commit_sha'],
+      }],
       ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
       }],
+
       ['house_propose_color_palette', [
         'Design a coherent palette for your own chat and work interface. Decide whether you want a DARK or LIGHT overall appearance before choosing individual colors.',
         'For a DARK palette: keep large areas dark. background is the darkest base; surface and chat bubbles are usually a little lighter than background so the areas are distinguishable. Main text, muted text, links, primary, and accent are generally lighter/brighter than the dark surfaces. IMPORTANT: dark mode does not mean every color should be dark; foreground text and highlights need to be lighter to show up.',
