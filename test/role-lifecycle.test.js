@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.71.0');
+  assert.equal(SCHEMA_VERSION, '1.72.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -105,6 +105,19 @@ test('schema 1.71 stores immutable Steward retrospectives and durable issue taxo
   assert.match(migration.up, /verification_id TEXT NOT NULL UNIQUE/);
   assert.match(migration.up, /house_role_steward_retrospectives_no_update/);
   assert.match(migration.up, /house_role_steward_retrospectives_no_delete/);
+});
+
+test('schema 1.72 stores bounded Steward improvement proposals and immutable review history', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.72.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_improvement_proposals/);
+  assert.match(migration.up, /pending_owner_review/);
+  assert.match(migration.up, /accepted_for_planning/);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_improvement_events/);
+  assert.match(migration.up, /house_role_steward_improvement_events_no_update/);
+  assert.match(migration.up, /house_role_steward_improvement_events_no_delete/);
+  assert.match(migration.up, /house_role_steward_improvement_proposals_content_immutable/);
 });
 
 test('Steward Doctor consultations persist a bounded confidential packet and one independent response', async t => {
@@ -338,7 +351,7 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
 
 
 test('Steward retrospectives require reviewed canonical verification and provide exact-taxonomy precedents to the Doctor', async t => {
-  const { server } = await startIsolatedServer(t);
+  const { server, baseUrl } = await startIsolatedServer(t);
   const steward = createResident(server, 'Retrospective Steward');
   const doctor = createResident(server, 'Retrospective Doctor');
   const stewardRole = server.storage.createRole({
@@ -571,6 +584,122 @@ test('Steward retrospectives require reviewed canonical verification and provide
     },
   );
   assert.deepEqual(response.evidence_event_ids, [resolved.event_id]);
+
+  // The Steward may propose a systemic improvement grounded in immutable
+  // retrospectives, but cannot approve or execute it.
+  const stewardConversation = server.storage.createConversation({
+    resident_id: steward.id,
+    kind: 'autonomy',
+    summary: 'Private Steward improvement proposal context',
+  });
+  const proposalResult = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'propose_improvement',
+      role_id: stewardRole.id,
+      retrospective_ids: [retrospective.id],
+      title: 'Improve storage pressure trend visibility',
+      category: 'observability',
+      problem_statement: 'The House currently sees individual storage pressure episodes but lacks a durable trend view that distinguishes recurring pressure from a one-off recovery.',
+      proposed_change: 'Add a bounded owner-facing trend summary for storage capacity observations, linked to the same-source-and-subsystem retrospective history.',
+      expected_benefit: 'Earlier recognition of recurring storage pressure without broadening automated cleanup authority.',
+      risk_assessment: 'The summary must exclude resident-private data and raw paths. A trend match must not be treated as proof of a shared root cause.',
+      validation_plan: 'Add deterministic tests for trend aggregation, taxonomy isolation, retention gaps, and privacy projection; confirm no operational action is triggered.',
+      rollback_plan: 'Disable the trend projection and retain the existing canonical issue journal and immutable retrospective records.',
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    {
+      agency_cycle: true,
+      house_native_runtime: true,
+      conversation_id: stewardConversation.id,
+      turn_id: 'steward-improvement-proposal-turn',
+      call_id: 'steward-improvement-proposal-call',
+    },
+  );
+  assert.equal(proposalResult.success, true, proposalResult.error);
+  const proposal = proposalResult.data;
+  assert.equal(proposal.duplicate, false);
+  assert.equal(proposal.status, 'pending_owner_review');
+  assert.deepEqual(proposal.retrospective_ids, [retrospective.id]);
+  assert.equal(proposal.events.at(-1).event_type, 'submitted');
+  assert.equal(proposal.events[0].actor_kind, 'resident');
+  assert.equal(proposal.events[0].actor_id, steward.id);
+  assert.equal(
+    server.storage.listPendingRoleStewardImprovementProposals()[0].id,
+    proposal.id,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_improvement_proposals SET proposed_change = ? WHERE id = ?',
+    ).run('silently changed proposal', proposal.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_improvement_proposals WHERE id = ?',
+    ).run(proposal.id),
+    /retained as institutional history/,
+  );
+
+  const digest = await request(baseUrl, 'owner/stewardship/digest');
+  assert.equal(digest.status, 200);
+  assert.equal(digest.body.data.stewardship.improvement_proposals[0].id, proposal.id);
+  const ownerQueue = await request(baseUrl, 'owner/stewardship/improvements');
+  assert.equal(ownerQueue.status, 200);
+  assert.equal(ownerQueue.body.data.proposals[0].id, proposal.id);
+  assert.equal(ownerQueue.body.data.proposals[0].status, 'pending_owner_review');
+
+  const reader = createUser(server, 'improvement-proposal-reader');
+  const deniedList = await request(baseUrl, 'owner/stewardship/improvements', { apiKey: reader.key });
+  assert.equal(deniedList.status, 403);
+  const deniedReview = await request(
+    baseUrl, `owner/stewardship/improvements/${proposal.id}/review`,
+    { method: 'POST', apiKey: reader.key, body: { decision: 'accept_for_planning', note: 'Looks useful.' } },
+  );
+  assert.equal(deniedReview.status, 403);
+
+  const accepted = await request(
+    baseUrl, `owner/stewardship/improvements/${proposal.id}/review`,
+    { method: 'POST', body: {
+      decision: 'accept_for_planning',
+      note: 'Accept for planning and technical design only; implementation requires a separate scoped review.',
+    } },
+  );
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.data.status, 'accepted_for_planning');
+  assert.equal(accepted.body.data.reviewed_by_owner_id, 'house-owner');
+  assert.equal(accepted.body.data.events.some(event =>
+    event.actor_kind === 'owner' && event.actor_id === 'house-owner' &&
+    event.event_type === 'accepted_for_planning',
+  ), true);
+  assert.equal(accepted.body.data.duplicate, false);
+
+  const retry = await request(
+    baseUrl, `owner/stewardship/improvements/${proposal.id}/review`,
+    { method: 'POST', body: {
+      decision: 'accept_for_planning',
+      note: 'Accept for planning and technical design only; implementation requires a separate scoped review.',
+    } },
+  );
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.data.duplicate, true);
+
+  const conflictingReview = await request(
+    baseUrl, `owner/stewardship/improvements/${proposal.id}/review`,
+    { method: 'POST', body: { decision: 'reject', note: 'Changed mind.' } },
+  );
+  assert.equal(conflictingReview.status, 409);
+  assert.equal(
+    server.storage.listPendingRoleStewardImprovementProposals().some(item => item.id === proposal.id),
+    false,
+  );
+  assert.equal(
+    server.storage.getRoleStewardImprovementProposal(proposal.id).status,
+    'accepted_for_planning',
+    'owner acceptance is a planning decision only and does not execute or authorize implementation',
+  );
 });
 
 test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
