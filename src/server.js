@@ -1862,6 +1862,11 @@ export class HouseServer {
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
         const conversationPathMatch = participantPath.match(/^conversations\/([^/]+)(?:\/.*)?$/);
         const ownerParticipantConversationId = conversationPathMatch?.[1] || null;
+        const roomConversationPathMatch = participantPath.match(/^rooms\/([^/]+)\/conversations$/);
+        const ownerManagedCommonRoomCreation = Boolean(
+          isOwnerSession && method === 'POST' && roomConversationPathMatch &&
+          this.storage.isCanonicalHouseRoom(roomConversationPathMatch[1])
+        );
         const ownerParticipantRoomConversation = Boolean(
           isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
           this.storage.getConversation(ownerParticipantConversationId)?.room_id &&
@@ -1882,7 +1887,8 @@ export class HouseServer {
           /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
           (participantPath === 'rooms' && method === 'POST' &&
             (!body?.owner_kind || body.owner_kind === 'user')) ||
-          /^rooms\/[^/]+\/conversations$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
+          /^rooms\/[^/]+\/conversations$/.test(participantPath) &&
+            (method === 'GET' || (method === 'POST' && !ownerManagedCommonRoomCreation)) ||
           /^rooms\/[^/]+\/conversations\/[^/]+$/.test(participantPath) && method === 'PATCH' ||
           /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(participantPath) && method === 'GET' ||
           /^rooms\/[^/]+\/conversations\/[^/]+\/(archive|restore)$/.test(participantPath) && method === 'POST' ||
