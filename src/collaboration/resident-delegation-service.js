@@ -254,14 +254,22 @@ export class ResidentDelegationService {
       LIMIT :limit
     `).all({ ':limit': limit });
     return rows.map(row => {
-      const delegation = this.#map(row);
       if (row.status === 'requested') {
-        return { ...delegation, target_resident_id: row.recipient_resident_id, phase: 'request' };
+        return {
+          id: row.id, version: Number(row.version || 1),
+          target_resident_id: row.recipient_resident_id, phase: 'request',
+        };
       }
       if (row.status === 'accepted' || row.status === 'in_progress') {
-        return { ...delegation, target_resident_id: row.recipient_resident_id, phase: 'continue' };
+        return {
+          id: row.id, version: Number(row.version || 1),
+          target_resident_id: row.recipient_resident_id, phase: 'continue',
+        };
       }
-      return { ...delegation, target_resident_id: row.requester_resident_id, phase: 'update' };
+      return {
+        id: row.id, version: Number(row.version || 1),
+        target_resident_id: row.requester_resident_id, phase: 'update',
+      };
     });
   }
 
