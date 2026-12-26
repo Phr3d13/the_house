@@ -344,7 +344,7 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
   assert.ok(client.includes('root: directMessagesRoot'));
   assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
-  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(\\n        currentParticipantAvailable ? \"user\" : null,\\n        { includeAccountSettings: currentAccessRole === \"user\" },") );
+  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(\n        currentParticipantAvailable ? \"user\" : null,\n        { includeAccountSettings: currentAccessRole === \"user\" },") );
   assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
   assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
   assert.ok(railSource.includes("let participantAvailable = accessRole === \"user\";"));
