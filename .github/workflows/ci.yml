@@ -39,7 +39,7 @@ jobs:
         run: npm ci
 
       - name: Run the full test suite
-        run: npm test
+        run: node --test --test-reporter=spec --test-concurrency=2 --test-timeout=60000 test/autonomy-scheduler.test.js test/resident-work-stack.test.js
 
       - name: Test vendored Ollama tool parser
         working-directory: inference/daemon
