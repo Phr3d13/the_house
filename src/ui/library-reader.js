@@ -326,13 +326,6 @@ export function mountHouseLibraryWorkspace({
     ));
   }
 
-  async function loadProgressSummary() {
-    const residentId = activeResidentId;
-    const response = await api("/residents/" + encodeURIComponent(residentId) +
-      "/reading-room/progress?limit=100&offset=0");
-    return Array.isArray(response) ? response : [];
-  }
-
   async function loadCatalog({ replace = true } = {}) {
     if (!active || !activeResidentId || busy) return;
     const current = generation;
@@ -674,15 +667,19 @@ export function mountHouseLibraryWorkspace({
 
   async function saveProgress() {
     if (!selectedItem || !currentChunk || busy) return;
+    const currentGeneration = generation;
+    const currentItemId = selectedItem.id;
+    const residentId = activeResidentId;
     busy = true;
     const position = Math.min(readerNextOffset, readerTotalCharacters);
     try {
-      const saved = await api("/residents/" + encodeURIComponent(activeResidentId) +
+      const saved = await api("/residents/" + encodeURIComponent(residentId) +
         "/reading-room/progress", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ item_id: selectedItem.id, position }),
+          body: JSON.stringify({ item_id: currentItemId, position }),
         });
+      if (!active || generation !== currentGeneration || selectedItem?.id !== currentItemId) return;
       selectedItemProgress = saved;
       progressRecords = [saved, ...progressRecords.filter(record => record.item_id !== saved.item_id)];
       if (readerControls?.status) readerControls.status.textContent = "Your place is saved at " + positionLabel(position) + ".";
@@ -693,22 +690,26 @@ export function mountHouseLibraryWorkspace({
         readerControls.status.dataset.state = "error";
       }
     } finally {
-      busy = false;
+      if (active && generation === currentGeneration) busy = false;
     }
   }
 
   async function addBookmark() {
     if (!selectedItem || !currentChunk || busy) return;
+    const currentGeneration = generation;
+    const currentItemId = selectedItem.id;
+    const residentId = activeResidentId;
     busy = true;
     const position = Math.min(readerNextOffset, readerTotalCharacters);
     const label = "Position " + position.toLocaleString();
     try {
-      const bookmark = await api("/residents/" + encodeURIComponent(activeResidentId) +
-        "/reading-room/items/" + encodeURIComponent(selectedItem.id) + "/bookmarks", {
+      const bookmark = await api("/residents/" + encodeURIComponent(residentId) +
+        "/reading-room/items/" + encodeURIComponent(currentItemId) + "/bookmarks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ position, label }),
         });
+      if (!active || generation !== currentGeneration || selectedItem?.id !== currentItemId) return;
       if (bookmark && !selectedBookmarks.some(item => item.id === bookmark.id)) {
         selectedBookmarks = [bookmark, ...selectedBookmarks];
       }
@@ -726,16 +727,20 @@ export function mountHouseLibraryWorkspace({
         readerControls.status.dataset.state = "error";
       }
     } finally {
-      busy = false;
+      if (active && generation === currentGeneration) busy = false;
     }
   }
 
   async function deleteBookmark(bookmark) {
     if (!bookmark?.id || busy) return;
+    const currentGeneration = generation;
+    const currentItemId = selectedItem?.id;
+    const residentId = activeResidentId;
     busy = true;
     try {
-      await api("/residents/" + encodeURIComponent(activeResidentId) +
+      await api("/residents/" + encodeURIComponent(residentId) +
         "/reading-room/bookmarks/" + encodeURIComponent(bookmark.id), { method: "DELETE" });
+      if (!active || generation !== currentGeneration || selectedItem?.id !== currentItemId) return;
       selectedBookmarks = selectedBookmarks.filter(item => item.id !== bookmark.id);
       const page = mainContent.querySelector(readerActive ? ".house-library-reader" : ".house-library-book-details");
       const existing = page?.querySelector(".house-library-bookmarks");
@@ -745,7 +750,7 @@ export function mountHouseLibraryWorkspace({
     } catch (error) {
       setContextStatus(error.message || "The bookmark could not be removed.", "error");
     } finally {
-      busy = false;
+      if (active && generation === currentGeneration) busy = false;
     }
   }
 
@@ -828,7 +833,9 @@ export function mountHouseLibraryWorkspace({
   function ownerNotice() {
     generation += 1;
     busy = false;
+    readerActive = false;
     removeControls();
+    hideConversationList();
     residents = [];
     activeResidentId = "";
     overview = null;
