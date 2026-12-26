@@ -4077,7 +4077,7 @@ export class HouseAPI {
                 'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Find the exact decision and exact verification ID. Confirm the House-derived outcome and review the canonical verification event ID, decision source event IDs, and any existing retrospective history.',
                 'Compare only the precedent entries House supplies with match_basis=same_source_and_subsystem. That is an exact taxonomy match, not proof of common root cause. Note relevant conditions and differences; do not generalize from an unrelated subsystem or treat a missing precedent as evidence.',
                 'After assessing the exact evidence, call house_steward action=record_retrospective with the exact role_id, decision_id, verification_id, matching outcome, a concise summary, a reusable lesson with its limitations, a bounded follow-up, and supporting_event_ids. Include the exact verification event ID and only source event IDs from the linked decision. House verifies the checkpoint and references independently.',
-                'A retrospective records institutional learning; it does not approve or execute a fix, expand the Steward charter, or authorize shell/database/filesystem/process actions. Do not call execute_follow_through in this slice. Distinguish a proven outcome from an inconclusive one, and preserve uncertainty honestly.',
+                'A retrospective records institutional learning; it does not approve or execute a fix, expand the Steward charter, or authorize shell/database/filesystem/process actions. If the lesson supports a genuinely systemic change, action=propose_improvement may submit a bounded owner-review proposal tied to one to five exact retrospective IDs, with problem, change, benefit, risks, validation, and rollback. Submit only durable improvements, not routine follow-up or speculative redesign. Owner acceptance means planning only; it does not authorize implementation or execution. Do not call execute_follow_through in this slice. Distinguish a proven outcome from an inconclusive one, and preserve uncertainty honestly.',
               ].join('\n')
           : workItem.type === 'steward_issue_review'
             ? [
@@ -5152,6 +5152,9 @@ export class HouseAPI {
             } : null,
           }))
         : [];
+      const improvementProposals = this.storage.listHouseStewardImprovementProposals?.({
+        status: 'pending_owner_review', limit: 25, offset: 0,
+      }) || [];
       const summons = this.storage.listHouseOwnerSummons?.({ status: 'open', limit: 100, offset: 0 }) ||
         { summons: [], total: 0, counts: { open: 0, acknowledged: 0, resolved: 0, withdrawn: 0 } };
       const acknowledged = this.storage.listHouseOwnerSummons?.({
@@ -5192,6 +5195,7 @@ export class HouseAPI {
             } : null,
             decisions,
             follow_through: followThrough,
+            improvement_proposals: improvementProposals,
           },
           summons: {
             open: summons.summons || [],
@@ -5203,6 +5207,51 @@ export class HouseAPI {
       };
     } catch (error) {
       return { success: false, code: 'OWNER_STEWARDSHIP_DIGEST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listOwnerStewardImprovementProposals(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to review Steward proposals', timestamp };
+    }
+    try {
+      const status = typeof query.status === 'string' ? query.status : 'pending_owner_review';
+      const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
+      const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
+      const proposals = this.storage.listHouseStewardImprovementProposals({
+        status, limit, offset,
+      }) || [];
+      const total = this.storage.countHouseStewardImprovementProposals({ status });
+      return {
+        success: true,
+        data: {
+          proposals,
+          total,
+          status,
+          limit,
+          offset,
+          has_more: offset + proposals.length < total,
+        },
+        timestamp,
+      };
+    } catch (error) {
+      return { success: false, code: 'INVALID_STEWARD_IMPROVEMENT_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  reviewOwnerStewardImprovementProposal(proposalId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to decide Steward proposals', timestamp };
+    }
+    try {
+      const data = this.storage.reviewRoleStewardImprovementProposal(
+        proposalId, principal.subjectId, body.decision, body.note || '',
+      );
+      return { success: true, data, timestamp };
+    } catch (error) {
+      return { success: false, code: error.code || 'STEWARD_IMPROVEMENT_REVIEW_FAILED', error: error.message, timestamp };
     }
   }
 

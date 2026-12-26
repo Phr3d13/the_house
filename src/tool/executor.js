@@ -1687,6 +1687,9 @@ export class ToolExecutor {
             coverage: snapshot.coverage ? structuredClone(snapshot.coverage) : null,
             decisions: (this.storage.listRoleStewardDecisions?.(role.id, { limit: 20, offset: 0 }) || [])
               .map(projectDecision),
+            improvement_proposals: this.storage.listRoleStewardImprovementProposals?.(role.id, {
+              status: 'all', limit: 20, offset: 0,
+            }) || [],
             precedents: (() => {
               const candidates = [
                 ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
@@ -2023,6 +2026,55 @@ export class ToolExecutor {
               retrospective_id: data.id,
             });
           }
+        } else if (args.action === 'propose_improvement') {
+          validateBeforeExecution(() => {
+            if (args.role_id !== role.id ||
+                !Array.isArray(args.retrospective_ids) ||
+                args.retrospective_ids.length < 1 || args.retrospective_ids.length > 5 ||
+                args.retrospective_ids.some(id => typeof id !== 'string' || !id.trim()) ||
+                new Set(args.retrospective_ids).size !== args.retrospective_ids.length ||
+                typeof args.title !== 'string' || !args.title.trim() || args.title.length > 160 ||
+                !['reliability', 'observability', 'documentation', 'workflow', 'product', 'other'].includes(args.category) ||
+                typeof args.problem_statement !== 'string' || !args.problem_statement.trim() || args.problem_statement.length > 1600 ||
+                typeof args.proposed_change !== 'string' || !args.proposed_change.trim() || args.proposed_change.length > 2400 ||
+                typeof args.expected_benefit !== 'string' || !args.expected_benefit.trim() || args.expected_benefit.length > 1200 ||
+                typeof args.risk_assessment !== 'string' || !args.risk_assessment.trim() || args.risk_assessment.length > 1600 ||
+                typeof args.validation_plan !== 'string' || !args.validation_plan.trim() || args.validation_plan.length > 1600 ||
+                typeof args.rollback_plan !== 'string' || !args.rollback_plan.trim() || args.rollback_plan.length > 1200 ||
+                provenance.house_native_runtime !== true ||
+                typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+                typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+                typeof this.storage.recordRoleStewardImprovementProposal !== 'function') {
+              throw new Error('A bounded improvement proposal tied to one to five exact Steward retrospectives and native turn/call provenance is required');
+            }
+          });
+          beginEffect();
+          try {
+            data = this.storage.recordRoleStewardImprovementProposal(role.id, residentId, {
+              title: args.title,
+              category: args.category,
+              problem_statement: args.problem_statement,
+              proposed_change: args.proposed_change,
+              expected_benefit: args.expected_benefit,
+              risk_assessment: args.risk_assessment,
+              validation_plan: args.validation_plan,
+              rollback_plan: args.rollback_plan,
+              retrospective_ids: args.retrospective_ids,
+              turn_id: provenance.turn_id,
+              call_id: provenance.call_id,
+            });
+          } catch (error) {
+            throw markNotExecuted(error);
+          }
+          if (data.duplicate !== true) {
+            recordActivity('decision', 'proposed', 'Steward submitted a bounded permanent-improvement proposal for owner review', {
+              role_id: role.id,
+              proposal_id: data.id,
+              category: data.category,
+              retrospective_ids: data.retrospective_ids,
+              status: data.status,
+            });
+          }
         } else if (args.action === 'dispatch_doctor_consultation') {
           validateBeforeExecution(() => {
             if (typeof args.consultation_id !== 'string' || !args.consultation_id.trim() ||
@@ -2289,7 +2341,7 @@ export class ToolExecutor {
             }
           }
         } else {
-          throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, record_retrospective, dispatch_doctor_consultation, or execute_follow_through'));
+          throw markNotExecuted(new Error('Steward action must be overview, complete_review, record_decision, record_retrospective, propose_improvement, dispatch_doctor_consultation, or execute_follow_through'));
         }
       } else if (capability === 'house_librarian') {
         if (!this.libraryService) throw markNotExecuted(new Error('House Library service is unavailable'));
@@ -5218,10 +5270,10 @@ export class ToolExecutor {
           takeaway: { type: 'string', minLength: 1, maxLength: 2000, description: 'A concise reusable lesson, including conditions or caveats. Do not generalize beyond the evidence.' },
         }, required: ['turn_id', 'call_id', 'assessment', 'context', 'reason', 'takeaway'],
       }],
-      ['house_steward', 'Review House-level operational issues and preserve durable institutional decisions. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from their own private autonomy work turn. action=overview returns the privacy-filtered issue summary, prior role-owned decisions and bounded canonical review_batch. Review every issue_events entry before action=complete_review. Only after those source events are behind the reviewed-through checkpoint may action=record_decision append a decision for the exact current issue revision, with source event IDs, rationale, authority basis and planned next action. House independently derives verification from later canonical issue events; resident text cannot claim verification. The overview includes only prior cases matching both exact issue source and subsystem, when that taxonomy is available. After the reviewed-through checkpoint covers a completed verification event, action=record_retrospective appends one immutable lesson tied to that exact decision and verification. A retrospective is learning evidence, not an operational approval or new authority. action=execute_follow_through may execute only prune_expired_disposable_space_scratch, and only when linked to the exact current reviewed storage-capacity issue, the cited decision continues investigation or maintains a safe hold, fresh issue evidence confirms filesystem degradation without database-integrity degradation, the code-defined runbook explicitly requires no owner approval, and its preview finds eligible scratch. House records a durable invocation before starting; a started run without a terminal receipt is uncertain and is never replayed. The runbook removes only validated disposable Personal Space scratch past its 24-hour expiry grace period. For decision= request_doctor_review, supply doctor_role_id and consultation_question; House creates an allowlisted, immutable packet from the exact reviewed issue and queues a private Doctor consultation containing only the packet ID. action=dispatch_doctor_consultation retries delivery of an existing role-owned packet without creating a new decision. action=dispatch_doctor_responses retries identifier-only return notices for saved responses, including after a Steward appointment handoff. The Doctor’s response is advice only; the Steward retains the decision. This does not grant shell, process, database, filesystem-browsing, arbitrary repair, provider-recovery, scheduling, permission, or owner-summons authority. The capability does not expose patient identities, unrelated Doctor-patient reports, individual turn failures, other residents’ conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
+      ['house_steward', 'Review House-level operational issues and preserve durable institutional decisions. This capability is available only to the active holder of the Steward role, after the owner explicitly grants house_steward, and from their own private autonomy work turn. action=overview returns the privacy-filtered issue summary, prior role-owned decisions and bounded canonical review_batch. Review every issue_events entry before action=complete_review. Only after those source events are behind the reviewed-through checkpoint may action=record_decision append a decision for the exact current issue revision, with source event IDs, rationale, authority basis and planned next action. House independently derives verification from later canonical issue events; resident text cannot claim verification. The overview includes only prior cases matching both exact issue source and subsystem, when that taxonomy is available. After the reviewed-through checkpoint covers a completed verification event, action=record_retrospective appends one immutable lesson tied to that exact decision and verification. A retrospective is learning evidence, not an operational approval or new authority. When one or more lessons support a broader systemic change, action=propose_improvement may submit a bounded proposal linked to one to five exact retrospective IDs. It enters the owner-only review queue. Owner acceptance is only acceptance for planning; it does not authorize implementation, code changes, policy changes, shell commands, repair, or any external side effect. action=execute_follow_through may execute only prune_expired_disposable_space_scratch, and only when linked to the exact current reviewed storage-capacity issue, the cited decision continues investigation or maintains a safe hold, fresh issue evidence confirms filesystem degradation without database-integrity degradation, the code-defined runbook explicitly requires no owner approval, and its preview finds eligible scratch. House records a durable invocation before starting; a started run without a terminal receipt is uncertain and is never replayed. The runbook removes only validated disposable Personal Space scratch past its 24-hour expiry grace period. For decision= request_doctor_review, supply doctor_role_id and consultation_question; House creates an allowlisted, immutable packet from the exact reviewed issue and queues a private Doctor consultation containing only the packet ID. action=dispatch_doctor_consultation retries delivery of an existing role-owned packet without creating a new decision. action=dispatch_doctor_responses retries identifier-only return notices for saved responses, including after a Steward appointment handoff. The Doctor’s response is advice only; the Steward retains the decision. This does not grant shell, process, database, filesystem-browsing, arbitrary repair, provider-recovery, scheduling, permission, or owner-summons authority. The capability does not expose patient identities, unrelated Doctor-patient reports, individual turn failures, other residents’ conversations, messages, prompts, memories, workspace content, raw logs, or stack traces.', {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['overview', 'complete_review', 'record_decision', 'record_retrospective', 'dispatch_doctor_consultation', 'dispatch_doctor_responses', 'execute_follow_through'] },
+          action: { type: 'string', enum: ['overview', 'complete_review', 'record_decision', 'record_retrospective', 'propose_improvement', 'dispatch_doctor_consultation', 'dispatch_doctor_responses', 'execute_follow_through'] },
           role_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_checkpoint.role_id returned by overview; required for complete_review and record_decision.' },
           reviewed_through_cursor: { type: 'integer', minimum: 0, description: 'Exact review_batch.through_cursor returned by overview.' },
           reviewed_through_event_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact review_batch.through_event_id returned by overview; omit only when the cursor is zero.' },
@@ -5257,6 +5309,15 @@ export class ToolExecutor {
           lesson: { type: 'string', minLength: 1, maxLength: 2400, description: 'Reusable lesson, with limits and conditions. Do not generalize beyond the cited evidence.' },
           follow_up: { type: 'string', minLength: 1, maxLength: 1200, description: 'Bounded next investigation or monitoring step. This is not permission to execute an operation.' },
           supporting_event_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 10, description: 'Must include the exact verification event ID and may include only event IDs cited by the linked Steward decision.' },
+          retrospective_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 5, description: 'One to five exact immutable retrospective IDs from this role; required for propose_improvement.' },
+          title: { type: 'string', minLength: 1, maxLength: 160, description: 'A concise name for the proposed systemic improvement.' },
+          category: { type: 'string', enum: ['reliability', 'observability', 'documentation', 'workflow', 'product', 'other'] },
+          problem_statement: { type: 'string', minLength: 1, maxLength: 1600 },
+          proposed_change: { type: 'string', minLength: 1, maxLength: 2400, description: 'Describe the intended change, not an execution instruction.' },
+          expected_benefit: { type: 'string', minLength: 1, maxLength: 1200 },
+          risk_assessment: { type: 'string', minLength: 1, maxLength: 1600, description: 'Include privacy, security, compatibility, operational, and scope risks.' },
+          validation_plan: { type: 'string', minLength: 1, maxLength: 1600, description: 'Specify tests and evidence that would establish success.' },
+          rollback_plan: { type: 'string', minLength: 1, maxLength: 1200, description: 'Describe a safe reversal strategy or explain the limitation.' },
           runbook_id: { type: 'string', enum: ['prune_expired_disposable_space_scratch'], description: 'The one low-risk House maintenance runbook currently approved for Steward follow-through.' },
         },
         required: ['action'],
