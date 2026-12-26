@@ -159,6 +159,19 @@ test("House Space is a dedicated read-only reader for intentionally shared conte
   assert.ok(railSource.includes("explicitly published for the household"));
 });
 
+test("Connected Common Room and Direct Messages destinations do not advertise placeholder states", () => {
+  assert.ok(railSource.includes('"HOUSE-WIDE ROOM"'));
+  assert.ok(railSource.includes("Start conversations, see the public member roster"));
+  assert.ok(!railSource.includes("SHELL FOUNDATION"));
+  assert.ok(!railSource.includes("Live room conversations and membership will be connected in the next slices"));
+  assert.ok(railSource.includes('"PRIVATE SOCIAL"'));
+  assert.ok(railSource.includes("Contact requests and consent controls live here"));
+  assert.ok(!railSource.includes("NOT CONNECTED YET"));
+  assert.ok(!railSource.includes("Private conversations will appear here when Direct Messages are connected"));
+  assert.ok(client.includes("mountCommonRoomWorkspace"));
+  assert.ok(client.includes("new HouseSocialWorkspace"));
+});
+
 test("Library Space mounts a resident-scoped Reading Room without owner impersonation", () => {
   assert.ok(client.includes('import { mountHouseLibraryWorkspace } from "./library-reader.js"'));
   assert.ok(client.includes("houseLibraryWorkspace = mountHouseLibraryWorkspace({"));
