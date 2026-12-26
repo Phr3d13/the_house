@@ -278,6 +278,7 @@ test('Steward cannot retrospectively rewrite an older verification after a newer
     name: 'House Steward',
   });
   storage.assignResidentToRole(role.id, steward.id, 'house-owner');
+  storage.setResidentCapabilityEnabled(steward.id, 'house_steward', true);
 
   const opened = issueEvent('health:storage', 1, 'house.issue.opened');
   await eventBus.publish(opened);
