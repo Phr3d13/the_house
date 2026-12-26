@@ -4876,7 +4876,7 @@ export class HouseServer {
             limit: Math.min(Math.max(parseInt(query.limit) || 50, 1), 100),
             offset: Math.max(parseInt(query.offset) || 0, 0),
           });
-          return { statusCode: result.success ? 200 : 404, body: result };
+          return { statusCode: result.success ? 200 : result.error === 'Resident not found' ? 404 : 400, body: result };
         }
         match = path.match(/^residents\/([^/]+)\/delegations\/([^/]+)$/);
         if (match && method === 'GET') {
