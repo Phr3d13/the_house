@@ -1860,6 +1860,19 @@ export class HouseServer {
         const isOwnerSession = req.housePrincipal?.kind === 'owner';
         const useOwnerSocialParticipant = isOwnerSession &&
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
+        const conversationPathMatch = participantPath.match(/^conversations\/([^/]+)(?:\/.*)?$/);
+        const ownerParticipantConversationId = conversationPathMatch?.[1] || null;
+        const ownerParticipantRoomConversation = Boolean(
+          isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
+          this.storage.getConversation(ownerParticipantConversationId)?.room_id &&
+          this.storage.isHouseUserAuthorizedForConversation('house-owner', ownerParticipantConversationId)
+        );
+        const ownerParticipantPendingRoomInvitation = Boolean(
+          isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
+          this.storage.getConversation(ownerParticipantConversationId)?.room_id &&
+          this.storage.listPendingConversationInvitations('house-owner')
+            .some(invitation => invitation.conversation_id === ownerParticipantConversationId)
+        );
         const useOwnerRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           // Admin GET /rooms, /rooms/:id, and /rooms/:id/members remain on the
           // owner principal. The linked persona uses the explicit scoped
@@ -1867,7 +1880,8 @@ export class HouseServer {
           participantPath === 'participant/rooms' && method === 'GET' ||
           /^participant\/rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
           /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
-          participantPath === 'rooms' && method === 'POST' ||
+          (participantPath === 'rooms' && method === 'POST' &&
+            (!body?.owner_kind || body.owner_kind === 'user')) ||
           /^rooms\/[^/]+\/conversations$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
           /^rooms\/[^/]+\/conversations\/[^/]+$/.test(participantPath) && method === 'PATCH' ||
           /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(participantPath) && method === 'GET' ||
@@ -1882,12 +1896,16 @@ export class HouseServer {
           participantPath === 'room-invitations' && method === 'GET' ||
           /^room-invitations\/[^/]+\/(accept|decline)$/.test(participantPath) && method === 'POST' ||
           /^room-invitations\/[^/]+$/.test(participantPath) && method === 'DELETE' ||
-          /^conversations\/[^/]+\/(messages|state|participants)$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
-          /^conversations\/[^/]+$/.test(participantPath) && method === 'GET' ||
-          /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(participantPath) && method === 'GET' ||
-          /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(participantPath) && method === 'POST' ||
-          /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(participantPath) && method === 'POST' ||
-          /^conversations\/[^/]+\/invitations$/.test(participantPath) && method === 'POST' ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/(messages|state|participants)$/.test(participantPath) &&
+            ['GET', 'POST'].includes(method)) ||
+          (ownerParticipantRoomConversation && /^conversations\/[^/]+$/.test(participantPath) && method === 'GET') ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(participantPath) && method === 'GET') ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(participantPath) && method === 'POST') ||
+          (ownerParticipantPendingRoomInvitation &&
+            /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(participantPath) && method === 'POST') ||
           participantPath === 'conversations/invitations' && method === 'GET'
         );
         const routePrincipal = useOwnerSocialParticipant
@@ -5630,6 +5648,11 @@ export class HouseServer {
           }
           const result = this.api.createUserConversation(principal.subjectId, {
             ...(body || {}),
+            // The owner-created Common Room route historically used
+            // participant_user_ids; the human participant API uses user_ids.
+            ...(Array.isArray(body?.participant_user_ids) && body?.user_ids === undefined
+              ? { user_ids: body.participant_user_ids }
+              : {}),
             room_id: match[1],
           });
           const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
