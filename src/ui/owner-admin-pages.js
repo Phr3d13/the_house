@@ -63,8 +63,9 @@ function statusState(value) {
     const status = String(value || "").toLowerCase();
     if (["open", "owner_action_required", "degraded", "high", "critical"].includes(status)) return "attention";
     if (["acknowledged", "warning", "in_progress", "pending"].includes(status)) return "pending";
-    if (["resolved", "healthy", "completed", "success", "active", "enabled"].includes(status)) return "good";
-    if (["withdrawn", "retired", "disabled", "declined", "failed", "unavailable"].includes(status)) return "muted";
+    if (["resolved", "healthy", "completed", "success", "active", "enabled", "accepted_for_planning"].includes(status)) return "good";
+    if (["acknowledged", "warning", "in_progress", "pending", "deferred"].includes(status)) return "pending";
+    if (["withdrawn", "retired", "disabled", "declined", "failed", "unavailable", "rejected"].includes(status)) return "muted";
     return "neutral";
 }
 
