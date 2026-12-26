@@ -4854,8 +4854,8 @@ test('canonical Steward verifications queue low-priority immutable retrospective
 
   capabilityEnabled = true;
   await scheduler.tick();
-  assert.ok(retrospectiveCandidateLookups >= 2,
-    'scheduler must query again after the Steward capability is granted');
+  assert.equal(retrospectiveCandidateLookups, 1,
+    'scheduler queries retrospective candidates only after the Steward capability is granted');
   const items = stack.list(resident.id).items.filter(item =>
     item.type === 'steward_retrospective'
   );
