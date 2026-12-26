@@ -452,6 +452,30 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
   'the linked human identity participates as the creator of its Common Room thread');
   assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === alice.user.id).status, 'pending');
 
+  const ownerMessage = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      role: 'user',
+      content: 'The owner is speaking in the Common Room as a human participant.',
+    }),
+  });
+  assert.equal(ownerMessage.status, 201,
+    'the owner API key can post through its linked human participant identity');
+  const ownerTranscript = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerTranscript.status, 200);
+  const ownerMessageRecord = (await ownerTranscript.json()).data.find(message =>
+    message.content === 'The owner is speaking in the Common Room as a human participant.');
+  assert.ok(ownerMessageRecord);
+  assert.equal(ownerMessageRecord.metadata.source, 'human_user');
+  assert.deepEqual(ownerMessageRecord.metadata.sender, {
+    kind: 'user',
+    id: 'house-owner',
+    display_name: server.storage.getHouseUser('house-owner').display_name,
+  });
+
   const userBeforeAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
     headers: aliceHeaders,
   })).json();
