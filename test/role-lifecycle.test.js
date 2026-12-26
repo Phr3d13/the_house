@@ -643,6 +643,12 @@ test('Steward retrospectives require reviewed canonical verification and provide
     /retained as institutional history/,
   );
 
+  // The proposal remains reviewable if the resident's Steward appointment
+  // ends before the owner gets to it.
+  server.storage.endCurrentRoleAssignment(
+    stewardRole.id, 'house-owner', 'Steward handoff while proposal review is pending',
+  );
+
   const digest = await request(baseUrl, 'owner/stewardship/digest');
   assert.equal(digest.status, 200);
   assert.equal(digest.body.data.stewardship.improvement_proposals[0].id, proposal.id);
@@ -650,6 +656,8 @@ test('Steward retrospectives require reviewed canonical verification and provide
   assert.equal(ownerQueue.status, 200);
   assert.equal(ownerQueue.body.data.proposals[0].id, proposal.id);
   assert.equal(ownerQueue.body.data.proposals[0].status, 'pending_owner_review');
+  assert.equal(ownerQueue.body.data.proposals[0].role_name, 'House Steward');
+  assert.equal(ownerQueue.body.data.total, 1);
 
   const reader = createUser(server, 'improvement-proposal-reader');
   const deniedList = await request(baseUrl, 'owner/stewardship/improvements', { apiKey: reader.key });
