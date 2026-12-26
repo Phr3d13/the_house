@@ -8961,6 +8961,16 @@ export class HouseAPI {
       .filter(user => user.status === 'active' && user.id !== principal.subjectId &&
         !memberIds.has(user.id) && !pendingIds.has(user.id))
       .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
+    const roomEvents = this.storage.listRoomMembershipEvents(
+      roomId, 'user', principal.subjectId, { limit: 100, offset: 0 },
+    );
+    if (roomEvents === null) return ApiResponseSchema.parse({
+      success: false, error: 'Room management is not available to this account',
+      code: 'ROOM_NOT_FOUND', timestamp,
+    });
+    const settingsHistory = roomEvents
+      .filter(event => event.event_type === 'room_details_updated')
+      .slice(0, 10);
     return ApiResponseSchema.parse({
       success: true,
       data: {
@@ -8968,7 +8978,55 @@ export class HouseAPI {
         members: members.data,
         pending_invitations: pendingInvitations,
         invitees,
+        settings_history: settingsHistory,
       },
+      timestamp,
+    });
+  }
+
+  updateRoomDetails(roomId, body = {}, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+      success: false, error: 'A human room owner or administrator is required',
+      code: 'ROOM_MANAGE_REQUIRED', timestamp,
+    });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return ApiResponseSchema.parse({
+      success: false, error: 'Room details must be an object',
+      code: 'INVALID_ROOM_DETAILS', timestamp,
+    });
+    const fields = Object.keys(body);
+    if (!fields.length || fields.some(field => !['name', 'description'].includes(field))) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Only the room name and description can be changed',
+        code: 'INVALID_ROOM_DETAILS', timestamp,
+      });
+    }
+    if (Object.hasOwn(body, 'name') &&
+        (typeof body.name !== 'string' || body.name.trim().length < 2 || body.name.trim().length > 80)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room names must be between 2 and 80 characters',
+        code: 'INVALID_ROOM_DETAILS', timestamp,
+      });
+    }
+    if (Object.hasOwn(body, 'description') &&
+        (typeof body.description !== 'string' || body.description.length > 500)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room descriptions must be 500 characters or fewer',
+        code: 'INVALID_ROOM_DETAILS', timestamp,
+      });
+    }
+    const result = this.storage.updateRoomDetailsByActor(roomId, 'user', principal.subjectId, body);
+    if (result.outcome === 'invalid') return ApiResponseSchema.parse({
+      success: false, error: 'Only a valid room name or description may be changed',
+      code: 'INVALID_ROOM_DETAILS', timestamp,
+    });
+    if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+      success: false, error: 'Room management is not available to this account',
+      code: 'ROOM_MANAGE_REQUIRED', timestamp,
+    });
+    return ApiResponseSchema.parse({
+      success: true,
+      data: { room: result.room, updated: result.outcome === 'updated' },
       timestamp,
     });
   }
