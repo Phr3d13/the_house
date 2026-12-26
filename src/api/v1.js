@@ -5201,6 +5201,9 @@ export class HouseAPI {
             } : null,
             decisions,
             follow_through: followThrough,
+            improvement_proposals: this.storage.listHouseStewardImprovementProposals?.({
+              status: 'all', limit: 50, offset: 0,
+            }) || { proposals: [], total: 0 },
           },
           summons: {
             open: summons.summons || [],
@@ -5212,6 +5215,46 @@ export class HouseAPI {
       };
     } catch (error) {
       return { success: false, code: 'OWNER_STEWARDSHIP_DIGEST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listOwnerStewardImprovementProposals(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required for Steward improvement proposals', timestamp };
+    }
+    try {
+      const status = typeof query.status === 'string' ? query.status : 'proposed';
+      const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
+      const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
+      const data = this.storage.listHouseStewardImprovementProposals?.({ status, limit, offset });
+      return data
+        ? { success: true, data, timestamp }
+        : { success: false, code: 'STEWARD_IMPROVEMENTS_UNAVAILABLE', error: 'Steward improvement proposals are unavailable', timestamp };
+    } catch (error) {
+      return { success: false, code: 'INVALID_STEWARD_IMPROVEMENT_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  reviewOwnerStewardImprovementProposal(proposalId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to review Steward improvement proposals', timestamp };
+    }
+    try {
+      const result = this.storage.recordHouseStewardImprovementReview?.(
+        proposalId, principal.subjectId, body.decision, body.note || '',
+      );
+      return result
+        ? { success: true, data: result, timestamp }
+        : { success: false, code: 'STEWARD_IMPROVEMENT_NOT_FOUND', error: 'Steward improvement proposal not found', timestamp };
+    } catch (error) {
+      return {
+        success: false,
+        code: error.code || 'STEWARD_IMPROVEMENT_REVIEW_FAILED',
+        error: error.message,
+        timestamp,
+      };
     }
   }
 
