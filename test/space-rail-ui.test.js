@@ -216,12 +216,12 @@ test("Agency work records are limited to residents explicitly granted to a human
   const residentB = server.storage.createResident({
     id: "new-work-resident-b", name: "Work B", system_prompt: "B", state: {},
   });
-  const goal = server.storage.createGoal({ resident_id: residentA.id, title: "Plan the next milestone" });
+  const goal = server.storage.createGoal({ resident_id: residentA.id, title: "Plan the next milestone", rationale: "Private planning rationale" });
   const task = server.storage.createTask({
     resident_id: residentA.id, goal_id: goal.id, title: "Prepare the first step",
-    next_action: "Gather the inputs",
+    next_action: "Gather the inputs", provenance: { internal_tool_note: "not for human projection" },
   });
-  server.storage.createProject({ owner_resident_id: residentA.id, title: "Resident A project" });
+  server.storage.createProject({ owner_resident_id: residentA.id, title: "Resident A project", shared_context: { internal_notes: "not for human projection" } });
   const user = createHouseUser(server, "new-work-user");
   server.storage.grantHouseUserResidentAccess(user.user.id, residentA.id);
 
@@ -230,12 +230,19 @@ test("Agency work records are limited to residents explicitly granted to a human
   const grantedGoals = await apiRequest(baseUrl, "residents/" + residentA.id + "/goals?limit=100", { key: user.key });
   assert.equal(grantedGoals.status, 200);
   assert.equal(grantedGoals.body.data[0].title, goal.title);
+  assert.equal(Object.hasOwn(grantedGoals.body.data[0], "rationale"), false);
+  assert.equal(Object.hasOwn(grantedGoals.body.data[0], "resident_id"), false);
   const grantedTasks = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks?limit=100", { key: user.key });
   assert.equal(grantedTasks.status, 200);
-  assert.equal(grantedTasks.body.data[0].id, task.id);
+  assert.equal(grantedTasks.body.data[0].title, task.title);
+  assert.equal(Object.hasOwn(grantedTasks.body.data[0], "provenance"), false);
+  assert.equal(Object.hasOwn(grantedTasks.body.data[0], "resident_id"), false);
   const grantedProjects = await apiRequest(baseUrl, "residents/" + residentA.id + "/projects", { key: user.key });
   assert.equal(grantedProjects.status, 200);
   assert.equal(grantedProjects.body.data[0].title, "Resident A project");
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "shared_context"), false);
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "members"), false);
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "owner_resident_id"), false);
 
   for (const collection of ["goals", "tasks", "projects", "activity"]) {
     const denied = await apiRequest(baseUrl, "residents/" + residentB.id + "/" + collection, { key: user.key });
