@@ -50,7 +50,7 @@ const idempotencyId = () => globalThis.crypto?.randomUUID?.() ||
 
 export class HouseSocialWorkspace {
   constructor({ root, apiBaseUrl = "/api/v1", request, role = null, tabElement = null,
-    title = null, description = null } = {}) {
+    title = null, description = null, includeAccountSettings = true } = {}) {
     if (!root || typeof request !== "function") throw new TypeError("Social workspace requires a root and authenticated request function");
     this.root = root;
     this.apiBaseUrl = apiBaseUrl.replace(/\/$/, "");
@@ -58,6 +58,7 @@ export class HouseSocialWorkspace {
     this.tabElement = tabElement;
     this.surfaceTitle = typeof title === "string" && title.trim() ? title.trim() : null;
     this.surfaceDescription = typeof description === "string" && description.trim() ? description.trim() : null;
+    this.includeAccountSettings = includeAccountSettings !== false;
     this.role = null;
     this.roleGeneration = 0;
     this.viewGeneration = 0;
@@ -78,7 +79,8 @@ export class HouseSocialWorkspace {
     this.setRole(role);
   }
 
-  setRole(role) {
+  setRole(role, { includeAccountSettings = this.includeAccountSettings } = {}) {
+    this.includeAccountSettings = includeAccountSettings !== false;
     this.roleGeneration += 1;
     this.viewGeneration += 1;
     this.role = ["owner", "user"].includes(role) ? role : null;
@@ -719,7 +721,7 @@ export class HouseSocialWorkspace {
     const generation = this.viewGeneration;
     const [profile, contact, message, account] = await Promise.all([
       this.api("social/profile"), this.api("social/preferences"), this.api("social/message-preferences"),
-      this.role === "user" ? this.api("users/me") : Promise.resolve(null),
+      this.role === "user" && this.includeAccountSettings ? this.api("users/me") : Promise.resolve(null),
     ]);
     if (!this.isCurrentView(generation)) return;
     const form = el("form", "", "house-social-profile-form");
