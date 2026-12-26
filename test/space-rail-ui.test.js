@@ -138,14 +138,26 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
 
 
 test("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
-  assert.ok(html.includes('id="houseSpaceDirectMessagesRoot"'));
-  assert.ok(html.includes('id="socialWorkspaceRoot"'));
+  const shellIndex = html.indexOf('id="houseSpaceShell"');
+  const legacySocialIndex = html.indexOf('id="socialWorkspaceRoot"');
+  const newSocialIndex = html.indexOf('id="houseSpaceDirectMessagesRoot"');
+  assert.ok(legacySocialIndex > 0 && legacySocialIndex < shellIndex);
+  assert.ok(newSocialIndex > shellIndex);
+  assert.ok(html.includes('id="houseSpaceDirectMessagesArea"'));
+  assert.ok(html.includes('id="houseSpaceDirectMessagesButton" type="button" data-space-route="direct-messages" aria-current="false" hidden'));
   assert.ok(client.includes("directMessagesWorkspace = new HouseSocialWorkspace"));
+  assert.ok(client.includes('root: directMessagesRoot'));
+  assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
-  assert.ok(client.includes('directMessagesWorkspace?.setRole(currentAccessRole)'));
+  assert.ok(client.includes('existingDirectMessagesWorkspace.setRole(currentAccessRole)'));
+  assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
+  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
   assert.ok(railSource.includes('directMessagesButton.hidden = accessRole !== "user"'));
   assert.ok(railSource.includes('navigate("common-room", { replace: true, focus: false })'));
   assert.ok(css.includes('.house-space-shell.is-social-route .house-space-context{display:none}'));
+  assert.ok(socialWorkspaceSource.includes('title = null, description = null'));
+  assert.ok(socialWorkspaceSource.includes('this.surfaceTitle || "House Social"'));
+  assert.ok(socialWorkspaceSource.includes('hide({ clearContent = false } = {})'));
 });
 
 test("the shell has responsive layouts and a separate People drawer", () => {

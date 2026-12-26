@@ -156,6 +156,7 @@ socialWorkspaceTab?.addEventListener("click", () => {
 });
 
 function setAccessRole(role) {
+    const existingDirectMessagesWorkspace = directMessagesWorkspace;
     currentAccessRole = role === "user" ? "user" : "owner";
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
@@ -164,7 +165,7 @@ function setAccessRole(role) {
     spaceRail.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
-    directMessagesWorkspace?.setRole(currentAccessRole);
+    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentAccessRole);
     setSocialMenuOpen(false);
     if (houseAdminRail) houseAdminRail.hidden = false;
     for (const entry of SERVER_NAVIGATION_CATEGORIES) {
