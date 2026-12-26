@@ -4862,8 +4862,11 @@ export class HouseServer {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
         if (match) {
           const [, residentId, collection] = match;
-          if (principal?.kind === 'user' &&
-              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+          const hasResidentAgencyAccess = principal?.kind === 'owner' ||
+            (principal?.kind === 'user' &&
+              this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) ||
+            (principal?.kind === 'resident' && principal.subjectId === residentId);
+          if (!hasResidentAgencyAccess) {
             return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
           }
           const projectUserWorkRows = (result, fields) => {
@@ -4894,10 +4897,6 @@ export class HouseServer {
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
-            if (principal?.kind === 'user' &&
-                !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
-              return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
-            }
             return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions, principal) };
           }
         }
@@ -4905,8 +4904,11 @@ export class HouseServer {
         match = path.match(/^residents\/([^/]+)\/(goals|tasks)\/([^/]+)$/);
         if (match && method === 'PATCH') {
           const [, residentId, collection, recordId] = match;
-          if (principal?.kind === 'user' &&
-              !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+          const hasResidentAgencyAccess = principal?.kind === 'owner' ||
+            (principal?.kind === 'user' &&
+              this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) ||
+            (principal?.kind === 'resident' && principal.subjectId === residentId);
+          if (!hasResidentAgencyAccess) {
             return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
           }
           if (collection === 'goals') return { statusCode: 200, body: this.api.updateGoal(residentId, recordId, body) };
