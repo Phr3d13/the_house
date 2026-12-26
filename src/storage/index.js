@@ -3684,19 +3684,40 @@ export class DatabaseStorage {
   }
 
   getHouseUser(id) {
-    return this.db.prepare(`
+    const row = this.db.prepare(`
       SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
       FROM house_users WHERE id = :id
-    `).get({ ':id': id }) || null;
+    `).get({ ':id': id });
+    return row ? { ...row, is_owner_participant: row.id === 'house-owner' } : null;
   }
 
+  // Account-management listings intentionally exclude the linked owner
+  // participant. That identity is a participant, not a separately managed or
+  // independently authenticatable House user account.
   listHouseUsers() {
     return this.db.prepare(`
       SELECT id, login_name, display_name, status, time_zone, time_zone_mode,
         datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
-      FROM house_users ORDER BY login_name COLLATE NOCASE
+      FROM house_users
+      WHERE id <> 'house-owner'
+      ORDER BY login_name COLLATE NOCASE
     `).all();
+  }
+
+  // Room rosters and invitee pickers need all human participants, including
+  // the linked owner persona. Never expose its internal sentinel login name.
+  listHouseParticipantUsers() {
+    return this.db.prepare(`
+      SELECT id,
+        CASE WHEN id = 'house-owner' THEN NULL ELSE login_name END AS login_name,
+        display_name, status, time_zone, time_zone_mode,
+        datetime(created_at) AS created_at, datetime(updated_at) AS updated_at
+      FROM house_users ORDER BY display_name COLLATE NOCASE, id
+    `).all().map(row => ({
+      ...row,
+      is_owner_participant: row.id === 'house-owner',
+    }));
   }
 
   listEligibleHouseUsersForResidents(residentIds = [], excludeUserId = null) {
@@ -3726,6 +3747,10 @@ export class DatabaseStorage {
 
   setHouseUserStatus(userId, status) {
     if (!['active', 'disabled'].includes(status)) throw new TypeError('User status must be active or disabled');
+    const current = this.getHouseUser(userId);
+    if (current?.is_owner_participant) {
+      throw new Error('The linked owner participant cannot be disabled as a user account');
+    }
     const result = this.db.prepare(`
       UPDATE house_users SET status = :status, updated_at = CURRENT_TIMESTAMP WHERE id = :id
     `).run({ ':id': userId, ':status': status });
@@ -3733,7 +3758,9 @@ export class DatabaseStorage {
   }
 
   createHouseUserApiKey({ user_id, key_hash, key_prefix, label = 'Primary key', id } = {}) {
-    if (!this.getHouseUser(user_id)) throw new Error('House user not found');
+    const user = this.getHouseUser(user_id);
+    if (!user) throw new Error('House user not found');
+    if (user.is_owner_participant) throw new Error('The linked owner participant cannot have a separate user API key');
     if (typeof key_hash !== 'string' || !/^[a-f0-9]{64}$/.test(key_hash)) throw new TypeError('A SHA-256 API key verifier is required');
     if (typeof key_prefix !== 'string' || !key_prefix.startsWith('house_user_')) throw new TypeError('A valid API key prefix is required');
     const normalizedLabel = typeof label === 'string' ? label.trim().slice(0, 60) : '';
@@ -3755,7 +3782,8 @@ export class DatabaseStorage {
       SELECT u.id, u.login_name, u.display_name, u.status, u.time_zone, u.time_zone_mode, k.id AS key_id
       FROM house_user_api_keys k
       JOIN house_users u ON u.id = k.user_id
-      WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL AND u.status = 'active'
+      WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL
+        AND u.status = 'active' AND u.id <> 'house-owner'
     `).get({ ':key_hash': keyHash });
     if (!row) return null;
     this.db.prepare('UPDATE house_user_api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = :id')
@@ -3783,7 +3811,11 @@ export class DatabaseStorage {
   }
 
   grantHouseUserResidentAccess(userId, residentId, grantedBy = 'owner') {
-    if (!this.getHouseUser(userId)) throw new Error('House user not found');
+    const user = this.getHouseUser(userId);
+    if (!user) throw new Error('House user not found');
+    if (user.is_owner_participant) {
+      throw new Error('The owner participant cannot receive resident-home access grants');
+    }
     if (!this.getResident(residentId)) throw new Error('Resident not found');
     this.db.prepare(`
       INSERT OR IGNORE INTO house_user_resident_access (user_id, resident_id, granted_by)
@@ -3800,6 +3832,7 @@ export class DatabaseStorage {
   }
 
   isHouseUserGrantedResident(userId, residentId) {
+    if (this.getHouseUser(userId)?.is_owner_participant) return false;
     return Boolean(this.db.prepare(`
       SELECT 1 FROM house_user_resident_access
       WHERE user_id = :user_id AND resident_id = :resident_id
@@ -3807,6 +3840,7 @@ export class DatabaseStorage {
   }
 
   listHouseUserResidentAccess(userId) {
+    if (this.getHouseUser(userId)?.is_owner_participant) return [];
     return this.db.prepare(`
       SELECT a.resident_id, r.name AS resident_name, datetime(a.granted_at) AS granted_at, a.granted_by
       FROM house_user_resident_access a
@@ -3816,6 +3850,7 @@ export class DatabaseStorage {
   }
 
   listResidentsForHouseUser(userId, options = {}) {
+    if (this.getHouseUser(userId)?.is_owner_participant) return [];
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 200, 1), 500);
     const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     return this.db.prepare(`

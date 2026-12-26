@@ -206,3 +206,54 @@ test('human timezone preference persists per account and is returned by authenti
   assert.equal(storage.getHouseUser(user.id).time_zone, 'America/Los_Angeles',
     'invalid updates must not disturb the saved preference');
 });
+
+test('the owner has one linked human participant identity but no second user login or resident-home grants', async t => {
+  const storage = await createStorage(t);
+  const ownerParticipant = storage.getHouseUser('house-owner');
+  assert.ok(ownerParticipant);
+  assert.equal(ownerParticipant.id, 'house-owner');
+  assert.equal(ownerParticipant.display_name, 'House Owner');
+  assert.equal(ownerParticipant.status, 'active');
+  assert.equal(ownerParticipant.is_owner_participant, true);
+
+  assert.equal(storage.listHouseUsers().some(user => user.id === 'house-owner'), false,
+    'the linked participant must not appear as a separately managed user account');
+  const actors = storage.listHouseParticipantUsers();
+  const ownerActor = actors.find(user => user.id === 'house-owner');
+  assert.ok(ownerActor, 'the participant directory must include the owner');
+  assert.equal(ownerActor.login_name, null, 'the reserved internal login sentinel must never be exposed');
+  assert.equal(ownerActor.is_owner_participant, true);
+
+  const resident = createResident(storage, 'resident-owner-grant-check', 'Resident');
+  const credential = createUserApiKey();
+  assert.throws(() => storage.createHouseUserApiKey({
+    user_id: 'house-owner',
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+  }), /cannot have a separate user API key/i);
+  assert.equal(storage.authenticateHouseUserApiKey(credential.key), null);
+  assert.deepEqual(storage.listHouseUserApiKeys('house-owner'), []);
+
+  assert.throws(() => storage.setHouseUserStatus('house-owner', 'disabled'), /cannot be disabled/i);
+  assert.throws(() => storage.grantHouseUserResidentAccess('house-owner', resident.id),
+    /cannot receive resident-home access grants/i);
+  assert.equal(storage.isHouseUserGrantedResident('house-owner', resident.id), false);
+  assert.deepEqual(storage.listHouseUserResidentAccess('house-owner'), []);
+  assert.deepEqual(storage.listResidentsForHouseUser('house-owner'), []);
+
+  // Database guards preserve the boundary even if an older code path or a
+  // direct storage caller bypasses the current service-level checks.
+  assert.throws(() => storage.db.prepare(`
+    INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
+    VALUES ('owner-key-test', 'house-owner', 'Not allowed', :hash, :prefix)
+  `).run({ ':hash': credential.key_hash, ':prefix': credential.key_prefix }),
+  /owner participant cannot have a user API key/i);
+  assert.throws(() => storage.db.prepare(`
+    INSERT INTO house_user_resident_access (user_id, resident_id, granted_by)
+    VALUES ('house-owner', :resident_id, 'owner')
+  `).run({ ':resident_id': resident.id }),
+  /owner participant cannot receive resident-home grants/i);
+  assert.throws(() => storage.db.prepare(
+    "UPDATE house_users SET status = 'disabled' WHERE id = 'house-owner'",
+  ).run(), /linked owner participant identity is protected/i);
+});

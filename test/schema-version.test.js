@@ -699,3 +699,82 @@ test("schema 1.58 records resident-originated discussion creation and invitation
     db.close();
   }
 });
+
+test("schema 1.73 creates one protected non-loginable owner participant identity", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.73.0");
+  assert.ok(migration, "linked owner participant identity migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /INSERT INTO house_users[\s\S]*ON CONFLICT\(id\) DO NOTHING/);
+  assert.match(migration.up, /'house-owner'/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key_update/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant/);
+  assert.match(migration.down, /reserved participant row and its database guards are retained/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE house_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        login_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        display_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        time_zone TEXT,
+        time_zone_mode TEXT NOT NULL DEFAULT 'auto',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE house_user_api_keys (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL
+      );
+      CREATE TABLE house_user_resident_access (
+        user_id TEXT NOT NULL,
+        resident_id TEXT NOT NULL,
+        granted_by TEXT NOT NULL DEFAULT 'owner',
+        PRIMARY KEY (user_id, resident_id)
+      );
+      INSERT INTO house_users (id, login_name, display_name) VALUES ('human-1', 'ordinary-human', 'Ordinary Human');
+    `);
+    db.exec(migration.up);
+
+    const linked = db.prepare("SELECT id, login_name, display_name, status FROM house_users WHERE id = 'house-owner'").get();
+    assert.deepEqual({ ...linked }, {
+      id: 'house-owner',
+      login_name: '!house-owner-participant',
+      display_name: 'House Owner',
+      status: 'active',
+    });
+    assert.ok(db.prepare("SELECT id FROM house_users WHERE id = 'human-1'").get());
+    assert.doesNotThrow(() => db.exec(migration.up), 'the owner participant migration can be safely replayed');
+    db.prepare(`
+      INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
+      VALUES ('ordinary-key', 'human-1', 'Ordinary', ?, 'house_user_test')
+    `).run('a'.repeat(64));
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
+      VALUES ('key-1', 'house-owner', 'Not allowed', ?, 'house_user_test')
+    `).run('b'.repeat(64)), /owner participant cannot have a user API key/i);
+    assert.throws(() => db.prepare(`
+      UPDATE house_user_api_keys SET user_id = 'house-owner' WHERE id = 'ordinary-key'
+    `).run(), /owner participant cannot have a user API key/i);
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_user_resident_access (user_id, resident_id, granted_by)
+      VALUES ('house-owner', 'resident-1', 'owner')
+    `).run(), /owner participant cannot receive resident-home grants/i);
+    assert.throws(() => db.prepare("UPDATE house_users SET status = 'disabled' WHERE id = 'house-owner'").run(),
+      /linked owner participant identity is protected/i);
+    assert.throws(() => db.prepare("DELETE FROM house_users WHERE id = 'house-owner'").run(),
+      /linked owner participant identity is retained/i);
+
+    db.exec(migration.down);
+    assert.ok(db.prepare("SELECT id FROM house_users WHERE id = 'house-owner'").get(),
+      "rollback keeps the principal because durable Social and room history may reference it");
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name = 'house_owner_participant_no_api_key'").get().count, 1);
+  } finally {
+    db.close();
+  }
+});
