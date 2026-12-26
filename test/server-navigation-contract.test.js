@@ -340,7 +340,8 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("decision_needed"));
     assert.ok(ownerAdminPages.includes("owner_reason"));
     assert.ok(ownerAdminPages.includes("safe_state"));
-    assert.ok(ownerAdminPages.includes('api("/library?limit=50&offset=0")'));
+    assert.ok(ownerAdminPages.includes("loadLibraryCataloguePage(0)"));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
     assert.ok(ownerAdminPages.includes('api("/library/source"'));
     assert.ok(ownerAdminPages.includes('api("/library/scan"'));
     assert.ok(ownerAdminPages.includes("Original files stay read-only"));
@@ -368,7 +369,8 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
 
 test("Library catalogue and MOBI conversion calls use absolute API paths", () => {
     assert.ok(ownerAdminPages.includes('await api("/library/items/" + encodeURIComponent(item.id) + "/convert"'));
-    assert.ok(ownerAdminPages.includes('libraryData = await api("/library?limit=50&offset=0")'));
+    assert.ok(ownerAdminPages.includes('api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset)'));
+    assert.ok(ownerAdminPages.includes("await loadLibraryCataloguePage(0)"));
     assert.ok(!ownerAdminPages.includes('await api("library/'));
     assert.ok(!ownerAdminPages.includes('await api("library?'));
 });
