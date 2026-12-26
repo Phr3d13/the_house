@@ -153,16 +153,16 @@ test('pending House migrations require a verified paired database and Spaces bac
 
   await first.initialize();
   assert.ok(first.getDatabase().prepare(
-    "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+    "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
   ).get());
 
   // Model an installation one migration behind without changing earlier
   // schema/data. The next initialize must snapshot this exact pre-migration
   // state and all Spaces files before rebuilding the membership journal.
-  const delegationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.70.0');
+  const delegationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.71.0');
   first.getDatabase().exec(delegationMigration.down);
   first.getDatabase().exec(
-    "DELETE FROM schema_version WHERE version = '1.70.0'"
+    "DELETE FROM schema_version WHERE version = '1.71.0'"
   );
   await first.close();
 
@@ -179,7 +179,7 @@ test('pending House migrations require a verified paired database and Spaces bac
   });
   await second.initialize();
   assert.ok(second.getDatabase().prepare(
-    "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+    "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
   ).get());
   assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_house_room_membership_events_subject'"
@@ -192,7 +192,7 @@ test('pending House migrations require a verified paired database and Spaces bac
   const verified = await verifyPairedBackup(backupPath);
   assert.equal(verified.valid, true);
   assert.ok(verified.schema_versions.includes('1.69.0'));
-  assert.equal(verified.schema_versions.includes('1.70.0'), false);
+  assert.equal(verified.schema_versions.includes('1.71.0'), false);
   assert.equal(
     await readFile(
       join(backupPath, 'spaces', 'ephemeral', 'resident-alpha', 'before-migration.json'),
@@ -212,10 +212,10 @@ test('a failed paired backup blocks a pending migration and releases the startup
   });
 
   await first.initialize();
-  const delegationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.70.0');
+  const delegationMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.71.0');
   first.getDatabase().exec(delegationMigration.down);
   first.getDatabase().exec(
-    "DELETE FROM schema_version WHERE version = '1.70.0'"
+    "DELETE FROM schema_version WHERE version = '1.71.0'"
   );
   await first.close();
 
@@ -241,7 +241,7 @@ test('a failed paired backup blocks a pending migration and releases the startup
       "SELECT 1 FROM schema_version WHERE version = '1.68.0'"
     ).get());
     assert.equal(inspection.prepare(
-      "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+      "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
     ).get(), undefined);
     assert.equal(inspection.prepare(
       "SELECT 1 FROM house_instance_lease WHERE id = 'primary'"
@@ -253,7 +253,7 @@ test('a failed paired backup blocks a pending migration and releases the startup
   await rm(join(spacesPath, 'outside-link'));
   await second.initialize();
   assert.ok(second.getDatabase().prepare(
-    "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+    "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
   ).get());
   await second.close();
 });
