@@ -4971,3 +4971,89 @@ test('a successful Steward incident-review turn stays pending until the canonica
   assert.match(item.last_error || item.error || item.result?.error || item.payload?.last_error || '', /canonical review checkpoint/i);
   assert.equal(checkpoint.reviewed_through_cursor, 0);
 });
+
+
+test('a successful Steward incident-decision turn stays pending until the exact revision is durably recorded', async () => {
+  const clock = fakeClock('2026-12-25T13:00:00.000Z');
+  const resident = { id: 'steward-decision-proof', status: 'active' };
+  const role = {
+    id: 'role-steward-decision-proof',
+    slug: 'steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-25T12:59:00.000Z',
+    lifecycle: { mode: 'awake', phase: 'considering', reason: 'work_enqueued', items: [] },
+  };
+  const issue = {
+    issue_id: 'health:storage',
+    revision: 4,
+    status: 'open',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  const checkpoint = {
+    role_id: role.id,
+    reviewed_through_cursor: 18,
+    reviewed_through_event_id: 'house-issue:health:storage:4',
+    revision: 1,
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => structuredClone(checkpoint),
+    getLatestHouseIssueTransition: () => ({
+      cursor: 18,
+      event_id: checkpoint.reviewed_through_event_id,
+      issue_revision: issue.revision,
+      event_type: 'house.issue.updated',
+    }),
+    listRoleStewardDecisions: () => [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'managing',
+        journal_available: true,
+        history_complete: true,
+        issues: [issue],
+        recently_resolved: [],
+      }),
+    },
+    async runAgencyCycle() {
+      // The model says it recorded a decision, but no House mutation occurs.
+      return { success: true, data: { status: 'completed', content: 'I recorded the safe-hold decision.' } };
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(resident.id, {
+    id: 'steward-decision-exact-revision',
+    type: 'steward_issue_decision',
+    source_id: 'steward-issue-decision:' + role.id + ':health:storage:4',
+    payload: { role_id: role.id, issue_id: issue.issue_id, issue_revision: issue.revision },
+  });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(stack.list(resident.id).items.find(item =>
+    item.id === 'steward-decision-exact-revision',
+  ).status, 'pending');
+  assert.deepEqual(storage.listRoleStewardDecisions(role.id, {
+    limit: 100, offset: 0, issueId: issue.issue_id,
+  }), []);
+});
