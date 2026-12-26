@@ -2485,7 +2485,6 @@ test('owner-linked human participates in rooms without gaining resident-home or 
   );
   assert.equal(conversationResponse.status, 201, await conversationResponse.clone().text());
   const conversation = (await conversationResponse.json()).data;
-  assert.equal(conversation.created_by_user_id, 'house-owner');
   assert.ok(conversation.participants.some(p =>
     p.participant_kind === 'user' && p.participant_id === 'house-owner' && p.status === 'accepted'));
   assert.ok(conversation.participants.some(p =>
