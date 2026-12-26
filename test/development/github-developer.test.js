@@ -211,7 +211,7 @@ test('pull request inspection rejects unowned branches and reports CI without ex
       head: { ref: branch, sha: SHA.commit, repo: { full_name: 'example/house' } },
       base: { ref: 'main' },
     });
-    if (endpoint === '/commits/' + SHA.commit + '/check-runs?per_page=100') {
+    if (endpoint === '/commits/' + SHA.commit + '/check-runs') {
       return response({ check_runs: [
         { name: 'House CI', status: 'completed', conclusion: 'success', details_url: 'https://github.com/example/house/actions/runs/1', output: { title: 'private log' } },
       ] });
