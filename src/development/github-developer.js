@@ -411,10 +411,41 @@ export class GitHubResidentDeveloper {
     const expectedHead = cleanText(args.expected_head_sha, 'Expected branch head SHA', 40);
     if (!SAFE_SHA.test(expectedHead)) throw new TypeError('expected_head_sha must be a 40-character Git commit SHA');
     const commitMessage = cleanText(args.commit_message, 'Commit message', 200);
-    if (/[\r\n]/.test(commitMessage)) throw new TypeError('Commit message must be a single line');
+    if (/[\\r\\n]/.test(commitMessage)) throw new TypeError('Commit message must be a single line');
     if (!Array.isArray(args.changes) || args.changes.length < 1 || args.changes.length > MAX_CHANGES) {
       throw new TypeError('changes must contain between 1 and ' + MAX_CHANGES + ' file operations');
     }
+
+    // Validate the entire request before making even a read-only GitHub call.
+    // This keeps rejected paths/contents entirely inside the local policy
+    // boundary and avoids making a network request for an invalid write.
+    const seen = new Set();
+    let totalBytes = 0;
+    const changes = args.changes.map(change => {
+      if (!change || !['create', 'update', 'delete'].includes(change.operation)) {
+        throw new TypeError('Each change operation must be create, update, or delete');
+      }
+      const filePath = validateRelativePath(change.path, { write: true });
+      if (seen.has(filePath)) throw new TypeError('A file path may appear only once in a change set');
+      seen.add(filePath);
+      if (change.operation === 'delete') {
+        if (Object.hasOwn(change, 'content') && change.content !== undefined) {
+          throw new TypeError('Delete operations must not include content');
+        }
+        return { operation: 'delete', path: filePath, content: null };
+      }
+      if (typeof change.content !== 'string' || change.content.includes('\\0')) {
+        throw new TypeError(filePath + ' must contain UTF-8 text');
+      }
+      const size = Buffer.byteLength(change.content, 'utf8');
+      if (size > MAX_FILE_BYTES) throw new TypeError(filePath + ' exceeds the ' + MAX_FILE_BYTES + '-byte per-file write limit');
+      totalBytes += size;
+      if (totalBytes > MAX_TOTAL_WRITE_BYTES) {
+        throw new TypeError('Change set exceeds the ' + MAX_TOTAL_WRITE_BYTES + '-byte total write limit');
+      }
+      return { operation: change.operation, path: filePath, content: change.content };
+    });
+
     const head = await this.#ref(repository, branch);
     if (head !== expectedHead) {
       return { conflict: true, repository: repository.fullName, branch, expected_head_sha: expectedHead, current_head_sha: head, note: 'The branch changed after inspection. Re-read the files and retry against the new head; no commit was created.' };
@@ -422,39 +453,26 @@ export class GitHubResidentDeveloper {
     const commit = await this.#commit(repository, head);
     const entries = await this.#tree(repository, commit.tree.sha);
     const byPath = new Map(entries.filter(entry => entry.type === 'blob').map(entry => [entry.path, entry]));
-    const seen = new Set();
-    let totalBytes = 0;
     const treeElements = [];
 
-    for (const change of args.changes) {
-      if (!change || !['create', 'update', 'delete'].includes(change.operation)) {
-        throw new TypeError('Each change operation must be create, update, or delete');
-      }
-      const path = validateRelativePath(change.path, { write: true });
-      if (seen.has(path)) throw new TypeError('A file path may appear only once in a change set');
-      seen.add(path);
-      const existing = byPath.get(path);
-      if (change.operation === 'create' && existing) throw new Error('Cannot create ' + path + ': the file already exists');
-      if (change.operation !== 'create' && !existing) throw new Error('Cannot ' + change.operation + ' ' + path + ': the file does not exist');
+    for (const change of changes) {
+      const existing = byPath.get(change.path);
+      if (change.operation === 'create' && existing) throw new Error('Cannot create ' + change.path + ': the file already exists');
+      if (change.operation !== 'create' && !existing) throw new Error('Cannot ' + change.operation + ' ' + change.path + ': the file does not exist');
       if (change.operation === 'delete') {
-        if (Object.hasOwn(change, 'content') && change.content !== undefined) {
-          throw new TypeError('Delete operations must not include content');
-        }
-        treeElements.push({ path, mode: '100644', type: 'blob', sha: null });
+        treeElements.push({ path: change.path, mode: '100644', type: 'blob', sha: null });
         continue;
       }
-      if (typeof change.content !== 'string' || change.content.includes('\0')) {
-        throw new TypeError(path + ' must contain UTF-8 text');
-      }
-      const buffer = Buffer.from(change.content, 'utf8');
-      if (buffer.length > MAX_FILE_BYTES) throw new TypeError(path + ' exceeds the ' + MAX_FILE_BYTES + '-byte per-file write limit');
-      totalBytes += buffer.length;
-      if (totalBytes > MAX_TOTAL_WRITE_BYTES) throw new TypeError('Change set exceeds the ' + MAX_TOTAL_WRITE_BYTES + '-byte total write limit');
       const blob = await this.#request(repository, 'git/blobs', {
         method: 'POST', body: { content: change.content, encoding: 'utf-8' },
       });
       if (typeof blob?.sha !== 'string' || !SAFE_SHA.test(blob.sha)) throw new Error('GitHub did not confirm the file blob');
-      treeElements.push({ path, mode: change.operation === 'update' && existing.mode === '100755' ? '100755' : '100644', type: 'blob', sha: blob.sha });
+      treeElements.push({
+        path: change.path,
+        mode: change.operation === 'update' && existing.mode === '100755' ? '100755' : '100644',
+        type: 'blob',
+        sha: blob.sha,
+      });
     }
 
     const tree = await this.#request(repository, 'git/trees', {
@@ -485,7 +503,7 @@ export class GitHubResidentDeveloper {
       previous_head_sha: head,
       head_sha: updatedHead,
       commit_sha: newCommit.sha,
-      changed_files: args.changes.map(change => ({ path: change.path, operation: change.operation })),
+      changed_files: changes.map(change => ({ path: change.path, operation: change.operation })),
       total_bytes_written: totalBytes,
     };
   }
