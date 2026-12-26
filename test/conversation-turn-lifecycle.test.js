@@ -1136,6 +1136,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // so initialization replays the complete forward chain.
   // Rewind the current resident discussion and follow schemas before earlier fixtures.
   // Rewind the newest membership journal format before replaying earlier migrations.
+  const stewardImprovementMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.72.0'
+  );
+  storage.getDatabase().exec(stewardImprovementMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.72.0');
   const stewardRetrospectiveMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.71.0'
   );
