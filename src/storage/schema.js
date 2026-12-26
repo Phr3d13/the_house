@@ -3213,7 +3213,8 @@ export const DATABASE_MIGRATIONS = [
         actor_resident_id TEXT NOT NULL,
         event_type TEXT NOT NULL CHECK(event_type IN (
           'requested','accepted','declined','clarification_requested',
-          'clarification_provided','progress_updated','result_returned','cancelled'
+          'clarification_provided','progress_updated','result_returned','cancelled',
+          'work_item_queued','checkpoint_saved'
         )),
         details_json TEXT NOT NULL CHECK(
           json_valid(details_json) AND json_type(details_json) = 'object'
