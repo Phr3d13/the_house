@@ -40,6 +40,11 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
       'house_item_history',
     ]),
   }),
+  development: Object.freeze({
+    label: 'Software development',
+    description: 'Inspect allowlisted source repositories, create isolated resident branches, propose file changes, submit pull requests, and verify CI. No host shell or merge access.',
+    tools: Object.freeze(['house_developer']),
+  }),
   research: Object.freeze({
     label: 'Research & web',
     description: 'Public web research and specialist meme-reference lookup.',
