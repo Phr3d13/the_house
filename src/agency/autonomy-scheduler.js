@@ -634,10 +634,36 @@ export class AutonomyScheduler {
         this.#inspectRoomConversationAttentionWorkItem(residentId, item) !== null &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
     }
-    if (item?.type === 'steward_issue_review' || item?.type === 'steward_issue_decision') {
-      return autonomyEnabled &&
-        typeof item.payload?.role_id === 'string' &&
-        this.#currentStewardRole(item.payload.role_id, residentId) !== null;
+    if ([
+      'steward_issue_review', 'steward_issue_decision',
+      'steward_retrospective', 'steward_improvement_proposal',
+    ].includes(item?.type)) {
+      if (!autonomyEnabled || typeof item.payload?.role_id !== 'string' ||
+          !this.#currentStewardRole(item.payload.role_id, residentId)) return false;
+      if (item.type === 'steward_retrospective') {
+        const verification = this.storage.getRoleStewardDecisionVerification?.(
+          item.payload?.decision_id, item.payload?.verification_id,
+        );
+        const latest = verification && this.storage.listRoleStewardDecisionVerifications?.(
+          item.payload?.decision_id, { limit: 1 },
+        )?.[0];
+        return Boolean(verification && latest?.id === verification.id &&
+          verification.role_id === item.payload.role_id &&
+          ['verified', 'failed', 'inconclusive'].includes(verification.status) &&
+          !this.storage.getRoleStewardRetrospective?.(
+            item.payload.role_id, item.payload.decision_id, item.payload.verification_id,
+          ));
+      }
+      if (item.type === 'steward_improvement_proposal') {
+        const retrospective = this.storage.listRoleStewardRetrospectives?.(
+          item.payload.role_id, { limit: 100 },
+        )?.find(entry => entry.id === item.payload?.retrospective_id);
+        return Boolean(retrospective?.improvement_needed &&
+          !this.storage.getRoleStewardImprovementProposalByRetrospective?.(
+            item.payload.role_id, item.payload.retrospective_id,
+          ));
+      }
+      return true;
     }
     if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
       // Doctor work is sensitive operational authority. Re-check the explicit
@@ -1444,6 +1470,69 @@ export class AutonomyScheduler {
     return reconciled;
   }
 
+  async #queueStewardLearningFollowUps(residentId, roleId) {
+    if (!this.#currentStewardRole(roleId, residentId) ||
+        typeof this.storage.listRoleStewardDecisions !== 'function' ||
+        typeof this.storage.listRoleStewardDecisionVerifications !== 'function') return 0;
+    const decisions = this.storage.listRoleStewardDecisions(roleId, { limit: 100, offset: 0 }) || [];
+    let queued = 0;
+    for (const decision of decisions) {
+      const verification = this.storage.listRoleStewardDecisionVerifications(
+        decision.id, { limit: 1 },
+      )?.[0] || null;
+      if (!verification || !['verified', 'failed', 'inconclusive'].includes(verification.status)) continue;
+      const retrospective = this.storage.getRoleStewardRetrospective?.(
+        roleId, decision.id, verification.id,
+      );
+      if (!retrospective) {
+        const id = `steward-retrospective:${decision.id}:${verification.id}`;
+        try {
+          const result = await this.workStack.enqueue(residentId, {
+            id, type: 'steward_retrospective', source_id: id,
+            payload: {
+              role_id: roleId, decision_id: decision.id,
+              verification_id: verification.id, issue_id: decision.issue_id,
+              issue_revision: verification.issue_revision,
+            },
+          });
+          if (!result.duplicate && result.item?.status === 'pending') {
+            queued += 1;
+            this.#scheduleAdmissionTick(residentId);
+          }
+        } catch (error) {
+          houseDebug.log('steward', 'retrospective_followup_queue_failed', {
+            role_id: roleId, decision_id: decision.id, verification_id: verification.id,
+            error: error?.message || String(error),
+          });
+        }
+        continue;
+      }
+      if (!retrospective.improvement_needed ||
+          this.storage.getRoleStewardImprovementProposalByRetrospective?.(roleId, retrospective.id)) continue;
+      const id = `steward-improvement-proposal:${retrospective.id}`;
+      try {
+        const result = await this.workStack.enqueue(residentId, {
+          id, type: 'steward_improvement_proposal', source_id: id,
+          payload: {
+            role_id: roleId, retrospective_id: retrospective.id,
+            decision_id: decision.id, issue_id: retrospective.issue_id,
+            issue_subsystem: retrospective.issue_subsystem,
+          },
+        });
+        if (!result.duplicate && result.item?.status === 'pending') {
+          queued += 1;
+          this.#scheduleAdmissionTick(residentId);
+        }
+      } catch (error) {
+        houseDebug.log('steward', 'improvement_proposal_queue_failed', {
+          role_id: roleId, retrospective_id: retrospective.id,
+          error: error?.message || String(error),
+        });
+      }
+    }
+    return queued;
+  }
+
   async #reconcilePendingStewardIssueReviews() {
     const snapshot = this.api.issueManager?.getSnapshot?.();
     if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
@@ -1514,6 +1603,7 @@ export class AutonomyScheduler {
         residentId, role.id, Array.isArray(snapshot.issues) ? snapshot.issues : [],
       );
       queued += decisionCount;
+      queued += await this.#queueStewardLearningFollowUps(residentId, role.id);
     }
     return queued;
   }
@@ -2296,12 +2386,48 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      if (['steward_issue_review', 'steward_issue_decision'].includes(workItem.type) &&
+      if ([
+        'steward_issue_review', 'steward_issue_decision',
+        'steward_retrospective', 'steward_improvement_proposal',
+      ].includes(workItem.type) &&
           (!autonomyEnabled || !this.#currentStewardRole(workItem.payload?.role_id, resident.id))) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
           reason: 'steward_role_or_capability_revoked_before_dispatch',
         });
         continue;
+      }
+      if (workItem.type === 'steward_retrospective') {
+        const verification = this.storage.getRoleStewardDecisionVerification?.(
+          workItem.payload?.decision_id, workItem.payload?.verification_id,
+        );
+        const latest = verification && this.storage.listRoleStewardDecisionVerifications?.(
+          workItem.payload?.decision_id, { limit: 1 },
+        )?.[0];
+        if (!verification || verification.role_id !== workItem.payload?.role_id ||
+            latest?.id !== verification.id ||
+            !['verified', 'failed', 'inconclusive'].includes(verification.status) ||
+            this.storage.getRoleStewardRetrospective?.(
+              workItem.payload.role_id, workItem.payload.decision_id, workItem.payload.verification_id,
+            )) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: 'steward_retrospective_verification_no_longer_current',
+          });
+          continue;
+        }
+      }
+      if (workItem.type === 'steward_improvement_proposal') {
+        const retrospective = this.storage.listRoleStewardRetrospectives?.(
+          workItem.payload?.role_id, { limit: 100 },
+        )?.find(entry => entry.id === workItem.payload?.retrospective_id);
+        if (!retrospective?.improvement_needed ||
+            this.storage.getRoleStewardImprovementProposalByRetrospective?.(
+              workItem.payload.role_id, workItem.payload.retrospective_id,
+            )) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: 'steward_improvement_proposal_no_longer_actionable',
+          });
+          continue;
+        }
       }
       if (workItem.type === 'steward_issue_decision') {
         const currentIssue = this.api.issueManager?.getSnapshot?.()?.issues?.find(
@@ -2588,12 +2714,25 @@ export class AutonomyScheduler {
           hasStewardIssueReviewCheckpoint(this.storage, latestLifecycleItem);
         const stewardIssueDecisionIsRecorded = workItem.type === 'steward_issue_decision' &&
           stewardIssueDecisionVerified(this.storage, latestLifecycleItem);
+        const stewardRetrospectiveIsRecorded = workItem.type === 'steward_retrospective' &&
+          Boolean(this.storage.getRoleStewardRetrospective?.(
+            workItem.payload?.role_id, workItem.payload?.decision_id, workItem.payload?.verification_id,
+          ));
+        const stewardImprovementIsRecorded = workItem.type === 'steward_improvement_proposal' &&
+          Boolean(this.storage.getRoleStewardImprovementProposalByRetrospective?.(
+            workItem.payload?.role_id, workItem.payload?.retrospective_id,
+          ));
         const stewardIssueReviewNeedsReview =
           workItem.type === 'steward_issue_review' && !stewardIssueReviewComplete;
         const stewardIssueDecisionNeedsReview =
           workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded;
+        const stewardRetrospectiveNeedsReview = workItem.type === 'steward_retrospective' &&
+          !stewardRetrospectiveIsRecorded;
+        const stewardImprovementNeedsReview = workItem.type === 'steward_improvement_proposal' &&
+          !stewardImprovementIsRecorded;
         const stewardWorkItemNeedsReview =
-          stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview;
+          stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview ||
+          stewardRetrospectiveNeedsReview || stewardImprovementNeedsReview;
         let delegationRecord = null;
         if (workItem.type === 'resident_delegation') {
           try {
@@ -2624,7 +2763,8 @@ export class AutonomyScheduler {
         const delegationWorkVerified = workItem.type === 'resident_delegation' &&
           delegationPhase !== 'update' && !delegationWorkNeedsReview;
         const verifiedWorkItem = doctorPageReportVerified || doctorActionOutcome ||
-          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded || delegationWorkVerified;
+          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded ||
+          stewardRetrospectiveIsRecorded || stewardImprovementIsRecorded || delegationWorkVerified;
         const workItemNeedsReview = doctorWorkItemNeedsReview ||
           stewardWorkItemNeedsReview || delegationWorkNeedsReview;
         if (verifiedWorkItem) {
@@ -2649,8 +2789,12 @@ export class AutonomyScheduler {
                   ? 'Steward incident review remains open because its exact canonical review checkpoint has not advanced through the queued issue event.'
                   : workItem.type === 'steward_issue_decision' && stewardWorkItemNeedsReview
                     ? 'Steward incident follow-through remains open because no durable decision exists for the exact current issue revision.'
-                    : delegationRequestNeedsReview
-                      ? 'Resident delegation remains awaiting an explicit accept, decline, or clarification decision.'
+                    : stewardRetrospectiveNeedsReview
+                      ? 'Steward retrospective remains open because no immutable assessment exists for the exact latest canonical verification.'
+                      : stewardImprovementNeedsReview
+                        ? 'Steward improvement work remains open because no owner-reviewable proposal exists for the specified retrospective.'
+                        : delegationRequestNeedsReview
+                          ? 'Resident delegation remains awaiting an explicit accept, decline, or clarification decision.'
                       : delegationRecipientNeedsReview
                         ? 'Accepted resident delegation remains open because no progress continuation, clarification request, or returned result was recorded.'
                         : result?.data?.error || result?.error ||
