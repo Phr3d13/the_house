@@ -5000,7 +5000,9 @@ export class DatabaseStorage {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const room = this.getRoom(roomId);
-      if (!room || room.owner_kind !== ownerKind || room.owner_id !== ownerId) {
+      const owner = this.getHouseUser(ownerId);
+      if (!room || !owner || owner.status !== 'active' ||
+          room.owner_kind !== ownerKind || room.owner_id !== ownerId) {
         this.db.exec('COMMIT');
         return { outcome: 'owner_required' };
       }
