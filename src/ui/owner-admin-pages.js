@@ -1401,7 +1401,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                                         method: "POST",
                                         body: "{}",
                                     });
-                                    libraryData = await api("library?limit=50&offset=0");
+                                    libraryData = await api("/library?limit=50&offset=0");
                                     renderLibrary();
                                     setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
                                 } catch (error) {
