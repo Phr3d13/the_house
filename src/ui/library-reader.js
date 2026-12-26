@@ -147,10 +147,13 @@ export function mountHouseLibraryWorkspace({
       overview = null;
       catalogItems = [];
       progressRecords = [];
+      readerActive = false;
       clearReaderState();
       searchQuery = "";
       selectedShelf = "";
       catalogOffset = 0;
+      renderCatalog();
+      setContextStatus("Checking the selected Reading Room…");
       mainContent.replaceChildren(emptyState("Opening Reading Room…", "House is checking the current resident access grant and Library-reader capability."));
       void loadResidentLibrary();
     });
@@ -308,6 +311,7 @@ export function mountHouseLibraryWorkspace({
   }
 
   function renderAccessHelp(error) {
+    readerActive = false;
     const isCapability = error?.code === "LIBRARY_READER_CAPABILITY_REQUIRED";
     const isNotConfigured = error?.code === "LIBRARY_NOT_CONFIGURED" ||
       error?.code === "LIBRARY_ROOT_INVALID" || error?.status === 409;
@@ -334,6 +338,7 @@ export function mountHouseLibraryWorkspace({
     const current = generation;
     const residentId = activeResidentId;
     busy = true;
+    readerActive = false;
     if (residentSelect) residentSelect.disabled = true;
     if (shelfSelect) shelfSelect.disabled = true;
     if (searchButton) searchButton.disabled = true;
@@ -802,6 +807,7 @@ export function mountHouseLibraryWorkspace({
   async function loadResidents() {
     const current = ++generation;
     busy = true;
+    readerActive = false;
     setContextStatus("Loading residents shared with this House account…");
     mainContent.replaceChildren(emptyState("Loading your Reading Rooms…",
       "House is listing only residents explicitly shared with your human House account."));
