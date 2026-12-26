@@ -5646,7 +5646,17 @@ export class HouseServer {
             })) {
               return { statusCode: 400, body: { success: false, error: 'Every conversation resident must be active' } };
             }
-            const result = this.api.createConversation({ ...(body || {}), room_id: match[1] });
+            const linkedOwnerParticipant = this.storage.getHouseUser('house-owner');
+            const result = this.api.createConversation({
+              ...(body || {}),
+              room_id: match[1],
+            }, {
+              // This attribution comes from the authenticated owner session,
+              // never from request data. The linked human is the accepted
+              // creator; invitees remain pending until they accept.
+              createdByUserId: linkedOwnerParticipant?.is_owner_participant
+                ? 'house-owner' : null,
+            });
             return { statusCode: result.success ? 201 : 400, body: result };
           }
           if (principal?.kind !== 'user') {

@@ -437,11 +437,19 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
       title: 'House welcome',
       summary: 'Welcome to the Common Room',
       participant_user_ids: [alice.user.id],
+      // A forged body field must not choose the creator identity.
+      created_by_user_id: alice.user.id,
     }),
   });
   assert.equal(ownerCreate.status, 201);
   const conversation = (await ownerCreate.json()).data;
   assert.equal(conversation.room_id, common.id);
+  assert.equal(server.storage.db.prepare(
+    'SELECT created_by_user_id FROM conversations WHERE id = ?',
+  ).get(conversation.id).created_by_user_id, 'house-owner');
+  assert.equal(conversation.participants.find(p =>
+    p.participant_kind === 'user' && p.participant_id === 'house-owner').status, 'accepted',
+  'the linked human identity participates as the creator of its Common Room thread');
   assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === alice.user.id).status, 'pending');
 
   const userBeforeAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
