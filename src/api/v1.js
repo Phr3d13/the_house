@@ -4143,7 +4143,7 @@ export class HouseAPI {
                     'RESIDENT DELEGATION REQUEST: Another resident has asked you to perform a bounded specialist task. This is a request, not an assignment you must accept.',
                     `DELEGATION ID: ${workItem.payload?.delegation_id || 'unknown'}`,
                     'Use house_tool_catalog for house_resident_collaboration, then inspect this exact delegation. Review the objective, expected deliverable, explicitly supplied context, and event history.',
-                    'Decide independently whether the task is appropriate for your capabilities and current workload. Use accept, decline, or ask_clarification with this exact delegation_id. Do not begin the task before accepting. You may decline without penalty or request clarification; silence is also valid if you choose not to take it.',
+                    'Decide independently whether the task is appropriate for your capabilities and current workload. Use accept, decline, or ask_clarification with this exact delegation_id. Do not begin the task before accepting. You may decline without penalty or request clarification rather than guess. Choose one explicit decision for this request; do not let the request become an accidental assignment.',
                     'Acceptance does not transfer the requester’s identity, model, memories, credentials, tool grants, or workspace. You must do all work under your own resident identity and existing owner-granted capabilities. Never assume the requester can authorize access to private data or protected resources.',
                   ].join('\n')
                 : [
