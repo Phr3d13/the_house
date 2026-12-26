@@ -339,6 +339,7 @@ export function mountHouseLibraryWorkspace({
     const residentId = activeResidentId;
     busy = true;
     if (searchButton) searchButton.disabled = true;
+    if (searchInput) searchInput.disabled = true;
     if (loadMoreButton) loadMoreButton.disabled = true;
     setContextStatus(searchQuery ? "Searching the catalog…" : "Loading the catalog…");
     try {
@@ -378,6 +379,7 @@ export function mountHouseLibraryWorkspace({
       if (active && current === generation) {
         busy = false;
         if (searchButton) searchButton.disabled = false;
+        if (searchInput) searchInput.disabled = false;
         if (loadMoreButton) loadMoreButton.disabled = false;
         if (residentSelect) residentSelect.disabled = residents.length < 2;
       }
@@ -481,11 +483,13 @@ export function mountHouseLibraryWorkspace({
     const section = make("section", "house-library-bookmarks");
     const heading = make("div", "house-library-section-heading");
     heading.append(make("h3", "", "Bookmarks"));
-    const add = make("button", "house-library-quiet-button", "Bookmark my place");
-    add.type = "button";
-    add.disabled = !inReader || !currentChunk || busy;
-    add.addEventListener("click", () => void addBookmark());
-    heading.append(add);
+    if (inReader) {
+      const add = make("button", "house-library-quiet-button", "Bookmark my place");
+      add.type = "button";
+      add.disabled = !currentChunk || busy;
+      add.addEventListener("click", () => void addBookmark());
+      heading.append(add);
+    }
     section.append(heading);
     if (!selectedBookmarks.length) {
       section.append(make("p", "house-library-muted", inReader
@@ -648,6 +652,8 @@ export function mountHouseLibraryWorkspace({
       }
       if (readerControls?.save) readerControls.save.disabled = false;
       if (readerControls?.bookmark) readerControls.bookmark.disabled = false;
+      const bookmarkAction = mainContent.querySelector(".house-library-bookmarks .house-library-quiet-button");
+      if (bookmarkAction) bookmarkAction.disabled = false;
     } catch (error) {
       if (!active || current !== itemGeneration) return;
       if (readerControls?.status) {
@@ -820,6 +826,8 @@ export function mountHouseLibraryWorkspace({
   }
 
   function ownerNotice() {
+    generation += 1;
+    busy = false;
     removeControls();
     residents = [];
     activeResidentId = "";
