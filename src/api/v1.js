@@ -8931,6 +8931,48 @@ export class HouseAPI {
     }
   }
 
+  getRoomManagement(roomId, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user' ||
+        !this.storage.canManageRoomForActor(roomId, 'user', principal.subjectId)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room management is not available to this account',
+        code: 'ROOM_MANAGE_REQUIRED', timestamp,
+      });
+    }
+    const room = this.storage.getRoom(roomId);
+    const members = this.listRoomMembers(roomId, principal);
+    const pendingInvitations = this.storage.listRoomInvitationsForRoom(
+      roomId, 'user', principal.subjectId, { status: 'pending', limit: 100, offset: 0 },
+    );
+    if (!room || !members.success || pendingInvitations === null) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Room management is not available to this account',
+        code: 'ROOM_NOT_FOUND', timestamp,
+      });
+    }
+    const memberIds = new Set(members.data
+      .filter(member => member.member_kind === 'user')
+      .map(member => member.member_id));
+    const pendingIds = new Set(pendingInvitations
+      .filter(invitation => invitation.invitee_kind === 'user')
+      .map(invitation => invitation.invitee_id));
+    const invitees = this.storage.listHouseUsers()
+      .filter(user => user.status === 'active' && user.id !== principal.subjectId &&
+        !memberIds.has(user.id) && !pendingIds.has(user.id))
+      .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
+    return ApiResponseSchema.parse({
+      success: true,
+      data: {
+        room: { id: room.id, name: room.name, type: room.type, description: room.description || '' },
+        members: members.data,
+        pending_invitations: pendingInvitations,
+        invitees,
+      },
+      timestamp,
+    });
+  }
+
   listRoomInvitations(principal = null) {
     const timestamp = new Date().toISOString();
     if (principal?.kind !== 'user') {

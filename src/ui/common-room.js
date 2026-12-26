@@ -48,6 +48,10 @@ export function mountCommonRoomWorkspace({
   let room = null;
   let members = [];
   let conversations = [];
+  let roomManager = false;
+  let roomManagement = null;
+  let managementNotice = null;
+  let managementAction = null;
   let activeConversationId = null;
   let loadGeneration = 0;
   let messageGeneration = 0;
@@ -111,6 +115,173 @@ export function mountCommonRoomWorkspace({
     return members.filter(member => member.member_kind === "user" && member.user?.id);
   }
 
+  function canManageCurrentRoom() {
+    if (currentRoute !== "room" || getAccessRole() !== "user" || !currentUserId || !room) return false;
+    return (room.owner_kind === "user" && room.owner_id === currentUserId) ||
+      members.some(member => member.member_kind === "user" &&
+        member.member_id === currentUserId && member.role === "admin");
+  }
+
+  async function refreshRoomManagement() {
+    if (!roomManager || !currentRoomId || !visible) return;
+    const generation = loadGeneration;
+    try {
+      const data = await api("/rooms/" + encodeURIComponent(currentRoomId) + "/management");
+      if (!visible || generation !== loadGeneration || currentRoute !== "room") return;
+      roomManagement = data;
+      members = Array.isArray(data.members) ? data.members : members;
+      renderPeople();
+    } catch (error) {
+      if (!visible || generation !== loadGeneration || currentRoute !== "room") return;
+      roomManager = false;
+      roomManagement = null;
+      managementNotice = {
+        message: error.message || "Room management access changed. Reload this space to refresh permissions.",
+        error: true,
+      };
+      renderPeople();
+    }
+  }
+
+  function renderRoomManagement() {
+    const section = el("section", "house-room-management");
+    section.append(el("h3", "house-room-people-group-title", "Manage this space"));
+    section.append(el("p", "house-room-management-intro",
+      "Invitations do not grant access until accepted. New members can see conversation history from the time they join."));
+    if (roomManagement?.error) {
+      section.append(el("p", "house-room-management-error", roomManagement.error));
+      return section;
+    }
+    const data = roomManagement || {};
+    const inviteForm = el("form", "house-room-management-invite");
+    const label = el("label", "house-room-management-label", "Invite a House user");
+    const select = el("select", "house-room-management-select");
+    select.name = "invitee_id";
+    select.required = true;
+    const placeholder = el("option", "", "Choose an active user");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    select.append(placeholder);
+    for (const user of Array.isArray(data.invitees) ? data.invitees : []) {
+      const option = el("option", "", (user.display_name || user.login_name || "House user") +
+        (user.login_name ? " · @" + user.login_name : ""));
+      option.value = user.id;
+      select.append(option);
+    }
+    if (!data.invitees?.length) {
+      select.disabled = true;
+      label.append(select);
+      inviteForm.append(label, el("p", "house-room-management-empty", "There are no other active users available to invite."));
+    } else {
+      label.append(select);
+      const inviteButton = el("button", "house-room-management-button", "Send invitation");
+      inviteButton.type = "submit";
+      inviteButton.disabled = Boolean(managementAction);
+      inviteForm.append(label, inviteButton);
+      inviteForm.addEventListener("submit", event => {
+        event.preventDefault();
+        if (select.value) void sendRoomInvitation(select.value);
+      });
+    }
+    section.append(inviteForm);
+
+    const pending = Array.isArray(data.pending_invitations) ? data.pending_invitations : [];
+    const pendingSection = el("div", "house-room-pending-invitations");
+    pendingSection.append(el("h4", "house-room-management-subtitle", "Pending invitations · " + pending.length));
+    if (!pending.length) {
+      pendingSection.append(el("p", "house-room-management-empty", "No invitations are waiting for a response."));
+    } else {
+      const list = el("ul", "house-room-pending-list");
+      for (const invitation of pending) {
+        const item = el("li", "house-room-pending-item");
+        const copy = el("span", "house-room-pending-copy");
+        copy.append(el("strong", "", invitation.invitee_display_name || invitation.invitee_login_name || "House user"));
+        const expiry = invitation.expires_at ? messageTime(invitation.expires_at) : "";
+        copy.append(el("small", "", expiry ? "Expires " + expiry : "Waiting for acceptance"));
+        const withdraw = el("button", "house-room-management-quiet", "Withdraw");
+        withdraw.type = "button";
+        withdraw.disabled = Boolean(managementAction);
+        withdraw.addEventListener("click", () => void withdrawRoomInvitation(invitation));
+        item.append(copy, withdraw);
+        list.append(item);
+      }
+      pendingSection.append(list);
+    }
+    section.append(pendingSection);
+    const notice = el("p", "house-room-management-status", managementNotice?.message || "Membership changes are recorded in the room journal.");
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    if (managementNotice?.error) notice.dataset.state = "error";
+    section.append(notice);
+    return section;
+  }
+
+  async function sendRoomInvitation(inviteeId) {
+    if (!roomManager || !currentRoomId || managementAction) return;
+    managementAction = "invite";
+    managementNotice = { message: "Sending invitation…" };
+    renderPeople();
+    try {
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invitee_kind: "user",
+          invitee_id: inviteeId,
+          history_access: "from_acceptance",
+        }),
+      });
+      managementNotice = { message: "Invitation sent. The person must accept before joining this space." };
+      managementAction = null;
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = { message: error.message || "The invitation could not be sent.", error: true };
+      renderPeople();
+    }
+  }
+
+  async function withdrawRoomInvitation(invitation) {
+    if (!roomManager || !invitation?.id || managementAction) return;
+    managementAction = "withdraw:" + invitation.id;
+    managementNotice = { message: "Withdrawing invitation…" };
+    renderPeople();
+    try {
+      await api("/room-invitations/" + encodeURIComponent(invitation.id), { method: "DELETE" });
+      managementAction = null;
+      managementNotice = { message: "Invitation withdrawn." };
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = { message: error.message || "The invitation could not be withdrawn.", error: true };
+      renderPeople();
+    }
+  }
+
+  async function removeRoomMember(member) {
+    if (!roomManager || !currentRoomId || !member || member.member_kind !== "user" ||
+        member.member_id === currentUserId || member.role === "admin" ||
+        member.member_id === room?.owner_id || managementAction) return;
+    const label = member.user?.display_name || "this member";
+    if (typeof window.confirm === "function" &&
+        !window.confirm("Remove " + label + " from " + (room?.name || "this space") + "? They will lose access to its conversations.")) return;
+    managementAction = "remove:" + member.member_id;
+    managementNotice = { message: "Removing member…" };
+    renderPeople();
+    try {
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/members/user/" +
+        encodeURIComponent(member.member_id), { method: "DELETE" });
+      managementAction = null;
+      managementNotice = { message: label + " was removed from this space." };
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = { message: error.message || "The member could not be removed.", error: true };
+      renderPeople();
+    }
+  }
+
   function renderPeople() {
     if (!peopleList) return;
     peopleList.replaceChildren();
@@ -121,6 +292,7 @@ export function mountCommonRoomWorkspace({
         ? "People and residents who have accepted access to this invite-only space. Conversation participation and history access remain separate."
         : "Everyone with an active House account or resident identity can enter the Common Room. Individual conversations still have their own participation and history rules.";
     }
+    if (roomManager && currentRoute === "room") peopleList.append(renderRoomManagement());
     const addGroup = (label, list) => {
       const group = el("section", "house-room-people-group");
       group.append(el("h3", "house-room-people-group-title", label + " · " + list.length));
@@ -133,6 +305,16 @@ export function mountCommonRoomWorkspace({
         details.append(el("strong", "", memberName(member)));
         details.append(el("small", "", member.member_kind === "user" ? "House member" : "Resident"));
         item.append(avatar, details);
+        if (roomManager && currentRoute === "room" && member.member_kind === "user" &&
+            member.member_id !== currentUserId && member.role !== "admin" && member.member_id !== room?.owner_id) {
+          const remove = el("button", "house-room-management-quiet house-room-member-remove",
+            managementAction === "remove:" + member.member_id ? "Removing…" : "Remove");
+          remove.type = "button";
+          remove.disabled = Boolean(managementAction);
+          remove.setAttribute("aria-label", "Remove " + memberName(member) + " from this space");
+          remove.addEventListener("click", () => void removeRoomMember(member));
+          item.append(remove);
+        }
         ul.append(item);
       }
       group.append(ul);
@@ -462,6 +644,12 @@ export function mountCommonRoomWorkspace({
 
   async function loadRoom() {
     const generation = ++loadGeneration;
+    roomManager = false;
+    roomManagement = null;
+    managementNotice = null;
+    managementAction = null;
+    members = [];
+    renderPeople();
     renderLoading();
     try {
       if (currentRoute === "room") {
@@ -508,6 +696,19 @@ export function mountCommonRoomWorkspace({
       if (!visible || generation !== loadGeneration) return;
       members = Array.isArray(roster) ? roster : [];
       conversations = Array.isArray(streams) ? streams : [];
+      roomManager = canManageCurrentRoom();
+      roomManagement = null;
+      managementNotice = null;
+      managementAction = null;
+      if (roomManager) {
+        try {
+          roomManagement = await api("/rooms/" + encodeURIComponent(room.id) + "/management");
+          members = Array.isArray(roomManagement.members) ? roomManagement.members : members;
+        } catch (error) {
+          roomManagement = { error: error.message || "Room management is not available." };
+        }
+      }
+      if (!visible || generation !== loadGeneration) return;
       renderPeople();
       renderConversationList();
       if (!conversations.length) {
@@ -585,6 +786,10 @@ export function mountCommonRoomWorkspace({
       currentUserId = null;
       members = [];
       conversations = [];
+      roomManager = false;
+      roomManagement = null;
+      managementNotice = null;
+      managementAction = null;
       activeConversationId = null;
       conversationList?.replaceChildren();
       mainContent?.replaceChildren();

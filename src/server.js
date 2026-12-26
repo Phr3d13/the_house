@@ -1414,6 +1414,7 @@ export class HouseServer {
               /^rooms\/[^/]+\/invitations$/.test(path) && req.method === 'POST' ||
               /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
               /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
+              /^rooms\/[^/]+\/management$/.test(path) && req.method === 'GET' ||
               /^rooms\/[^/]+\/membership-events$/.test(path) && req.method === 'GET' ||
               (path === 'room-invitations' && req.method === 'GET') ||
               /^room-invitations\/[^/]+\/(accept|decline)$/.test(path) && req.method === 'POST' ||
@@ -5374,7 +5375,12 @@ export class HouseServer {
       // Room invitation and membership lifecycle routes. A pending invite is
       // not membership and grants no room visibility until explicit acceptance.
       {
-        let match = path.match(/^rooms\/([^/]+)\/invitations$/);
+        let match = path.match(/^rooms\/([^/]+)\/management$/);
+        if (match && method === 'GET') {
+          const result = this.api.getRoomManagement(match[1], principal);
+          return { statusCode: result.success ? 200 : result.code === 'ROOM_MANAGE_REQUIRED' ? 403 : 404, body: result };
+        }
+        match = path.match(/^rooms\/([^/]+)\/invitations$/);
         if (match && method === 'POST') {
           const result = this.api.createRoomInvitation(match[1], body || {}, principal);
           const statusCode = result.success ? 201
