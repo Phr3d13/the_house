@@ -6624,6 +6624,309 @@ export class DatabaseStorage {
     }
   }
 
+
+  #mapRoleStewardImprovementProposal(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      role_id: row.role_id,
+      retrospective_id: row.retrospective_id,
+      issue_id: row.issue_id,
+      issue_source: row.issue_source,
+      issue_subsystem: row.issue_subsystem,
+      category: row.category,
+      title: row.title,
+      problem: row.problem,
+      proposed_change: row.proposed_change,
+      expected_benefit: row.expected_benefit,
+      risk_notes: row.risk_notes,
+      implementation_boundary: row.implementation_boundary,
+      originating_turn_id: row.originating_turn_id,
+      originating_call_id: row.originating_call_id,
+      created_by_resident_id: row.created_by_resident_id || null,
+      created_at: row.created_at,
+      review_status: row.review_status || 'proposed',
+      latest_review: row.latest_review_id ? {
+        id: row.latest_review_id,
+        reviewed_by: row.latest_reviewed_by,
+        decision: row.review_status,
+        note: row.latest_review_note || '',
+        created_at: row.latest_review_created_at,
+      } : null,
+    };
+  }
+
+  #selectRoleStewardImprovementProposal(whereSql) {
+    return `
+      SELECT p.*,
+        (SELECT r.id FROM house_role_steward_improvement_reviews r
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_id,
+        (SELECT r.reviewed_by FROM house_role_steward_improvement_reviews r
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_reviewed_by,
+        (SELECT r.decision FROM house_role_steward_improvement_reviews r
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS review_status,
+        (SELECT r.note FROM house_role_steward_improvement_reviews r
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_note,
+        (SELECT r.created_at FROM house_role_steward_improvement_reviews r
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_created_at
+      FROM house_role_steward_improvement_proposals p
+      ${whereSql}
+    `;
+  }
+
+  getRoleStewardImprovementProposalByRetrospective(roleId, retrospectiveId) {
+    if (![roleId, retrospectiveId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(this.#selectRoleStewardImprovementProposal(
+      'WHERE p.role_id = :role_id AND p.retrospective_id = :retrospective_id',
+    )).get({ ':role_id': roleId, ':retrospective_id': retrospectiveId });
+    return this.#mapRoleStewardImprovementProposal(row);
+  }
+
+  getRoleStewardImprovementProposalByInvocation(roleId, turnId, callId) {
+    if (![roleId, turnId, callId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(this.#selectRoleStewardImprovementProposal(
+      'WHERE p.role_id = :role_id AND p.originating_turn_id = :turn_id AND p.originating_call_id = :call_id',
+    )).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
+    return this.#mapRoleStewardImprovementProposal(row);
+  }
+
+  recordRoleStewardImprovementProposal(roleId, residentId, input = {}) {
+    const retrospectiveId = input.retrospective_id;
+    const category = input.category;
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    const problem = typeof input.problem === 'string' ? input.problem.trim() : '';
+    const proposedChange = typeof input.proposed_change === 'string' ? input.proposed_change.trim() : '';
+    const expectedBenefit = typeof input.expected_benefit === 'string' ? input.expected_benefit.trim() : '';
+    const riskNotes = typeof input.risk_notes === 'string' ? input.risk_notes.trim() : '';
+    const implementationBoundary = typeof input.implementation_boundary === 'string'
+      ? input.implementation_boundary.trim() : '';
+    const turnId = input.turn_id;
+    const callId = input.call_id;
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        typeof residentId !== 'string' || !residentId.trim() ||
+        typeof retrospectiveId !== 'string' || !retrospectiveId.trim() ||
+        !['monitoring', 'runbook', 'reliability', 'policy_review', 'documentation', 'other'].includes(category) ||
+        !title || title.length > 200 ||
+        !problem || problem.length > 1500 ||
+        !proposedChange || proposedChange.length > 2500 ||
+        !expectedBenefit || expectedBenefit.length > 1200 ||
+        riskNotes.length > 1200 ||
+        !implementationBoundary || implementationBoundary.length > 1200 ||
+        typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
+        typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
+      throw Object.assign(new TypeError('A bounded Steward improvement proposal with exact retrospective and turn/call provenance is required'), {
+        code: 'INVALID_STEWARD_IMPROVEMENT_PROPOSAL',
+      });
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.getRole(roleId);
+      if (!role || role.status !== 'active' ||
+          !['steward', 'house-steward'].includes(role.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), {
+          code: 'STEWARD_ROLE_REQUIRED',
+        });
+      }
+      if (role.current_assignment?.resident_id !== residentId ||
+          this.getResident(residentId)?.status !== 'active' ||
+          this.isResidentCapabilityEnabled(residentId, 'house_steward') !== true) {
+        throw Object.assign(new Error('Only the active, explicitly authorized Steward may propose an improvement'), {
+          code: 'STEWARD_HOLDER_REQUIRED',
+        });
+      }
+
+      const retrospectiveRow = this.db.prepare(`
+        SELECT r.*, d.issue_source, d.issue_subsystem
+        FROM house_role_steward_retrospectives r
+        JOIN house_role_steward_decisions d ON d.id = r.decision_id
+        WHERE r.id = :retrospective_id AND r.role_id = :role_id
+      `).get({ ':retrospective_id': retrospectiveId, ':role_id': roleId });
+      if (!retrospectiveRow ||
+          Number(retrospectiveRow.improvement_needed) !== 1 ||
+          !retrospectiveRow.improvement_theme ||
+          !retrospectiveRow.issue_source || !retrospectiveRow.issue_subsystem) {
+        throw Object.assign(new Error('An improvement proposal requires this Steward role’s retrospective to identify a systemic need with retained issue taxonomy'), {
+          code: 'STEWARD_IMPROVEMENT_RETROSPECTIVE_REQUIRED',
+        });
+      }
+
+      const priorInvocation = this.getRoleStewardImprovementProposalByInvocation(roleId, turnId, callId);
+      const priorRetrospective = this.getRoleStewardImprovementProposalByRetrospective(roleId, retrospectiveId);
+      if (priorInvocation || priorRetrospective) {
+        const prior = priorInvocation || priorRetrospective;
+        const same = prior.created_by_resident_id === residentId &&
+          prior.retrospective_id === retrospectiveId &&
+          prior.category === category &&
+          prior.title === title &&
+          prior.problem === problem &&
+          prior.proposed_change === proposedChange &&
+          prior.expected_benefit === expectedBenefit &&
+          prior.risk_notes === riskNotes &&
+          prior.implementation_boundary === implementationBoundary;
+        if (!same) {
+          throw Object.assign(new Error('This Steward turn/call or retrospective already has a different improvement proposal'), {
+            code: 'STEWARD_IMPROVEMENT_IDEMPOTENCY_CONFLICT',
+          });
+        }
+        this.db.exec('COMMIT');
+        return { ...prior, duplicate: true };
+      }
+
+      const id = createId();
+      this.db.prepare(`
+        INSERT INTO house_role_steward_improvement_proposals (
+          id, role_id, retrospective_id, issue_id, issue_source, issue_subsystem,
+          category, title, problem, proposed_change, expected_benefit,
+          risk_notes, implementation_boundary, originating_turn_id,
+          originating_call_id, created_by_resident_id, created_at
+        ) VALUES (
+          :id, :role_id, :retrospective_id, :issue_id, :issue_source, :issue_subsystem,
+          :category, :title, :problem, :proposed_change, :expected_benefit,
+          :risk_notes, :implementation_boundary, :turn_id, :call_id, :resident_id,
+          CURRENT_TIMESTAMP
+        )
+      `).run({
+        ':id': id,
+        ':role_id': roleId,
+        ':retrospective_id': retrospectiveId,
+        ':issue_id': retrospectiveRow.issue_id,
+        ':issue_source': retrospectiveRow.issue_source,
+        ':issue_subsystem': retrospectiveRow.issue_subsystem,
+        ':category': category,
+        ':title': title,
+        ':problem': problem,
+        ':proposed_change': proposedChange,
+        ':expected_benefit': expectedBenefit,
+        ':risk_notes': riskNotes,
+        ':implementation_boundary': implementationBoundary,
+        ':turn_id': turnId,
+        ':call_id': callId,
+        ':resident_id': residentId,
+      });
+      const saved = this.getRoleStewardImprovementProposalByRetrospective(roleId, retrospectiveId);
+      this.db.exec('COMMIT');
+      return { ...saved, duplicate: false };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  listRoleStewardImprovementProposals(roleId, { limit = 20 } = {}) {
+    if (!this.getRole(roleId)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Steward improvement proposal limit is invalid');
+    }
+    const rows = this.db.prepare(this.#selectRoleStewardImprovementProposal(
+      'WHERE p.role_id = :role_id ORDER BY p.created_at DESC, p.id DESC LIMIT :limit',
+    )).all({ ':role_id': roleId, ':limit': limit });
+    return rows.map(row => this.#mapRoleStewardImprovementProposal(row));
+  }
+
+  getHouseStewardImprovementProposal(proposalId) {
+    if (typeof proposalId !== 'string' || !proposalId.trim()) return null;
+    const row = this.db.prepare(this.#selectRoleStewardImprovementProposal(
+      'WHERE p.id = :id',
+    )).get({ ':id': proposalId });
+    return this.#mapRoleStewardImprovementProposal(row);
+  }
+
+  listHouseStewardImprovementProposals({ status = 'proposed', limit = 50, offset = 0 } = {}) {
+    if (!['all', 'proposed', 'accepted_for_planning', 'deferred', 'declined'].includes(status) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('Owner Steward improvement proposal filter or pagination is invalid');
+    }
+    const disposition = `(SELECT r.decision FROM house_role_steward_improvement_reviews r
+      WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)`;
+    const where = status === 'all' ? '' : status === 'proposed'
+      ? `WHERE ${disposition} IS NULL`
+      : `WHERE ${disposition} = :status`;
+    const rows = this.db.prepare(this.#selectRoleStewardImprovementProposal(
+      `${where} ORDER BY p.created_at DESC, p.id DESC LIMIT :limit OFFSET :offset`,
+    )).all({
+      ...(status === 'all' || status === 'proposed' ? {} : { ':status': status }),
+      ':limit': limit,
+      ':offset': offset,
+    });
+    const count = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM house_role_steward_improvement_proposals p ${where}
+    `).get(status === 'all' || status === 'proposed' ? {} : { ':status': status }).count;
+    return {
+      proposals: rows.map(row => this.#mapRoleStewardImprovementProposal(row)),
+      total: Number(count) || 0,
+    };
+  }
+
+  listHouseStewardImprovementReviews(proposalId, { limit = 50 } = {}) {
+    if (typeof proposalId !== 'string' || !proposalId.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Owner Steward improvement review history query is invalid');
+    }
+    return this.db.prepare(`
+      SELECT id, proposal_id, reviewed_by, decision, note, created_at
+      FROM house_role_steward_improvement_reviews
+      WHERE proposal_id = :proposal_id
+      ORDER BY created_at DESC, rowid DESC LIMIT :limit
+    `).all({ ':proposal_id': proposalId, ':limit': limit });
+  }
+
+  recordHouseStewardImprovementReview(proposalId, reviewerId, decision, note = '') {
+    const cleanNote = typeof note === 'string' ? note.trim() : '';
+    if (typeof proposalId !== 'string' || !proposalId.trim() ||
+        typeof reviewerId !== 'string' || !reviewerId.trim() || reviewerId.length > 200 ||
+        !['accepted_for_planning', 'deferred', 'declined'].includes(decision) ||
+        cleanNote.length > 1500) {
+      throw Object.assign(new TypeError('A bounded owner disposition for the exact Steward proposal is required'), {
+        code: 'INVALID_STEWARD_IMPROVEMENT_REVIEW',
+      });
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const exists = this.db.prepare(`
+        SELECT id FROM house_role_steward_improvement_proposals WHERE id = :id
+      `).get({ ':id': proposalId });
+      if (!exists) {
+        throw Object.assign(new Error('Steward improvement proposal not found'), {
+          code: 'STEWARD_IMPROVEMENT_NOT_FOUND',
+        });
+      }
+      const prior = this.db.prepare(`
+        SELECT * FROM house_role_steward_improvement_reviews
+        WHERE proposal_id = :proposal_id
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+      `).get({ ':proposal_id': proposalId });
+      if (prior && prior.reviewed_by === reviewerId &&
+          prior.decision === decision && prior.note === cleanNote) {
+        const current = this.getHouseStewardImprovementProposal(proposalId);
+        this.db.exec('COMMIT');
+        return { ...current, review_duplicate: true };
+      }
+      this.db.prepare(`
+        INSERT INTO house_role_steward_improvement_reviews
+          (id, proposal_id, reviewed_by, decision, note, created_at)
+        VALUES (:id, :proposal_id, :reviewed_by, :decision, :note, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': createId(),
+        ':proposal_id': proposalId,
+        ':reviewed_by': reviewerId,
+        ':decision': decision,
+        ':note': cleanNote,
+      });
+      const saved = this.getHouseStewardImprovementProposal(proposalId);
+      this.db.exec('COMMIT');
+      return { ...saved, review_duplicate: false };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
   #mapRoleStewardDoctorConsultation(row) {
     if (!row) return null;
     return {
