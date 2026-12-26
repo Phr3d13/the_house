@@ -2545,9 +2545,17 @@ export class AutonomyScheduler {
           workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded;
         const stewardWorkItemNeedsReview =
           stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview;
-        const delegationRecord = workItem.type === 'resident_delegation'
-          ? this.delegationService?.inspect?.(resident.id, workItem.payload?.delegation_id) || null
-          : null;
+        let delegationRecord = null;
+        if (workItem.type === 'resident_delegation') {
+          try {
+            delegationRecord = this.delegationService?.inspect?.(
+              resident.id, workItem.payload?.delegation_id,
+            ) || null;
+          } catch {
+            // Revocation or deactivation during the slice must not crash the
+            // scheduler; the work remains pending for a future authorized turn.
+          }
+        }
         const delegationPhase = workItem.payload?.phase;
         const queuedDelegationContinuation = workItem.type === 'resident_delegation' &&
           this.workStack.list(resident.id).items.some(item =>
