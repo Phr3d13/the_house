@@ -1328,7 +1328,9 @@ export class AutonomyScheduler {
         }],
       },
     });
-    if (enqueued.item?.status === 'pending') this.#scheduleAdmissionTick(residentId);
+    if (!enqueued.duplicate && enqueued.item?.status === 'pending') {
+      this.#scheduleAdmissionTick(residentId);
+    }
     return enqueued;
   }
 
@@ -1383,7 +1385,7 @@ export class AutonomyScheduler {
           issue_revision: Number(issue.revision),
         },
       });
-      if (result.item?.status === 'pending') {
+      if (!result.duplicate && result.item?.status === 'pending') {
         queued += 1;
         this.#scheduleAdmissionTick(residentId);
       }
