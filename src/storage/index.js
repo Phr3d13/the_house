@@ -6315,7 +6315,10 @@ export class DatabaseStorage {
   getRoleStewardImprovementProposal(proposalId) {
     if (typeof proposalId !== 'string' || !proposalId.trim()) return null;
     const row = this.db.prepare(`
-      SELECT * FROM house_role_steward_improvement_proposals WHERE id = :id
+      SELECT proposal.*, role.slug AS role_slug, role.name AS role_name
+      FROM house_role_steward_improvement_proposals proposal
+      JOIN house_roles role ON role.id = proposal.role_id
+      WHERE proposal.id = :id
     `).get({ ':id': proposalId });
     return this.#mapRoleStewardImprovementProposal(row);
   }
@@ -6325,9 +6328,12 @@ export class DatabaseStorage {
       typeof value === 'string' && value.trim()
     )) return null;
     const row = this.db.prepare(`
-      SELECT * FROM house_role_steward_improvement_proposals
-      WHERE role_id = :role_id AND originating_turn_id = :turn_id
-        AND originating_call_id = :call_id
+      SELECT proposal.*, role.slug AS role_slug, role.name AS role_name
+      FROM house_role_steward_improvement_proposals proposal
+      JOIN house_roles role ON role.id = proposal.role_id
+      WHERE proposal.role_id = :role_id
+        AND proposal.originating_turn_id = :turn_id
+        AND proposal.originating_call_id = :call_id
     `).get({ ':role_id': roleId, ':turn_id': turnId, ':call_id': callId });
     return this.#mapRoleStewardImprovementProposal(row);
   }
@@ -6345,11 +6351,13 @@ export class DatabaseStorage {
       throw new TypeError('Steward improvement proposal query is invalid');
     }
     const rows = this.db.prepare(`
-      SELECT * FROM house_role_steward_improvement_proposals
-      WHERE role_id = :role_id AND (:status = 'all' OR status = :status)
+      SELECT proposal.*, role.slug AS role_slug, role.name AS role_name
+      FROM house_role_steward_improvement_proposals proposal
+      JOIN house_roles role ON role.id = proposal.role_id
+      WHERE proposal.role_id = :role_id AND (:status = 'all' OR proposal.status = :status)
       ORDER BY
-        CASE status WHEN 'pending_owner_review' THEN 0 ELSE 1 END,
-        created_at DESC, id DESC
+        CASE proposal.status WHEN 'pending_owner_review' THEN 0 ELSE 1 END,
+        proposal.created_at DESC, proposal.id DESC
       LIMIT :limit OFFSET :offset
     `).all({
       ':role_id': roleId, ':status': status, ':limit': limit, ':offset': offset,
