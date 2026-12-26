@@ -151,6 +151,13 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(commonRoomSource.includes('"/role"'));
   assert.ok(commonRoomSource.includes('nextRole === "admin" ? "Make admin" : "Remove admin"'));
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner()"));
+  assert.ok(commonRoomSource.includes("renderRoomDetailsForm"));
+  assert.ok(commonRoomSource.includes('api("/rooms/" + encodeURIComponent(currentRoomId), {'));
+  assert.ok(commonRoomSource.includes('method: "PATCH"'));
+  assert.ok(commonRoomSource.includes("onRoomDetailsChanged(room)"));
+  assert.ok(client.includes("onRoomDetailsChanged: () => {"));
+  assert.ok(serverSource.includes("updateRoomDetails(match[1], body || {}, principal)"));
+  assert.ok(css.includes(".house-room-management-details{"));
   assert.ok(serverSource.includes("updateRoomMemberRole(match[1]"));
   assert.ok(serverSource.includes("getRoomManagement(match[1], principal)"));
   assert.ok(css.includes(".house-room-management{"));
