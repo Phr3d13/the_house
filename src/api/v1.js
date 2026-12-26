@@ -4078,7 +4078,7 @@ export class HouseAPI {
                 'Compare only the precedent entries House supplies with match_basis=same_source_and_subsystem. That is an exact taxonomy match, not proof of common root cause. Note relevant conditions and differences; do not generalize from an unrelated subsystem or treat a missing precedent as evidence.',
                 'After assessing the exact evidence, call house_steward action=record_retrospective with the exact role_id, decision_id, verification_id, matching outcome, a concise summary, a reusable lesson with its limitations, a bounded follow-up, and supporting_event_ids. Include the exact verification event ID and only source event IDs from the linked decision. House verifies the checkpoint and references independently.',
                 'A retrospective records institutional learning; it does not approve or execute a fix, expand the Steward charter, or authorize shell/database/filesystem/process actions. Do not call execute_follow_through in this slice. Distinguish a proven outcome from an inconclusive one, and preserve uncertainty honestly.',
-              ].join('\\n')
+              ].join('\n')
           : workItem.type === 'steward_issue_review'
             ? [
                 'HOUSE STEWARD INCIDENT REVIEW: House has queued a durable, bounded review of one or more House-level health/continuity issue transitions. This is not a patient review and contains no private resident records.',
