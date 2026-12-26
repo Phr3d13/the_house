@@ -47,7 +47,7 @@ async function fixture(t) {
 
 test('schema 1.70 creates durable delegation records and immutable history', async t => {
   const { storage } = await fixture(t);
-  assert.equal(SCHEMA_VERSION, '1.70.0');
+  assert.equal(SCHEMA_VERSION, '1.71.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.70.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);

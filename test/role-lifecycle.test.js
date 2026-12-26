@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.70.0');
+  assert.equal(SCHEMA_VERSION, '1.71.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -94,6 +94,18 @@ test('schema 1.62 stores immutable decision-linked Steward follow-through receip
   assert.match(migration.up, /Steward follow-through receipts are immutable/);
 });
 
+
+test('schema 1.71 stores immutable Steward retrospectives and durable issue taxonomy', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.71.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /ADD COLUMN issue_source TEXT/);
+  assert.match(migration.up, /ADD COLUMN issue_subsystem TEXT/);
+  assert.match(migration.up, /CREATE TABLE house_role_steward_retrospectives/);
+  assert.match(migration.up, /verification_id TEXT NOT NULL UNIQUE/);
+  assert.match(migration.up, /house_role_steward_retrospectives_no_update/);
+  assert.match(migration.up, /house_role_steward_retrospectives_no_delete/);
+});
 
 test('Steward Doctor consultations persist a bounded confidential packet and one independent response', async t => {
   const { server } = await startIsolatedServer(t);
@@ -324,8 +336,245 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
   );
 });
 
+
+test('Steward retrospectives require reviewed canonical verification and provide exact-taxonomy precedents to the Doctor', async t => {
+  const { server } = await startIsolatedServer(t);
+  const steward = createResident(server, 'Retrospective Steward');
+  const doctor = createResident(server, 'Retrospective Doctor');
+  const stewardRole = server.storage.createRole({
+    slug: 'house-steward',
+    name: 'House Steward',
+    charter: 'Owns evidence-based House operational review and institutional learning.',
+  });
+  const doctorRole = server.storage.createRole({
+    slug: 'house-doctor',
+    name: 'House Doctor',
+    charter: 'Provides separate confidential specialist assessment.',
+  });
+  server.storage.assignResidentToRole(stewardRole.id, steward.id, 'house-owner');
+  server.storage.assignResidentToRole(doctorRole.id, doctor.id, 'house-owner');
+  server.storage.setResidentCapabilityEnabled(steward.id, 'house_steward', true);
+  server.storage.setResidentCapabilityEnabled(doctor.id, 'house_doctor', true);
+
+  const event = (eventId, type, issueId, revision, status, observedStatus, title) => ({
+    schema_version: 1,
+    event_id: eventId,
+    type,
+    turn_id: issueId,
+    resident_id: 'house',
+    timestamp: new Date(Date.UTC(2026, 11, 26, revision)).toISOString(),
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    data: {
+      issue: {
+        issue_id: issueId,
+        source: 'host_health',
+        subsystem: 'storage',
+        revision,
+        title,
+        summary: `Bounded test evidence for ${issueId}.`,
+        status,
+        observed_status: observedStatus,
+        severity: 'warning',
+        owner_action_required: false,
+        owner_action: null,
+        first_seen_at: '2026-12-26T12:00:00.000Z',
+        last_seen_at: '2026-12-26T12:00:00.000Z',
+        last_updated_at: '2026-12-26T12:00:00.000Z',
+      },
+    },
+  });
+
+  const opened = event(
+    'steward-retrospective:storage-opened',
+    'house.issue.opened',
+    'health:storage',
+    1,
+    'active',
+    'degraded',
+    'Storage capacity constrained',
+  );
+  const openedCursor = server.storage.appendHouseRuntimeEvent(opened);
+  const reviewed = server.storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
+    reviewed_through_cursor: openedCursor,
+    reviewed_through_event_id: opened.event_id,
+    expected_revision: 0,
+    reviewed_event_ids: [opened.event_id],
+  });
+  const decision = server.storage.recordRoleStewardDecision(stewardRole.id, steward.id, {
+    issue_id: 'health:storage',
+    issue_revision: 1,
+    source_event_ids: [opened.event_id],
+    decision: 'continue_investigation',
+    rationale: 'The canonical storage assessment needs another bounded measurement.',
+    authority_basis: 'The Steward charter permits evidence review and bounded investigation.',
+    planned_action: 'Gather a later canonical measurement and verify the issue outcome.',
+    turn_id: 'retrospective-decision-turn',
+    call_id: 'retrospective-decision-call',
+  });
+  assert.equal(decision.issue_source, 'host_health');
+  assert.equal(decision.issue_subsystem, 'storage');
+  assert.equal(decision.issue_title, 'Storage capacity constrained');
+
+  const resolved = event(
+    'steward-retrospective:storage-resolved',
+    'house.issue.resolved',
+    'health:storage',
+    2,
+    'resolved',
+    'healthy',
+    'Storage capacity restored',
+  );
+  const resolvedCursor = server.storage.appendHouseRuntimeEvent(resolved);
+  const verificationRecords = server.storage.recordRoleStewardDecisionVerificationFromIssueEvent(resolved.event_id);
+  assert.equal(verificationRecords.length, 1);
+  const verification = verificationRecords[0];
+  assert.equal(verification.status, 'verified');
+  assert.deepEqual(
+    server.storage.listRoleStewardRetrospectiveCandidates(stewardRole.id).map(item => item.verification_id),
+    [],
+    'verification is not eligible until its canonical event is covered by the reviewed-through checkpoint',
+  );
+
+  const retrospectiveInput = {
+    decision_id: decision.id,
+    verification_id: verification.id,
+    outcome: 'verified',
+    summary: 'House recorded a healthy resolution after the evidence-linked decision.',
+    lesson: 'For storage pressure, retain the distinction between measured capacity recovery and proof that a particular cleanup caused it.',
+    follow_up: 'Keep checking capacity trends before considering any broader permanent remediation.',
+    supporting_event_ids: [opened.event_id, resolved.event_id],
+    turn_id: 'retrospective-record-turn',
+    call_id: 'retrospective-record-call',
+  };
+  assert.throws(
+    () => server.storage.recordRoleStewardRetrospective(stewardRole.id, steward.id, retrospectiveInput),
+    error => error.code === 'STEWARD_RETROSPECTIVE_REVIEW_REQUIRED',
+  );
+  const advanced = server.storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
+    reviewed_through_cursor: resolvedCursor,
+    reviewed_through_event_id: resolved.event_id,
+    expected_revision: reviewed.revision,
+    reviewed_event_ids: [resolved.event_id],
+  });
+  assert.equal(advanced.reviewed_through_cursor, resolvedCursor);
+
+  const retrospective = server.storage.recordRoleStewardRetrospective(
+    stewardRole.id, steward.id, retrospectiveInput,
+  );
+  assert.equal(retrospective.duplicate, false);
+  assert.equal(retrospective.outcome, 'verified');
+  assert.equal(retrospective.verification_id, verification.id);
+  assert.deepEqual(retrospective.supporting_event_ids, [opened.event_id, resolved.event_id]);
+  assert.deepEqual(
+    server.storage.listRoleStewardRetrospectiveCandidates(stewardRole.id),
+    [],
+    'a recorded retrospective removes that verification from the pending retrospective queue',
+  );
+  assert.equal(
+    server.storage.recordRoleStewardRetrospective(stewardRole.id, steward.id, retrospectiveInput).duplicate,
+    true,
+    'the same turn/call invocation is idempotent',
+  );
+  assert.throws(
+    () => server.storage.recordRoleStewardRetrospective(stewardRole.id, steward.id, {
+      ...retrospectiveInput,
+      turn_id: 'different-retrospective-turn',
+      call_id: 'different-retrospective-call',
+    }),
+    error => error.code === 'STEWARD_RETROSPECTIVE_EXISTS',
+    'one canonical verification cannot receive multiple immutable retrospectives',
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_retrospectives SET lesson = ? WHERE id = ?',
+    ).run('mutated lesson', retrospective.id),
+    /immutable/,
+  );
+  assert.throws(
+    () => server.storage.db.prepare(
+      'DELETE FROM house_role_steward_retrospectives WHERE id = ?',
+    ).run(retrospective.id),
+    /immutable/,
+  );
+
+  const precedent = server.storage.listRoleStewardDecisionPrecedents(stewardRole.id, {
+    source: 'host_health',
+    subsystem: 'storage',
+    excludeIssueId: 'health:storage-next',
+    limit: 3,
+  });
+  assert.equal(precedent.length, 1);
+  assert.equal(precedent[0].decision_id, decision.id);
+  assert.equal(precedent[0].match_basis, 'same_source_and_subsystem');
+  assert.equal(precedent[0].lesson, retrospective.lesson);
+  assert.deepEqual(
+    server.storage.listRoleStewardDecisionPrecedents(stewardRole.id, {
+      source: 'host_health', subsystem: 'database', excludeIssueId: 'health:storage-next',
+    }),
+    [],
+    'a different subsystem is not treated as precedent',
+  );
+
+  const nextOpened = event(
+    'steward-retrospective:storage-next-opened',
+    'house.issue.opened',
+    'health:storage-next',
+    1,
+    'active',
+    'degraded',
+    'Storage pressure recurred',
+  );
+  const nextCursor = server.storage.appendHouseRuntimeEvent(nextOpened);
+  const nextCheckpoint = server.storage.advanceRoleReviewCheckpoint(stewardRole.id, steward.id, {
+    reviewed_through_cursor: nextCursor,
+    reviewed_through_event_id: nextOpened.event_id,
+    expected_revision: advanced.revision,
+    reviewed_event_ids: [nextOpened.event_id],
+  });
+  assert.equal(nextCheckpoint.reviewed_through_cursor, nextCursor);
+  const nextDecision = server.storage.recordRoleStewardDecision(stewardRole.id, steward.id, {
+    issue_id: 'health:storage-next',
+    issue_revision: 1,
+    source_event_ids: [nextOpened.event_id],
+    decision: 'request_doctor_review',
+    rationale: 'The repeated storage issue warrants an independent challenge.',
+    authority_basis: 'The Steward charter permits scoped Doctor consultation.',
+    planned_action: 'Request a bounded Doctor assessment of the recurrence and prior lesson.',
+    turn_id: 'retrospective-next-decision-turn',
+    call_id: 'retrospective-next-decision-call',
+  });
+  assert.equal(nextDecision.issue_source, 'host_health');
+  const consultation = server.storage.recordRoleStewardDoctorConsultation(stewardRole.id, steward.id, {
+    decision_id: nextDecision.id,
+    doctor_role_id: doctorRole.id,
+    question: 'Does the new evidence support applying the prior storage lesson, or does it show a materially different condition?',
+    turn_id: 'retrospective-next-doctor-request-turn',
+    call_id: 'retrospective-next-doctor-request-call',
+  });
+  assert.equal(consultation.case_packet.precedents.length, 1);
+  assert.equal(consultation.case_packet.precedents[0].match_basis, 'same_source_and_subsystem');
+  assert.equal(consultation.case_packet.precedents[0].verification_event_id, resolved.event_id);
+  assert.equal(consultation.case_packet.precedents[0].lesson, retrospective.lesson);
+
+  const response = server.storage.recordRoleDoctorConsultationResponse(
+    doctorRole.id, doctor.id, {
+      consultation_id: consultation.id,
+      response_type: 'challenge',
+      assessment: 'The earlier lesson is relevant, but the new issue should be checked for a different cause before reapplication.',
+      recommendation: 'Compare the measurements first and retain a safe hold if the evidence diverges.',
+      confidence: 'medium',
+      evidence_event_ids: [resolved.event_id],
+      risk_notes: ['Same subsystem is not proof of the same root cause.'],
+      turn_id: 'retrospective-doctor-response-turn',
+      call_id: 'retrospective-doctor-response-call',
+    },
+  );
+  assert.deepEqual(response.evidence_event_ids, [resolved.event_id]);
+});
+
 test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
-  assert.equal(SCHEMA_VERSION, '1.70.0');
+  assert.equal(SCHEMA_VERSION, '1.71.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.63.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);

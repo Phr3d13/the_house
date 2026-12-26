@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { HouseAPI } from '../src/api/v1.js';
 import { AutonomyScheduler as BaseAutonomyScheduler } from '../src/agency/autonomy-scheduler.js';
-import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
+import { ResidentWorkStack, getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
 
 // Keep scheduler intervals from leaking when an assertion fails before a test's
 // explicit stop(). A leaked interval otherwise makes node --test appear hung.
@@ -4795,6 +4795,88 @@ test('followed conversation attention is queued only at awake autonomy opportuni
   assert.equal(stack.list('attention-resting').rest_kind, 'resident_choice');
 });
 
+
+test('canonical Steward verifications queue low-priority immutable retrospective work only after review', async () => {
+  const resident = { id: 'retrospective-steward', status: 'active' };
+  const role = {
+    id: 'role-retrospective-steward',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let capabilityEnabled = false;
+  let retrospectiveCandidateLookups = 0;
+  let autonomySettings = {
+    enabled: false,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const candidate = {
+    role_id: role.id,
+    decision_id: 'decision-storage-previous',
+    verification_id: 'verification-storage-previous',
+    outcome: 'verified',
+    issue_source: 'host_health',
+    issue_subsystem: 'storage',
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) =>
+      capability === 'house_steward' && capabilityEnabled,
+    listRoleStewardRetrospectiveCandidates: id => {
+      retrospectiveCandidateLookups += 1;
+      return id === role.id && capabilityEnabled ? [candidate] : [];
+    },
+    getResidentAutonomySettings: () => autonomySettings,
+    updateResidentAutonomySettings: (_id, value) => {
+      autonomySettings = value;
+      return autonomySettings;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { throw new Error('disabled autonomy must not dispatch retrospective work'); } },
+    workStack: stack,
+    setIntervalFn: () => null,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  // Let start() finish its queued startup reconciliation before the first
+  // assertion; otherwise the explicit tick can race the startup sweep.
+  await new Promise(resolve => setImmediate(resolve));
+  await scheduler.tick();
+  assert.equal(stack.list(resident.id).items.filter(item =>
+    item.type === 'steward_retrospective'
+  ).length, 0, 'the work item is not delivered without an explicit Steward grant');
+
+  capabilityEnabled = true;
+  await scheduler.tick();
+  assert.equal(retrospectiveCandidateLookups, 1,
+    'scheduler queries retrospective candidates only after the Steward capability is granted');
+  const items = stack.list(resident.id).items.filter(item =>
+    item.type === 'steward_retrospective'
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].status, 'pending');
+  assert.deepEqual(items[0].payload, {
+    role_id: role.id,
+    decision_id: candidate.decision_id,
+    verification_id: candidate.verification_id,
+  }, 'the work queue carries identifiers only, not issue history or lessons');
+  assert.equal(getWorkItemPolicy('steward_retrospective')?.priority, 76);
+  assert.equal(
+    getWorkItemPolicy('steward_retrospective')?.priority <
+      getWorkItemPolicy('steward_issue_decision')?.priority,
+    true,
+    'retrospectives rank below active incident decisions',
+  );
+  assert.equal(stack.list(resident.id).mode, 'asleep',
+    'retrospective work preserves resident-chosen rest');
+  await scheduler.stop();
+});
 
 test('House issue transitions queue one coalesced, role-bound Steward review item', async () => {
   const resident = { id: 'steward-resident', status: 'active' };
