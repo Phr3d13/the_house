@@ -1164,6 +1164,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     // -------------------------------- Library --------------------------------
 
     let libraryData = null;
+    const libraryPageSize = 50;
+    let libraryOffset = 0;
     let libraryStatus = null;
     let libraryStatusMessage = "";
     let libraryStatusState = "info";
@@ -1319,6 +1321,69 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         return metrics;
     }
 
+    async function loadLibraryCataloguePage(requestedOffset = 0) {
+        const safeOffset = Math.max(0, Math.floor(Number(requestedOffset) / libraryPageSize) * libraryPageSize);
+        let result = await api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset);
+        let offset = safeOffset;
+        const total = Math.max(0, Number(result?.summary?.total) || 0);
+        const items = Array.isArray(result?.items) ? result.items : [];
+        if (offset > 0 && (offset >= total || !items.length)) {
+            offset = total > 0
+                ? Math.floor((total - 1) / libraryPageSize) * libraryPageSize
+                : 0;
+            result = await api("/library?limit=" + libraryPageSize + "&offset=" + offset);
+        }
+        libraryOffset = offset;
+        libraryData = result;
+        return result;
+    }
+
+    function renderLibraryPagination(items) {
+        const total = Math.max(0, Number(libraryData?.summary?.total) || 0);
+        if (total <= libraryPageSize && libraryOffset === 0) return null;
+        const controls = node("div", "owner-admin-header-actions");
+        const first = total ? libraryOffset + 1 : 0;
+        const last = Math.min(libraryOffset + items.length, total);
+        controls.append(node("p", "owner-admin-muted",
+            "Showing " + first + "–" + last + " of " + total + " catalogue entries."));
+        const previous = button("Previous", "btn btn-secondary", () => {
+            void changeLibraryPage(libraryOffset - libraryPageSize);
+        });
+        previous.disabled = libraryLoading || libraryScanning || libraryOffset === 0;
+        const next = button("Next", "btn btn-secondary", () => {
+            void changeLibraryPage(libraryOffset + libraryPageSize);
+        });
+        next.disabled = libraryLoading || libraryScanning || libraryOffset + items.length >= total;
+        controls.append(previous, next);
+        return controls;
+    }
+
+    async function changeLibraryPage(requestedOffset) {
+        if (!isOwner() || libraryLoading || libraryScanning) return;
+        const previousOffset = libraryOffset;
+        const revision = ++libraryLoadRevision;
+        libraryLoading = true;
+        setLibraryStatus("Loading Library catalogue page…");
+        renderLibrary();
+        try {
+            await loadLibraryCataloguePage(requestedOffset);
+            if (revision !== libraryLoadRevision || !isOwner()) return;
+            renderLibrary();
+            const total = Math.max(0, Number(libraryData?.summary?.total) || 0);
+            const last = Math.min(libraryOffset + (libraryData?.items?.length || 0), total);
+            setLibraryStatus("Showing catalogue entries " + (total ? libraryOffset + 1 : 0) + "–" + last + ".");
+        } catch (error) {
+            if (revision !== libraryLoadRevision) return;
+            libraryOffset = previousOffset;
+            setLibraryStatus("Could not load that catalogue page: " + error.message, "error");
+        } finally {
+            if (revision === libraryLoadRevision) {
+                libraryLoading = false;
+                if (!libraryRoot.classList.contains("hidden")) renderLibrary();
+            }
+        }
+    }
+
     function renderLibrary() {
         libraryHost.replaceChildren();
         const page = node("div", "owner-admin-page");
@@ -1360,7 +1425,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 let scanError = null;
                 try {
                     const result = await api("/library/scan", { method: "POST", body: "{}" });
-                    libraryData = await api("/library?limit=50&offset=0");
+                    await loadLibraryCataloguePage(0);
                     renderLibrary();
                     setLibraryStatus("Scan complete. " + (result.summary?.visited_entries ?? 0) +
                         " entries visited; " + (result.summary?.epub ?? 0) + " EPUB, " +
@@ -1389,7 +1454,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                     method: "PUT",
                     body: JSON.stringify({ path: requestedPath }),
                 });
-                libraryData = await api("/library?limit=50&offset=0");
+                await loadLibraryCataloguePage(0);
                 renderLibrary();
                 setLibraryStatus("Library source folder saved. Run a scan to refresh its catalogue.");
             } catch (error) {
@@ -1459,7 +1524,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                                         method: "POST",
                                         body: "{}",
                                     });
-                                    libraryData = await api("/library?limit=50&offset=0");
+                                    await loadLibraryCataloguePage(0);
                                     renderLibrary();
                                     setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
                                 } catch (error) {
@@ -1478,12 +1543,9 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                     list.append(row);
                 }
                 catalog.append(list);
-                if (Number(libraryData.summary?.total || 0) > items.length) {
-                    catalog.append(node("p", "owner-admin-muted",
-                        "Showing the first " + items.length + " of " + libraryData.summary.total +
-                        " catalogue entries."));
-                }
             }
+            const pagination = renderLibraryPagination(items);
+            if (pagination) catalog.append(pagination);
             page.append(catalog);
 
             const scans = node("section", "owner-admin-section");
@@ -1517,9 +1579,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     async function loadLibrary() {
         if (!isOwner() || libraryLoading) return;
         const revision = ++libraryLoadRevision;
+        libraryOffset = 0;
         libraryLoading = true;
         try {
-            libraryData = await api("/library?limit=50&offset=0");
+            await loadLibraryCataloguePage(0);
             await loadReaderAccessResidents();
             if (revision !== libraryLoadRevision || !isOwner()) return;
             renderLibrary();
@@ -1539,6 +1602,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     function openLibrary() {
         if (!isOwner()) return;
+        libraryOffset = 0;
         libraryRoot.classList.remove("hidden");
         libraryHost.replaceChildren(emptyState("Loading House Library…",
             "House is retrieving the configured source and the latest catalogue inventory."));
