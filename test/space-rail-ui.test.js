@@ -146,7 +146,7 @@ test("House Space is a dedicated read-only reader for intentionally shared conte
   assert.ok(houseSpaceSource.includes('"/house-space/search?q="'));
   assert.ok(houseSpaceSource.includes('"/house-space/items/"'));
   assert.ok(houseSpaceSource.includes("textContent = item.content"));
-  assert.ok(houseSpaceSource.includes("private Personal Space material stays private"));
+  assert.ok(houseSpaceSource.includes("Private Personal Space material stays private"));
   assert.ok(houseSpaceSource.includes("function setRoute(route, shellVisible)"));
   assert.ok(!houseSpaceSource.includes("created_by_resident_id"));
   assert.ok(!houseSpaceSource.includes("git_commit"));
