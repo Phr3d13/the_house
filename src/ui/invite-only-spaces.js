@@ -43,6 +43,7 @@ export function mountInviteOnlySpaces({
   let actionInFlight = null;
   let invitationFeedback = "";
   let invitationFeedbackState = "";
+  let invitationLoadError = "";
 
   function isHumanParticipant() {
     return accessRole === "user" || (accessRole === "owner" && participantAvailable);
@@ -252,8 +253,9 @@ export function mountInviteOnlySpaces({
     const status = make("p", "house-room-invitations-status");
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    status.textContent = invitationFeedback;
+    status.textContent = invitationFeedback || invitationLoadError;
     if (invitationFeedbackState) status.dataset.state = invitationFeedbackState;
+    else if (invitationLoadError) status.dataset.state = "error";
     const list = make("div", "house-room-invitation-list");
     if (loading && !invitations.length) {
       list.append(make("p", "house-room-empty", "Loading invitations…"));
@@ -347,22 +349,17 @@ export function mountInviteOnlySpaces({
       if (current !== generation) return;
       rooms = Array.isArray(roomData) ? roomData.filter(room => room?.canonical_purpose !== "common") : [];
       invitations = Array.isArray(invitationData) ? invitationData : [];
+      invitationLoadError = "";
       renderRoomRail();
       renderInvitationCount();
     } catch (error) {
       if (current !== generation) return;
       rooms = [];
       invitations = [];
+      invitationLoadError = error.message || "Room invitations could not be loaded.";
       renderRoomRail();
       renderInvitationCount();
-      if (route === "invitations" && visible) {
-        renderInbox();
-        const status = mainContent?.querySelector(".house-room-invitations-status");
-        if (status) {
-          status.textContent = error.message || "Room invitations could not be loaded.";
-          status.dataset.state = "error";
-        }
-      }
+      if (route === "invitations" && visible) renderInbox();
     } finally {
       if (current === generation) {
         loading = false;
@@ -402,6 +399,7 @@ export function mountInviteOnlySpaces({
     if (enteringInbox) {
       invitationFeedback = "";
       invitationFeedbackState = "";
+      invitationLoadError = "";
     }
     route = nextRoute;
     visible = Boolean(shellVisible);
