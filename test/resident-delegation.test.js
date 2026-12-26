@@ -131,6 +131,7 @@ test('owner overview returns compact summaries and explicit inspection reveals t
     expected_deliverable: 'A detailed assessment with test evidence.',
     request_context: 'Only inspect the supplied scope and do not read private records.',
   }, provenance);
+  service.respond(recipient.id, request.id, 'accept', 'I will review the requested scope.');
   service.updateProgress(recipient.id, request.id, 'The review found one compatibility risk.');
   service.returnResult(recipient.id, request.id, {
     outcome: 'completed',
