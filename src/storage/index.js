@@ -7154,7 +7154,8 @@ export class DatabaseStorage {
       throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
     }
     if (role.current_assignment?.resident_id !== residentId ||
-        this.getResident(residentId)?.status !== 'active') {
+        this.getResident(residentId)?.status !== 'active' ||
+        this.isResidentCapabilityEnabled(residentId, 'house_steward') !== true) {
       throw Object.assign(new Error('Only the active Steward holder may create role learning records'), {
         code: 'STEWARD_HOLDER_REQUIRED',
       });
@@ -7348,10 +7349,21 @@ export class DatabaseStorage {
           !['house.issue.opened','house.issue.updated','house.issue.resolved'].includes(eventRow.event_type) ||
           !event || event.event_id !== verification.event_id ||
           event.type !== eventRow.event_type ||
+          event.scope !== 'owner' ||
+          event.resident_id !== 'house' ||
+          event.source?.kind !== 'house' ||
+          event.source?.component !== 'issue_manager' ||
           issue?.issue_id !== decision.issue_id ||
           Number(issue?.revision) !== Number(verification.issue_revision) ||
           Number(eventRow.cursor) !== Number(verification.event_cursor) ||
-          latestIssue?.event_id !== verification.event_id) {
+          Number(decision.review_checkpoint_cursor) >= Number(verification.event_cursor) ||
+          Number(verification.issue_revision) <= Number(decision.issue_revision) ||
+          latestIssue?.event_id !== verification.event_id ||
+          (verification.status === 'verified' &&
+            !(eventRow.event_type === 'house.issue.resolved' &&
+              issue?.status === 'resolved' && issue?.observed_status === 'healthy')) ||
+          (verification.status === 'inconclusive' &&
+            issue?.observed_status !== 'unknown' && issue?.last_observed_status !== 'unknown')) {
         throw Object.assign(new Error('The retrospective must cite the latest exact canonical verification event'), {
           code: 'STEWARD_RETROSPECTIVE_EVIDENCE_STALE',
         });
@@ -7423,15 +7435,15 @@ export class DatabaseStorage {
     const row = this.db.prepare(`
       SELECT p.*,
         (SELECT r.id FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_id,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_id,
         (SELECT r.reviewed_by FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_reviewed_by,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_reviewed_by,
         (SELECT r.decision FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS review_status,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS review_status,
         (SELECT r.note FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_note,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_note,
         (SELECT r.created_at FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_created_at
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_created_at
       FROM house_role_steward_improvement_proposals p
       WHERE p.role_id = :role_id AND p.retrospective_id = :retrospective_id
     `).get({ ':role_id': roleId, ':retrospective_id': retrospectiveId });
@@ -7556,15 +7568,15 @@ export class DatabaseStorage {
     const rows = this.db.prepare(`
       SELECT p.*,
         (SELECT r.id FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_id,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_id,
         (SELECT r.reviewed_by FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_reviewed_by,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_reviewed_by,
         (SELECT r.decision FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS review_status,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS review_status,
         (SELECT r.note FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_note,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_note,
         (SELECT r.created_at FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_created_at
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_created_at
       FROM house_role_steward_improvement_proposals p
       WHERE p.role_id = :role_id
       ORDER BY p.created_at DESC, p.id DESC LIMIT :limit
@@ -7577,15 +7589,15 @@ export class DatabaseStorage {
     const row = this.db.prepare(`
       SELECT p.*,
         (SELECT r.id FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_id,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_id,
         (SELECT r.reviewed_by FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_reviewed_by,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_reviewed_by,
         (SELECT r.decision FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS review_status,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS review_status,
         (SELECT r.note FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_note,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_note,
         (SELECT r.created_at FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_created_at
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_created_at
       FROM house_role_steward_improvement_proposals p WHERE p.id = :id
     `).get({ ':id': proposalId });
     return this.#mapRoleStewardImprovementProposal(row);
@@ -7599,7 +7611,7 @@ export class DatabaseStorage {
     }
     const reviewProjection = `(
       SELECT r.decision FROM house_role_steward_improvement_reviews r
-      WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+      WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1
     )`;
     const where = status === 'all' ? '' : status === 'proposed'
       ? `WHERE ${reviewProjection} IS NULL`
@@ -7607,14 +7619,14 @@ export class DatabaseStorage {
     const rows = this.db.prepare(`
       SELECT p.*,
         (SELECT r.id FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_id,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_id,
         (SELECT r.reviewed_by FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_reviewed_by,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_reviewed_by,
         ${reviewProjection} AS review_status,
         (SELECT r.note FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_note,
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_note,
         (SELECT r.created_at FROM house_role_steward_improvement_reviews r
-          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_review_created_at
+          WHERE r.proposal_id = p.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS latest_review_created_at
       FROM house_role_steward_improvement_proposals p
       ${where}
       ORDER BY p.created_at DESC, p.id DESC LIMIT :limit OFFSET :offset
@@ -7666,7 +7678,7 @@ export class DatabaseStorage {
       const prior = this.db.prepare(`
         SELECT * FROM house_role_steward_improvement_reviews
         WHERE proposal_id = :proposal_id
-        ORDER BY created_at DESC, id DESC LIMIT 1
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
       `).get({ ':proposal_id': proposalId });
       if (prior && prior.reviewed_by === reviewerId &&
           prior.decision === decision && prior.note === cleanNote) {
