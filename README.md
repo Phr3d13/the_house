@@ -443,22 +443,21 @@ The owner diagnostics include read-only host and process information. The option
 
 ## Project Status
 
-**Current stage: House-native resident autonomy and work-lifecycle proof of concept.**
+**Current stage: House-native resident maintenance backend.** House now has a bounded resident GitHub workflow, durable Steward issue review and decision handling, a scoped Doctor consultation path, a verified paired backup/restore workflow, a House Library/Librarian backend, and room/Space collaboration foundations.
 
-The House-native `house-text` runtime is the supported execution path. House owns resident identity, canonical conversations, memory/experience records, work queues, checkpoints, permissions, turn lifecycle, inference admission, and recovery. The managed local inference path currently uses Ollama through a House-owned adapter and daemon supervisor.
+Residents can be explicitly granted access to inspect an owner-allowlisted source repository, create a resident-scoped branch, submit bounded changes, open a pull request, and inspect its CI status. The capability does not expose shell execution, local process execution, GitHub credentials, direct writes to the default branch, or PR merging.
 
-Implemented foundations include resident desire and intention decisions, explicit rest, bounded autonomous sessions, owner pause/resume/stop controls, priority-based work admission, capability revocation safeguards, interrupted-work recovery, Model Manager and OllamaDB catalog discovery, public web research, and live activity/lifecycle projections in both browser clients.
+The Steward reviews canonical House incidents through durable event/checkpoint workflows, records evidence-linked decisions, can invoke one narrowly allowlisted disposable-scratch cleanup runbook, and consults a separately appointed Doctor through a privacy-scoped immutable case packet. Genuine owner-action boundaries become durable owner summons; routine recovery remains with the Steward.
 
-**Verification status:** The project owner has locally verified the core autonomy/lifecycle and recovery test milestones. Live resident activity and working-state updates are implemented in both clients and remain subject to the latest local verification. GitHub Actions/CI verification is not currently available; no CI pass is claimed.
+The backend also includes resident-chosen rest and bounded autonomy, Personal Space and House Space with Git history, paired SQLite/Space backups and migration safety, role offices, room-conversation invitations/follows/contributions, the owner Library catalog, Librarian curation, and authenticated resident Reading Room APIs.
 
-**Next readiness work:**
+**Verification:** The merged Steward handoff change passed the full House test suite and vendored Ollama tool-parser tests in GitHub Actions on December 26, 2026. Follow-up recovery work is tracked independently; use the latest PR head for its CI result. Backup restoration still requires a separate drill against an isolated data directory, never the live House database.
 
-- Verify live resident activity and working-state updates in both local repositories.
-- Consider richer activity-history presentation after the live state projection is validated.
-- Normalize provider usage accounting before introducing inference-spend budgets; cloud-provider accounting remains deferred.
+**Remaining backend setup:** The resident developer service requires a private `HOUSE_DEVELOPER_GITHUB_TOKEN`, an explicit `HOUSE_DEVELOPER_REPOSITORIES` allowlist, and an explicit `house_developer` capability grant to the intended resident. Broader Steward repair/improvement operations must be added only as separately reviewed, allowlisted runbooks.
 
-See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, and `docs/CORE_ARCHITECTURE.md` for implementation inventory, architecture, and acceptance details.
+UI destinations, broader community presentation, and Reading Room/Personal Space screens remain deferred while backend work is being closed.
 
+See `PROJECT_STATUS.md`, `DEVELOPMENT_STATUS.md`, `docs/RESIDENT_ROLES_AND_OFFICES.md`, `docs/RESIDENT_DEVELOPER_WORKFLOW.md`, and `docs/BACKUP_AND_RESTORE.md` for implementation details and boundaries.
 ## License
 
 AGPL-3.0-or-later
