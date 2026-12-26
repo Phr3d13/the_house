@@ -465,9 +465,22 @@ export function mountCommonRoomWorkspace({
       loadGeneration += 1;
       messageGeneration += 1;
       stopPolling();
+      // Do not leave previously authorized conversation text mounted behind
+      // another destination or the Legacy application. Re-fetch on re-entry.
+      room = null;
+      members = [];
+      conversations = [];
+      activeConversationId = null;
+      conversationList?.replaceChildren();
+      mainContent?.replaceChildren();
+      peopleList?.replaceChildren();
+      if (contextEmpty) {
+        contextEmpty.hidden = false;
+        contextEmpty.textContent = "Open the Common Room to load its conversations.";
+      }
       return;
     }
-    if (!room) void loadRoom();
+    void loadRoom();
     startPolling();
   }
 

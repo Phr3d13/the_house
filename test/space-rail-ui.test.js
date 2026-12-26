@@ -72,6 +72,8 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(commonRoomSource.includes('/rooms?type=commons'));
   assert.ok(commonRoomSource.includes('/conversations/'));
   assert.ok(commonRoomSource.includes('houseRoomMessages'));
+  assert.ok(commonRoomSource.includes("Do not leave previously authorized conversation text mounted"));
+  assert.ok(commonRoomSource.includes("void loadRoom()"));
   assert.ok(html.includes('id="houseSpaceContextToggle"'));
   assert.ok(mountSource.includes('root.classList.toggle("is-context-open", open)'));
   assert.ok(html.includes('id="houseSpaceAdminButton"'));
