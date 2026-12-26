@@ -4848,9 +4848,12 @@ export class HouseServer {
         }
       }
 
-      // Owner-controlled resident capability grants and revocations. This
-      // route is protected by the existing owner-authenticated /api boundary.
+      // Owner-controlled resident capability grants and revocations.
       {
+        const isCapabilityRoute = /^residents\/[^/]+\/capabilities(?:\/[a-z_]+)?$/.test(path);
+        if (isCapabilityRoute && principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required to inspect or change resident capabilities' } };
+        }
         let match = path.match(/^residents\/([^/]+)\/capabilities$/);
         if (match && method === 'GET') return { statusCode: 200, body: this.api.listResidentCapabilities(match[1]) };
         match = path.match(/^residents\/([^/]+)\/capabilities\/([a-z_]+)$/);
