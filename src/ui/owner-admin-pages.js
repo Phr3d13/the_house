@@ -1154,7 +1154,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         const section = node("section", "owner-admin-section");
         section.append(node("h3", "", "Reading Room access"));
         section.append(node("p", "owner-admin-muted",
-            "Grant residents permission to browse the Library and read TXT or EPUB books. MOBI files may appear in the catalogue, but MOBI content is not supported by the Reading Room. This is an owner-controlled access grant, independent of role appointments and the Librarian capability. Revoking access does not erase private reading progress or bookmarks."));
+            "Enable each resident's side of Reading Room permission to browse the Library and read TXT or EPUB books. A House user must also have that resident explicitly granted under People & Memory → Manage Users; this setting alone does not grant the human account access. MOBI files may appear in the catalogue, but MOBI content is not supported by the Reading Room. This permission is independent of role appointments and the Librarian catalogue-curation capability. Revoking it does not erase private reading progress or bookmarks."));
         if (readerAccessLoading && !Array.isArray(readerResidents)) {
             section.append(emptyState("Loading resident access…", "House is retrieving each resident’s Reading Room grant."));
             return section;
@@ -1183,8 +1183,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 node("span", "owner-admin-muted", resident.status === "active" ? "Active resident" : titleCase(resident.status || "unknown"))
             );
             const controls = node("div", "owner-admin-header-actions");
-            controls.append(badge(granted ? "Access granted" : "No access", granted ? "good" : "muted"));
-            controls.append(button(granted ? "Revoke access" : "Grant access", "btn btn-secondary", async event => {
+            controls.append(badge(granted ? "Reader capability enabled" : "Reader capability off", granted ? "good" : "muted"));
+            controls.append(button(granted ? "Disable Reading Room" : "Enable Reading Room", "btn btn-secondary", async event => {
                 if (granted && !window.confirm("Revoke Reading Room access for " + (resident.name || "this resident") + "? Their private progress and bookmarks will remain stored.")) return;
                 const actionButton = event.currentTarget;
                 actionButton.disabled = true;
@@ -1205,7 +1205,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                     renderLibrary();
                 }
             }, {
-                "aria-label": (granted ? "Revoke" : "Grant") + " Reading Room access for " + (resident.name || "resident"),
+                "aria-label": (granted ? "Disable" : "Enable") + " Reading Room capability for " + (resident.name || "resident"),
             }));
             const toggle = controls.lastElementChild;
             toggle.disabled = readerAccessBusy.has(resident.id) || readerAccessLoading;
