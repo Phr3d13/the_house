@@ -51,7 +51,7 @@ import { ownerApiAuthentication } from './security/owner-api-key.js';
 import { OwnerSessionStore } from './security/owner-session-store.js';
 import { UserSessionStore } from './security/user-session-store.js';
 import { createUserApiKey } from './security/user-api-key.js';
-import { createOwnerPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
+import { createOwnerPrincipal, createOwnerParticipantPrincipal, createUserPrincipal, authorize } from './security/authorization.js';
 import { isAllowedRequestOrigin } from './security/request-origin.js';
 import { LoginRateLimiter } from './security/login-rate-limiter.js';
 import { ModelSpaceRegistry } from './model-space/registry.js';
@@ -1224,7 +1224,7 @@ export class HouseServer {
               `house_user_session=; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=0`,
             ]
           });
-          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
+          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner', participant: { kind: 'human', available: Boolean(this.storage.getHouseUser('house-owner')?.is_owner_participant) } } }));
           return;
         }
 
@@ -1306,7 +1306,17 @@ export class HouseServer {
           const ownerToken = this.#ownerSessionFromRequest(req);
           if (this.ownerSessions.isValid(ownerToken)) {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
+            res.end(JSON.stringify({
+              success: true,
+              data: {
+                authenticated: true,
+                role: 'owner',
+                participant: {
+                  kind: 'human',
+                  available: Boolean(this.storage.getHouseUser('house-owner')?.is_owner_participant),
+                },
+              },
+            }));
             return;
           }
           const userToken = this.#userSessionFromRequest(req);
@@ -1469,6 +1479,17 @@ export class HouseServer {
             }
           }
           req.housePrincipal = principal;
+          // The same owner session has a separately derived human persona for
+          // Social participation. Administrative authority remains on
+          // housePrincipal and is never copied into this participant identity.
+          const linkedOwnerParticipant = principal.kind === 'owner'
+            ? this.storage.getHouseUser('house-owner')
+            : null;
+          req.houseParticipantPrincipal = principal.kind === 'owner'
+            ? linkedOwnerParticipant?.is_owner_participant === true
+              ? createOwnerParticipantPrincipal()
+              : null
+            : principal.kind === 'user' ? principal : null;
         }
 
         // Parse request
@@ -1493,8 +1514,8 @@ export class HouseServer {
         }
 
         // Authenticated, role-scoped stream of normalized House runtime events.
-        // Human users receive only safe turn events for conversations in which
-        // they are currently accepted members and still hold every resident grant.
+        // Owner sessions retain admin events and gain only Social notifications
+        // and room-turn events addressed to their linked human participant.
         if (pathname === '/api/v1/events' && method === 'GET') {
           const principal = req.housePrincipal || null;
           const userVisibleEventTypes = new Set([
@@ -1525,9 +1546,27 @@ export class HouseServer {
             'social.direct_message.delivery_status_changed',
           ]);
           const filterEvent = principal?.kind === 'owner'
-            ? event => event.scope !== 'social' &&
-              (typeof event.conversation_id !== 'string' ||
-                canAccessConversationForPrincipal(this.storage, principal, event.conversation_id))
+            ? event => {
+              const participantUserId = req.houseParticipantPrincipal?.subjectId || null;
+              if (event.type === 'house.replay.reset') return true;
+              if (event.scope === 'social') {
+                if (!userVisibleSocialEventTypes.has(event.type)) return false;
+                const actor = event.data?.actor;
+                const target = event.data?.target;
+                const involved =
+                  (actor?.kind === 'user' && actor.id === participantUserId) ||
+                  (target?.kind === 'user' && target.id === participantUserId);
+                if (!participantUserId || !involved) return false;
+                if (typeof event.conversation_id === 'string' &&
+                    !this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id)) return false;
+                if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: participantUserId }, event)) return false;
+                return true;
+              }
+              if (typeof event.conversation_id !== 'string') return true;
+              return canAccessConversationForPrincipal(this.storage, principal, event.conversation_id) ||
+                Boolean(participantUserId &&
+                  this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id));
+            }
             : principal?.kind === 'user'
               ? event => {
                 if (this.storage.getHouseUser(principal.subjectId)?.status !== 'active') return false;
@@ -1810,8 +1849,16 @@ export class HouseServer {
           bodyRead = true;
         }
 
-        // Route request
-        const response = await this.#routeRequest(method, pathname, query, body, req.headers, req.housePrincipal || null);
+        // Keep administrator operations on the owner principal. Only normal
+        // Social participant endpoints deliberately use the linked human
+        // persona; the owner oversight inspector and audit are excluded.
+        const participantPath = pathname.replace(/^\/api\/v1\//, '');
+        const useOwnerParticipant = req.housePrincipal?.kind === 'owner' &&
+          /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
+        const routePrincipal = useOwnerParticipant
+          ? req.houseParticipantPrincipal
+          : req.housePrincipal || null;
+        const response = await this.#routeRequest(method, pathname, query, body, req.headers, routePrincipal);
 
         if (isModelSpaceEnrollmentRequest) {
           if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -3986,10 +4033,15 @@ export class HouseServer {
         return { statusCode: result.success ? 200 : 400, body: result };
       }
       if (path.startsWith('social/')) {
-        if (principal?.kind !== 'user') {
-          return { statusCode: 403, body: { success: false, error: 'House Social actions require an authenticated human or trusted resident capability' } };
+        if (!['user', 'owner-participant'].includes(principal?.kind)) {
+          return { statusCode: 403, body: { success: false, error: 'House Social actions require an authenticated human participant or trusted resident capability' } };
         }
-        const actor = { kind: 'user', id: principal.subjectId };
+        // The participant identity is selected only from a validated owner
+        // session by the server; request data can never choose the actor.
+        const actor = {
+          kind: 'user',
+          id: principal.kind === 'owner-participant' ? 'house-owner' : principal.subjectId,
+        };
         const finish = (result, successStatus = 200) => ({
           statusCode: result.success ? successStatus : 400,
           body: result,

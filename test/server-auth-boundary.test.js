@@ -240,6 +240,11 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
     body: JSON.stringify({ api_key: TEST_OWNER_API_KEY }),
   });
   assert.equal(login.status, 200);
+  const loginData = (await login.clone().json()).data;
+  assert.equal(loginData.authenticated, true);
+  assert.equal(loginData.role, 'owner');
+  assert.deepEqual(loginData.participant, { kind: 'human', available: true },
+    'the same login immediately reports the linked participant capability');
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie);
   const cookieHeader = { Cookie: cookie };
@@ -1916,7 +1921,7 @@ test('authenticated humans can discover, connect, accept message requests, and e
 });
 
 
-test('Social notification APIs are restricted to the owning human user and keep bodies private', async t => {
+test('Social notification APIs are scoped to the linked human identity and keep bodies private', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const sender = server.storage.createHouseUser({
     id: 'notification-http-sender', login_name: 'notification-http-sender', display_name: 'HTTP Sender',
@@ -1943,7 +1948,10 @@ test('Social notification APIs are restricted to the owning human user and keep 
   const ownerAccess = await fetch(`${baseUrl}/api/v1/social/notifications`, {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
-  assert.equal(ownerAccess.status, 403, 'owner Social oversight does not expose human notification inboxes');
+  assert.equal(ownerAccess.status, 200);
+  const ownerPage = (await ownerAccess.json()).data;
+  assert.equal(ownerPage.total, 0,
+    'the owner-linked participant cannot read another human account\'s notification history');
 
   const recipientResponse = await fetch(`${baseUrl}/api/v1/social/notifications`, {
     headers: { 'X-API-Key': recipientKey.key },
@@ -2199,4 +2207,195 @@ test('human users can update only their own time-zone preference through users/m
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
   assert.notEqual(ownerCannotReadUserProfile.status, 200);
+});
+
+test('one owner login exposes a linked human Social participant without changing owner administration', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const recipient = server.storage.createHouseUser({
+    id: 'owner-participant-social-recipient',
+    login_name: 'owner-participant-social-recipient',
+    display_name: 'Social Recipient',
+  });
+  const recipientCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: recipient.id,
+    key_hash: recipientCredential.key_hash,
+    key_prefix: recipientCredential.key_prefix,
+    label: 'Owner participant Social test',
+  });
+  server.api.socialService.updateContactPreferences(
+    { kind: 'user', id: recipient.id },
+    { request_policy: 'open' },
+  );
+
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+    body: JSON.stringify({ api_key: TEST_OWNER_API_KEY }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  const ownerHeaders = { Cookie: cookie };
+  const session = await fetch(`${baseUrl}/api/auth/session`, { headers: ownerHeaders });
+  const sessionData = (await session.json()).data;
+  assert.equal(sessionData.authenticated, true);
+  assert.equal(sessionData.role, 'owner');
+  assert.equal(sessionData.user_id, undefined,
+    'owner participation must not create or require a separate human user login');
+  assert.deepEqual(sessionData.participant, { kind: 'human', available: true });
+
+  const privateProfile = await fetch(`${baseUrl}/api/v1/social/profile`, {
+    headers: ownerHeaders,
+  });
+  assert.equal(privateProfile.status, 200);
+  const privateProfileData = (await privateProfile.json()).data;
+  assert.equal(privateProfileData.visibility, 'private');
+  assert.equal(privateProfileData.discoverable, false);
+
+  const updatedProfile = await fetch(`${baseUrl}/api/v1/social/profile`, {
+    method: 'PATCH',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json', Origin: baseUrl },
+    body: JSON.stringify({
+      handle: 'house_owner',
+      bio: 'The human participant profile linked to the House owner.',
+      visibility: 'private',
+      discoverable: false,
+    }),
+  });
+  assert.equal(updatedProfile.status, 200, await updatedProfile.clone().text());
+
+  const sentRequest = await fetch(`${baseUrl}/api/v1/social/requests`, {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json', Origin: baseUrl },
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: recipient.id,
+      message: 'Hello from the owner-linked human persona.',
+      actor_kind: 'user',
+      actor_id: recipient.id,
+    }),
+  });
+  assert.equal(sentRequest.status, 201, await sentRequest.clone().text());
+  const sentData = (await sentRequest.json()).data;
+  assert.equal(sentData.created, true);
+  const requestRow = server.storage.db.prepare(
+    'SELECT requester_kind, requester_id, recipient_kind, recipient_id FROM house_social_contact_requests WHERE id = ?',
+  ).get(sentData.request.id);
+  assert.deepEqual({ ...requestRow }, {
+    requester_kind: 'user',
+    requester_id: 'house-owner',
+    recipient_kind: 'user',
+    recipient_id: recipient.id,
+  }, 'participant actor identity comes from the validated owner session, not request fields');
+
+  const accepted = await fetch(`${baseUrl}/api/v1/social/requests/${sentData.request.id}/accept`, {
+    method: 'POST',
+    headers: { 'X-API-Key': recipientCredential.key, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(accepted.status, 200);
+  const ownerContacts = await fetch(`${baseUrl}/api/v1/social/contacts`, { headers: ownerHeaders });
+  assert.equal(ownerContacts.status, 200);
+  const contactsData = (await ownerContacts.json()).data;
+  assert.ok(contactsData.some(contact =>
+    contact.actor_kind === 'user' && contact.actor_id === recipient.id),
+  'the linked owner persona can use the normal accepted-contact API');
+
+  // Owner-only transcript inspection and Social audit remain on the
+  // administrator principal, are read-only, and do not imply room membership.
+  const ownerInspector = await fetch(`${baseUrl}/api/v1/social/owner/resident-direct`, {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerInspector.status, 200);
+  const ownerInspectorMutation = await fetch(`${baseUrl}/api/v1/social/owner/resident-direct`, {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json', Origin: baseUrl },
+    body: '{}',
+  });
+  assert.equal(ownerInspectorMutation.status, 405);
+  const ownerAudit = await fetch(`${baseUrl}/api/v1/social/audit`, { headers: ownerHeaders });
+  assert.equal(ownerAudit.status, 200);
+  const ownerAdmin = await fetch(`${baseUrl}/api/v1/residents`, { headers: ownerHeaders });
+  assert.equal(ownerAdmin.status, 200);
+});
+
+
+test('owner Social notifications and event stream include only the linked human participant', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const makeUser = (id, displayName) => {
+    const user = server.storage.createHouseUser({ id, login_name: id, display_name: displayName });
+    const credential = createUserApiKey();
+    server.storage.createHouseUserApiKey({
+      user_id: user.id,
+      key_hash: credential.key_hash,
+      key_prefix: credential.key_prefix,
+      label: 'Owner participant notification isolation',
+    });
+    return { user, key: credential.key };
+  };
+  const sender = makeUser('owner-social-event-sender', 'Sender');
+  const unrelatedSender = makeUser('owner-social-event-unrelated-sender', 'Unrelated Sender');
+  const unrelatedRecipient = makeUser('owner-social-event-unrelated-recipient', 'Unrelated Recipient');
+
+  server.api.socialService.updateMessagePreferences(
+    { kind: 'user', id: 'house-owner' },
+    { message_request_policy: 'open' },
+  );
+  server.api.socialService.updateMessagePreferences(
+    { kind: 'user', id: unrelatedRecipient.user.id },
+    { message_request_policy: 'open' },
+  );
+
+  const openStream = async key => {
+    const response = await fetch(baseUrl + '/api/v1/events', {
+      headers: { 'X-API-Key': key },
+    });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const initial = await reader.read();
+    assert.equal(initial.done, false, 'SSE stream should send its initial comment frame');
+    return { reader, output: new TextDecoder().decode(initial.value) };
+  };
+  const ownerStream = await openStream(TEST_OWNER_API_KEY);
+
+  const ownerRequest = server.api.socialService.sendMessageRequest(
+    { kind: 'user', id: sender.user.id },
+    { kind: 'user', id: 'house-owner' },
+    'PRIVATE_OWNER_NOTIFICATION_BODY',
+  );
+  const unrelatedRequest = server.api.socialService.sendMessageRequest(
+    { kind: 'user', id: unrelatedSender.user.id },
+    { kind: 'user', id: unrelatedRecipient.user.id },
+    'PRIVATE_UNRELATED_NOTIFICATION_BODY',
+  );
+  assert.equal(ownerRequest.created, true);
+  assert.equal(unrelatedRequest.created, true);
+  await new Promise(resolve => setImmediate(resolve));
+
+  let output = ownerStream.output;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const result = await Promise.race([
+      ownerStream.reader.read(),
+      new Promise(resolve => setTimeout(() => resolve({ timeout: true }), 1500)),
+    ]);
+    if (result.timeout || result.done) break;
+    output += new TextDecoder().decode(result.value);
+    if (output.includes(ownerRequest.request.id)) break;
+  }
+  await ownerStream.reader.cancel().catch(() => {});
+  assert.match(output, /event: social\.message_request\.created/);
+  assert.match(output, new RegExp(ownerRequest.request.id));
+  assert.doesNotMatch(output, new RegExp(unrelatedRequest.request.id));
+  assert.doesNotMatch(output, /PRIVATE_OWNER_NOTIFICATION_BODY|PRIVATE_UNRELATED_NOTIFICATION_BODY/);
+
+  const ownerNotifications = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerNotifications.status, 200);
+  const ownerPage = (await ownerNotifications.json()).data;
+  assert.equal(ownerPage.total, 1);
+  assert.equal(ownerPage.notifications[0].actor.id, sender.user.id);
+  assert.doesNotMatch(JSON.stringify(ownerPage), /PRIVATE_OWNER_NOTIFICATION_BODY/);
+  assert.doesNotMatch(JSON.stringify(ownerPage), /PRIVATE_UNRELATED_NOTIFICATION_BODY/);
 });
