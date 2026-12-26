@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { ResidentDelegationService } from '../src/collaboration/resident-delegation-service.js';
+import { ToolExecutor } from '../src/tool/executor.js';
+import { createResidentPrincipal } from '../src/security/authorization.js';
+import { ResidentWorkStack } from '../src/agency/resident-work-stack.js';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS } from '../src/storage/schema.js';
 
 async function fixture(t) {
@@ -152,4 +155,35 @@ test('only the requester can cancel and terminal delegation states cannot be reo
   const cancelled = service.cancel(requester.id, request.id, 'The design changed.');
   assert.equal(cancelled.status, 'cancelled');
   assert.throws(() => service.respond(recipient.id, request.id, 'accept'), /no longer awaiting/i);
+});
+
+
+test('resident collaboration capability queues an identifier-only private work item', async t => {
+  const { storage, requester, recipient, provenance } = await fixture(t);
+  const stack = new ResidentWorkStack({ storage });
+  const executor = new ToolExecutor({ storage, workStack: stack });
+  const result = await executor.executeResidentCapability(
+    requester.id,
+    'house_resident_collaboration',
+    {
+      action: 'create_request',
+      recipient_resident_id: recipient.id,
+      objective: 'Review one bounded design proposal.',
+      expected_deliverable: 'A concise risk assessment and recommended tests.',
+      request_context: 'Only assess the supplied proposal. Do not inspect unrelated private records.',
+    },
+    createResidentPrincipal(requester.id),
+    null,
+    provenance,
+  );
+  assert.equal(result.success, true, result.error);
+  assert.equal(result.data.status, 'requested');
+  const queued = stack.list(recipient.id).items.find(item =>
+    item.type === 'resident_delegation' &&
+    item.payload?.delegation_id === result.data.id,
+  );
+  assert.ok(queued);
+  assert.deepEqual(Object.keys(queued.payload).sort(), ['delegation_id', 'phase', 'version']);
+  assert.equal(JSON.stringify(queued).includes('Only assess the supplied proposal'), false);
+  assert.equal(JSON.stringify(queued).includes('risk assessment'), false);
 });
