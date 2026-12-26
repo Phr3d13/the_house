@@ -202,7 +202,7 @@ test('resident collaboration capability queues an identifier-only private work i
   assert.ok(requestRecord.events.some(event =>
     event.event_type === 'work_item_queued' &&
     event.details.work_item_id === queued.id &&
-    event.actor_resident_id === recipient.id
+    event.actor_resident_id === requester.id
   ));
 
   const recipientConversation = storage.createConversation({
