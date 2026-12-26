@@ -158,7 +158,7 @@ test('pending House migrations require a verified paired database and Spaces bac
 
   // Model an installation one migration behind without changing earlier
   // schema/data. The next initialize must snapshot this exact pre-migration
-  // state and all Spaces files before adding the Steward retrospective tables.
+  // state and all Spaces files before adding the Steward improvement proposal and owner-review tables.
   const stewardImprovementMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.72.0');
   first.getDatabase().exec(stewardImprovementMigration.down);
   first.getDatabase().exec(
