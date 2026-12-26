@@ -202,6 +202,60 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.equal((await fetch(managementUrl, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } })).status, 403,
     'the House owner does not gain private-room management access');
 
+  const ownerEdit = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(alice),
+    body: JSON.stringify({ name: 'Updated team space', description: 'A focused work area.' }),
+  });
+  assert.equal(ownerEdit.status, 200);
+  const ownerEditedRoom = (await ownerEdit.json()).data;
+  assert.equal(ownerEditedRoom.name, 'Updated team space');
+  assert.equal(ownerEditedRoom.description, 'A focused work area.');
+  assert.equal(ownerEditedRoom.owner_id, alice.user.id);
+  assert.equal(ownerEditedRoom.owner_kind, 'user');
+  assert.equal(ownerEditedRoom.type, 'private');
+
+  const adminEdit = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(bob),
+    body: JSON.stringify({ description: 'Updated by a delegated space administrator.' }),
+  });
+  assert.equal(adminEdit.status, 200);
+  const adminEditedRoom = (await adminEdit.json()).data;
+  assert.equal(adminEditedRoom.name, 'Updated team space');
+  assert.equal(adminEditedRoom.description, 'Updated by a delegated space administrator.');
+
+  const ordinaryMemberEdit = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(carol),
+    body: JSON.stringify({ name: 'Unauthorized rename' }),
+  });
+  assert.equal(ordinaryMemberEdit.status, 403, 'ordinary members cannot edit room metadata');
+  const outsiderEdit = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(erin),
+    body: JSON.stringify({ name: 'Unauthorized rename' }),
+  });
+  assert.equal(outsiderEdit.status, 403, 'non-members cannot edit room metadata');
+  const houseOwnerEdit = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+    body: JSON.stringify({ name: 'Owner override' }),
+  });
+  assert.equal(houseOwnerEdit.status, 403, 'House owner cannot edit private room metadata');
+
+  const invalidName = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(alice), body: JSON.stringify({ name: ' ' }),
+  });
+  assert.equal(invalidName.status, 400);
+  const forbiddenRoomTypeChange = await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    method: 'PATCH', headers: headers(alice), body: JSON.stringify({ type: 'shared' }),
+  });
+  assert.equal(forbiddenRoomTypeChange.status, 400, 'metadata editing cannot change room type or ownership');
+  assert.equal((await fetch(baseUrl + '/api/v1/rooms/' + room.id, { headers: headers(alice) })).status, 200);
+  const persistedRoom = (await (await fetch(baseUrl + '/api/v1/rooms/' + room.id, {
+    headers: headers(alice),
+  })).json()).data;
+  assert.equal(persistedRoom.name, 'Updated team space');
+  assert.equal(persistedRoom.description, 'Updated by a delegated space administrator.');
+  assert.equal(persistedRoom.owner_id, alice.user.id);
+  assert.equal(persistedRoom.type, 'private');
+
   const erinInvite = await invite(baseUrl, headers(bob), room.id, erin.user.id);
   assert.equal(erinInvite.status, 201);
   const erinInvitation = (await erinInvite.json()).data;
