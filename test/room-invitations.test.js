@@ -269,6 +269,88 @@ test('room management snapshots and lifecycle actions are limited to the account
     event.details.previous_role === 'member' && event.details.role === 'admin'));
 });
 
+test('room owners and administrators can edit only name and description, with a room journal entry', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-details-alice');
+  const bob = createUser(server, 'room-details-bob');
+  const carol = createUser(server, 'room-details-carol');
+  const headers = user => ({ 'X-API-Key': user.key, 'Content-Type': 'application/json' });
+  const room = await createUserRoom(baseUrl, headers(alice), 'Original space');
+
+  const bobInvite = await invite(baseUrl, headers(alice), room.id, bob.user.id);
+  const bobInvitation = (await bobInvite.json()).data;
+  assert.equal(bobInvite.status, 201);
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + bobInvitation.id + '/accept', {
+    method: 'POST', headers: headers(bob),
+  })).status, 200);
+  const carolInvite = await invite(baseUrl, headers(alice), room.id, carol.user.id);
+  const carolInvitation = (await carolInvite.json()).data;
+  assert.equal(carolInvite.status, 201);
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + carolInvitation.id + '/accept', {
+    method: 'POST', headers: headers(carol),
+  })).status, 200);
+
+  const promoteBob = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + bob.user.id + '/role', {
+      method: 'PATCH', headers: headers(alice), body: JSON.stringify({ role: 'admin' }),
+    });
+  assert.equal(promoteBob.status, 200);
+  const managementUrl = baseUrl + '/api/v1/rooms/' + room.id + '/management';
+
+  const ownerUpdate = await fetch(managementUrl, {
+    method: 'PATCH', headers: headers(alice),
+    body: JSON.stringify({ name: 'Research team', description: 'Shared research and notes.' }),
+  });
+  assert.equal(ownerUpdate.status, 200);
+  const ownerUpdateData = (await ownerUpdate.json()).data;
+  assert.equal(ownerUpdateData.room.name, 'Research team');
+  assert.equal(ownerUpdateData.room.description, 'Shared research and notes.');
+
+  const adminUpdate = await fetch(managementUrl, {
+    method: 'PATCH', headers: headers(bob), body: JSON.stringify({ description: 'A clearer description.' }),
+  });
+  assert.equal(adminUpdate.status, 200);
+  assert.equal((await adminUpdate.json()).data.room.description, 'A clearer description.');
+
+  const ordinaryMemberDenied = await fetch(managementUrl, {
+    method: 'PATCH', headers: headers(carol), body: JSON.stringify({ name: 'No permission' }),
+  });
+  assert.equal(ordinaryMemberDenied.status, 403);
+  const houseOwnerDenied = await fetch(managementUrl, {
+    method: 'PATCH', headers: { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'House override' }),
+  });
+  assert.equal(houseOwnerDenied.status, 403);
+
+  for (const invalid of [
+    {},
+    { name: 'x' },
+    { name: 'Valid name', type: 'commons' },
+    { name: 'Valid name', owner_id: alice.user.id },
+    { description: 'x'.repeat(501) },
+  ]) {
+    const response = await fetch(managementUrl, {
+      method: 'PATCH', headers: headers(alice), body: JSON.stringify(invalid),
+    });
+    assert.equal(response.status, 400, 'unsupported or invalid details must be rejected');
+  }
+
+  const stored = server.storage.getRoom(room.id);
+  assert.equal(stored.name, 'Research team');
+  assert.equal(stored.description, 'A clearer description.');
+  assert.equal(stored.type, 'private');
+  assert.equal(stored.owner_kind, 'user');
+  assert.equal(stored.owner_id, alice.user.id);
+
+  const snapshot = await (await fetch(managementUrl, { headers: headers(bob) })).json();
+  assert.equal(snapshot.data.settings_history.length, 2);
+  assert.equal(snapshot.data.settings_history[0].event_type, 'room_details_updated');
+  assert.equal(snapshot.data.settings_history[0].details.previous_description, 'Shared research and notes.');
+  assert.equal(snapshot.data.settings_history[0].details.description, 'A clearer description.');
+  assert.equal(snapshot.data.settings_history[1].details.previous_name, 'Original space');
+  assert.equal(snapshot.data.settings_history[1].details.name, 'Research team');
+});
+
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-actions-alice');
