@@ -265,7 +265,8 @@ export function mountCommonRoomWorkspace({
 
   async function removeRoomMember(member) {
     if (!roomManager || !currentRoomId || !member || member.member_kind !== "user" ||
-        member.member_id === currentUserId || member.role === "admin" ||
+        member.member_id === currentUserId ||
+        (member.role === "admin" && !isCurrentUserRoomOwner()) ||
         member.member_id === room?.owner_id || managementAction) return;
     const label = member.user?.display_name || "this member";
     if (typeof window.confirm === "function" &&
