@@ -631,6 +631,13 @@ const recoveryActionInFlight = new Set();
 const residentWorkRunStates = new Map();
 const residentWorkRunsOpen = new Set();
 const workRunControlInFlight = new Set();
+const residentCollaborationStates = new Map();
+const residentCollaborationRevisions = new Map();
+const collaborationControlInFlight = new Set();
+const residentDelegationDetails = new Map();
+const residentDelegationDetailsOpen = new Set();
+const residentDelegationDetailsLoading = new Set();
+const residentDelegationDetailErrors = new Map();
 const residentListItemCache = new Map();
 
 let selectedResidentId = null;
@@ -3036,6 +3043,7 @@ for (const control of Object.values(terminalHudControls)) {
 }
 
 const capabilityDisplayNames = {
+    house_resident_collaboration: "Resident-to-resident collaboration",
     house_doctor: "Doctor (confidential role)",
     house_steward: "Steward (operational role)",
     house_librarian: "Librarian (catalogue curation)",
@@ -3043,6 +3051,7 @@ const capabilityDisplayNames = {
     house_library_reader: "Reading Room access",
 };
 const capabilityDescriptions = {
+    house_resident_collaboration: "Allows this resident to send and receive bounded delegation requests with other residents who have also been granted this capability. Each resident keeps their own identity, model, memory, tools, and workspace; recipients decide whether to accept.",
     house_datetime: "Read the current House date and time.",
     house_system_info: "Read basic House system information.",
     house_system_resources: "Read CPU, memory, House data-directory disk space, and supported GPU metrics. Requires approval each time.",
@@ -4487,12 +4496,17 @@ function createResidentListItem(resident) {
     autonomy.className = "resident-autonomy";
     const lifecycleControls = document.createElement("div");
     lifecycleControls.className = "resident-lifecycle-controls-slot";
+    const collaborationControls = document.createElement("div");
+    collaborationControls.className = "resident-collaboration-slot";
     const workRunControls = document.createElement("div");
     workRunControls.className = "resident-work-runs-slot";
     const workRecoveryControls = document.createElement("div");
     workRecoveryControls.className = "resident-work-recovery-slot";
+    const workHistoryGrid = document.createElement("div");
+    workHistoryGrid.className = "resident-work-history-grid";
+    workHistoryGrid.append(workRunControls, workRecoveryControls);
 
-    item.append(name, status, pause, autonomy, lifecycleControls, workRunControls, workRecoveryControls);
+    item.append(name, status, pause, autonomy, lifecycleControls, collaborationControls, workHistoryGrid);
     item.addEventListener("click", () => selectResident(resident.id));
 
     return {
@@ -4504,7 +4518,9 @@ function createResidentListItem(resident) {
         lifecycleControls,
         workRunControls,
         workRecoveryControls,
+        collaborationControls,
         lifecycleSignature: null,
+        collaborationSignature: undefined,
         workRunSignature: undefined,
         workRecoverySignature: undefined,
     };
@@ -4591,6 +4607,13 @@ function updateResidentListItemNow(resident) {
             entry.lifecycleSignature = lifecycleSignature;
         }
 
+        const collaborationSignature = residentCollaborationSignature(resident.id);
+        if (entry.collaborationSignature !== collaborationSignature) {
+            entry.collaborationControls.replaceChildren();
+            appendResidentCollaborationControls(entry.collaborationControls, resident);
+            entry.collaborationSignature = collaborationSignature;
+        }
+
         const workRunData = residentWorkRunStates.get(resident.id) || null;
         const workRunSignature = JSON.stringify(workRunData);
         if (entry.workRunSignature !== workRunSignature) {
@@ -4613,9 +4636,11 @@ function updateResidentListItemNow(resident) {
         );
     } else {
         entry.lifecycleControls.replaceChildren();
+        entry.collaborationControls.replaceChildren();
         entry.workRunControls.replaceChildren();
         entry.workRecoveryControls.replaceChildren();
         entry.lifecycleSignature = null;
+        entry.collaborationSignature = null;
         entry.workRunSignature = null;
         entry.workRecoverySignature = null;
     }
@@ -4796,6 +4821,8 @@ async function refreshResidentLifecycles() {
         catch (error) { console.warn("Resident work recovery unavailable:", error.message); }
         try { await refreshResidentWorkRuns(resident.id); }
         catch (error) { console.warn("Resident long-running work status unavailable:", error.message); }
+        try { await refreshResidentCollaboration(resident.id); }
+        catch (error) { console.warn("Resident collaboration overview unavailable:", error.message); }
     }));
     renderResidentList();
 }
@@ -4865,6 +4892,313 @@ async function refreshResidentWorkRuns(residentId) {
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Work runs unavailable");
     residentWorkRunStates.set(residentId, result.data);
+}
+
+function residentCollaborationSignature(residentId) {
+    const state = residentCollaborationStates.get(residentId) || null;
+    const ids = new Set((state?.delegations || []).map(item => item.id));
+    return JSON.stringify({
+        state,
+        busy: collaborationControlInFlight.has(residentId),
+        open: [...residentDelegationDetailsOpen].filter(id => ids.has(id)).sort(),
+        loading: [...residentDelegationDetailsLoading].filter(id => ids.has(id)).sort(),
+        errors: [...residentDelegationDetailErrors.entries()]
+            .filter(([id]) => ids.has(id))
+            .sort(([a], [b]) => a.localeCompare(b)),
+    });
+}
+
+async function refreshResidentCollaboration(residentId) {
+    const revision = (residentCollaborationRevisions.get(residentId) || 0) + 1;
+    residentCollaborationRevisions.set(residentId, revision);
+    const previous = residentCollaborationStates.get(residentId) || {};
+    residentCollaborationStates.set(residentId, { ...previous, loading: true, error: null });
+    renderResidentList();
+    const base = API_BASE_URL + "/residents/" + encodeURIComponent(residentId);
+    try {
+        const responses = await Promise.all([
+            apiFetch(base + "/capabilities", { cache: "no-store" }),
+            apiFetch(base + "/delegations?direction=all&limit=100&offset=0", { cache: "no-store" }),
+        ]);
+        const results = await Promise.all(responses.map(response => response.json()));
+        if (revision !== residentCollaborationRevisions.get(residentId)) return;
+        if (!responses[0].ok || !results[0].success) {
+            throw new Error(results[0].error || "Could not load resident collaboration permission");
+        }
+        if (!responses[1].ok || !results[1].success) {
+            throw new Error(results[1].error || "Could not load delegation history");
+        }
+        const capability = (results[0].data || []).find(item =>
+            item.capability === "house_resident_collaboration"
+        );
+        residentCollaborationStates.set(residentId, {
+            enabled: capability?.enabled === true,
+            delegations: Array.isArray(results[1].data?.delegations)
+                ? results[1].data.delegations : [],
+            loading: false,
+            error: null,
+        });
+        renderResidentList();
+    } catch (error) {
+        if (revision !== residentCollaborationRevisions.get(residentId)) return;
+        residentCollaborationStates.set(residentId, {
+            ...previous,
+            loading: false,
+            error: error.message || "Collaboration overview unavailable",
+        });
+        renderResidentList();
+        throw error;
+    }
+}
+
+async function updateResidentCollaborationGrant(residentId, checkbox) {
+    if (collaborationControlInFlight.has(residentId)) return;
+    const previous = !checkbox.checked;
+    collaborationControlInFlight.add(residentId);
+    renderResidentList();
+    try {
+        const response = await apiFetch(
+            API_BASE_URL + "/residents/" + encodeURIComponent(residentId) +
+                "/capabilities/house_resident_collaboration",
+            {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: checkbox.checked }),
+            },
+        );
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not update collaboration permission");
+        }
+        await refreshResidentCollaboration(residentId);
+    } catch (error) {
+        const current = residentCollaborationStates.get(residentId) || {};
+        residentCollaborationStates.set(residentId, {
+            ...current,
+            enabled: previous,
+            loading: false,
+            error: "Permission change failed: " + error.message,
+        });
+        renderResidentList();
+    } finally {
+        collaborationControlInFlight.delete(residentId);
+        renderResidentList();
+    }
+}
+
+async function loadResidentDelegationDetails(residentId, delegationId) {
+    if (residentDelegationDetailsLoading.has(delegationId)) return;
+    residentDelegationDetailsLoading.add(delegationId);
+    residentDelegationDetailErrors.delete(delegationId);
+    renderResidentList();
+    try {
+        const url = API_BASE_URL + "/residents/" + encodeURIComponent(residentId) +
+            "/delegations/" + encodeURIComponent(delegationId);
+        const response = await apiFetch(url, { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || "Could not load delegation details");
+        }
+        residentDelegationDetails.set(delegationId, result.data);
+    } catch (error) {
+        residentDelegationDetailErrors.set(delegationId, error.message || "Detail inspection failed");
+    } finally {
+        residentDelegationDetailsLoading.delete(delegationId);
+        renderResidentList();
+    }
+}
+
+function appendDelegationDetailField(container, label, value) {
+    if (value === undefined || value === null || value === "") return;
+    const field = document.createElement("div");
+    field.className = "resident-delegation-detail-field";
+    const name = document.createElement("strong");
+    name.textContent = label;
+    const content = document.createElement("div");
+    content.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    field.append(name, content);
+    container.appendChild(field);
+}
+
+function appendResidentDelegationDetails(container, delegation) {
+    const details = document.createElement("div");
+    details.className = "resident-delegation-details";
+    appendDelegationDetailField(details, "Objective", delegation.objective);
+    appendDelegationDetailField(details, "Expected deliverable", delegation.expected_deliverable);
+    appendDelegationDetailField(details, "Bounded context supplied by requester", delegation.request_context);
+    appendDelegationDetailField(details, "Current status", statusLabel(delegation.status));
+    appendDelegationDetailField(details, "Outcome", delegation.outcome);
+    appendDelegationDetailField(details, "Latest progress", delegation.progress);
+    appendDelegationDetailField(details, "Clarification", delegation.clarification);
+    appendDelegationDetailField(details, "Returned result", delegation.result);
+    if (Array.isArray(delegation.result_references) && delegation.result_references.length) {
+        appendDelegationDetailField(details, "Result references", delegation.result_references.join("\\n"));
+    }
+    appendDelegationDetailField(details, "Created", delegation.created_at);
+    appendDelegationDetailField(details, "Accepted", delegation.accepted_at);
+    appendDelegationDetailField(details, "Returned", delegation.returned_at);
+    appendDelegationDetailField(details, "Last updated", delegation.updated_at);
+    appendDelegationDetailField(details, "Originating private turn", delegation.originating_turn_id);
+    appendDelegationDetailField(details, "Originating tool call", delegation.originating_call_id);
+
+    const eventsHeading = document.createElement("h5");
+    eventsHeading.textContent = "Immutable event history";
+    details.appendChild(eventsHeading);
+    const events = Array.isArray(delegation.events) ? delegation.events : [];
+    if (!events.length) {
+        details.appendChild(document.createTextNode("No event history was returned."));
+    } else {
+        const list = document.createElement("ol");
+        list.className = "resident-delegation-events";
+        for (const event of events) {
+            const item = document.createElement("li");
+            const actor = residents.find(row => row.id === event.actor_resident_id)?.name ||
+                event.actor_resident_id || "House";
+            const heading = document.createElement("strong");
+            heading.textContent = statusLabel(event.event_type) + " · " + actor;
+            const time = document.createElement("time");
+            time.textContent = event.created_at || "";
+            item.append(heading, time);
+            if (event.details && Object.keys(event.details).length) {
+                const payload = document.createElement("pre");
+                payload.textContent = JSON.stringify(event.details, null, 2);
+                item.appendChild(payload);
+            }
+            list.appendChild(item);
+        }
+        details.appendChild(list);
+    }
+    container.appendChild(details);
+}
+
+function appendResidentCollaborationControls(residentItem, resident) {
+    const state = residentCollaborationStates.get(resident.id) || null;
+    const wrapper = document.createElement("section");
+    wrapper.className = "resident-collaboration-panel";
+    wrapper.setAttribute("aria-label", "Resident collaboration and delegation");
+    wrapper.addEventListener("click", event => event.stopPropagation());
+
+    const heading = document.createElement("div");
+    heading.className = "resident-collaboration-heading";
+    const title = document.createElement("strong");
+    title.textContent = "Collaboration & delegation";
+    heading.appendChild(title);
+    const toggleLabel = document.createElement("label");
+    toggleLabel.className = "resident-collaboration-grant";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state?.enabled === true;
+    checkbox.disabled = !state || state.loading || collaborationControlInFlight.has(resident.id);
+    checkbox.setAttribute("aria-label", "Allow " + (resident.name || "this resident") + " to collaborate with other residents");
+    const toggleText = document.createElement("span");
+    toggleText.textContent = "Allow resident-to-resident delegation";
+    toggleLabel.append(checkbox, toggleText);
+    heading.appendChild(toggleLabel);
+    wrapper.appendChild(heading);
+
+    const note = document.createElement("p");
+    note.className = "resident-collaboration-help";
+    note.textContent = "Both residents need this owner-granted permission. Recipients still decide whether to accept, decline, or ask for clarification.";
+    wrapper.appendChild(note);
+    const permissionStatus = document.createElement("p");
+    permissionStatus.className = "resident-collaboration-status";
+    permissionStatus.setAttribute("role", "status");
+    permissionStatus.textContent = state?.loading
+        ? "Loading collaboration state…"
+        : state?.error || (state?.enabled ? "Permission enabled." : "Permission disabled.");
+    wrapper.appendChild(permissionStatus);
+    checkbox.addEventListener("change", () => void updateResidentCollaborationGrant(resident.id, checkbox));
+
+    const records = Array.isArray(state?.delegations) ? state.delegations : [];
+    const sectionHeading = document.createElement("div");
+    sectionHeading.className = "resident-delegation-list-heading";
+    sectionHeading.textContent = "Delegation requests · " + records.length;
+    wrapper.appendChild(sectionHeading);
+
+    if (state?.loading && !records.length) {
+        wrapper.appendChild(document.createTextNode("Loading delegation summaries…"));
+    } else if (state?.error && !records.length) {
+        const error = document.createElement("p");
+        error.className = "resident-collaboration-error";
+        error.textContent = "Could not load delegation summaries: " + state.error;
+        wrapper.appendChild(error);
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "resident-delegation-detail-button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", () => void refreshResidentCollaboration(resident.id));
+        wrapper.appendChild(retry);
+    } else if (!records.length) {
+        const empty = document.createElement("p");
+        empty.className = "resident-collaboration-empty";
+        empty.textContent = state?.enabled
+            ? "No delegation requests yet."
+            : "Grant collaboration to this resident and another resident to enable delegation. Existing history remains available here.";
+        wrapper.appendChild(empty);
+    } else {
+        for (const record of records) {
+            const outgoing = record.requester_resident_id === resident.id;
+            const counterpartId = outgoing ? record.recipient_resident_id : record.requester_resident_id;
+            const counterpart = residents.find(row => row.id === counterpartId)?.name || counterpartId;
+            const card = document.createElement("article");
+            card.className = "resident-delegation-summary";
+            const top = document.createElement("div");
+            top.className = "resident-delegation-summary-top";
+            const direction = document.createElement("span");
+            direction.textContent = (outgoing ? "Sent to " : "Received from ") + counterpart;
+            const status = document.createElement("span");
+            status.className = "resident-delegation-status " + (record.status || "unknown");
+            status.textContent = statusLabel(record.status);
+            top.append(direction, status);
+            const objective = document.createElement("p");
+            objective.className = "resident-delegation-objective";
+            objective.textContent = record.objective_summary || "Delegation request";
+            const updated = document.createElement("time");
+            updated.className = "resident-delegation-updated";
+            updated.textContent = "Updated " + (record.updated_at || record.created_at || "date unavailable");
+            const detailButton = document.createElement("button");
+            detailButton.type = "button";
+            detailButton.className = "resident-delegation-detail-button";
+            const open = residentDelegationDetailsOpen.has(record.id);
+            detailButton.textContent = open ? "Hide full details" : "View full details";
+            detailButton.setAttribute("aria-expanded", String(open));
+            detailButton.addEventListener("click", () => {
+                if (residentDelegationDetailsOpen.has(record.id)) {
+                    residentDelegationDetailsOpen.delete(record.id);
+                    renderResidentList();
+                    return;
+                }
+                residentDelegationDetailsOpen.add(record.id);
+                renderResidentList();
+                if (!residentDelegationDetails.has(record.id)) {
+                    void loadResidentDelegationDetails(resident.id, record.id);
+                }
+            });
+            card.append(top, objective, updated, detailButton);
+            if (open) {
+                if (residentDelegationDetailsLoading.has(record.id)) {
+                    const loading = document.createElement("p");
+                    loading.className = "resident-delegation-detail-state";
+                    loading.textContent = "Loading full delegation record…";
+                    card.appendChild(loading);
+                } else if (residentDelegationDetailErrors.has(record.id)) {
+                    const error = document.createElement("p");
+                    error.className = "resident-delegation-detail-state";
+                    error.textContent = "Could not load full details: " + residentDelegationDetailErrors.get(record.id);
+                    const retry = document.createElement("button");
+                    retry.type = "button";
+                    retry.className = "resident-delegation-detail-button";
+                    retry.textContent = "Retry details";
+                    retry.addEventListener("click", () => void loadResidentDelegationDetails(resident.id, record.id));
+                    card.append(error, retry);
+                } else if (residentDelegationDetails.has(record.id)) {
+                    appendResidentDelegationDetails(card, residentDelegationDetails.get(record.id));
+                }
+            }
+            wrapper.appendChild(card);
+        }
+    }
+    residentItem.appendChild(wrapper);
 }
 
 function appendResidentWorkRunControls(residentItem, resident) {
