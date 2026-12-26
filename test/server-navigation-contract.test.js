@@ -324,6 +324,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
         ["ownerStewardshipBtn", "ownerStewardshipModal"],
         ["rolesOfficesBtn", "rolesOfficesModal"],
         ["houseLibraryBtn", "houseLibraryModal"],
+        ["developerAccessBtn", "developerAccessModal"],
         ["spacesMembershipBtn", "spacesMembershipModal"],
     ]) {
         assert.ok(html.includes('id="' + buttonId + '"'), "missing owner admin destination " + buttonId);
@@ -431,4 +432,24 @@ test("Stewardship Activity renders the complete bounded digest instead of trunca
     assert.ok(ownerAdminPages.includes("for (const item of items) {"));
     assert.ok(ownerAdminPages.includes("The digest already bounds each source to its latest 20 records"));
     assert.ok(!ownerAdminPages.includes("items.slice(0, 40)"));
+});
+
+
+test("Developer Access is an owner-only Operations page with a secret-safe configuration view", () => {
+    assert.ok(SERVER_ADMIN_DESTINATIONS.some(entry =>
+        entry.buttonId === "developerAccessBtn" &&
+        entry.modalId === "developerAccessModal" &&
+        entry.category === "operations" &&
+        entry.access === "owner"));
+    assert.ok(ownerAdminPages.includes('api("/developer/status")'));
+    assert.ok(ownerAdminPages.includes("credential_present"));
+    assert.ok(ownerAdminPages.includes("repository_count"));
+    assert.ok(ownerAdminPages.includes("local configuration check only"));
+    assert.ok(ownerAdminPages.includes("Residents can open pull requests, but cannot merge them"));
+    assert.ok(ownerAdminPages.includes("HOUSE_DEVELOPER_GITHUB_TOKEN"));
+    assert.ok(ownerAdminPages.includes("HOUSE_DEVELOPER_REPOSITORIES"));
+    assert.ok(ownerAdminPages.includes("developerStatusRevision"));
+    assert.ok(ownerAdminPages.includes('developerRoot.classList.add("hidden")'));
+    assert.ok(controller.includes('house_developer: "Developer (allowlisted source maintenance)"'));
+    assert.ok(controller.includes("The owner must review and merge every pull request."));
 });
