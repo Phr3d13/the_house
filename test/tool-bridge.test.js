@@ -33,7 +33,7 @@ test('House exposes only reviewed capabilities and bounded proposal tools to res
     'house_manage_work_run', 'house_list_tool_history', 'house_read_tool_call', 'house_record_tool_learning', 'house_doctor', 'house_library_reader', 'house_list_recovery_operations', 'house_inspect_recovery_operation', 'house_resolve_recovery_operation', 'house_resolve_provider_outcome', 'house_web_search', 'house_web_read', 'house_knowyourmeme', 'house_list_memories', 'house_search_memories', 'house_search_experiences', 'house_list_autonomy_sessions', 'house_read_autonomy_session', 'house_list_dreaming_sessions', 'house_read_dreaming_session', 'house_update_memory', 'house_dispute_memory', 'house_archive_memory', 'house_delete_memory', 'house_restore_memory', 'house_read_memory_history', 'house_retract_memory_link', 'house_link_memories', 'house_list_memory_links', 'house_manage_memory_tags', 'house_save_memory',
     'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_update_scratch', 'house_delete_scratch',
     'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
-    'house_update_document', 'house_delete_document', 'house_item_history', 'house_publish_to_house_space', 'house_propose_color_palette', 'house_social_profile', 'house_social_contacts', 'house_room_conversations', 'house_resident_room', 'house_social_messages', 'house_propose_tool',
+    'house_update_document', 'house_delete_document', 'house_item_history', 'house_restore_item_version', 'house_publish_to_house_space', 'house_propose_color_palette', 'house_social_profile', 'house_social_contacts', 'house_room_conversations', 'house_resident_room', 'house_social_messages', 'house_propose_tool',
   ]);
   assert.ok(tools.every((tool) => typeof tool.execute === 'function'));
   assert.ok(tools.every((tool) => tool.parameters.type === 'object'));
@@ -95,6 +95,27 @@ test('resident space capabilities keep private notes isolated and publish explic
   assert.equal(history.success, true);
   assert.equal(history.data.git_versioned, true);
   assert.equal(history.data.history.length, 1);
+
+  const earlierContent = document.data.content;
+  await invoke('house_update_document', {
+    item_id: document.data.id,
+    title: 'Research collection revised',
+    content: 'A revised private research artifact.',
+  });
+  const personalHistory = await invoke('house_item_history', {
+    item_id: document.data.id,
+  });
+  assert.equal(personalHistory.success, true);
+  assert.equal(personalHistory.data.history.length, 2);
+  const restored = await invoke('house_restore_item_version', {
+    item_id: document.data.id,
+    commit_sha: personalHistory.data.history[1].commit,
+  });
+  assert.equal(restored.success, true, restored.error);
+  assert.equal(restored.data.content, earlierContent);
+  assert.equal(restored.data.revision, 3);
+  const afterRestore = await invoke('house_item_history', { item_id: document.data.id });
+  assert.equal(afterRestore.data.history.length, 3);
 
   const shared = await invoke('house_read_document', { scope: 'house', item_id: published.data.id });
   assert.equal(shared.success, true);

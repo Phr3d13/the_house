@@ -15,7 +15,7 @@ export const RESIDENT_CAPABILITIES = Object.freeze([
   'house_web_search', 'house_web_read', 'house_knowyourmeme',
   'house_save_scratch', 'house_list_scratch', 'house_search_scratch', 'house_update_scratch', 'house_delete_scratch',
   'house_create_document', 'house_list_documents', 'house_read_document', 'house_search_documents',
-  'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_item_history',
+  'house_update_document', 'house_delete_document', 'house_publish_to_house_space', 'house_item_history', 'house_restore_item_version',
   'house_social_profile', 'house_social_contacts', 'house_social_messages', 'house_resident_room', 'house_room_conversations',
 ]);
 export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
@@ -25,7 +25,7 @@ export const RESIDENT_MUTATING_CAPABILITIES = Object.freeze([
   'house_request_model_residency', 'house_save_memory', 'house_update_memory', 'house_dispute_memory', 'house_archive_memory', 'house_delete_memory', 'house_restore_memory', 'house_link_memories', 'house_retract_memory_link', 'house_manage_memory_tags', 'house_dream',
   'house_save_scratch', 'house_update_scratch', 'house_delete_scratch',
   'house_create_document', 'house_update_document', 'house_delete_document',
-  'house_publish_to_house_space', 'house_social_profile', 'house_social_contacts', 'house_social_messages', 'house_resident_room', 'house_room_conversations',
+  'house_publish_to_house_space', 'house_restore_item_version', 'house_social_profile', 'house_social_contacts', 'house_social_messages', 'house_resident_room', 'house_room_conversations',
 ]);
 export const RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT = Object.freeze([
   'house_system_resources', 'house_model_inventory', 'house_model_store_triage', 'house_process_snapshot', 'house_manage_work_run',

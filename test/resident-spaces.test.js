@@ -219,3 +219,93 @@ test('safe scratch maintenance is bounded and deletes only verified disposable n
   assert.ok(await spaces.read({ residentId, item_id: durableScratch.id }));
   assert.ok(await spaces.read({ residentId, item_id: durableDocument.id }));
 });
+
+test('residents can restore an earlier durable Space revision through a new Git commit', async t => {
+  const spaces = await fixture(t);
+  const residentId = 'resident-alpha';
+  const created = await spaces.create({
+    residentId, kind: 'document', title: 'Original title',
+    description: 'Original description', content: 'Original content.', tags: ['first'],
+  });
+  await spaces.update({
+    residentId, item_id: created.id,
+    title: 'Revised title', description: 'Revised description',
+    content: 'Revised content.', tags: ['second'],
+  });
+  const beforeRestore = await spaces.history({ residentId, item_id: created.id });
+  const originalCommit = beforeRestore.history.at(-1).commit;
+
+  const restored = await spaces.restoreVersion({
+    residentId, item_id: created.id, commit_sha: originalCommit,
+  });
+  assert.equal(restored.title, 'Original title');
+  assert.equal(restored.description, 'Original description');
+  assert.equal(restored.content, 'Original content.');
+  assert.deepEqual(restored.tags, ['first']);
+  assert.equal(restored.revision, 3);
+  assert.equal(restored.restored_from_commit, originalCommit);
+  assert.notEqual(restored.git_commit, originalCommit);
+
+  const current = await spaces.read({ residentId, item_id: created.id });
+  assert.equal(current.content, 'Original content.');
+  assert.equal(current.revision, 3);
+  const afterRestore = await spaces.history({ residentId, item_id: created.id });
+  assert.equal(afterRestore.history.length, 3);
+  assert.equal(afterRestore.history[0].commit, restored.git_commit);
+  assert.match(afterRestore.history[0].message, /Restore document/);
+  assert.match(afterRestore.history[0].message, new RegExp(`from:${originalCommit}`));
+  assert.equal(afterRestore.history[1].commit, beforeRestore.history[0].commit,
+    'the pre-restore revision remains in its original place in history');
+});
+
+test('Space version restore rejects commits from another item and malformed commit identifiers', async t => {
+  const spaces = await fixture(t);
+  const first = await spaces.create({
+    residentId: 'resident-alpha', kind: 'document', title: 'First item', content: 'First content.',
+  });
+  const second = await spaces.create({
+    residentId: 'resident-alpha', kind: 'document', title: 'Second item', content: 'Second content.',
+  });
+
+  await assert.rejects(
+    spaces.restoreVersion({
+      residentId: 'resident-alpha', item_id: first.id, commit_sha: second.git_commit,
+    }),
+    /not part of this item’s own version history/,
+  );
+  await assert.rejects(
+    spaces.restoreVersion({
+      residentId: 'resident-alpha', item_id: first.id, commit_sha: 'not-a-commit',
+    }),
+    /40-character historical Git commit SHA/,
+  );
+  assert.equal((await spaces.read({ residentId: 'resident-alpha', item_id: first.id })).content, 'First content.');
+  assert.equal((await spaces.history({ residentId: 'resident-alpha', item_id: first.id })).history.length, 1);
+});
+
+test('House Space version restore is limited to the item creator', async t => {
+  const spaces = await fixture(t);
+  const created = await spaces.create({
+    scope: 'house', residentId: 'resident-alpha',
+    kind: 'document', title: 'Shared original', content: 'Shared original text.',
+  });
+  await spaces.update({
+    scope: 'house', residentId: 'resident-alpha',
+    item_id: created.id, content: 'Shared update.',
+  });
+
+  await assert.rejects(
+    spaces.restoreVersion({
+      scope: 'house', residentId: 'resident-beta',
+      item_id: created.id, commit_sha: created.git_commit,
+    }),
+    /Only the House Space item creator may restore its versions/,
+  );
+  const restored = await spaces.restoreVersion({
+    scope: 'house', residentId: 'resident-alpha',
+    item_id: created.id, commit_sha: created.git_commit,
+  });
+  assert.equal(restored.content, 'Shared original text.');
+  assert.equal(restored.revision, 3);
+});
+
