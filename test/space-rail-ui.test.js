@@ -63,6 +63,8 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   }
   assert.ok(html.includes('aria-label="Invite-only spaces"'));
   assert.ok(html.includes('id="houseSpacePeoplePanel"'));
+  assert.ok(html.includes('id="houseSpaceContextToggle"'));
+  assert.ok(mountSource.includes('root.classList.toggle("is-context-open", open)'));
   assert.ok(html.includes('id="houseSpaceAdminButton"'));
   assert.ok(client.includes("onOpenAdmin: () => setSidebarMenuOpen(true)"));
   assert.ok(client.includes("document.body.append(sidebarMenu)"));

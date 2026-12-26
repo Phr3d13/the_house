@@ -49,6 +49,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   const contextTitle = $("houseSpaceContextTitle");
   const contextLabel = $("houseSpaceContextLabel");
   const contextEmpty = $("houseSpaceContextEmpty");
+  const contextToggle = $("houseSpaceContextToggle");
   const mainEyebrow = $("houseSpaceMainEyebrow");
   const mainTitle = $("houseSpaceMainTitle");
   const mainSummary = $("houseSpaceMainSummary");
@@ -66,6 +67,10 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     peopleOpen = false;
     if (peoplePanel) peoplePanel.hidden = true;
     peopleToggle?.setAttribute("aria-expanded", "false");
+  }
+  function closeContext() {
+    root.classList.remove("is-context-open");
+    contextToggle?.setAttribute("aria-expanded", "false");
   }
   function render() {
     const page = PAGES[route] || PAGES["common-room"];
@@ -108,6 +113,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     const url = buildSpaceRailRouteUrl(window.location, route);
     window.history[replace ? "replaceState" : "pushState"](state, "", url);
     closePeople();
+    closeContext();
     render();
     if (focus && route !== "legacy") $("houseSpaceMain")?.focus();
     if (route === "legacy") document.getElementById("mainContent")?.focus();
@@ -115,9 +121,16 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   }
   for (const button of buttons) button.addEventListener("click", () => navigate(button.dataset.spaceRoute));
   admin?.addEventListener("click", () => { if (accessRole === "owner") onOpenAdmin(); });
+  contextToggle?.addEventListener("click", () => {
+    const open = !root.classList.contains("is-context-open");
+    if (open) closePeople();
+    root.classList.toggle("is-context-open", open);
+    contextToggle.setAttribute("aria-expanded", String(open));
+  });
   peopleToggle?.addEventListener("click", () => {
     if (!PAGES[route]?.[8]) return;
     peopleOpen = !peopleOpen;
+    if (peopleOpen) closeContext();
     if (peoplePanel) peoplePanel.hidden = !peopleOpen;
     peopleToggle.setAttribute("aria-expanded", String(peopleOpen));
   });
@@ -125,6 +138,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   window.addEventListener("popstate", () => {
     route = readSpaceRailRoute();
     closePeople();
+    closeContext();
     render();
   });
   function setAccessRole(role) {

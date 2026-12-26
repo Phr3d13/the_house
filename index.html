@@ -2175,14 +2175,17 @@ html, body { height: 100%; min-height: 0; }
                 <button class="house-space-rail-button house-space-admin-button" id="houseSpaceAdminButton" type="button" title="Administration" aria-label="Open administration menu" aria-expanded="false" hidden><span class="house-space-rail-icon" aria-hidden="true">☰</span><span>Admin</span></button>
             </div>
         </nav>
-        <aside class="house-space-context" aria-label="Space navigation">
+        <aside class="house-space-context" id="houseSpaceContext" aria-label="Space navigation">
             <header class="house-space-context-header"><p id="houseSpaceContextEyebrow">HOUSE SPACE</p><h2 id="houseSpaceContextTitle">Common Room</h2></header>
             <div class="house-space-context-content"><p class="house-space-context-label" id="houseSpaceContextLabel">CONVERSATIONS</p><div class="house-space-context-empty" id="houseSpaceContextEmpty">Conversation navigation will appear here when the Common Room is connected.</div></div>
         </aside>
         <main class="house-space-main" id="houseSpaceMain" tabindex="-1">
             <header class="house-space-main-header">
                 <div><p class="house-space-main-eyebrow" id="houseSpaceMainEyebrow">THE HOUSE / SHARED SPACE</p><h1 id="houseSpaceMainTitle">Common Room</h1><p id="houseSpaceMainSummary">The shared starting point for everyone in the House.</p></div>
-                <button class="house-space-people-toggle" id="houseSpacePeopleToggle" type="button" aria-expanded="false" aria-controls="houseSpacePeoplePanel">People</button>
+                <div class="house-space-main-actions">
+                    <button class="house-space-context-toggle" id="houseSpaceContextToggle" type="button" aria-expanded="false" aria-controls="houseSpaceContext">Contents</button>
+                    <button class="house-space-people-toggle" id="houseSpacePeopleToggle" type="button" aria-expanded="false" aria-controls="houseSpacePeoplePanel">People</button>
+                </div>
             </header>
             <section class="house-space-main-content" aria-live="polite">
                 <div class="house-space-welcome"><span class="house-space-welcome-mark" aria-hidden="true">⌂</span><p class="house-space-state-label" id="houseSpaceStateLabel">SHELL FOUNDATION</p><h2 id="houseSpaceStateTitle">A shared place to talk.</h2><p id="houseSpaceStateDescription">The new navigation shell is in place. Live room conversations and membership will be connected in the next slices. The existing Chat &amp; Work experience remains available from Legacy.</p></div>
