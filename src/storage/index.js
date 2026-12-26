@@ -2281,6 +2281,66 @@ export class DatabaseStorage {
       FROM rooms WHERE id = :id`).get({ ':id': id }) || null;
   }
 
+  updateRoomDetailsForActor(roomId, actorKind, actorId, details = {}) {
+    if (actorKind !== 'user' || typeof actorId !== 'string' || !actorId.trim() ||
+        !details || typeof details !== 'object' || Array.isArray(details)) {
+      throw new TypeError('An authenticated human room manager and room details are required');
+    }
+    const keys = Object.keys(details);
+    if (!keys.length || keys.some(key => !['name', 'description'].includes(key))) {
+      throw new TypeError('Only room name and description can be updated');
+    }
+    let name = null;
+    if (Object.hasOwn(details, 'name')) {
+      if (typeof details.name !== 'string' || details.name.trim().length < 2 ||
+          details.name.trim().length > 80) {
+        throw new TypeError('Room name must contain 2 to 80 characters');
+      }
+      name = details.name.trim();
+    }
+    let description = null;
+    if (Object.hasOwn(details, 'description')) {
+      if (details.description !== null && typeof details.description !== 'string') {
+        throw new TypeError('Room description must be text or null');
+      }
+      description = typeof details.description === 'string'
+        ? details.description.trim() || null
+        : null;
+      if ((description || '').length > 500) {
+        throw new TypeError('Room description must be no longer than 500 characters');
+      }
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const room = this.getRoom(roomId);
+      if (!room || room.canonical_purpose || this.isRoleOfficeRoom(roomId)) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (!this.canManageRoomForActor(roomId, actorKind, actorId)) {
+        this.db.exec('COMMIT');
+        return { outcome: 'manage_required' };
+      }
+      this.db.prepare(`UPDATE rooms SET
+        name = COALESCE(:name, name),
+        description = CASE WHEN :has_description = 1 THEN :description ELSE description END,
+        updated_at = CURRENT_TIMESTAMP
+        WHERE id = :id`).run({
+          ':name': name,
+          ':has_description': Object.hasOwn(details, 'description') ? 1 : 0,
+          ':description': description,
+          ':id': roomId,
+        });
+      const updated = this.getRoom(roomId);
+      this.db.exec('COMMIT');
+      return { outcome: 'updated', room: updated };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listRooms(type = null) {
     const params = type ? { ':type': type } : {};
     const whereClause = type ? 'WHERE type = :type' : '';
