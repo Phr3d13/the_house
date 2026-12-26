@@ -9030,6 +9030,51 @@ export class HouseAPI {
     }
   }
 
+  updateRoomMemberRole(roomId, memberId, role, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
+      success: false, error: 'An authenticated human room owner is required',
+      code: 'ROOM_OWNER_REQUIRED', timestamp,
+    });
+    if (!['member', 'admin'].includes(role)) return ApiResponseSchema.parse({
+      success: false, error: 'Room member role must be member or admin',
+      code: 'INVALID_ROOM_MEMBER_ROLE', timestamp,
+    });
+    if (!this.storage.isRoomOwner(roomId, 'user', principal.subjectId)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Only the accountable room owner can assign administrators',
+        code: 'ROOM_OWNER_REQUIRED', timestamp,
+      });
+    }
+    try {
+      const result = this.storage.setRoomMemberRoleByOwner(
+        roomId, 'user', memberId, 'user', principal.subjectId, role,
+      );
+      if (result.outcome === 'owner_required') return ApiResponseSchema.parse({
+        success: false, error: 'Only the accountable room owner can assign administrators',
+        code: 'ROOM_OWNER_REQUIRED', timestamp,
+      });
+      if (result.outcome === 'owner_protected') return ApiResponseSchema.parse({
+        success: false, error: 'The room owner role cannot be changed through membership controls',
+        code: 'ROOM_OWNER_PROTECTED', timestamp,
+      });
+      if (result.outcome === 'not_found') return ApiResponseSchema.parse({
+        success: false, error: 'Room member not found',
+        code: 'ROOM_MEMBER_NOT_FOUND', timestamp,
+      });
+      return ApiResponseSchema.parse({
+        success: true,
+        data: { room_id: roomId, member_id: memberId, role: result.membership.role, updated: result.outcome === 'updated' },
+        timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false, error: error?.message || 'Room member role could not be updated',
+        code: 'ROOM_MEMBER_ROLE_UPDATE_FAILED', timestamp,
+      });
+    }
+  }
+
   leaveRoomMembership(roomId, principal = null) {
     const timestamp = new Date().toISOString();
     if (principal?.kind !== 'user') return ApiResponseSchema.parse({
