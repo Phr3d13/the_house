@@ -118,6 +118,15 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     let summonsTotal = 0;
     let summonsLoadingMore = false;
     let activeStewardshipView = "overview";
+    let improvementProposals = [];
+    let improvementProposalTotal = 0;
+    let improvementProposalStatus = "pending_owner_review";
+    let improvementProposalLoading = false;
+    let improvementProposalLoadingMore = false;
+    let improvementProposalLoaded = false;
+    let improvementProposalError = "";
+    let improvementProposalLoadRevision = 0;
+    const improvementProposalPageSize = 50;
     let requestFilter = "open";
     let stewardshipLoading = false;
     let stewardshipLoadRevision = 0;
@@ -147,6 +156,13 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         return header;
     }
 
+    function selectStewardshipView(id) {
+        activeStewardshipView = id;
+        if (id === "improvements") void loadImprovementProposals();
+        else renderStewardship();
+        stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    }
+
     function makeStewardshipTabs() {
         const tabs = node("div", "owner-admin-tabs");
         tabs.setAttribute("role", "tablist");
@@ -155,13 +171,12 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             ["overview", "Overview"],
             ["requests", "Owner Requests"],
             ["activity", "Activity"],
+            ["improvements", "Improvements"],
         ];
         for (const [id, label] of entries) {
             const selected = id === activeStewardshipView;
             const tab = button(label, "owner-admin-tab", () => {
-                activeStewardshipView = id;
-                renderStewardship();
-                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+                selectStewardshipView(id);
             }, { role: "tab", "aria-selected": selected, tabindex: selected ? "0" : "-1" });
             tab.classList.toggle("is-active", selected);
             tab.addEventListener("keydown", event => {
@@ -173,9 +188,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 else if (event.key === "End") nextIndex = entries.length - 1;
                 else return;
                 event.preventDefault();
-                activeStewardshipView = entries[nextIndex][0];
-                renderStewardship();
-                stewardshipHost.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+                selectStewardshipView(entries[nextIndex][0]);
             });
             tabs.append(tab);
         }
@@ -541,6 +554,309 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         return content;
     }
 
+    function proposalField(container, heading, value) {
+        if (typeof value !== "string" || !value.trim()) return;
+        const field = node("section", "owner-admin-proposal-field");
+        field.append(node("h5", "", heading), node("p", "", value));
+        container.append(field);
+    }
+
+    function renderProposalHistory(proposal) {
+        const details = node("details", "owner-admin-proposal-history");
+        const events = Array.isArray(proposal.events) ? proposal.events : [];
+        details.append(node("summary", "", "Proposal history (" + events.length + ")"));
+        if (!events.length) {
+            details.append(node("p", "owner-admin-muted", "No proposal events were returned."));
+            return details;
+        }
+        const list = node("div", "owner-admin-proposal-events");
+        for (const event of events) {
+            const row = node("article", "owner-admin-proposal-event");
+            const actor = event.actor_kind === "owner" ? "Owner"
+                : event.actor_kind === "resident" ? "Steward"
+                    : titleCase(event.actor_kind || "House");
+            const heading = node("div", "owner-admin-section-heading");
+            heading.append(
+                node("strong", "", titleCase(event.event_type)),
+                badge(actor, event.actor_kind === "owner" ? "good" : "neutral")
+            );
+            row.append(heading, node("p", "owner-admin-muted", formatDate(event.created_at)));
+            if (event.details?.note) row.append(node("p", "", event.details.note));
+            list.append(row);
+        }
+        details.append(list);
+        return details;
+    }
+
+    function renderProposalRetrospectives(proposal) {
+        const retrospectives = Array.isArray(proposal.retrospectives) ? proposal.retrospectives : [];
+        const details = node("details", "owner-admin-proposal-retrospectives");
+        details.append(node("summary", "", "Grounded in " + retrospectives.length + " retrospective" +
+            (retrospectives.length === 1 ? "" : "s")));
+        if (!retrospectives.length) {
+            details.append(node("p", "owner-admin-muted", "The linked retrospective records are unavailable."));
+            return details;
+        }
+        const list = node("div", "owner-admin-proposal-retrospective-list");
+        for (const retrospective of retrospectives) {
+            const item = node("article", "owner-admin-proposal-retrospective");
+            const heading = node("div", "owner-admin-section-heading");
+            heading.append(
+                node("strong", "", retrospective.issue_id || "Steward retrospective"),
+                badge(titleCase(retrospective.outcome || "unknown"), statusState(retrospective.outcome))
+            );
+            item.append(heading);
+            if (retrospective.summary) item.append(node("p", "", retrospective.summary));
+            proposalField(item, "Lesson", retrospective.lesson);
+            proposalField(item, "Follow-up", retrospective.follow_up);
+            item.append(node("p", "owner-admin-muted",
+                "Recorded " + formatDate(retrospective.created_at) +
+                (retrospective.id ? " · " + retrospective.id : "")));
+            list.append(item);
+        }
+        details.append(list);
+        return details;
+    }
+
+    function renderProposalReviewForm(proposal) {
+        const details = node("details", "owner-admin-proposal-review");
+        details.append(node("summary", "", "Record an owner decision"));
+        const form = node("form", "owner-admin-proposal-review-form");
+        const decisionLabel = node("label", "", "Decision");
+        const decision = node("select", "form-input");
+        decision.required = true;
+        decision.setAttribute("aria-label", "Steward proposal decision");
+        const placeholder = node("option", "", "Choose a decision…");
+        placeholder.value = "";
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        decision.append(placeholder);
+        for (const [value, label] of [
+            ["accept_for_planning", "Accept for planning"],
+            ["defer", "Defer"],
+            ["reject", "Reject"],
+        ]) {
+            const option = node("option", "", label);
+            option.value = value;
+            decision.append(option);
+        }
+        decisionLabel.append(decision);
+
+        const noteLabel = node("label", "", "Owner note (optional)");
+        const note = node("textarea", "form-input");
+        note.rows = 3;
+        note.maxLength = 1200;
+        note.placeholder = "Add context for the decision or what should be revisited later…";
+        noteLabel.append(note);
+
+        const actions = node("div", "owner-admin-card-actions");
+        const submit = node("button", "btn btn-primary", "Record decision");
+        submit.type = "submit";
+        const cancel = button("Cancel", "btn btn-secondary", () => {
+            details.open = false;
+            form.reset();
+        });
+        actions.append(submit, cancel);
+        form.append(decisionLabel, noteLabel, actions);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (!decision.value) {
+                decision.focus();
+                return;
+            }
+            submit.disabled = true;
+            decision.disabled = true;
+            note.disabled = true;
+            try {
+                const resultLabel = decision.options[decision.selectedIndex]?.textContent || "Decision";
+                await api("/owner/stewardship/improvements/" + encodeURIComponent(proposal.id) + "/review", {
+                    method: "POST",
+                    body: JSON.stringify({ decision: decision.value, note: note.value.trim() }),
+                });
+                await loadImprovementProposals();
+                setStewardshipStatus(resultLabel + " recorded. This proposal's review is now part of its permanent history.");
+            } catch (error) {
+                submit.disabled = false;
+                decision.disabled = false;
+                note.disabled = false;
+                setStewardshipStatus("Could not record the owner decision: " + error.message, "error");
+            }
+        });
+        details.append(form);
+        return details;
+    }
+
+    function renderImprovementProposal(proposal) {
+        const card = node("article", "owner-admin-proposal-card");
+        card.dataset.status = proposal.status || "unknown";
+        const heading = node("div", "owner-admin-section-heading owner-admin-proposal-heading");
+        const title = node("h3", "", proposal.title || "Untitled Steward proposal");
+        heading.append(title, badge(titleCase(proposal.status), statusState(proposal.status)));
+        card.append(heading);
+
+        const meta = [
+            proposal.role_name || "House Steward",
+            titleCase(proposal.category || "uncategorized"),
+            "Submitted " + formatDate(proposal.created_at),
+        ];
+        card.append(node("p", "owner-admin-request-meta", meta.join(" · ")));
+
+        const content = node("details", "owner-admin-proposal-details");
+        content.append(node("summary", "", "Read proposal and supporting plan"));
+        proposalField(content, "Problem", proposal.problem_statement);
+        proposalField(content, "Proposed change", proposal.proposed_change);
+        proposalField(content, "Expected benefit", proposal.expected_benefit);
+        proposalField(content, "Risks and boundaries", proposal.risk_assessment);
+        proposalField(content, "Validation plan", proposal.validation_plan);
+        proposalField(content, "Rollback plan", proposal.rollback_plan);
+        content.append(renderProposalRetrospectives(proposal));
+        card.append(content);
+
+        if (proposal.status === "pending_owner_review") {
+            const boundary = node("div", "owner-admin-safe-state");
+            boundary.append(
+                node("strong", "", "Owner review only"),
+                node("p", "", "Accepting a proposal means accepting it for planning only. It does not authorize code changes, policy changes, capability grants, commands, repairs, or implementation.")
+            );
+            card.append(boundary, renderProposalReviewForm(proposal));
+        } else {
+            const reviewed = node("p", "owner-admin-muted");
+            reviewed.textContent = "Reviewed " + formatDate(proposal.reviewed_at) +
+                (proposal.reviewed_by_owner_id ? " · Owner decision recorded" : "");
+            card.append(reviewed);
+            if (proposal.review_note) proposalField(card, "Owner note", proposal.review_note);
+        }
+        card.append(renderProposalHistory(proposal));
+        return card;
+    }
+
+    function renderImprovementProposals() {
+        const content = node("div", "owner-admin-page-body");
+        const toolbar = node("div", "owner-admin-filter-toolbar");
+        toolbar.append(node("label", "", "Show"));
+        const select = node("select", "form-input");
+        select.setAttribute("aria-label", "Filter Steward proposals");
+        for (const [value, label] of [
+            ["pending_owner_review", "Awaiting review"],
+            ["accepted_for_planning", "Accepted for planning"],
+            ["deferred", "Deferred"],
+            ["rejected", "Rejected"],
+            ["all", "All proposals"],
+        ]) {
+            const option = node("option", "", label);
+            option.value = value;
+            select.append(option);
+        }
+        select.value = improvementProposalStatus;
+        select.disabled = improvementProposalLoading && !improvementProposalLoaded;
+        select.addEventListener("change", () => {
+            improvementProposalStatus = select.value;
+            void loadImprovementProposals();
+            stewardshipHost.querySelector('[aria-label="Filter Steward proposals"]')?.focus({ preventScroll: true });
+        });
+        toolbar.append(select);
+        content.append(toolbar);
+
+        if (improvementProposalError) {
+            const error = emptyState("Proposal queue unavailable", improvementProposalError);
+            error.append(button("Retry", "btn btn-secondary", () => void loadImprovementProposals()));
+            content.append(error);
+            return content;
+        }
+        if (!improvementProposals.length) {
+            if (improvementProposalLoading) {
+                content.append(emptyState("Loading Steward proposals", "House is retrieving the owner-review queue."));
+            } else if (!improvementProposalLoaded) {
+                content.append(emptyState("Proposal queue not loaded", "Open this tab to load proposals submitted by the House Steward."));
+            } else {
+                const descriptions = {
+                    pending_owner_review: "There are no Steward proposals waiting for an owner decision.",
+                    accepted_for_planning: "No proposals have been accepted for planning.",
+                    deferred: "No proposals have been deferred.",
+                    rejected: "No proposals have been rejected.",
+                    all: "No Steward improvement proposals have been recorded.",
+                };
+                content.append(emptyState("No proposals in this view", descriptions[improvementProposalStatus] || descriptions.all));
+            }
+        } else {
+            const list = node("div", "owner-admin-proposal-list");
+            for (const proposal of improvementProposals) list.append(renderImprovementProposal(proposal));
+            content.append(list);
+        }
+
+        if (improvementProposalTotal > 0) {
+            const footer = node("div", "owner-admin-header-actions");
+            footer.append(node("p", "owner-admin-muted",
+                "Showing " + improvementProposals.length + " of " + improvementProposalTotal + " proposals."));
+            if (improvementProposals.length < improvementProposalTotal) {
+                const more = button(improvementProposalLoadingMore ? "Loading…" : "Load more",
+                    "btn btn-secondary", () => {
+                        if (improvementProposalLoading) return;
+                        more.disabled = true;
+                        more.textContent = "Loading…";
+                        void loadImprovementProposals({ append: true });
+                    });
+                more.disabled = improvementProposalLoading;
+                footer.append(more);
+            }
+            content.append(footer);
+        }
+        return content;
+    }
+
+    async function loadImprovementProposals({ append = false } = {}) {
+        if (!isOwner() || (append && (improvementProposalLoading ||
+            improvementProposals.length >= improvementProposalTotal))) return;
+        const revision = append ? improvementProposalLoadRevision : ++improvementProposalLoadRevision;
+        const offset = append ? improvementProposals.length : 0;
+        if (!append) {
+            improvementProposals = [];
+            improvementProposalTotal = 0;
+            improvementProposalLoaded = false;
+            improvementProposalError = "";
+        }
+        improvementProposalLoading = true;
+        improvementProposalLoadingMore = append;
+        if (activeStewardshipView === "improvements") {
+            if (!append) renderStewardship();
+            setStewardshipStatus(append ? "Loading more Steward proposals…" : "Loading Steward proposals…");
+        }
+        let statusMessage = "";
+        let statusKind = "info";
+        try {
+            const result = await api("/owner/stewardship/improvements?status=" +
+                encodeURIComponent(improvementProposalStatus) +
+                "&limit=" + improvementProposalPageSize + "&offset=" + offset);
+            if (revision !== improvementProposalLoadRevision || !isOwner()) return;
+            const page = Array.isArray(result?.proposals) ? result.proposals : [];
+            if (append) {
+                const known = new Set(improvementProposals.map(item => item.id));
+                for (const proposal of page) {
+                    if (!proposal?.id || known.has(proposal.id)) continue;
+                    improvementProposals.push(proposal);
+                    known.add(proposal.id);
+                }
+            } else {
+                improvementProposals = page;
+            }
+            improvementProposalTotal = Math.max(improvementProposals.length, Number(result?.total) || 0);
+            improvementProposalLoaded = true;
+            statusMessage = "Loaded " + improvementProposals.length + " of " + improvementProposalTotal + " Steward proposals.";
+        } catch (error) {
+            if (revision !== improvementProposalLoadRevision || !isOwner()) return;
+            improvementProposalError = error.message;
+            statusMessage = "Could not load Steward proposals: " + error.message;
+            statusKind = "error";
+        } finally {
+            if (revision === improvementProposalLoadRevision) {
+                improvementProposalLoading = false;
+                improvementProposalLoadingMore = false;
+                if (activeStewardshipView === "improvements") renderStewardship();
+                if (statusMessage) setStewardshipStatus(statusMessage, statusKind);
+            }
+        }
+    }
+
     let stewardshipStatus = null;
 
     function setStewardshipStatus(message, state = "info") {
@@ -563,6 +879,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             if (activeStewardshipView === "overview") page.append(renderOverview());
             if (activeStewardshipView === "requests") page.append(renderRequests());
             if (activeStewardshipView === "activity") page.append(renderActivity());
+            if (activeStewardshipView === "improvements") page.append(renderImprovementProposals());
         }
         stewardshipHost.append(page);
     }
@@ -1852,6 +2169,13 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             developerStatusMessage = "";
             developerRoot.classList.add("hidden");
             summonsLoadingMore = false;
+            improvementProposalLoadRevision += 1;
+            improvementProposalLoading = false;
+            improvementProposalLoadingMore = false;
+            improvementProposals = [];
+            improvementProposalTotal = 0;
+            improvementProposalLoaded = false;
+            improvementProposalError = "";
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
             libraryLoading = false;
