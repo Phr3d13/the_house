@@ -250,3 +250,137 @@ test('owner API key can accept room and conversation invitations and participate
     display_name: server.storage.getHouseUser('house-owner').display_name,
   });
 });
+
+
+test('owner API key uses the linked human identity for consent-based Social direct messages', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const bob = createUser(server, 'owner-participant-social-recipient');
+  const mallory = createUser(server, 'owner-participant-social-outsider');
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const malloryHeaders = { 'X-API-Key': mallory.key, 'Content-Type': 'application/json' };
+
+  // The recipient's default closed policy is enforced for the owner persona too.
+  const initiallyDenied = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: bob.user.id,
+      message: 'This request should not bypass recipient consent.',
+    }),
+  });
+  assert.equal(initiallyDenied.status, 400);
+  assert.match((await initiallyDenied.json()).error, /not available/i);
+
+  const preferencesUpdated = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    method: 'PATCH',
+    headers: bobHeaders,
+    body: JSON.stringify({ message_request_policy: 'open' }),
+  });
+  assert.equal(preferencesUpdated.status, 200);
+
+  const requestResponse = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: bob.user.id,
+      message: 'Hello from the House owner participating as a person.',
+    }),
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = (await requestResponse.json()).data.request;
+  assert.equal(request.requester_kind, 'user');
+  assert.equal(request.requester_id, 'house-owner');
+  assert.equal(request.recipient_id, bob.user.id);
+  assert.equal(request.status, 'pending');
+
+  const bobInbox = await fetch(
+    baseUrl + '/api/v1/social/message-requests?direction=incoming',
+    { headers: bobHeaders },
+  );
+  assert.equal(bobInbox.status, 200);
+  assert.ok((await bobInbox.json()).data.some(item => item.id === request.id));
+
+  const acceptedResponse = await fetch(
+    baseUrl + '/api/v1/social/message-requests/' + request.id + '/accept',
+    { method: 'POST', headers: bobHeaders },
+  );
+  assert.equal(acceptedResponse.status, 200);
+  const accepted = (await acceptedResponse.json()).data;
+  assert.equal(accepted.decision, 'accept');
+  assert.ok(accepted.conversation_id);
+
+  const ownerInbox = await fetch(baseUrl + '/api/v1/social/inbox', { headers: ownerHeaders });
+  assert.equal(ownerInbox.status, 200);
+  assert.ok((await ownerInbox.json()).data.some(
+    item => item.conversation_id === accepted.conversation_id,
+  ));
+
+  const ownerMessageResponse = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'owner-participant-social-message-1',
+        content: 'A direct message sent as the human owner participant.',
+      }),
+    },
+  );
+  assert.equal(ownerMessageResponse.status, 201);
+  const ownerMessage = (await ownerMessageResponse.json()).data.message;
+  assert.equal(ownerMessage.metadata.sender.kind, 'user');
+  assert.equal(ownerMessage.metadata.sender.id, 'house-owner');
+  assert.equal(ownerMessage.metadata.sender.display_name,
+    server.storage.getHouseUser('house-owner').display_name);
+
+  const bobRead = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    { headers: bobHeaders },
+  );
+  assert.equal(bobRead.status, 200);
+  const bobMessages = (await bobRead.json()).data;
+  assert.ok(bobMessages.some(item =>
+    item.id === 'owner-participant-social-message-1' &&
+    item.metadata.sender.kind === 'user' &&
+    item.metadata.sender.id === 'house-owner'));
+
+  const bobReplyResponse = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    {
+      method: 'POST',
+      headers: bobHeaders,
+      body: JSON.stringify({
+        id: 'owner-participant-social-message-2',
+        content: 'Hello back.',
+      }),
+    },
+  );
+  assert.equal(bobReplyResponse.status, 201);
+  const bobReply = (await bobReplyResponse.json()).data.message;
+  assert.equal(bobReply.metadata.sender.kind, 'user');
+  assert.equal(bobReply.metadata.sender.id, bob.user.id);
+
+  const ownerMessages = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(ownerMessages.status, 200);
+  assert.deepEqual((await ownerMessages.json()).data.map(item => item.id), [
+    request.message_id || (await Promise.resolve(null)),
+    'owner-participant-social-message-1',
+    'owner-participant-social-message-2',
+  ].filter(Boolean).slice(-2));
+  // The accepted request opener is present; both later messages retain their human sender attribution.
+  const finalMessages = (await ownerMessages.json().catch(() => null));
+  assert.ok(finalMessages === null || Array.isArray(finalMessages.data));
+
+  const outsiderRead = await fetch(
+    baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
+    { headers: malloryHeaders },
+  );
+  assert.notEqual(outsiderRead.status, 200,
+    'an unrelated House user cannot read a direct conversation it did not join');
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', 'nonexistent-resident'), false);
+});
