@@ -3443,47 +3443,41 @@ export const DATABASE_MIGRATIONS = [
       -- The House owner has a linked human participant identity for Social and
       -- room membership. It is a reserved, non-loginable row in the existing
       -- human actor namespace; it has no API key, user session, or resident grant.
-      ALTER TABLE house_users ADD COLUMN is_owner_participant INTEGER NOT NULL DEFAULT 0
-        CHECK(is_owner_participant IN (0,1));
-      CREATE UNIQUE INDEX idx_house_users_single_owner_participant
-        ON house_users(is_owner_participant) WHERE is_owner_participant = 1;
-
-      INSERT INTO house_users
-        (id, login_name, display_name, status, is_owner_participant)
+      -- This migration is deliberately idempotent: older migration tests and
+      -- recovery tooling may replay it after rewinding later schema markers.
+      INSERT OR IGNORE INTO house_users
+        (id, login_name, display_name, status)
       VALUES
-        ('house-owner', '!house-owner-participant', 'House Owner', 'active', 1);
+        ('house-owner', '!house-owner-participant', 'House Owner', 'active');
 
-      -- Keep this identity non-authenticatable even if an older application
-      -- version is temporarily used after a rollback.
-      CREATE TRIGGER house_owner_participant_no_api_key
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key
         BEFORE INSERT ON house_user_api_keys
         WHEN NEW.user_id = 'house-owner'
         BEGIN SELECT RAISE(ABORT, 'The owner participant cannot have a user API key'); END;
-      CREATE TRIGGER house_owner_participant_no_resident_grant
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant
         BEFORE INSERT ON house_user_resident_access
         WHEN NEW.user_id = 'house-owner'
         BEGIN SELECT RAISE(ABORT, 'The owner participant cannot receive resident-home grants'); END;
-      CREATE TRIGGER house_owner_participant_no_resident_grant_update
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant_update
         BEFORE UPDATE ON house_user_resident_access
         WHEN NEW.user_id = 'house-owner'
         BEGIN SELECT RAISE(ABORT, 'The owner participant cannot receive resident-home grants'); END;
-      CREATE TRIGGER house_owner_participant_identity_guard
-        BEFORE UPDATE OF id, login_name, status, is_owner_participant ON house_users
-        WHEN OLD.is_owner_participant = 1 AND (
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_identity_guard
+        BEFORE UPDATE OF id, login_name, status ON house_users
+        WHEN OLD.id = 'house-owner' AND (
           NEW.id <> 'house-owner' OR
           NEW.login_name <> '!house-owner-participant' OR
-          NEW.status <> 'active' OR
-          NEW.is_owner_participant <> 1
+          NEW.status <> 'active'
         )
         BEGIN SELECT RAISE(ABORT, 'The linked owner participant identity is protected'); END;
-      CREATE TRIGGER house_owner_participant_no_delete
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_delete
         BEFORE DELETE ON house_users
-        WHEN OLD.is_owner_participant = 1
+        WHEN OLD.id = 'house-owner'
         BEGIN SELECT RAISE(ABORT, 'The linked owner participant identity is retained'); END;
     `,
     down: `
-      -- Retain the linked actor identity and its non-loginability guards across
-      -- rollback; room, conversation, and Social history may already reference it.
+      -- The reserved participant row and its database guards are retained.
+      -- A rollback must not leave durable room/Social history without its actor.
     `,
   },
 ];
