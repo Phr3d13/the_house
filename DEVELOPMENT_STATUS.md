@@ -2,7 +2,7 @@
 
 ## Current development target
 
-**The backend maintenance baseline is implemented on `main`; current follow-up work is limited to closing recovery edges, reconciling status documentation, and validating the owner-side setup path. UI work is intentionally deferred.**
+**The backend maintenance implementation and its automated integration coverage are on `main`. Two host-side acceptance gates remain: a live resident-authored pull request using the owner's private GitHub configuration, and an isolated restore drill using the owner's actual House data directory. UI work remains deferred until those gates are accepted.**
 
 Development uses focused feature branches and pull requests. Merge a change only after the latest PR head has completed the required House CI successfully. Keep dependent work ordered and avoid long-lived branches that diverge from current `main`.
 
@@ -20,18 +20,17 @@ Development uses focused feature branches and pull requests. Merge a change only
 
 ## Verification
 
-- The latest merged Steward handoff PR passed the full House test suite and vendored Ollama Go tool-parser tests in GitHub Actions on 2026-12-26.
-- Keep the latest PR head, not an earlier run or superseded commit, as the source of truth for CI state.
+- PR #177 passed the full House test suite and vendored Ollama Go tool-parser tests on its exact head. It exercises the actual House SDK tool dispatch path, owner grant/revocation enforcement, and resident-scoped branch creation.
+- PR #178 passed the same CI checks on its exact head. It exercises the documented backup, verify, and restore CLI commands against an isolated House server, then starts a fresh House from the restored data directory and checks resident identity, instance identity, Spaces content, Git histories, and the new database lease.
 - The full House workflow uses Node 26, `npm ci`, `npm test`, and `go test ./tools` in `inference/daemon`.
-- Deployment-specific backup restoration still requires an isolated drill; do not test against the live House database.
+- These automated tests do not validate the owner's private token, actual GitHub permissions, a live resident-authored PR, or restoration of the owner's real data directory. Those remain explicit host-side checks. Never test against the live House database.
 
 ## Next engineering work
 
-1. Complete the deleted durable Space-item recovery slice and merge only after its current head is green.
-2. Reconcile stale status/roadmap documents so completed backend work is not presented as still unimplemented.
-3. Verify owner-side resident developer configuration: private GitHub token, explicit repository allowlist, and explicit resident capability grant.
-4. Validate the paired backup/restore process against an isolated data directory.
-5. Consider further Steward runbooks only when a narrowly scoped action has safe preconditions, durable start/finish evidence, uncertainty handling, and an independent verifier.
+1. Complete the owner-side resident developer acceptance: configure the token and repository allowlist only in private `server.env`, explicitly grant `house_developer`, and verify one real resident-authored PR plus its CI results.
+2. Perform the isolated paired backup/restore drill against the owner's actual configured data directory, restoring only to a new path and verifying the restored House state.
+3. After both host-side gates pass, treat the backend maintenance baseline as closed and move to owner-directed built-in admin/user UI planning. Do not add speculative backend features to avoid that handoff.
+4. Add a Steward runbook only when a concrete operational need justifies a narrowly scoped action with safe preconditions, durable start/finish evidence, uncertainty handling, and an independent verifier.
 
 ## Operational rules
 
