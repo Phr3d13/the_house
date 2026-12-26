@@ -4805,6 +4805,7 @@ test('canonical Steward verifications queue low-priority immutable retrospective
     current_assignment: { resident_id: resident.id },
   };
   let capabilityEnabled = false;
+  let retrospectiveCandidateLookups = 0;
   let autonomySettings = {
     enabled: false,
     lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
@@ -4824,8 +4825,10 @@ test('canonical Steward verifications queue low-priority immutable retrospective
     getRole: id => id === role.id ? role : null,
     isResidentCapabilityEnabled: (_id, capability) =>
       capability === 'house_steward' && capabilityEnabled,
-    listRoleStewardRetrospectiveCandidates: id =>
-      id === role.id && capabilityEnabled ? [candidate] : [],
+    listRoleStewardRetrospectiveCandidates: id => {
+      retrospectiveCandidateLookups += 1;
+      return id === role.id && capabilityEnabled ? [candidate] : [];
+    },
     getResidentAutonomySettings: () => autonomySettings,
     updateResidentAutonomySettings: (_id, value) => {
       autonomySettings = value;
@@ -4851,6 +4854,8 @@ test('canonical Steward verifications queue low-priority immutable retrospective
 
   capabilityEnabled = true;
   await scheduler.tick();
+  assert.ok(retrospectiveCandidateLookups >= 2,
+    'scheduler must query again after the Steward capability is granted');
   const items = stack.list(resident.id).items.filter(item =>
     item.type === 'steward_retrospective'
   );
