@@ -6392,7 +6392,7 @@ export class HouseAPI {
    * @param {Object} body - Conversation data
    * @returns {Object} Created conversation
    */
-  createConversation(body) {
+  createConversation(body, { createdByUserId = null } = {}) {
     const {
       resident_id, room_id, summary, title, id, message,
       participant_user_ids = [], participant_resident_ids = [],
@@ -6440,6 +6440,7 @@ export class HouseAPI {
     const conversationId = id || createId();
     const conversation = this.storage.createConversation({
       id: conversationId, resident_id, room_id, summary, title,
+      created_by_user_id: createdByUserId,
       participant_user_ids: userIds,
       participant_resident_ids: residentIds.filter(memberId => memberId !== resident_id),
     });
