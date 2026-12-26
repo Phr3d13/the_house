@@ -387,3 +387,14 @@ test("resident role and Reading Room capability controls explain their separate 
     assert.ok(ownerAdminPages.includes("Reader capability enabled"));
     assert.ok(ownerAdminPages.includes("Enable Reading Room"));
 });
+
+test("Roles & Offices exposes safe role editing and retirement controls", () => {
+    assert.ok(ownerAdminPages.includes('method: "PATCH"'));
+    assert.ok(ownerAdminPages.includes('api("/roles/" + encodeURIComponent(role.id)'));
+    assert.ok(ownerAdminPages.includes('"/retire"'));
+    assert.ok(ownerAdminPages.includes('method: "POST"'));
+    assert.ok(ownerAdminPages.includes("End the current appointment before retiring this role"));
+    assert.ok(ownerAdminPages.includes("Its office, charter, and appointment history will remain"));
+    assert.ok(ownerAdminPages.includes('button("Edit role"'));
+    assert.ok(ownerAdminPages.includes('button("Retire role"'));
+});
