@@ -5007,6 +5007,12 @@ export class DatabaseStorage {
         this.db.exec('COMMIT');
         return { outcome: 'owner_cannot_leave' };
       }
+      const targetMembership = this.getRoomMemberForActor(roomId, subjectKind, subjectId);
+      const actorOwnsRoom = room.owner_kind === actorKind && room.owner_id === actorId;
+      if (!isSelf && targetMembership?.role === 'admin' && !actorOwnsRoom) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
       const removed = this.removeRoomMemberForActor(roomId, subjectKind, subjectId);
       if (!removed) {
         this.db.exec('COMMIT');
