@@ -41,7 +41,7 @@ test('resident developer tool requires both owner configuration and a live expli
     now: () => new Date('2026-12-25T12:30:00.000Z'),
     fetchImpl: async (url, options = {}) => {
       const parsed = new URL(url);
-      const endpoint = parsed.pathname.replace('/repos/example/house', '');
+      const endpoint = parsed.pathname.replace('/repos/example/house', '').replace(/\/$/, '');
       apiCalls.push({ url: parsed.toString(), method: options.method || 'GET', authorization: options.headers?.Authorization });
       if (endpoint === '') {
         return response({
