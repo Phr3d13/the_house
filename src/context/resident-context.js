@@ -120,6 +120,32 @@ export function buildHouseResidentContext({
   const resident = storage.getResident(residentId);
   if (!resident) throw new Error('Cannot assemble context for a missing House resident');
   const modelSelection = resolveResidentModelSelectionDetails(resident);
+  const roleLimit = positiveLimit(limits.roles, 6, 12);
+  const roleCharterChars = positiveLimit(limits.role_charter_chars, 2000, 4000);
+  let assignedRoles = [];
+  if (typeof storage.listRoles === 'function') {
+    try {
+      const availableRoles = storage.listRoles({ includeRetired: false });
+      if (Array.isArray(availableRoles)) {
+        assignedRoles = availableRoles
+          .filter(role => role?.status === 'active' &&
+            role.current_assignment?.resident_id === residentId)
+          .map(role => ({
+            id: boundedText(role.id, 200),
+            slug: boundedText(role.slug, 80),
+            name: boundedText(role.name, 100),
+            description: boundedText(role.description || '', 600),
+            charter: boundedText(role.charter || '', roleCharterChars),
+          }))
+          .filter(role => role.id && role.name);
+      }
+    } catch {
+      // A role-directory read failure must not make the resident conversation fail.
+      assignedRoles = [];
+    }
+  }
+  const assignedRolesTruncated = assignedRoles.length > roleLimit;
+  assignedRoles = assignedRoles.slice(0, roleLimit);
 
   const historyLimit = positiveLimit(limits.history_messages, DEFAULT_LIMITS.history_messages, 100);
   const historyMessageChars = positiveLimit(limits.history_message_chars, DEFAULT_LIMITS.history_message_chars, 20000);
@@ -511,6 +537,7 @@ export function buildHouseResidentContext({
     conversation_focus: JSON.stringify(conversationFocus).length,
     goals: JSON.stringify(goals).length,
     tasks: JSON.stringify(tasks).length,
+    roles: JSON.stringify(assignedRoles).length,
     lifecycle_work: JSON.stringify(lifecycleWork).length,
     work_run: JSON.stringify(workRunContext).length,
     active_intentions: JSON.stringify(activeIntentions).length,
@@ -550,6 +577,8 @@ export function buildHouseResidentContext({
     social_confidentiality_policy: socialConfidentialityPolicy,
     goals: freezeRows(goals),
     tasks: freezeRows(tasks),
+    roles: freezeRows(assignedRoles),
+    roles_truncated: assignedRolesTruncated,
     lifecycle_work: lifecycleWork,
     work_run: workRunContext,
     active_intentions: freezeRows(activeIntentions),
@@ -564,6 +593,8 @@ export function buildHouseResidentContext({
       conversation_focus_messages: Math.min(history.length, conversationFocus.lookback_messages),
       goals: goals.length,
       tasks: tasks.length,
+      roles: assignedRoles.length,
+      roles_truncated: assignedRolesTruncated,
       active_intentions: activeIntentions.length,
       active_intentions_truncated: activeIntentionsTruncated,
      }),
@@ -593,6 +624,7 @@ export function buildHouseResidentContext({
     },
     goals: { included: goals.length },
     tasks: { included: tasks.length },
+    roles: { included: assignedRoles.length, truncated: assignedRolesTruncated },
     lifecycle_work: { included: Boolean(lifecycleWork) },
     work_run: { included: Boolean(workRunContext) },
     intentions: {
