@@ -7222,7 +7222,7 @@ export class DatabaseStorage {
       WHERE r.role_id = :role_id
         AND r.issue_source = :source
         AND r.issue_subsystem = :subsystem
-      ORDER BY r.created_at DESC, r.id DESC
+      ORDER BY r.created_at DESC, r.rowid DESC
       LIMIT :limit OFFSET :offset
     `).all({
       ':role_id': roleId,
