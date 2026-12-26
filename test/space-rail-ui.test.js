@@ -165,7 +165,7 @@ test("Connected Common Room and Direct Messages destinations do not advertise pl
   assert.ok(!railSource.includes("SHELL FOUNDATION"));
   assert.ok(!railSource.includes("Live room conversations and membership will be connected in the next slices"));
   assert.ok(railSource.includes('"PRIVATE SOCIAL"'));
-  assert.ok(railSource.includes("contact requests and consent controls live here"));
+  assert.ok(railSource.includes("Contact requests and consent controls live here"));
   assert.ok(!railSource.includes("NOT CONNECTED YET"));
   assert.ok(!railSource.includes("Private conversations will appear here when Direct Messages are connected"));
   assert.ok(client.includes("mountCommonRoomWorkspace"));
