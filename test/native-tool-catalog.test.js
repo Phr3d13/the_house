@@ -639,3 +639,34 @@ test('Space version restoration is discoverable and treated as a non-repeatable 
   assert.match(definition.function.description, /Never rewrites history/i);
 });
 
+test('resident Space version restore reaches only the House-owned restore service', async () => {
+  const residentId = 'resident-space-restore-dispatch-test';
+  const calls = [];
+  const storage = {
+    getResident: id => ({ id, name: 'Restore Resident', status: 'active' }),
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_restore_item_version',
+    addAgencyActivity: activity => { calls.push({ activity }); return activity; },
+  };
+  const spaces = {
+    async restoreVersion(input) {
+      calls.push({ restore: input });
+      return { id: input.item_id, revision: 2, restored_from_commit: input.commit_sha };
+    },
+  };
+  const executor = new ToolExecutor({ storage, spaces });
+  const commitSha = 'a'.repeat(40);
+  const result = await executor.executeResidentCapability(
+    residentId,
+    'house_restore_item_version',
+    { scope: 'personal', item_id: 'space-item-1', commit_sha: commitSha },
+    createResidentPrincipal(residentId),
+    undefined,
+    { house_native_runtime: true, turn_id: 'turn-space-restore', call_id: 'call-space-restore' },
+  );
+  assert.equal(result.success, true);
+  assert.equal(result.data.restored_from_commit, commitSha);
+  assert.deepEqual(calls.find(item => item.restore)?.restore, {
+    scope: 'personal', residentId, item_id: 'space-item-1', commit_sha: commitSha,
+  });
+});
+
