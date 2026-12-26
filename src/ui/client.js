@@ -40,6 +40,7 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 let socialWorkspace = null;
+let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
 
 let activeWorkspaceLocalStorage = null;
@@ -155,6 +156,7 @@ socialWorkspaceTab?.addEventListener("click", () => {
 });
 
 function setAccessRole(role) {
+    const existingDirectMessagesWorkspace = directMessagesWorkspace;
     currentAccessRole = role === "user" ? "user" : "owner";
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
@@ -163,6 +165,7 @@ function setAccessRole(role) {
     spaceRail.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
+    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentAccessRole);
     setSocialMenuOpen(false);
     if (houseAdminRail) houseAdminRail.hidden = false;
     for (const entry of SERVER_NAVIGATION_CATEGORIES) {
@@ -219,6 +222,27 @@ spaceRail = mountSpaceRail({
     onRouteChange: (route, visible, roomId) => {
         commonRoomWorkspace.setRoute(route, visible, roomId);
         inviteOnlySpaces?.setRoute(route, visible, roomId);
+        const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
+        const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
+        const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
+        const commonRoomContent = document.getElementById("houseSpaceMainContent");
+        if (directMessagesArea) directMessagesArea.hidden = !directMessagesActive;
+        if (commonRoomContent) commonRoomContent.hidden = directMessagesActive;
+        if (directMessagesActive) {
+            if (!directMessagesWorkspace) {
+                directMessagesWorkspace = new HouseSocialWorkspace({
+                    root: directMessagesRoot,
+                    apiBaseUrl: API_BASE_URL,
+                    request: (url, init) => apiFetch(url, init),
+                    role: "user",
+                    title: "Direct Messages",
+                    description: "Private one-to-one conversations, contact requests, and consent controls.",
+                });
+            }
+            if (!directMessagesWorkspace.visible) directMessagesWorkspace.show();
+        } else if (directMessagesWorkspace?.visible) {
+            directMessagesWorkspace.hide({ clearContent: true });
+        }
     },
 });
 inviteOnlySpaces = mountInviteOnlySpaces({
@@ -8126,7 +8150,10 @@ function connectHouseEventStream() {
     ];
     for (const type of socialWorkspaceEventTypes) {
         source.addEventListener(type, () => {
-            if (currentAccessRole === "user") socialWorkspace?.handleSocialEvent(type);
+            if (currentAccessRole === "user") {
+                const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;
+                activeSocialWorkspace?.handleSocialEvent(type);
+            }
         });
     }
     source.addEventListener("client.update_available", event => {
@@ -8140,7 +8167,8 @@ function connectHouseEventStream() {
     });
 
     source.addEventListener("house.replay.reset", event => {
-        socialWorkspace?.handleReplayReset();
+        const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;
+        activeSocialWorkspace?.handleReplayReset();
         noteHouseEventReceived("house.replay.reset", event);
         // The requested cursor aged out of the bounded journal. Reconcile from
         // canonical House state; this is not a turn failure or a restart.

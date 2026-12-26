@@ -1,3 +1,4 @@
+.house-space-main-content[hidden]{display:none!important}
 /* Standalone Space Rail shell; legacy .app remains mounted and unchanged beneath it. */
 .house-space-shell{position:fixed;inset:0;z-index:50;display:grid;grid-template-columns:84px 270px minmax(0,1fr);min-width:320px;min-height:0;overflow:hidden;color:var(--house-text,#e5e7eb);background:var(--house-bg,#10151d)}
 .house-space-shell[hidden]{display:none!important}
@@ -140,3 +141,22 @@
 .house-space-leave-toggle[hidden],.house-space-leave-status[hidden]{display:none!important}
 .house-space-leave-status{color:var(--house-muted,#98a5b5);font-size:.63rem}
 .house-space-leave-status[data-state="error"]{color:var(--house-danger,#e28a8a)}
+
+/* Direct Messages embeds the existing Social workspace controller in its own
+   shell mount; the legacy Social root remains a separate, unchanged instance. */
+.house-space-shell.is-social-route{grid-template-columns:84px minmax(0,1fr)}
+.house-space-shell.is-social-route .house-space-context{display:none}
+.house-space-direct-messages-area{display:flex;flex:1 1 auto;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.house-space-direct-messages-area[hidden]{display:none!important}
+.house-space-direct-messages-root{display:flex;flex:1 1 auto;width:100%;min-width:0;min-height:0;padding:clamp(12px,2vw,24px)}
+.house-space-direct-messages-root>.house-social-shell{display:flex;flex:1 1 auto;flex-direction:column;width:100%;min-width:0;min-height:0}
+.house-space-direct-messages-root .house-social-body{min-height:0;flex:1 1 auto}
+.house-space-direct-messages-root .house-social-content{min-height:0;overflow:auto}
+@media(max-width:760px){
+ .house-space-shell.is-social-route{grid-template-columns:66px minmax(0,1fr)}
+ .house-space-direct-messages-root{padding:10px}
+}
+@media(max-width:480px){
+ .house-space-shell.is-social-route{grid-template-columns:1fr}
+ .house-space-direct-messages-root{padding:8px}
+}

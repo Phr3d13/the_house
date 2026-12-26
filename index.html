@@ -2180,7 +2180,7 @@ html, body { height: 100%; min-height: 0; }
                     <span class="house-space-invitation-count" id="houseSpaceInvitationCount" hidden></span>
                 </button>
                 <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="legacy" title="Open legacy Chat &amp; Work"><span class="house-space-rail-icon" aria-hidden="true">↗</span><span>Legacy<br>Chat &amp; Work</span></button>
-                <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="direct-messages" aria-current="false" title="Direct Messages"><span class="house-space-rail-icon" aria-hidden="true">✉</span><span>Direct<br>Messages</span></button>
+                <button class="house-space-rail-button house-space-rail-utility-button" id="houseSpaceDirectMessagesButton" type="button" data-space-route="direct-messages" aria-current="false" hidden title="Direct Messages" hidden><span class="house-space-rail-icon" aria-hidden="true">✉</span><span>Direct<br>Messages</span></button>
                 <button class="house-space-rail-button house-space-admin-button" id="houseSpaceAdminButton" type="button" title="Administration" aria-label="Open administration menu" aria-expanded="false" hidden><span class="house-space-rail-icon" aria-hidden="true">☰</span><span>Admin</span></button>
             </div>
         </nav>
@@ -2204,6 +2204,10 @@ html, body { height: 100%; min-height: 0; }
             </header>
             <section class="house-space-main-content house-room-main-content" id="houseSpaceMainContent" aria-live="off">
                 <div class="house-space-welcome"><span class="house-space-welcome-mark" aria-hidden="true">⌂</span><p class="house-space-state-label" id="houseSpaceStateLabel">SHELL FOUNDATION</p><h2 id="houseSpaceStateTitle">A shared place to talk.</h2><p id="houseSpaceStateDescription">The new navigation shell is in place. Live room conversations and membership will be connected in the next slices. The existing Chat &amp; Work experience remains available from Legacy.</p></div>
+            </section>
+            <section class="house-space-direct-messages-area" id="houseSpaceDirectMessagesArea"
+                aria-label="Direct Messages" hidden>
+                <div class="house-space-direct-messages-root" id="houseSpaceDirectMessagesRoot"></div>
             </section>
             <aside class="house-space-people-panel" id="houseSpacePeoplePanel" aria-label="People in this space" hidden>
                 <header><div><p>SPACE MEMBERS</p><h2>People</h2></div><button type="button" id="houseSpacePeopleClose" aria-label="Close People panel">×</button></header>

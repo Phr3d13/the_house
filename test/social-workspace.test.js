@@ -33,7 +33,10 @@ test("built-in WebUI keeps Social Oversight inside the unified menu without repl
     "social.contact.removed", "social.actor.blocked", "social.actor.unblocked",
     "social.direct_message.queued", "social.direct_message.delivery_status_changed",
   ]) assert.ok(client.includes('"' + eventType + '"'), "live House stream subscribes to " + eventType);
-  assert.ok(client.includes('socialWorkspace?.handleReplayReset()'), "replay reset reconciles notification state");
+  assert.ok(client.includes('const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;'),
+    "Social events target the new Direct Messages mount only while it is visible, otherwise preserving the legacy Social destination");
+  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'),
+    "replay reset reconciles notification state in the currently visible Social workspace");
 });
 
 test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {

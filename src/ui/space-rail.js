@@ -96,6 +96,9 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     const page = PAGES[route] || PAGES["common-room"];
     root.dataset.route = route;
     const shellVisible = Boolean(accessRole) && route !== "legacy";
+    const isDirectMessages = shellVisible && route === "direct-messages";
+    root.classList.toggle("is-social-route", isDirectMessages);
+    const directMessagesButton = root.querySelector("#houseSpaceDirectMessagesButton");
     root.hidden = !shellVisible;
     if (legacyApp) {
       legacyApp.inert = shellVisible;
@@ -127,6 +130,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (peoplePanel) peoplePanel.hidden = !peopleOpen || !page[8];
     if (peopleToggle) peopleToggle.setAttribute("aria-expanded", String(peopleOpen && page[8]));
     if (admin) admin.hidden = accessRole !== "owner";
+    if (directMessagesButton) directMessagesButton.hidden = accessRole !== "user";
     onRouteChange(route, shellVisible, roomId);
   }
   function navigate(nextRoute, { roomId: nextRoomId = null, replace = false, focus = true } = {}) {
@@ -180,6 +184,10 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   });
   function setAccessRole(role) {
     accessRole = role === "owner" || role === "user" ? role : null;
+    if (accessRole !== "user" && route === "direct-messages") {
+      navigate("common-room", { replace: true, focus: false });
+      return;
+    }
     if (accessRole && route !== "legacy" && !window.location.search && !window.location.hash) {
       const state = { ...(window.history.state && typeof window.history.state === "object" ? window.history.state : {}), houseSpaceRoute: route };
       window.history.replaceState(state, "", buildSpaceRailRouteUrl(window.location, route, roomId));
