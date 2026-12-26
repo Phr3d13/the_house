@@ -912,7 +912,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         identity.append(
             node("strong", "", room.name || "Unnamed space"),
             node("span", "owner-admin-muted",
-                [titleCase(room.canonical_purpose || ""), titleCase(room.type || "room")]
+                [room.canonical_purpose ? titleCase(room.canonical_purpose) : null, titleCase(room.type || "room")]
                     .filter(Boolean).join(" · "))
         );
         const countLabel = members === null
