@@ -1921,7 +1921,7 @@ test('authenticated humans can discover, connect, accept message requests, and e
 });
 
 
-test('Social notification APIs are restricted to the owning human user and keep bodies private', async t => {
+test('Social notification APIs are scoped to the linked human identity and keep bodies private', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const sender = server.storage.createHouseUser({
     id: 'notification-http-sender', login_name: 'notification-http-sender', display_name: 'HTTP Sender',
@@ -1948,7 +1948,10 @@ test('Social notification APIs are restricted to the owning human user and keep 
   const ownerAccess = await fetch(`${baseUrl}/api/v1/social/notifications`, {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
   });
-  assert.equal(ownerAccess.status, 403, 'owner Social oversight does not expose human notification inboxes');
+  assert.equal(ownerAccess.status, 200);
+  const ownerPage = (await ownerAccess.json()).data;
+  assert.equal(ownerPage.total, 0,
+    'the owner-linked participant cannot read another human account\'s notification history');
 
   const recipientResponse = await fetch(`${baseUrl}/api/v1/social/notifications`, {
     headers: { 'X-API-Key': recipientKey.key },
