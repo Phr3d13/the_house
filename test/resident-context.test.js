@@ -1057,3 +1057,80 @@ test('resident context injects only a snapshot matched to the exact active work 
   assert.equal(scopes[0].work_run_id, 'run-current');
   assert.equal(scopes[1].work_run_id, 'run-other');
 });
+
+
+test('resident context includes only the active role charters assigned to that resident', () => {
+  const storage = makeStorage({
+    listRoles: () => [
+      {
+        id: 'role-steward',
+        slug: 'house-steward',
+        name: 'House Steward',
+        description: 'Operational care of House.',
+        charter: 'Review House health, preserve continuity, and follow through on safe maintenance.',
+        status: 'active',
+        current_assignment: { resident_id: 'resident-a' },
+      },
+      {
+        id: 'role-doctor',
+        slug: 'house-doctor',
+        name: 'House Doctor',
+        charter: 'Provide confidential specialist advice.',
+        status: 'active',
+        current_assignment: { resident_id: 'resident-b' },
+      },
+      {
+        id: 'role-retired',
+        slug: 'archived-role',
+        name: 'Retired role',
+        charter: 'This role is retired.',
+        status: 'retired',
+        current_assignment: { resident_id: 'resident-a' },
+      },
+      {
+        id: 'role-unassigned',
+        slug: 'unassigned-role',
+        name: 'Unassigned role',
+        charter: 'This role has no holder.',
+        status: 'active',
+        current_assignment: null,
+      },
+    ],
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.deepEqual(context.roles.map(role => role.id), ['role-steward']);
+  assert.equal(context.roles[0].charter,
+    'Review House health, preserve continuity, and follow through on safe maintenance.');
+  assert.equal(context.roles_truncated, false);
+  assert.equal(context.roles.some(role => role.id === 'role-doctor'), false);
+  assert.equal(context.roles.some(role => role.id === 'role-retired'), false);
+  assert.equal(Object.isFrozen(context.roles), true);
+});
+
+test('resident context bounds assigned role charters and reports truncation', () => {
+  const storage = makeStorage({
+    listRoles: () => Array.from({ length: 8 }, (_, index) => ({
+      id: `role-${index}`,
+      slug: `role-${index}`,
+      name: `Role ${index}`,
+      charter: 'A'.repeat(2500),
+      status: 'active',
+      current_assignment: { resident_id: 'resident-a' },
+    })),
+  });
+  const context = buildHouseResidentContext({
+    storage,
+    residentId: 'resident-a',
+    conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: { roles: 3, role_charter_chars: 300 },
+  });
+  assert.equal(context.roles.length, 3);
+  assert.equal(context.roles_truncated, true);
+  assert.ok(context.roles.every(role => role.charter.length <= 300));
+});
