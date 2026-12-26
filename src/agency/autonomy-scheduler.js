@@ -186,7 +186,7 @@ export class AutonomyScheduler {
     this.humanInteractionRegistry = options.humanInteractionRegistry || null;
     this.intervalMs = options.intervalMs ?? 30_000;
     this.now = options.now || (() => new Date());
-    this.delegationService = options.delegationService || new ResidentDelegationService(this.storage, { now: this.now });
+    this.delegationService = options.delegationService || (this.storage?.db?.prepare && typeof this.storage.getResident === 'function' && typeof this.storage.isResidentCapabilityEnabled === 'function' ? new ResidentDelegationService(this.storage, { now: this.now }) : null);
     this.setIntervalFn = options.setIntervalFn || setInterval;
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
     this.timer = null;
@@ -613,7 +613,7 @@ export class AutonomyScheduler {
     if (item?.type === 'resident_delegation') {
       return autonomyEnabled &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_resident_collaboration') === true &&
-        this.delegationService.canWorkOn(
+        this.delegationService?.canWorkOn?.(
           residentId, item.payload?.delegation_id, item.payload?.phase,
         );
     }
