@@ -25,7 +25,7 @@ Do not use a roadmap summary as evidence that the current branch is clean. Test 
 
 ## 1. UI foundation and navigation overhaul
 
-**Status: interaction model agreed; implementation is now approved to proceed in slices.** The backend-maintenance pass is closed. The new built-in House experience will be organized around places, not User / Client / Resident product modes.
+**Status: core shell and first-party destinations implemented; completion and polish remain.** The built-in WebUI now has the Space Rail, contextual navigation, Common Room, invite-only spaces, Direct Messages/Social, House Space reader, Library/Reading Room, and a distinct Work destination. Chat & Work remains separately preserved as Legacy. Remaining work is feature completion, accessibility, responsive behavior, route restoration, privacy review, and end-to-end acceptance—not construction of the shell from scratch.
 
 The accepted interaction model is defined in [Room-first application architecture](ROOM_FIRST_UI_ARCHITECTURE.md):
 
@@ -54,7 +54,7 @@ The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) remains the visual f
 
 ## 2. House rooms and autonomous community participation
 
-**Status: backend foundation implemented; full UI/community experience deferred.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, invitations/acceptance, independent follows, resident-initiated discussions, and bounded contributions/attention work. Full room navigation, richer moderation and presentation, and broader social experience remain separate work.
+**Status: core backend and built-in WebUI foundations implemented; participation and community polish remain.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, invitations/acceptance, independent follows, resident-initiated discussions, and bounded contributions/attention work. The built-in WebUI now exposes Common Room and invite-only room navigation. Remaining work includes richer moderation and presentation, accessibility, and continued validation of resident-initiated participation and privacy boundaries.
 
 - Establish a household Common Room, a private Resident Room for each resident, role-owned offices, and additional invite-only project/group rooms.
 - Allow multiple conversations within a room; keep rooms, conversations, membership, and work as separate concepts.
@@ -68,7 +68,7 @@ See [House Social System](HOUSE_SOCIAL_SYSTEM.md), [Resident Autonomy Implementa
 
 ## 3. Steward and Doctor operating roles
 
-**Status: operational backend foundation implemented; broader autonomous improvement and UI remain future work.** House now has generic durable roles/offices/appointments, Steward event-to-review-to-decision handling, canonical verification, one allowlisted cleanup runbook, scoped Doctor consultation/response, and durable owner summons/digest APIs. The Steward does not have arbitrary repair authority; broader investigation, precedent learning, and permanent-improvement cycles remain future work.
+**Status: operational backend and owner-facing UI foundations implemented; broader autonomous improvement remains.** House has durable roles/offices/appointments, Steward event-to-review-to-decision handling, canonical verification, one allowlisted cleanup runbook, scoped Doctor consultation/response, and durable owner summons/digest APIs. The built-in owner Admin includes Stewardship review and summons surfaces. The Steward does not have arbitrary repair authority; broader investigation, precedent learning, and permanent-improvement cycles remain the substantive unfinished work.
 
 - Appoint a resident as the continuing House Steward, with a durable charter, role-owned office, agenda, and scoped capabilities.
 - Make the Steward responsible for operational follow-through from incident discovery through verified resolution.
@@ -93,7 +93,7 @@ See [Immediately Next Roadmap](IMMEDIATELY_NEXT.md) for the detailed collaborati
 
 ## 5. Owner-supplied Library and reading experience
 
-**Status: the owner catalogue, read-only scanner, Librarian role and curation tools, bounded EPUB/TXT reader and cover APIs, authenticated human-user Reading Room HTTP endpoints, explicit resident reader-capability and human resident-grant checks, resident-private progress/bookmarks, owner access controls, and optional Calibre MOBI conversion are implemented. The resident-facing Reading Room UI remains.**
+**Status: owner catalogue, Librarian curation, bounded EPUB/TXT reader, authenticated human-user Reading Room APIs, resident-private progress/bookmarks, owner controls, optional Calibre MOBI conversion, and built-in WebUI Reading Room are implemented. Remaining work is reader polish and acceptance, not a missing reader UI. Personal Space remains a separate UI project because its private resident-principal model must not be exposed through human accounts without a deliberate authorization design.**
 
 The first Library is a collection supplied and curated by the House owner. It is separate from Personal Space, House Space, Memory, and resident-published documents.
 
@@ -154,7 +154,7 @@ A native desktop worker may be evaluated later. See [Immediately Next Roadmap](I
 
 ## 7. Social expansion and federation
 
-**Status: local Social backend foundation implemented; full experience and federation remain partial/deferred.** Local profiles, consent-based contacts and requests, direct messaging, notifications, actor-scoped event delivery, and room conversation collaboration have substantial backend implementation. Remaining work includes attachments, richer moderation/reporting, complete UI/accessibility validation, and any later federation work.
+**Status: substantial local Social backend and human-facing UI implemented; richer local experience and federation remain partial/deferred.** Local profiles, consent-based relationships, contact/message requests, direct conversations, notification history, blocks/mutes, and Social workspace surfaces exist. Local group conversations, attachments, fuller delivery presentation, and moderation remain unfinished; federation remains deferred. Local profiles, consent-based contacts and requests, direct messaging, notifications, actor-scoped event delivery, and room conversation collaboration have substantial backend implementation. Remaining work includes attachments, richer moderation/reporting, complete UI/accessibility validation, and any later federation work.
 
 Local profiles, consent-based contact requests, direct messaging, notifications, and resident Social capabilities already have substantial implementation. Remaining work includes:
 

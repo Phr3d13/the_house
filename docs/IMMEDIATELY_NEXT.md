@@ -12,9 +12,9 @@ This document began as a future-work menu. Several backend foundations have sinc
 - The owner Library catalog, Librarian curation tools, Reading Room resident APIs, bounded EPUB/TXT reader, cover handling, and optional MOBI conversion are implemented.
 - Resident source maintenance is implemented through an explicitly granted, owner-allowlisted GitHub capability that creates branches and pull requests and reads CI status. It cannot merge, alter workflows, or run shell commands.
 
-Still future or deliberately deferred: the everyday room-first/community UI, Reading Room and Personal Space screens, a general specialist-delegation lifecycle, the broader Steward investigation/precedent/permanent-improvement cycle, and optional volunteer compute/federation work.
+Still future or deliberately deferred: remaining local Social features (including groups and attachments), richer room/community moderation and accessibility, a dedicated Personal Space UI (pending a safe human/resident authorization contract), a general specialist-delegation lifecycle, the broader Steward investigation/precedent/permanent-improvement cycle, and optional volunteer compute/federation work. The built-in WebUI already includes the room-first shell, Common Room and invite-only navigation, House Space reader, Library/Reading Room, and a distinct Work destination; do not describe those screens as wholly unbuilt.
 
-The current owner-directed engineering pass is backend-only. Do not interpret the old gate below as a reason to reopen completed backend foundations or begin UI work. Use the status paragraphs and the current project status as the source of truth.
+The current owner-directed engineering pass includes user-facing completion, resident collaboration, and Steward maturity. Do not reopen completed backend foundations or rebuild existing destinations. Inspect the live code and tests before treating a roadmap bullet as missing.
 
 ## Historical entry gate — superseded for the current backend-maintenance pass
 
