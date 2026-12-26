@@ -3335,8 +3335,9 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_steward_retrospectives_recent;
       DROP TABLE IF EXISTS house_role_steward_retrospectives;
       DROP INDEX IF EXISTS idx_role_steward_decisions_precedent;
-      -- Taxonomy columns intentionally remain on downgrade; removing them
-      -- would erase the metadata needed to classify historical decisions.
+      ALTER TABLE house_role_steward_decisions DROP COLUMN issue_title;
+      ALTER TABLE house_role_steward_decisions DROP COLUMN issue_subsystem;
+      ALTER TABLE house_role_steward_decisions DROP COLUMN issue_source;
     `,
   },
 ];
