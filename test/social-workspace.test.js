@@ -180,5 +180,5 @@ test("the linked owner participant edits a Social profile without a separate man
   assert.ok(source.includes("...(account ? [field(\"Time zone (IANA identifier)\""));
   assert.ok(client.includes('includeAccountSettings: currentAccessRole === "user"'));
   assert.ok(client.includes('{ includeAccountSettings: currentAccessRole === "user" }'));
-  assert.match(client, /existingDirectMessagesWorkspace\.setRole\(\s*currentParticipantAvailable \? "user" : null,\s*\{ includeAccountSettings: currentAccessRole === "user" \}\s*\)/);
+  assert.match(client, /existingDirectMessagesWorkspace\.setRole\(\s*currentParticipantAvailable \? "user" : null,\s*\{ includeAccountSettings: currentAccessRole === "user" \},?\s*\)/);
 });
