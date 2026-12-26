@@ -91,6 +91,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   const peoplePanel = $("houseSpacePeoplePanel");
   const legacyApp = document.querySelector(".app");
   let accessRole = getAccessRole();
+  let participantAvailable = accessRole === "user";
   let route = readSpaceRailRoute();
   let roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
   let peopleOpen = false;
@@ -147,7 +148,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (peoplePanel) peoplePanel.hidden = !peopleOpen || !page[8];
     if (peopleToggle) peopleToggle.setAttribute("aria-expanded", String(peopleOpen && page[8]));
     if (admin) admin.hidden = accessRole !== "owner";
-    if (directMessagesButton) directMessagesButton.hidden = accessRole !== "user";
+    if (directMessagesButton) directMessagesButton.hidden = !participantAvailable;
     onRouteChange(route, shellVisible, roomId);
   }
   function navigate(nextRoute, { roomId: nextRoomId = null, replace = false, focus = true } = {}) {
@@ -199,9 +200,10 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     closeContext();
     render();
   });
-  function setAccessRole(role) {
+  function setAccessRole(role, linkedParticipantAvailable = role === "user") {
     accessRole = role === "owner" || role === "user" ? role : null;
-    if (accessRole !== "user" && route === "direct-messages") {
+    participantAvailable = accessRole === "user" || Boolean(linkedParticipantAvailable);
+    if (!participantAvailable && route === "direct-messages") {
       navigate("common-room", { replace: true, focus: false });
       return;
     }
