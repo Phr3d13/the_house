@@ -25,6 +25,12 @@ test('Doctor consultation pages interrupt rest while Steward response notices pr
   assert.equal(getWorkItemPolicy('steward_doctor_response').wake, 'preserve_rest');
 });
 
+test('Steward improvement proposal work preserves resident-chosen rest', () => {
+  assert.equal(getWorkItemPolicy('steward_improvement_proposal')?.priority, 74);
+  assert.equal(getWorkItemPolicy('steward_improvement_proposal')?.classification, 'evidence_review');
+  assert.equal(getWorkItemPolicy('steward_improvement_proposal')?.wake, 'preserve_rest');
+});
+
 test('resident lifecycle observer receives a persisted snapshot after each work-stack write', async () => {
   const storage = createStorage();
   const observed = [];
