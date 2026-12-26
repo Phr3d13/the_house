@@ -195,6 +195,18 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.deepEqual(managerData.pending_invitations, []);
   assert.deepEqual(managerData.invitees.map(user => user.id), [erin.user.id],
     'invitee discovery returns only active users who are neither members nor already invited');
+  assert.ok(managerData.activity_history.some(event =>
+    event.event_type === 'invitation_created' &&
+    event.actor_label === 'room-manage-alice' &&
+    event.summary === 'invited room-manage-bob'));
+  assert.ok(managerData.activity_history.some(event =>
+    event.event_type === 'member_role_changed' &&
+    event.actor_label === 'room-manage-alice' &&
+    event.summary === 'made room-manage-bob a space administrator'));
+  for (const event of managerData.activity_history) {
+    assert.deepEqual(Object.keys(event).sort(),
+      ['actor_label', 'created_at', 'event_type', 'summary']);
+  }
   assert.equal((await fetch(managementUrl, { headers: headers(carol) })).status, 403,
     'ordinary members cannot read management identities or invitation state');
   assert.equal((await fetch(managementUrl, { headers: headers(erin) })).status, 403,
