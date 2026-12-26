@@ -4938,10 +4938,17 @@ async function refreshResidentCollaboration(residentId) {
         const capability = (results[0].data || []).find(item =>
             item.capability === "house_resident_collaboration"
         );
+        const delegations = Array.isArray(results[1].data?.delegations)
+            ? results[1].data.delegations : [];
+        for (const summary of delegations) {
+            const previousDetail = residentDelegationDetails.get(summary.id);
+            if (previousDetail && previousDetail.version !== summary.version) {
+                residentDelegationDetails.delete(summary.id);
+            }
+        }
         residentCollaborationStates.set(residentId, {
             enabled: capability?.enabled === true,
-            delegations: Array.isArray(results[1].data?.delegations)
-                ? results[1].data.delegations : [],
+            delegations,
             loading: false,
             error: null,
         });
