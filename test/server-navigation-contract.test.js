@@ -363,7 +363,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes('api("/residents?page=1&perPage=200")'));
     assert.ok(ownerAdminPages.includes('"/capabilities/house_library_reader"'));
     assert.ok(ownerAdminPages.includes("independent of role appointments"));
-    assert.ok(ownerAdminPages.includes("Revoking access does not erase private reading progress"));
+    assert.ok(ownerAdminPages.includes("Revoking it does not erase private reading progress"));
 });
 
 test("Library catalogue and MOBI conversion calls use absolute API paths", () => {
@@ -371,4 +371,19 @@ test("Library catalogue and MOBI conversion calls use absolute API paths", () =>
     assert.ok(ownerAdminPages.includes('libraryData = await api("/library?limit=50&offset=0")'));
     assert.ok(!ownerAdminPages.includes('await api("library/'));
     assert.ok(!ownerAdminPages.includes('await api("library?'));
+});
+
+test("resident role and Reading Room capability controls explain their separate authority", () => {
+    for (const capability of ["house_steward", "house_librarian", "house_library_reader"]) {
+        assert.ok(controller.includes(capability + ":"),
+            "missing owner-facing capability metadata for " + capability);
+    }
+    assert.ok(controller.includes("This is not general system-administration access"),
+        "Steward capability scope is clearly bounded");
+    assert.ok(controller.includes("It does not grant Reading Room access"),
+        "Librarian curation is distinguished from reader permission");
+    assert.ok(ownerAdminPages.includes("People & Memory → Manage Users"),
+        "Reading Room explains the separate human-user-to-resident grant");
+    assert.ok(ownerAdminPages.includes("Reader capability enabled"));
+    assert.ok(ownerAdminPages.includes("Enable Reading Room"));
 });

@@ -3036,6 +3036,9 @@ for (const control of Object.values(terminalHudControls)) {
 
 const capabilityDisplayNames = {
     house_doctor: "Doctor (confidential role)",
+    house_steward: "Steward (operational role)",
+    house_librarian: "Librarian (catalogue curation)",
+    house_library_reader: "Reading Room access",
 };
 const capabilityDescriptions = {
     house_datetime: "Read the current House date and time.",
@@ -3053,6 +3056,9 @@ const capabilityDescriptions = {
     house_update_checkpoint: "Update this resident's saved work checkpoint.",
     house_manage_interrupted_work: "Review interrupted checkpoints and continue from a fresh bounded work item when House can prove it is safe. Uncertain provider or side-effect outcomes still require owner review.",
     house_doctor: "Appoint this resident as a confidential House Doctor. The Doctor can inspect other residents' operational health and queues only from the Doctor's private House work context, never from patient Social conversations or shared rooms. The Doctor cannot read private conversations, messages, memories, prompts, workspaces, goals, or tasks. One-use owner approval is required for any reconciliation. The role does not grant legal privilege or authority to unpause residents.",
+    house_steward: "Allows the active holder of a House Steward role to review filtered House operational issues, acknowledge bounded review batches, record evidence-linked decisions, and request only House's narrowly allowlisted maintenance follow-through. The appointment and this explicit capability grant are both required. This is not general system-administration access and does not expose residents' private records.",
+    house_librarian: "Allows an appointed House Librarian to curate the Library catalogue and improve discovery. It does not grant Reading Room access, permission to change original source files, access to private reading progress or bookmarks, or access to resident-private records. The Reading Room permission is separate.",
+    house_library_reader: "Enables this resident's Reading Room permission. A House user must also have a separate owner-granted access grant for this resident under People & Memory → Manage Users. This does not grant catalogue-curation powers or access to another resident's reading progress or bookmarks.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
