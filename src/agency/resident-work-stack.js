@@ -17,6 +17,8 @@ const WORK_ITEM_POLICY = Object.freeze({
   doctor_consultation: Object.freeze({ priority: 92, classification: 'external_signal', wake: 'interrupt_rest' }),
   doctor_action: Object.freeze({ priority: 91, classification: 'external_signal', wake: 'interrupt_rest' }),
   steward_doctor_response: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
+  steward_issue_review: Object.freeze({ priority: 88, classification: 'external_signal', wake: 'preserve_rest' }),
+  steward_issue_decision: Object.freeze({ priority: 82, classification: 'evidence_review', wake: 'preserve_rest' }),
   work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'interrupt_rest' }),
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
   memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
@@ -569,6 +571,48 @@ export class ResidentWorkStack {
         item.source_id === restSourceTurnId ||
         item.source_id === `owner-turn:${restSourceTurnId}`
       );
+      if (item.type === 'steward_issue_review' && item.source_id) {
+        const activeReview = state.items.find(existing =>
+          existing.type === 'steward_issue_review' &&
+          existing.source_id === item.source_id &&
+          !TERMINAL.has(existing.status)
+        );
+        if (activeReview) {
+          const previousPayload = activeReview.payload && typeof activeReview.payload === 'object'
+            ? activeReview.payload : {};
+          const incomingPayload = item.payload && typeof item.payload === 'object'
+            ? item.payload : {};
+          const previousCursor = Number.isSafeInteger(previousPayload.through_cursor)
+            ? previousPayload.through_cursor : 0;
+          const incomingCursor = Number.isSafeInteger(incomingPayload.through_cursor)
+            ? incomingPayload.through_cursor : 0;
+          const refs = new Map();
+          for (const ref of [
+            ...(Array.isArray(previousPayload.issue_refs) ? previousPayload.issue_refs : []),
+            ...(Array.isArray(incomingPayload.issue_refs) ? incomingPayload.issue_refs : []),
+          ]) {
+            if (!ref || typeof ref.issue_id !== 'string' || !ref.issue_id) continue;
+            const existing = refs.get(ref.issue_id);
+            if (!existing || (Number(ref.event_cursor) || 0) >= (Number(existing.event_cursor) || 0)) {
+              refs.set(ref.issue_id, ref);
+            }
+          }
+          activeReview.payload = {
+            ...previousPayload,
+            ...incomingPayload,
+            through_cursor: Math.max(previousCursor, incomingCursor),
+            through_event_id: incomingCursor >= previousCursor
+              ? incomingPayload.through_event_id || previousPayload.through_event_id || null
+              : previousPayload.through_event_id || null,
+            issue_refs: [...refs.values()].sort((a, b) =>
+              (Number(a.event_cursor) || 0) - (Number(b.event_cursor) || 0)
+            ).slice(-50),
+          };
+          activeReview.updated_at = this.now().toISOString();
+          this.#write(residentId, settings, state);
+          return { item: activeReview, duplicate: true, coalesced: true, state };
+        }
+      }
       const duplicate = state.items.find(existing =>
         existing.id === item.id ||
         (item.type !== 'work_run' && existing.type !== 'work_run' &&

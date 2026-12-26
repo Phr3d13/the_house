@@ -1031,6 +1031,14 @@ export class ToolExecutor {
         not_executed: true,
       };
     }
+    if (['steward_issue_review', 'steward_issue_decision'].includes(doctorWorkItem?.type) &&
+        capability !== 'house_steward') {
+      return {
+        success: false,
+        error: 'Steward incident review and decision slices may only use the bounded house_steward capability.',
+        not_executed: true,
+      };
+    }
     const authorization = authorize(
       principal,
       readOnlyOperation ? 'resident:read' : 'resident:write',

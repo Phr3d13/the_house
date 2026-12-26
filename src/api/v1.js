@@ -4068,6 +4068,25 @@ export class HouseAPI {
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
               ].join('\n')
+          : workItem.type === 'steward_issue_review'
+            ? [
+                'HOUSE STEWARD INCIDENT REVIEW: House has queued a durable, bounded review of one or more House-level health/continuity issue transitions. This is not a patient review and contains no private resident records.',
+                `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
+                `REVIEW THROUGH CURSOR: ${workItem.payload?.through_cursor || 'unknown'}`,
+                'The queue contains only issue identifiers, revisions, event IDs, and the reviewed-through cursor. It is a wake-up pointer, not source evidence. Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Review every entry in the returned review_batch.issue_events and compare the current issue list and prior role decisions. Do not inspect other residents, private conversations, memories, messages, prompts, files, raw logs, or stack traces.',
+                'After you have actually reviewed the full returned issue_events batch, call house_steward action=complete_review with the exact role_id, reviewed_through_cursor, reviewed_through_event_id, expected_revision, and every reviewed_event_ids value from that same overview. House independently checks that this is the exact canonical batch. If more_available is true, complete only the returned batch; House will keep this review work pending until the queued cursor is covered.',
+                'This slice is for evidence review and checkpoint advancement only. Do not record a decision or execute maintenance in the same slice. Once House confirms the checkpoint advanced through the queued issue transitions, it will provide a separate decision work item for active issues. Do not claim the incident was resolved merely because you reviewed it.',
+              ].join('\n')
+          : workItem.type === 'steward_issue_decision'
+            ? [
+                'HOUSE STEWARD INCIDENT DECISION: This is a separate bounded decision opportunity for one exact current House issue after its canonical evidence has been reviewed.',
+                `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
+                `ISSUE ID: ${workItem.payload?.issue_id || 'unknown'}`,
+                `REVIEWED ISSUE REVISION: ${workItem.payload?.issue_revision || 'unknown'}`,
+                'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Find the exact issue ID and confirm its current revision still matches the queued revision. If the issue is no longer active or its revision has advanced, do not record a stale decision; House will reconcile a fresh review.',
+                'For the exact current revision, choose one evidence-backed decision: continue_investigation, maintain_safe_hold, request_doctor_review, or no_action. Call house_steward action=record_decision with the exact role_id, issue_id, issue_revision, source_event_ids (including the current issue latest_event_id), decision, rationale, authority_basis, and planned_action. The planned action is a record, not executable permission. This is the only mutation in this slice.',
+                'Request Doctor review only when an independent specialist assessment is useful and the overview identifies an eligible separately appointed Doctor. Doctor advice does not authorize remediation. Do not execute_follow_through in this slice; any later maintenance must pass House’s exact runbook and fresh preflight. Never ask the owner to diagnose facts that House already records; owner summons are created only by explicit House owner-action boundaries.',
+              ].join('\n')
           : workItem.type === 'steward_doctor_response'
             ? [
                 'HOUSE STEWARD: A Doctor has submitted an independent response to one of your pending role-owned consultation requests.',
