@@ -44,7 +44,8 @@ function createBackupRestoreTestRuntime() {
 async function startIsolatedHouse(dataDir) {
   const server = new HouseServer({
     dataDir,
-    ownerApiKey: TEST_OWNER_API_KEY,\n    runtimeFactory: async () => createBackupRestoreTestRuntime(),
+    ownerApiKey: TEST_OWNER_API_KEY,
+    runtimeFactory: async () => createBackupRestoreTestRuntime(),
   });
   server.port = 0;
 
