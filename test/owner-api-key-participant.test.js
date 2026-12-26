@@ -388,3 +388,99 @@ test('owner API key uses the linked human identity for consent-based Social dire
   assert.notEqual(outsiderRead.status, 200,
     'an unrelated House user cannot read a direct conversation it did not join');
 });
+
+test('owner API key participates in consent-based resident Social conversations as the linked human', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'owner-participant-resident-social',
+    name: 'Owner Participant Social Resident',
+    system_prompt: 'Private resident context must remain private.',
+    state: {},
+  });
+  const residentActor = { kind: 'resident', id: resident.id };
+  const requestBody = {
+    other_actor_kind: 'resident',
+    other_actor_id: resident.id,
+    message: 'Hello from the House owner participating as a human.',
+  };
+
+  const unavailable = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify(requestBody),
+  });
+  assert.equal(unavailable.status, 400);
+  assert.match((await unavailable.json()).error, /social messaging is not available/i,
+    'the owner participant cannot message a resident without its granted messaging capability');
+
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const closedPolicy = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify(requestBody),
+  });
+  assert.equal(closedPolicy.status, 400);
+  assert.match((await closedPolicy.json()).error, /not available/i,
+    'the owner participant must still respect the resident message-request policy');
+
+  const preferencesUpdated = server.api.updateSocialMessagePreferences(
+    residentActor,
+    { message_request_policy: 'open' },
+  );
+  assert.equal(preferencesUpdated.success, true);
+
+  const requestResponse = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify(requestBody),
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = (await requestResponse.json()).data.request;
+  assert.equal(request.requester_kind, 'user');
+  assert.equal(request.requester_id, 'house-owner');
+  assert.equal(request.recipient_kind, 'resident');
+  assert.equal(request.recipient_id, resident.id);
+  assert.equal(request.status, 'pending');
+  assert.equal(request.conversation_id, null);
+
+  const residentInbox = server.api.listSocialMessageRequests(residentActor, {
+    direction: 'incoming',
+    status: 'pending',
+  });
+  assert.equal(residentInbox.success, true);
+  assert.ok(residentInbox.data.some(item => item.id === request.id),
+    'the request is addressed to the resident actor, not to the owner administrator');
+
+  const acceptedResponse = server.api.respondSocialMessageRequest(
+    residentActor, request.id, 'accept',
+  );
+  assert.equal(acceptedResponse.success, true);
+  assert.equal(acceptedResponse.data.decision, 'accept');
+  const conversationId = acceptedResponse.data.conversation_id;
+  const conversation = server.storage.getConversation(conversationId);
+  assert.equal(conversation.kind, 'social_direct');
+  assert.equal(conversation.room_id, null);
+  assert.ok(server.storage.isConversationParticipant(conversationId, 'user', 'house-owner'));
+  assert.ok(server.storage.isConversationParticipant(conversationId, 'resident', resident.id));
+
+  const ownerInbox = await fetch(baseUrl + '/api/v1/social/inbox', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerInbox.status, 200);
+  assert.ok((await ownerInbox.json()).data.some(
+    item => item.conversation_id === conversationId,
+  ), 'the linked human owner sees the accepted conversation in ordinary Social inbox');
+
+  const ownerTranscript = await fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(ownerTranscript.status, 200);
+  const openingMessage = (await ownerTranscript.json()).data[0];
+  assert.equal(openingMessage.metadata.source, 'house_social_direct');
+  assert.deepEqual(openingMessage.metadata.sender, {
+    kind: 'user',
+    id: 'house-owner',
+    display_name: server.storage.getHouseUser('house-owner').display_name,
+  });
+});
