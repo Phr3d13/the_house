@@ -9,7 +9,7 @@ A database-only copy is not a complete House backup. The backup tool always capt
 
 ## Manual backup
 
-Stop House gracefully first. The offline command checks the House instance lease and refuses to proceed while an owner is active or the lease is unresolved.
+Stop House gracefully first. The standalone utility opens the database through House's normal storage layer and holds the same exclusive instance lease for the entire operation. It refuses to proceed while another House process owns the database. If a prior crash left a provably stale same-machine lease, normal startup ownership recovery can reclaim it; unverifiable remote ownership remains fail-closed.
 
 From the repository root:
 
@@ -41,7 +41,7 @@ Migration is fail-closed: if the paired backup cannot be created and verified, s
 
 ## Safety and scope
 
-- Manual backup is offline-only. If a prior crash left an unresolved lease, start House and let it reconcile ownership, then stop it gracefully before backing up.
+- Manual backup is offline-only. The utility itself acquires the exclusive database lease, so a live House server cannot start a concurrent backup or mutate the Spaces tree during the copy. A stale same-machine lease is reclaimed only when the normal House process-identity check can prove its owner is gone.
 - Restore is deliberately non-destructive. It always targets a new directory; it does not replace a live or existing data directory.
 - POSIX backup directories and files are private (0700 directories and 0600 files). The backup is **not encrypted**; protect it like the House database itself.
 - Backups include only house.db and spaces/. They do not include private server environment files, model stores, external workspace folders, logs, or the host operating system. Back up those separately as appropriate.
