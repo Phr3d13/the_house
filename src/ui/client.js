@@ -16,6 +16,7 @@ import { mountSpaceRail } from "./space-rail.js";
 import { mountCommonRoomWorkspace } from "./common-room.js";
 import { mountInviteOnlySpaces } from "./invite-only-spaces.js";
 import { mountHouseSpaceWorkspace } from "./house-space.js";
+import { mountHouseLibraryWorkspace } from "./library-reader.js";
 
 /**
  * The House Client
@@ -44,6 +45,7 @@ let socialWorkspace = null;
 let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
 let houseSpaceWorkspace = null;
+let houseLibraryWorkspace = null;
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -165,6 +167,7 @@ function setAccessRole(role) {
     ownerAdminPages.setAccessRole(currentAccessRole);
     inviteOnlySpaces?.setAccessRole(currentAccessRole);
     spaceRail.setAccessRole(currentAccessRole);
+    houseLibraryWorkspace?.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentAccessRole);
@@ -225,6 +228,7 @@ spaceRail = mountSpaceRail({
         commonRoomWorkspace.setRoute(route, visible, roomId);
         inviteOnlySpaces?.setRoute(route, visible, roomId);
         houseSpaceWorkspace?.setRoute(route, visible);
+        houseLibraryWorkspace?.setRoute(route, visible, currentAccessRole);
         const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
         const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
         const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
@@ -259,6 +263,12 @@ houseSpaceWorkspace = mountHouseSpaceWorkspace({
     root: document.getElementById("houseSpaceShell"),
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
+});
+houseLibraryWorkspace = mountHouseLibraryWorkspace({
+    root: document.getElementById("houseSpaceShell"),
+    request: apiFetch,
+    apiBaseUrl: API_BASE_URL,
+    getAccessRole: () => currentAccessRole,
 });
 
 // User / Client / Resident navigation is shared product navigation. The
