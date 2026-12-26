@@ -123,6 +123,43 @@ test('delegations keep requester and recipient scope, provenance, and lifecycle 
   ).run(request.id), /immutable/i);
 });
 
+test('owner overview returns compact summaries and explicit inspection reveals the full immutable record', async t => {
+  const { storage, service, requester, recipient, unrelated, provenance } = await fixture(t);
+  const request = service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review the bounded implementation and identify its remaining risks.',
+    expected_deliverable: 'A detailed assessment with test evidence.',
+    request_context: 'Only inspect the supplied scope and do not read private records.',
+  }, provenance);
+  service.updateProgress(recipient.id, request.id, 'The review found one compatibility risk.');
+  service.returnResult(recipient.id, request.id, {
+    outcome: 'completed',
+    result: 'The change is viable after addressing the compatibility issue.',
+    references: ['review:change-17'],
+  });
+
+  storage.setResidentCapabilityEnabled(requester.id, 'house_resident_collaboration', false);
+  storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', false);
+  const summaries = service.listForOwner(requester.id);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].id, request.id);
+  assert.equal(summaries[0].status, 'returned');
+  assert.match(summaries[0].objective_summary, /^Review the bounded implementation/);
+  for (const hidden of ['objective', 'expected_deliverable', 'request_context', 'progress', 'result', 'result_references', 'events']) {
+    assert.equal(Object.hasOwn(summaries[0], hidden), false, hidden + ' must be omitted from owner summary');
+  }
+
+  const full = service.inspectForOwner(requester.id, request.id);
+  assert.equal(full.request_context, 'Only inspect the supplied scope and do not read private records.');
+  assert.equal(full.expected_deliverable, 'A detailed assessment with test evidence.');
+  assert.equal(full.progress, 'The review found one compatibility risk.');
+  assert.equal(full.result, 'The change is viable after addressing the compatibility issue.');
+  assert.deepEqual(full.result_references, ['review:change-17']);
+  assert.ok(full.events.some(event => event.event_type === 'result_returned'));
+  assert.throws(() => service.inspectForOwner(unrelated.id, request.id), /not found/i);
+  assert.throws(() => service.inspectForOwner(requester.id, 'missing-delegation'), /not found/i);
+});
+
 test('maximum bounded task context fits its immutable request event', async t => {
   const { service, requester, recipient, provenance } = await fixture(t);
   const created = service.createRequest(requester.id, {
