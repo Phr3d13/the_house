@@ -2025,3 +2025,20 @@ test('pending or claimed Steward issue reviews coalesce their cursor and issue r
     2,
   );
 });
+
+
+test('Steward incident review work preserves a resident-chosen rest decision', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-a', 'asleep', 'resident_rest');
+  await stack.enqueue('resident-a', {
+    id: 'steward-issue-review-rest',
+    type: 'steward_issue_review',
+    source_id: 'steward-issue-review:role-a',
+    payload: { role_id: 'role-a', through_cursor: 12, through_event_id: 'issue-12' },
+  });
+  const lifecycle = stack.list('resident-a');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.reason, 'resident_rest');
+  assert.equal(lifecycle.items[0].status, 'pending');
+});

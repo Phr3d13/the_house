@@ -5057,3 +5057,86 @@ test('a successful Steward incident-decision turn stays pending until the exact 
     limit: 100, offset: 0, issueId: issue.issue_id,
   }), []);
 });
+
+
+test('a newly eligible Steward catches up on an existing issue from the canonical journal', async () => {
+  const clock = fakeClock('2026-12-25T14:00:00.000Z');
+  const resident = { id: 'steward-catchup-resident', status: 'active' };
+  const role = {
+    id: 'role-steward-catchup',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let capabilityEnabled = false;
+  let settings = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const issue = {
+    issue_id: 'health:storage',
+    revision: 2,
+    first_seen_at: '2026-12-25T13:00:00.000Z',
+    status: 'open',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) =>
+      capability === 'house_steward' && capabilityEnabled,
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => ({
+      role_id: role.id,
+      reviewed_through_cursor: 0,
+      reviewed_through_event_id: null,
+      revision: 0,
+    }),
+    getLatestHouseIssueTransition: () => ({
+      cursor: 24,
+      event_id: 'house-issue:health:storage:2',
+      event_type: 'house.issue.updated',
+      issue_revision: 2,
+    }),
+    listRoleStewardDecisions: () => [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'managing',
+        journal_available: true,
+        history_complete: true,
+        issues: [issue],
+        recently_resolved: [],
+      }),
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  assert.equal(stack.list(resident.id).items.some(item => item.type === 'steward_issue_review'), false,
+    'without an explicit Steward grant, canonical incident history is not delivered to the resident');
+
+  capabilityEnabled = true;
+  await scheduler.tick();
+  const review = stack.list(resident.id).items.find(item => item.type === 'steward_issue_review');
+  assert.ok(review, 'the newly eligible Steward receives a catch-up review item');
+  assert.equal(review.payload.trigger, 'catchup');
+  assert.equal(review.payload.issue_refs[0].issue_id, issue.issue_id);
+  assert.equal(review.payload.through_cursor, 24);
+  assert.equal(review.status, 'pending',
+    'the issue is queued durably but autonomy remains off, so no inference is dispatched');
+  await scheduler.stop();
+});
