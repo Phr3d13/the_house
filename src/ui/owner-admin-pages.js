@@ -614,6 +614,90 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         return output;
     }
 
+    function showRoleEditor(role, card) {
+        if (card.querySelector(".owner-admin-role-editor")) return;
+        const form = node("form", "owner-admin-role-editor");
+        const fields = [
+            ["name", "Role name", "input", role.name || ""],
+            ["description", "Description", "textarea", role.description || ""],
+            ["charter", "Role charter", "textarea", role.charter || ""],
+        ];
+        const controls = {};
+        for (const [key, labelText, tag, value] of fields) {
+            const label = node("label", "owner-admin-role-editor-field");
+            label.append(node("span", "", labelText));
+            const input = node(tag, "form-input");
+            input.name = key;
+            if (tag === "input") {
+                input.type = "text";
+                input.maxLength = 100;
+                input.required = true;
+            } else {
+                input.rows = key === "charter" ? 6 : 3;
+                input.maxLength = key === "charter" ? 20000 : 1000;
+            }
+            input.value = value;
+            controls[key] = input;
+            label.append(input);
+            form.append(label);
+        }
+        const actions = node("div", "owner-admin-card-actions");
+        const save = node("button", "btn btn-primary", "Save role");
+        save.type = "submit";
+        const cancel = button("Cancel", "btn btn-secondary", () => form.remove());
+        actions.append(save, cancel);
+        form.append(actions);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            const name = controls.name.value.trim();
+            if (!name) {
+                controls.name.focus();
+                return;
+            }
+            save.disabled = true;
+            try {
+                await api("/roles/" + encodeURIComponent(role.id), {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        name,
+                        description: controls.description.value.trim(),
+                        charter: controls.charter.value.trim(),
+                    }),
+                });
+                await loadRoles();
+                setRoleStatus((role.name || "Role") + " updated. The office and appointment history remain attached to this role.");
+            } catch (error) {
+                save.disabled = false;
+                setRoleStatus("Could not update role: " + error.message, "error");
+            }
+        });
+        card.append(form);
+        controls.name.focus();
+    }
+
+    async function retireRole(role, actionButton) {
+        if (role.current_assignment) {
+            setRoleStatus("End the current appointment before retiring this role.", "error");
+            return;
+        }
+        const confirmed = window.confirm(
+            "Retire " + (role.name || "this role") + "? Its office, charter, and appointment history will remain as institutional records, but it can no longer receive appointments.",
+        );
+        if (!confirmed) return;
+        actionButton.disabled = true;
+        try {
+            await api("/roles/" + encodeURIComponent(role.id) + "/retire", {
+                method: "POST",
+                body: "{}",
+            });
+            await loadRoles();
+            setRoleStatus((role.name || "Role") + " retired. Its office and history were preserved.");
+        } catch (error) {
+            actionButton.disabled = false;
+            setRoleStatus("Could not retire role: " + error.message, "error");
+        }
+    }
+
     function makeRoleCard(detail) {
         const role = detail.role;
         const assignment = role.current_assignment;
@@ -666,6 +750,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
         if (role.status === "active") {
             const controls = node("div", "owner-admin-role-controls");
+            controls.append(button("Edit role", "btn btn-secondary", () => showRoleEditor(role, card)));
             if (assignment) {
                 controls.append(button("End appointment", "btn btn-secondary", async event => {
                     if (!window.confirm("End the current " + (role.name || "role") + " appointment? The resident keeps their identity and private records.")) return;
@@ -682,6 +767,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         setRoleStatus("Could not end appointment: " + error.message, "error");
                     }
                 }));
+                controls.append(node("p", "owner-admin-muted",
+                    "End the current appointment before retiring this role."));
             } else {
                 const form = node("form", "owner-admin-appoint-form");
                 const label = node("label", "", "Appoint resident");
@@ -716,6 +803,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                     }
                 });
                 controls.append(form);
+                const retire = button("Retire role", "btn btn-secondary", event => {
+                    void retireRole(role, event.currentTarget);
+                });
+                controls.append(retire);
             }
             card.append(controls);
             if (assignment && capabilityName === "house_librarian" && detail.capability) {
