@@ -148,6 +148,14 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(commonRoomSource.includes('"/members/user/"'));
   assert.ok(commonRoomSource.includes('member.role !== "admin"'));
   assert.ok(commonRoomSource.includes("renderRoomManagement"));
+  assert.ok(commonRoomSource.includes('"/management"'));
+  assert.ok(commonRoomSource.includes('method: "PATCH"'));
+  assert.ok(commonRoomSource.includes("saveRoomDetails(nameInput.value, descriptionInput.value)"));
+  assert.ok(commonRoomSource.includes("settings_history"));
+  assert.ok(commonRoomSource.includes('maxLength = 80'));
+  assert.ok(commonRoomSource.includes('maxLength = 500'));
+  assert.ok(client.includes("onRoomUpdated: () => {"));
+  assert.ok(storageSource.includes("room_details_updated"));
   assert.ok(commonRoomSource.includes('"/role"'));
   assert.ok(commonRoomSource.includes('nextRole === "admin" ? "Make admin" : "Remove admin"'));
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner()"));
