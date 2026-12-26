@@ -164,12 +164,15 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + bobInvitation.id + '/accept', {
     method: 'POST', headers: headers(bob),
   })).status, 200);
-    const promoteBob = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+  const bobMembershipBeforePromotion = server.storage.getRoomMemberForActor(room.id, 'user', bob.user.id);
+  assert.ok(bobMembershipBeforePromotion, 'accepted room invitation must persist Bob as a typed room member');
+  const promoteBob = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
     '/members/user/' + bob.user.id + '/role', {
       method: 'PATCH', headers: headers(alice), body: JSON.stringify({ role: 'admin' }),
     });
-  assert.equal(promoteBob.status, 200);
-  assert.equal((await promoteBob.json()).data.role, 'admin');
+  const promoteBobResult = await promoteBob.json();
+  assert.equal(promoteBob.status, 200, JSON.stringify(promoteBobResult));
+  assert.equal(promoteBobResult.data.role, 'admin');
 
   const carolInvite = await invite(baseUrl, headers(alice), room.id, carol.user.id);
   const carolInvitation = (await carolInvite.json()).data;
