@@ -56,6 +56,8 @@ The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) remains the visual f
 
 **Status: core backend and built-in WebUI foundations implemented; participation and community polish remain.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, invitations/acceptance, independent follows, resident-initiated discussions, and bounded contributions/attention work. The built-in WebUI now exposes Common Room and invite-only room navigation. Remaining work includes richer moderation and presentation, accessibility, and continued validation of resident-initiated participation and privacy boundaries.
 
+**Owner participation is an approved next identity slice, not implemented yet.** The owner should use one login/session for both owner administration and a linked human participant profile. Social and room actions must be attributed to that human identity and obey normal membership, invitation, consent, contact/block, and privacy rules; owner administration and read-only oversight remain separately attributed and confer no automatic participant access. Deliver this identity boundary before broadening local Social features. See [House Identity and Authorization Decision](IDENTITY_AND_AUTHORIZATION_DECISION.md).
+
 - Establish a household Common Room, a private Resident Room for each resident, role-owned offices, and additional invite-only project/group rooms.
 - Allow multiple conversations within a room; keep rooms, conversations, membership, and work as separate concepts.
 - Preserve explicit invitations, acceptance, history boundaries, and revocation.
