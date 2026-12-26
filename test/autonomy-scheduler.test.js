@@ -5100,13 +5100,16 @@ test('a newly eligible Steward catches up on an existing issue from the canonica
       reviewed_through_event_id: null,
       revision: 0,
     }),
-    getLatestHouseIssueTransition: () => ({
-      cursor: 24,
-      event_id: 'house-issue:health:storage:2',
-      event_type: 'house.issue.updated',
-      issue_revision: 2,
-    }),
-    listRoleStewardDecisions: () => [],
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: 24 }),
+    listHouseRuntimeEventsAfter: cursor => cursor < 24 ? [{
+      schema_version: 1,
+      event_id: 'house-issue:health:storage:1',
+      type: 'house.issue.opened',
+      scope: 'owner',
+      source: { kind: 'house', component: 'issue_manager' },
+      stream_cursor: 24,
+      data: { issue: { ...issue, revision: 1 } },
+    }] : [],
   };
   const api = {
     issueManager: {
@@ -5138,5 +5141,87 @@ test('a newly eligible Steward catches up on an existing issue from the canonica
   assert.equal(review.payload.through_cursor, 24);
   assert.equal(review.status, 'pending',
     'the issue is queued durably but autonomy remains off, so no inference is dispatched');
+  await scheduler.stop();
+});
+
+
+test('Steward catch-up finds resolved incidents beyond the bounded recent-issue projection', async () => {
+  const clock = fakeClock('2026-12-25T15:00:00.000Z');
+  const resident = { id: 'steward-resolved-catchup', status: 'active' };
+  const role = {
+    id: 'role-steward-resolved-catchup',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  const resolvedIssue = {
+    issue_id: 'health:legacy-storage',
+    revision: 2,
+    first_seen_at: '2026-12-24T09:00:00.000Z',
+    status: 'resolved',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  let settings = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const resolvedEvent = {
+    schema_version: 1,
+    event_id: 'house-issue:health:legacy-storage:2',
+    type: 'house.issue.resolved',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    stream_cursor: 42,
+    data: { issue: resolvedIssue },
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => ({
+      role_id: role.id,
+      reviewed_through_cursor: 0,
+      reviewed_through_event_id: null,
+      revision: 0,
+    }),
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: 42 }),
+    listHouseRuntimeEventsAfter: cursor => cursor < 42 ? [resolvedEvent] : [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'clear',
+        journal_available: true,
+        history_complete: true,
+        issues: [],
+        recently_resolved: [],
+      }),
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+
+  const review = stack.list(resident.id).items.find(item => item.type === 'steward_issue_review');
+  assert.ok(review,
+    'a resolved issue is recovered from the canonical journal even when absent from the bounded recent projection');
+  assert.equal(review.payload.trigger, 'catchup');
+  assert.equal(review.payload.issue_refs[0].issue_id, resolvedIssue.issue_id);
+  assert.equal(review.payload.through_cursor, resolvedEvent.stream_cursor);
+  assert.equal(review.status, 'pending',
+    'catch-up creates durable work but does not bypass disabled autonomy');
   await scheduler.stop();
 });
