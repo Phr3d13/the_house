@@ -582,3 +582,91 @@ test('owner API key delivers a resident Social message as the linked human witho
   assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false,
     'accepted Social messaging does not grant the owner private resident-home access');
 });
+
+test('owner API key uses the linked human identity for consent-based Social contacts', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const alice = createUser(server, 'owner-participant-contact-recipient');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+
+  // A closed contact policy is enforced for the owner persona exactly as it
+  // is for any other human participant.
+  const initiallyDenied = await fetch(baseUrl + '/api/v1/social/requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: alice.user.id,
+      message: 'This request must respect Alice’s contact policy.',
+    }),
+  });
+  assert.equal(initiallyDenied.status, 400);
+  assert.match((await initiallyDenied.json()).error, /not available/i);
+
+  const preferencesUpdated = await fetch(baseUrl + '/api/v1/social/preferences', {
+    method: 'PATCH',
+    headers: aliceHeaders,
+    body: JSON.stringify({ request_policy: 'open' }),
+  });
+  assert.equal(preferencesUpdated.status, 200);
+
+  const requestResponse = await fetch(baseUrl + '/api/v1/social/requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: alice.user.id,
+      message: 'Hello from the House owner participating as a person.',
+    }),
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = (await requestResponse.json()).data.request;
+  assert.equal(request.requester_kind, 'user');
+  assert.equal(request.requester_id, 'house-owner');
+  assert.equal(request.recipient_kind, 'user');
+  assert.equal(request.recipient_id, alice.user.id);
+  assert.equal(request.status, 'pending');
+
+  const aliceInbox = await fetch(baseUrl + '/api/v1/social/requests?direction=incoming', {
+    headers: aliceHeaders,
+  });
+  assert.equal(aliceInbox.status, 200);
+  assert.ok((await aliceInbox.json()).data.some(item => item.id === request.id));
+
+  const acceptedResponse = await fetch(
+    baseUrl + '/api/v1/social/requests/' + request.id + '/accept',
+    { method: 'POST', headers: aliceHeaders },
+  );
+  assert.equal(acceptedResponse.status, 200);
+  const accepted = (await acceptedResponse.json()).data;
+  assert.equal(accepted.decision, 'accept');
+  assert.ok(accepted.relationship.id);
+
+  const ownerContacts = await fetch(baseUrl + '/api/v1/social/contacts', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerContacts.status, 200);
+  assert.ok((await ownerContacts.json()).data.some(item =>
+    item.actor_kind === 'user' && item.actor_id === alice.user.id));
+
+  const aliceContacts = await fetch(baseUrl + '/api/v1/social/contacts', {
+    headers: aliceHeaders,
+  });
+  assert.equal(aliceContacts.status, 200);
+  assert.ok((await aliceContacts.json()).data.some(item =>
+    item.actor_kind === 'user' && item.actor_id === 'house-owner'));
+
+  const removed = await fetch(
+    baseUrl + '/api/v1/social/contacts/user/' + alice.user.id,
+    { method: 'DELETE', headers: ownerHeaders },
+  );
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).data.removed, true);
+
+  const contactsAfterRemoval = await fetch(baseUrl + '/api/v1/social/contacts', {
+    headers: aliceHeaders,
+  });
+  assert.equal(contactsAfterRemoval.status, 200);
+  assert.equal((await contactsAfterRemoval.json()).data.some(
+    item => item.actor_id === 'house-owner',
+  ), false, 'the human owner participant can remove its own contact relationship');
+});
