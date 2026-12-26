@@ -344,7 +344,7 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
   assert.ok(client.includes('root: directMessagesRoot'));
   assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
-  assert.ok(client.includes('existingDirectMessagesWorkspace.setRole(currentParticipantAvailable ? "user" : null)'));
+  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(\\n        currentParticipantAvailable ? \"user\" : null,\\n        { includeAccountSettings: currentAccessRole === \"user\" },") );
   assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
   assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
   assert.ok(railSource.includes("let participantAvailable = accessRole === \"user\";"));
@@ -355,7 +355,7 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
   assert.ok(client.includes("function setAccessRole(role, participant = null)"));
   assert.ok(client.includes("currentParticipantAvailable = currentAccessRole === \"user\" || participant?.available === true;"));
   assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
-  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(currentParticipantAvailable ? \"user\" : null)"));
+  assert.ok(client.includes('currentParticipantAvailable ? "user" : null'));
   assert.ok(client.includes('const directMessagesActive = Boolean(visible && route === "direct-messages" && currentParticipantAvailable)'));
   assert.ok(client.includes("socialWorkspace?.setRole(currentAccessRole)"),
     "the separate owner oversight workspace must retain the administrator role");
