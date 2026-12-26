@@ -24,6 +24,7 @@ export function mountCommonRoomWorkspace({
   request = (url, init) => fetch(url, init),
   apiBaseUrl = window.location.origin + "/api/v1",
   getAccessRole = () => null,
+  getParticipantAvailable = () => getAccessRole() === "user",
   onLeaveRoom = () => {},
   onRoomAccessLost = () => {},
   onRoomUpdated = () => {},
@@ -59,8 +60,27 @@ export function mountCommonRoomWorkspace({
   let pollTimer = null;
   let busy = false;
 
+  function isHumanParticipantSession() {
+    const role = getAccessRole();
+    return role === "user" || (role === "owner" && getParticipantAvailable());
+  }
+
+  function participantScopedPath(path, init = {}) {
+    if (getAccessRole() !== "owner" || !getParticipantAvailable() ||
+        String(init.method || "GET").toUpperCase() !== "GET") return path;
+    const queryIndex = path.indexOf("?");
+    const pathname = queryIndex >= 0 ? path.slice(0, queryIndex) : path;
+    const query = queryIndex >= 0 ? path.slice(queryIndex) : "";
+    if (pathname === "/rooms") return "/participant/rooms" + query;
+    if (/^\/rooms\/[^/]+(?:\/members)?$/.test(pathname)) {
+      return pathname.replace(/^\/rooms/, "/participant/rooms") + query;
+    }
+    return path;
+  }
+
   async function api(path, init = {}) {
-    const response = await request(apiBaseUrl + path, {
+    const requestPath = participantScopedPath(path, init);
+    const response = await request(apiBaseUrl + requestPath, {
       ...init,
       credentials: "same-origin",
       cache: init.cache || "no-store",
@@ -117,12 +137,12 @@ export function mountCommonRoomWorkspace({
   }
 
   function isCurrentUserRoomOwner() {
-    return currentRoute === "room" && getAccessRole() === "user" && currentUserId &&
+    return currentRoute === "room" && isHumanParticipantSession() && currentUserId &&
       room?.owner_kind === "user" && room.owner_id === currentUserId;
   }
 
   function canManageCurrentRoom() {
-    if (currentRoute !== "room" || getAccessRole() !== "user" || !currentUserId || !room) return false;
+    if (currentRoute !== "room" || !isHumanParticipantSession() || !currentUserId || !room) return false;
     return isCurrentUserRoomOwner() || members.some(member =>
       member.member_kind === "user" && member.member_id === currentUserId && member.role === "admin");
   }
@@ -546,12 +566,15 @@ export function mountCommonRoomWorkspace({
 
   function renderCreateForm() {
     if (!mainContent || !room) return;
+    const role = getAccessRole();
+    const ownerManagedCommonRoomCreation = role === "owner" &&
+      (currentRoute === "common-room" || !getParticipantAvailable());
     mainContent.replaceChildren();
     const card = el("section", "house-room-create-card");
     card.append(el("p", "house-space-state-label", currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"));
     card.append(el("h2", "", "Start a conversation"));
     card.append(el("p", "house-room-form-intro",
-      getAccessRole() === "owner"
+      ownerManagedCommonRoomCreation
         ? "Choose a resident to take part and invite at least one active House member. Invitees must accept before the thread appears in their conversation list."
         : currentRoute === "room"
           ? "Choose a resident to include in this space. You will participate in the new conversation; other members can be invited through the conversation's separate acceptance flow."
@@ -573,11 +596,13 @@ export function mountCommonRoomWorkspace({
     titleLabel.append(titleInput);
     form.append(residentLabel, titleLabel);
 
-    const role = getAccessRole();
-    if (role === "owner") {
+    if (ownerManagedCommonRoomCreation) {
       const participants = el("fieldset", "house-room-invitees");
       participants.append(el("legend", "house-room-form-label", "Invite House members"));
-      for (const member of humanMembers().sort((a, b) => memberName(a).localeCompare(memberName(b)))) {
+      const inviteableHumanMembers = humanMembers()
+        .filter(item => item.member_id !== "house-owner")
+        .sort((a, b) => memberName(a).localeCompare(memberName(b)));
+      for (const member of inviteableHumanMembers) {
         const label = el("label", "house-room-invitee");
         const checkbox = el("input");
         checkbox.type = "checkbox";
@@ -585,7 +610,7 @@ export function mountCommonRoomWorkspace({
         label.append(checkbox, el("span", "", memberName(member)));
         participants.append(label);
       }
-      if (!humanMembers().length) participants.append(el("p", "house-room-empty", "No active House member accounts are available to invite."));
+      if (!inviteableHumanMembers.length) participants.append(el("p", "house-room-empty", "No other active House members are available to invite."));
       form.append(participants);
     }
 
@@ -612,7 +637,7 @@ export function mountCommonRoomWorkspace({
       }
       const title = titleInput.value.trim();
       const selectedUsers = [...form.querySelectorAll('input[type="checkbox"]:checked')].map(input => input.value);
-      if (role === "owner" && !selectedUsers.length) {
+      if (ownerManagedCommonRoomCreation && !selectedUsers.length) {
         feedback.textContent = "Invite at least one active House member.";
         return;
       }
@@ -620,7 +645,7 @@ export function mountCommonRoomWorkspace({
       submit.disabled = true;
       feedback.textContent = "Creating conversation…";
       try {
-        const body = role === "owner"
+        const body = ownerManagedCommonRoomCreation
           ? { resident_id: residentId, title: title || undefined, summary: title || "Common Room discussion", participant_user_ids: selectedUsers }
           : { resident_id: residentId, title: title || undefined, summary: title || ((room?.name || "Common Room") + " discussion") };
         const created = await api("/rooms/" + encodeURIComponent(room.id) + "/conversations", {
@@ -805,8 +830,12 @@ export function mountCommonRoomWorkspace({
         if (!currentRoomId) throw new Error("An accepted invite-only room is required.");
         room = await api("/rooms/" + encodeURIComponent(currentRoomId));
         if (room.canonical_purpose === "common") throw new Error("Open the Common Room from the main rail.");
-        const profile = await api("/users/me");
-        currentUserId = profile?.user?.id || null;
+        if (getAccessRole() === "owner" && getParticipantAvailable()) {
+          currentUserId = "house-owner";
+        } else {
+          const profile = await api("/users/me");
+          currentUserId = profile?.user?.id || null;
+        }
         const isRoomOwner = room.owner_kind === "user" && room.owner_id === currentUserId;
         if (leaveRoomButton) leaveRoomButton.hidden = isRoomOwner || !currentUserId;
         if (leaveRoomStatus) {
@@ -821,7 +850,8 @@ export function mountCommonRoomWorkspace({
         if (mainSummary) mainSummary.textContent = "An invite-only space · " + (room.type || "private");
         if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / INVITE ONLY";
       } else {
-        currentUserId = null;
+        currentUserId = getAccessRole() === "owner" && getParticipantAvailable()
+          ? "house-owner" : null;
         if (leaveRoomButton) leaveRoomButton.hidden = true;
         if (leaveRoomStatus) {
           leaveRoomStatus.hidden = true;
