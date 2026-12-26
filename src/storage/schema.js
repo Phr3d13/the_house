@@ -3445,13 +3445,18 @@ export const DATABASE_MIGRATIONS = [
       -- human actor namespace; it has no API key, user session, or resident grant.
       -- This migration is deliberately idempotent: older migration tests and
       -- recovery tooling may replay it after rewinding later schema markers.
-      INSERT OR IGNORE INTO house_users
+      INSERT INTO house_users
         (id, login_name, display_name, status)
       VALUES
-        ('house-owner', '!house-owner-participant', 'House Owner', 'active');
+        ('house-owner', '!house-owner-participant', 'House Owner', 'active')
+      ON CONFLICT(id) DO NOTHING;
 
       CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key
         BEFORE INSERT ON house_user_api_keys
+        WHEN NEW.user_id = 'house-owner'
+        BEGIN SELECT RAISE(ABORT, 'The owner participant cannot have a user API key'); END;
+      CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key_update
+        BEFORE UPDATE ON house_user_api_keys
         WHEN NEW.user_id = 'house-owner'
         BEGIN SELECT RAISE(ABORT, 'The owner participant cannot have a user API key'); END;
       CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant
