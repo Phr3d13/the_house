@@ -3218,7 +3218,7 @@ export const DATABASE_MIGRATIONS = [
         )),
         details_json TEXT NOT NULL CHECK(
           json_valid(details_json) AND json_type(details_json) = 'object'
-          AND length(details_json) <= 12000
+          AND length(details_json) <= 18000
         ),
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (delegation_id) REFERENCES house_resident_delegations(id) ON DELETE RESTRICT,
