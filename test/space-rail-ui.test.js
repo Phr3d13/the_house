@@ -4,7 +4,8 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSpaceRailRoute, buildSpaceRailRouteUrl } from "../src/ui/space-rail.js";
-import { HouseServer } from "./helpers/server.js";
+import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
+import { createUserApiKey } from "../src/security/user-api-key.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
@@ -17,6 +18,7 @@ const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
 const libraryReaderSource = await readFile(new URL("../src/ui/library-reader.js", import.meta.url), "utf8");
+const workWorkspaceSource = await readFile(new URL("../src/ui/work-workspace.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 
@@ -36,7 +38,27 @@ async function startIsolatedSpaceRailServer(t) {
     await server.stop();
     await rm(directory, { recursive: true, force: true });
   });
-  return baseUrl;
+  return { server, baseUrl };
+}
+
+function createHouseUser(server, loginName) {
+  const user = server.storage.createHouseUser({ login_name: loginName, display_name: loginName });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+  });
+  return { user, key: credential.key };
+}
+
+async function apiRequest(baseUrl, path, { method = "GET", key, body } = {}) {
+  const response = await fetch(baseUrl + "/api/v1/" + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(key ? { "X-API-Key": key } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, body: await response.json() };
 }
 
 test("Space Rail defaults to Common Room but preserves legacy query and fragment links", () => {
@@ -45,6 +67,7 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/#existing-anchor")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=room&house_room=room-123")), "room");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=work")), "work");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
@@ -77,7 +100,7 @@ test("the Space Rail is a separate layer and leaves the legacy app mounted", () 
 });
 
 test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
-  for (const route of ["common-room", "library", "house-space", "legacy", "direct-messages"]) {
+  for (const route of ["common-room", "library", "house-space", "work", "legacy", "direct-messages"]) {
     assert.ok(html.includes('data-space-route="' + route + '"'));
   }
   assert.ok(html.includes('aria-label="Invite-only spaces"'));
