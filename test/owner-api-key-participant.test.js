@@ -599,8 +599,8 @@ test('owner API key uses the linked human identity for consent-based Social cont
       message: 'This request must respect Alice’s contact policy.',
     }),
   });
-  assert.equal(initiallyDenied.status, 200);
-  assert.equal((await initiallyDenied.json()).data.created, false);
+  assert.equal(initiallyDenied.status, 400);
+  assert.match((await initiallyDenied.json()).error, /not available/i);
 
   const preferencesUpdated = await fetch(baseUrl + '/api/v1/social/preferences', {
     method: 'PATCH',
