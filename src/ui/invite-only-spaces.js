@@ -33,6 +33,7 @@ export function mountInviteOnlySpaces({
   const contextLabel = root.querySelector("#houseSpaceContextLabel");
   const contextEmpty = root.querySelector("#houseSpaceContextEmpty");
   let accessRole = getAccessRole();
+  let participantAvailable = accessRole === "user";
   let route = null;
   let visible = false;
   let rooms = [];
@@ -41,8 +42,26 @@ export function mountInviteOnlySpaces({
   let generation = 0;
   let actionInFlight = null;
 
+  function isHumanParticipant() {
+    return accessRole === "user" || (accessRole === "owner" && participantAvailable);
+  }
+
+  function participantScopedPath(path, init = {}) {
+    if (accessRole !== "owner" || !participantAvailable ||
+        String(init.method || "GET").toUpperCase() !== "GET") return path;
+    const queryIndex = path.indexOf("?");
+    const pathname = queryIndex >= 0 ? path.slice(0, queryIndex) : path;
+    const query = queryIndex >= 0 ? path.slice(queryIndex) : "";
+    if (pathname === "/rooms") return "/participant/rooms" + query;
+    if (/^\/rooms\/[^/]+(?:\/members)?$/.test(pathname)) {
+      return pathname.replace(/^\/rooms/, "/participant/rooms") + query;
+    }
+    return path;
+  }
+
   async function api(path, init = {}) {
-    const response = await request(apiBaseUrl + path, {
+    const requestPath = participantScopedPath(path, init);
+    const response = await request(apiBaseUrl + requestPath, {
       ...init,
       credentials: "same-origin",
       cache: "no-store",
@@ -60,8 +79,8 @@ export function mountInviteOnlySpaces({
   function renderRoomRail() {
     if (!roomList) return;
     roomList.replaceChildren();
-    if (createSpaceButton) createSpaceButton.hidden = accessRole !== "user";
-    if (accessRole !== "user") return;
+    if (createSpaceButton) createSpaceButton.hidden = !isHumanParticipant();
+    if (!isHumanParticipant()) return;
     const available = rooms.filter(room => room && room.id && room.canonical_purpose !== "common");
     if (!available.length) {
       roomList.append(make("p", "house-space-invite-empty", "No invite-only spaces yet."));
@@ -87,8 +106,8 @@ export function mountInviteOnlySpaces({
   }
 
   function renderInvitationCount() {
-    const count = accessRole === "user" ? invitations.length : 0;
-    if (invitationsButton) invitationsButton.hidden = accessRole !== "user";
+    const count = isHumanParticipant() ? invitations.length : 0;
+    if (invitationsButton) invitationsButton.hidden = !isHumanParticipant();
     if (invitationsCount) {
       invitationsCount.hidden = count < 1;
       invitationsCount.textContent = count > 99 ? "99+" : String(count);
@@ -119,11 +138,11 @@ export function mountInviteOnlySpaces({
     mainContent.replaceChildren();
     const page = make("section", "house-room-create-card");
     page.append(make("p", "house-space-state-label", "INVITE ONLY / NEW SPACE"));
-    if (accessRole !== "user") {
+    if (!isHumanParticipant()) {
       page.append(
-        make("h2", "", "Space creation belongs to a human account"),
+        make("h2", "", "Space creation belongs to a human participant"),
         make("p", "house-room-form-intro",
-          "The House owner directory does not create or manage private user spaces. Sign in with the human account that should own the space."),
+          "This destination requires a linked human participant identity. The owner administrator view remains separate from personal room membership."),
       );
       mainContent.append(page);
       return;
@@ -215,11 +234,11 @@ export function mountInviteOnlySpaces({
     if (!mainContent || !visible || route !== "invitations") return;
     setInboxChrome();
     mainContent.replaceChildren();
-    if (accessRole !== "user") {
+    if (!isHumanParticipant()) {
       const restricted = make("section", "house-room-invitations-page");
       restricted.append(make("p", "house-space-state-label", "PERSONAL / ROOM ACCESS"));
-      restricted.append(make("h2", "", "Invitations are for human accounts"));
-      restricted.append(make("p", "house-room-invitations-intro", "Room invitations are addressed to a human House user. This owner session does not have a separate user inbox."));
+      restricted.append(make("h2", "", "Invitations require a human participant identity"));
+      restricted.append(make("p", "house-room-invitations-intro", "The owner administrator view is not itself a room participant. A linked human participant identity is required to receive and accept personal invitations."));
       mainContent.append(restricted);
       return;
     }
@@ -304,7 +323,7 @@ export function mountInviteOnlySpaces({
 
   async function refresh() {
     const current = ++generation;
-    if (accessRole !== "user") {
+    if (!isHumanParticipant()) {
       rooms = [];
       invitations = [];
       renderRoomRail();
@@ -347,7 +366,7 @@ export function mountInviteOnlySpaces({
   }
 
   async function validateRoomRoute(roomId) {
-    if (accessRole !== "user" || !roomId) {
+    if (!isHumanParticipant() || !roomId) {
       onNavigate("common-room", { replace: true });
       return;
     }
@@ -358,9 +377,10 @@ export function mountInviteOnlySpaces({
     }
   }
 
-  function setAccessRole(role) {
+  function setAccessRole(role, linkedParticipantAvailable = role === "user") {
     accessRole = role === "user" ? "user" : role === "owner" ? "owner" : null;
-    if (accessRole === "user") void refresh();
+    participantAvailable = accessRole === "user" || Boolean(linkedParticipantAvailable);
+    if (isHumanParticipant()) void refresh();
     else {
       generation += 1;
       rooms = [];
@@ -378,7 +398,7 @@ export function mountInviteOnlySpaces({
     if (route === "create-space") {
       renderCreateSpace();
     } else if (route === "invitations") {
-      if (accessRole === "user") void refresh();
+      if (isHumanParticipant()) void refresh();
       renderInbox();
     } else if (route === "room") {
       void validateRoomRoute(roomId);
