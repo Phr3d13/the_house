@@ -17,6 +17,7 @@ import { mountCommonRoomWorkspace } from "./common-room.js";
 import { mountInviteOnlySpaces } from "./invite-only-spaces.js";
 import { mountHouseSpaceWorkspace } from "./house-space.js";
 import { mountHouseLibraryWorkspace } from "./library-reader.js";
+import { mountHouseWorkWorkspace } from "./work-workspace.js";
 
 /**
  * The House Client
@@ -46,6 +47,7 @@ let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
 let houseSpaceWorkspace = null;
 let houseLibraryWorkspace = null;
+let houseWorkWorkspace = null;
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -168,6 +170,7 @@ function setAccessRole(role) {
     inviteOnlySpaces?.setAccessRole(currentAccessRole);
     spaceRail.setAccessRole(currentAccessRole);
     houseLibraryWorkspace?.setAccessRole(currentAccessRole);
+    houseWorkWorkspace?.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentAccessRole);
@@ -229,12 +232,36 @@ spaceRail = mountSpaceRail({
         inviteOnlySpaces?.setRoute(route, visible, roomId);
         houseSpaceWorkspace?.setRoute(route, visible);
         houseLibraryWorkspace?.setRoute(route, visible, currentAccessRole);
+        houseWorkWorkspace?.setRoute(route, visible, currentAccessRole);
+        const workActive = Boolean(visible && route === "work");
+        const houseWorkArea = document.getElementById("houseSpaceWorkArea");
+        if (houseWorkArea) houseWorkArea.hidden = !workActive;
         const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
+        const workContext = document.getElementById("houseSpaceWorkContext");
+        const contextEmpty = document.getElementById("houseSpaceContextEmpty");
+        const conversationList = document.getElementById("houseSpaceConversationList");
+        if (workContext) workContext.hidden = !workActive;
+        if (contextEmpty) contextEmpty.hidden = workActive;
+        if (conversationList) conversationList.hidden = workActive;
+        if (workActive) {
+            const contextTitle = document.getElementById("houseSpaceContextTitle");
+            const contextLabel = document.getElementById("houseSpaceContextLabel");
+            const contextEyebrow = document.getElementById("houseSpaceContextEyebrow");
+            if (contextTitle) contextTitle.textContent = "Work";
+            if (contextLabel) contextLabel.textContent = "RESIDENT WORK";
+            if (contextEyebrow) contextEyebrow.textContent = "HOUSE WORK";
+            const mainEyebrow = document.getElementById("houseSpaceMainEyebrow");
+            const mainTitle = document.getElementById("houseSpaceMainTitle");
+            const mainSummary = document.getElementById("houseSpaceMainSummary");
+            if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / WORK";
+            if (mainTitle) mainTitle.textContent = "Work";
+            if (mainSummary) mainSummary.textContent = "Projects, goals, tasks, and next actions across the residents you can access.";
+        }
         const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
         const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
         const commonRoomContent = document.getElementById("houseSpaceMainContent");
         if (directMessagesArea) directMessagesArea.hidden = !directMessagesActive;
-        if (commonRoomContent) commonRoomContent.hidden = directMessagesActive;
+        if (commonRoomContent) commonRoomContent.hidden = directMessagesActive || workActive;
         if (directMessagesActive) {
             if (!directMessagesWorkspace) {
                 directMessagesWorkspace = new HouseSocialWorkspace({
@@ -270,6 +297,17 @@ houseLibraryWorkspace = mountHouseLibraryWorkspace({
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
 });
+houseWorkWorkspace = mountHouseWorkWorkspace({
+    root: document.getElementById("houseSpaceWorkRoot"),
+    contextRoot: document.getElementById("houseSpaceWorkResidentList"),
+    request: (url, init) => apiFetch(url, init),
+    apiBaseUrl: API_BASE_URL,
+});
+houseWorkWorkspace.setRoute(
+    spaceRail.getRoute(),
+    !document.getElementById("houseSpaceShell")?.hidden,
+    currentAccessRole,
+);
 
 // User / Client / Resident navigation is shared product navigation. The
 // bottom hamburger remains the separate built-in House Admin entry point.

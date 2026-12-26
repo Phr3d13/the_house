@@ -103,6 +103,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/invite-only-spaces.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/house-space.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/library-reader.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/work-workspace.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.css'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
@@ -1424,6 +1425,7 @@ export class HouseServer {
               (path === 'human-interaction' && req.method === 'POST') ||
               /^residents\/[^/]+\/visual-identity$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/activity$/.test(path) && req.method === 'GET' ||
+              /^residents\/[^/]+\/(goals|tasks|projects)$/.test(path) && req.method === 'GET' ||
               /^residents\/[^/]+\/visual-identity\/proposals\/[^/]+\/decision$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/visual-identity\/library\/[^/]+\/(activate|favorite|duplicate|update)$/.test(path) && req.method === 'POST' ||
               /^residents\/[^/]+\/conversations$/.test(path) && req.method === 'GET' ||
@@ -3460,6 +3462,17 @@ export class HouseServer {
       }
     }
 
+    // Serve the human-facing resident Work overview module.
+    if (method === 'GET' && pathname === '/src/ui/work-workspace.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/work-workspace.js'), 'utf-8');
+        return { statusCode: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }, body: module };
+      } catch (error) {
+        console.error('Failed to serve House Work module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load House Work module' } };
+      }
+    }
+
     // Serve the independently versioned Common Room workspace controller.
     if (method === 'GET' && pathname === '/src/ui/common-room.js') {
       try {
@@ -3705,6 +3718,7 @@ export class HouseServer {
           .replace('from "./invite-only-spaces.js"', `from "./invite-only-spaces.js?v=${await getUiClientVersion()}"`)
           .replace('from "./house-space.js"', `from "./house-space.js?v=${await getUiClientVersion()}"`)
           .replace('from "./library-reader.js"', `from "./library-reader.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./work-workspace.js"', `from "./work-workspace.js?v=${await getUiClientVersion()}"`)
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
@@ -4849,6 +4863,22 @@ export class HouseServer {
         let match = path.match(/^residents\/([^/]+)\/(goals|tasks|projects|activity)$/);
         if (match) {
           const [, residentId, collection] = match;
+          const hasResidentAgencyAccess = principal?.kind === 'owner' ||
+            (principal?.kind === 'user' &&
+              this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) ||
+            (principal?.kind === 'resident' && principal.subjectId === residentId);
+          if (!hasResidentAgencyAccess) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
+          const projectUserWorkRows = (result, fields) => {
+            if (principal?.kind !== 'user' || !result?.success || !Array.isArray(result.data)) return result;
+            return {
+              ...result,
+              data: result.data.map(record => Object.fromEntries(
+                fields.filter(field => Object.hasOwn(record, field)).map(field => [field, record[field]]),
+              )),
+            };
+          };
           const queryOptions = {
             status: query.status,
             goal_id: query.goal_id,
@@ -4856,22 +4886,18 @@ export class HouseServer {
             offset: Math.max(parseInt(query.offset) || 0, 0),
           };
           if (collection === 'goals') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listGoals(residentId, queryOptions) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listGoals(residentId, queryOptions), ['title', 'description', 'status', 'priority', 'review_at', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createGoal(residentId, body) };
           }
           if (collection === 'tasks') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listTasks(residentId, queryOptions) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listTasks(residentId, queryOptions), ['title', 'description', 'status', 'priority', 'due_at', 'next_action', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createTask(residentId, body) };
           }
           if (collection === 'projects') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listProjects(residentId) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listProjects(residentId), ['title', 'description', 'status', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
-            if (principal?.kind === 'user' &&
-                !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
-              return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
-            }
             return { statusCode: 200, body: this.api.listAgencyActivity(residentId, queryOptions, principal) };
           }
         }
@@ -4879,6 +4905,13 @@ export class HouseServer {
         match = path.match(/^residents\/([^/]+)\/(goals|tasks)\/([^/]+)$/);
         if (match && method === 'PATCH') {
           const [, residentId, collection, recordId] = match;
+          const hasResidentAgencyAccess = principal?.kind === 'owner' ||
+            (principal?.kind === 'user' &&
+              this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) ||
+            (principal?.kind === 'resident' && principal.subjectId === residentId);
+          if (!hasResidentAgencyAccess) {
+            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
+          }
           if (collection === 'goals') return { statusCode: 200, body: this.api.updateGoal(residentId, recordId, body) };
           if (collection === 'tasks') return { statusCode: 200, body: this.api.updateTask(residentId, recordId, body) };
         }

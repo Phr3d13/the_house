@@ -4,7 +4,8 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSpaceRailRoute, buildSpaceRailRouteUrl } from "../src/ui/space-rail.js";
-import { HouseServer } from "./helpers/server.js";
+import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
+import { createUserApiKey } from "../src/security/user-api-key.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
@@ -17,6 +18,7 @@ const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
 const libraryReaderSource = await readFile(new URL("../src/ui/library-reader.js", import.meta.url), "utf8");
+const workWorkspaceSource = await readFile(new URL("../src/ui/work-workspace.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 
@@ -36,7 +38,27 @@ async function startIsolatedSpaceRailServer(t) {
     await server.stop();
     await rm(directory, { recursive: true, force: true });
   });
-  return baseUrl;
+  return { server, baseUrl };
+}
+
+function createHouseUser(server, loginName) {
+  const user = server.storage.createHouseUser({ login_name: loginName, display_name: loginName });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+  });
+  return { user, key: credential.key };
+}
+
+async function apiRequest(baseUrl, path, { method = "GET", key, body } = {}) {
+  const response = await fetch(baseUrl + "/api/v1/" + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(key ? { "X-API-Key": key } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, body: await response.json() };
 }
 
 test("Space Rail defaults to Common Room but preserves legacy query and fragment links", () => {
@@ -45,6 +67,7 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/#existing-anchor")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=room&house_room=room-123")), "room");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=work")), "work");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
@@ -77,7 +100,7 @@ test("the Space Rail is a separate layer and leaves the legacy app mounted", () 
 });
 
 test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
-  for (const route of ["common-room", "library", "house-space", "legacy", "direct-messages"]) {
+  for (const route of ["common-room", "library", "house-space", "work", "legacy", "direct-messages"]) {
     assert.ok(html.includes('data-space-route="' + route + '"'));
   }
   assert.ok(html.includes('aria-label="Invite-only spaces"'));
@@ -159,6 +182,87 @@ test("House Space is a dedicated read-only reader for intentionally shared conte
   assert.ok(railSource.includes("explicitly published for the household"));
 });
 
+test("New Work is a separate resident-scoped read-only destination", () => {
+  assert.ok(railSource.includes('"work": ["HOUSE WORK", "Work"'));
+  assert.ok(html.includes('data-space-route="work"'));
+  assert.ok(html.includes('id="houseSpaceWorkArea"'));
+  assert.ok(html.includes('id="houseSpaceWorkRoot"'));
+  assert.ok(html.includes('id="houseSpaceWorkContext"'));
+  assert.ok(html.includes('id="houseSpaceWorkResidentList"'));
+  assert.ok(client.includes('import { mountHouseWorkWorkspace } from "./work-workspace.js"'));
+  assert.ok(client.includes("houseWorkWorkspace = mountHouseWorkWorkspace({"));
+  assert.ok(client.includes("houseWorkWorkspace?.setRoute(route, visible, currentAccessRole)"));
+  assert.ok(workWorkspaceSource.includes('"/goals?limit=100&offset=0"'));
+  assert.ok(workWorkspaceSource.includes('"/tasks?limit=100&offset=0"'));
+  assert.ok(workWorkspaceSource.includes('"/projects"'));
+  assert.ok(workWorkspaceSource.includes("textContent"));
+  assert.ok(!workWorkspaceSource.includes("innerHTML"));
+  assert.ok(!workWorkspaceSource.includes("/work-runs"));
+  assert.ok(!workWorkspaceSource.includes("/work-recovery"));
+  assert.ok(!workWorkspaceSource.includes("/activity"));
+  assert.ok(!workWorkspaceSource.includes('method: "POST"'));
+  assert.ok(!workWorkspaceSource.includes('method: "PATCH"'));
+  assert.ok(css.includes(".house-space-work-area"));
+  assert.ok(css.includes(".house-work-resident-button"));
+  assert.ok(serverSource.includes("/src/ui/work-workspace.js"));
+  assert.ok(serverSource.includes("isHouseUserGrantedResident(principal.subjectId, residentId)"));
+});
+
+test("Agency work records are limited to residents explicitly granted to a human user", async t => {
+  const { server, baseUrl } = await startIsolatedSpaceRailServer(t);
+  const residentA = server.storage.createResident({
+    id: "new-work-resident-a", name: "Work A", system_prompt: "A", state: {},
+  });
+  const residentB = server.storage.createResident({
+    id: "new-work-resident-b", name: "Work B", system_prompt: "B", state: {},
+  });
+  const goal = server.storage.createGoal({ resident_id: residentA.id, title: "Plan the next milestone", rationale: "Private planning rationale" });
+  const task = server.storage.createTask({
+    resident_id: residentA.id, goal_id: goal.id, title: "Prepare the first step",
+    next_action: "Gather the inputs", provenance: { internal_tool_note: "not for human projection" },
+  });
+  server.storage.createProject({ owner_resident_id: residentA.id, title: "Resident A project", shared_context: { internal_notes: "not for human projection" } });
+  const user = createHouseUser(server, "new-work-user");
+  server.storage.grantHouseUserResidentAccess(user.user.id, residentA.id);
+
+  const ownerGoals = await apiRequest(baseUrl, "residents/" + residentB.id + "/goals", { key: TEST_OWNER_API_KEY });
+  assert.equal(ownerGoals.status, 200);
+  const grantedGoals = await apiRequest(baseUrl, "residents/" + residentA.id + "/goals?limit=100", { key: user.key });
+  assert.equal(grantedGoals.status, 200);
+  assert.equal(grantedGoals.body.data[0].title, goal.title);
+  assert.equal(Object.hasOwn(grantedGoals.body.data[0], "rationale"), false);
+  assert.equal(Object.hasOwn(grantedGoals.body.data[0], "resident_id"), false);
+  const grantedTasks = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks?limit=100", { key: user.key });
+  assert.equal(grantedTasks.status, 200);
+  assert.equal(grantedTasks.body.data[0].title, task.title);
+  assert.equal(Object.hasOwn(grantedTasks.body.data[0], "provenance"), false);
+  assert.equal(Object.hasOwn(grantedTasks.body.data[0], "resident_id"), false);
+  const grantedProjects = await apiRequest(baseUrl, "residents/" + residentA.id + "/projects", { key: user.key });
+  assert.equal(grantedProjects.status, 200);
+  assert.equal(grantedProjects.body.data[0].title, "Resident A project");
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "shared_context"), false);
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "members"), false);
+  assert.equal(Object.hasOwn(grantedProjects.body.data[0], "owner_resident_id"), false);
+
+  for (const collection of ["goals", "tasks", "projects", "activity"]) {
+    const denied = await apiRequest(baseUrl, "residents/" + residentB.id + "/" + collection, { key: user.key });
+    assert.equal(denied.status, 404, collection + " must hide ungranted resident records");
+  }
+  const deniedCreate = await apiRequest(baseUrl, "residents/" + residentA.id + "/goals", {
+    method: "POST", key: user.key, body: { title: "Unauthorized goal" },
+  });
+  assert.equal(deniedCreate.status, 403, "human work records remain read-only even for ungranted residents");
+  const deniedUpdate = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks/" + task.id, {
+    method: "PATCH", key: user.key, body: { status: "completed" },
+  });
+  assert.equal(deniedUpdate.status, 403, "human users cannot update work records");
+  assert.equal((await apiRequest(baseUrl, "residents/" + residentA.id + "/goals")).status, 401);
+
+  server.storage.revokeHouseUserResidentAccess(user.user.id, residentA.id);
+  const revoked = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks", { key: user.key });
+  assert.equal(revoked.status, 404, "the grant is rechecked for each request");
+});
+
 test("Connected Common Room and Direct Messages destinations do not advertise placeholder states", () => {
   assert.ok(railSource.includes('"HOUSE-WIDE ROOM"'));
   assert.ok(railSource.includes("Start conversations, see the public member roster"));
@@ -228,7 +332,7 @@ test("the shell has responsive layouts and a separate People drawer", () => {
 });
 
 test("House serves and fingerprints both Space Rail assets", async t => {
-  const baseUrl = await startIsolatedSpaceRailServer(t);
+  const { baseUrl } = await startIsolatedSpaceRailServer(t);
   const pageResponse = await fetch(baseUrl + "/");
   const page = await pageResponse.text();
   assert.equal(pageResponse.status, 200);
@@ -242,6 +346,12 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/house-space\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/library-reader\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/work-workspace\.js\?v=[a-f0-9]{64}"/);
+
+  const workResponse = await fetch(baseUrl + "/src/ui/work-workspace.js");
+  const workModule = await workResponse.text();
+  assert.equal(workResponse.status, 200);
+  assert.match(workModule, /export function mountHouseWorkWorkspace/);
 
   const libraryResponse = await fetch(baseUrl + "/src/ui/library-reader.js");
   const libraryModule = await libraryResponse.text();
