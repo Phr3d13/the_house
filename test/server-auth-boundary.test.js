@@ -2391,3 +2391,161 @@ test('owner Social notifications and event stream include only the linked human 
   assert.doesNotMatch(JSON.stringify(ownerPage), /PRIVATE_OWNER_NOTIFICATION_BODY/);
   assert.doesNotMatch(JSON.stringify(ownerPage), /PRIVATE_UNRELATED_NOTIFICATION_BODY/);
 });
+
+test('owner-linked human participates in rooms without gaining resident-home or unrelated private-room access', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+
+  const createdRoomResponse = await fetch(baseUrl + '/api/v1/rooms', {
+    method: 'POST',
+    headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Owner Participant Room',
+      type: 'private',
+      description: 'A private room owned by the linked human persona.',
+    }),
+  });
+  assert.equal(createdRoomResponse.status, 201, await createdRoomResponse.clone().text());
+  const createdRoom = (await createdRoomResponse.json()).data;
+  assert.equal(createdRoom.owner_kind, 'user');
+  assert.equal(createdRoom.owner_id, 'house-owner');
+  assert.ok(server.storage.getRoomMemberForActor(createdRoom.id, 'user', 'house-owner'));
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', 'owner-room-resident'), false);
+
+  const invitee = server.storage.createHouseUser({
+    id: 'owner-room-invitee',
+    login_name: 'owner-room-invitee',
+    display_name: 'Room Invitee',
+  });
+  const inviteeCredential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: invitee.id,
+    key_hash: inviteeCredential.key_hash,
+    key_prefix: inviteeCredential.key_prefix,
+    label: 'Owner room invitation test',
+  });
+  const invitationResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + createdRoom.id + '/invitations',
+    {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invitee_kind: 'user', invitee_id: invitee.id }),
+    },
+  );
+  assert.equal(invitationResponse.status, 201, await invitationResponse.clone().text());
+  const invitation = (await invitationResponse.json()).data;
+  assert.equal(invitation.inviter_kind, 'user');
+  assert.equal(invitation.inviter_id, 'house-owner');
+  assert.equal(invitation.invitee_id, invitee.id);
+
+  const acceptedInvitation = await fetch(
+    baseUrl + '/api/v1/room-invitations/' + invitation.id + '/accept',
+    { method: 'POST', headers: { 'X-API-Key': inviteeCredential.key, 'Content-Type': 'application/json' }, body: '{}' },
+  );
+  assert.equal(acceptedInvitation.status, 200, await acceptedInvitation.clone().text());
+  const rosterResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + createdRoom.id + '/members',
+    { headers: ownerHeaders },
+  );
+  assert.equal(rosterResponse.status, 200);
+  const roster = (await rosterResponse.json()).data;
+  assert.ok(roster.some(member => member.member_kind === 'user' && member.member_id === 'house-owner'));
+  assert.ok(roster.some(member => member.member_kind === 'user' && member.member_id === invitee.id));
+
+  // This resident is already a member of this room. Room membership, rather
+  // than any resident-home grant, is the basis for this conversation.
+  const resident = server.storage.createResident({
+    id: 'owner-room-resident',
+    name: 'Room Resident',
+    system_prompt: 'Private resident prompt must not become available through the owner persona.',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(createdRoom.id, 'resident', resident.id);
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false);
+
+  const conversationResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + createdRoom.id + '/conversations',
+    {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        resident_id: resident.id,
+        title: 'Owner and resident discussion',
+        summary: 'A shared-room conversation',
+      }),
+    },
+  );
+  assert.equal(conversationResponse.status, 201, await conversationResponse.clone().text());
+  const conversation = (await conversationResponse.json()).data;
+  assert.equal(conversation.created_by_user_id, 'house-owner');
+  assert.ok(conversation.participants.some(p =>
+    p.participant_kind === 'user' && p.participant_id === 'house-owner' && p.status === 'accepted'));
+  assert.ok(conversation.participants.some(p =>
+    p.participant_kind === 'resident' && p.participant_id === resident.id && p.status === 'accepted'));
+
+  const listResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + createdRoom.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(listResponse.status, 200);
+  assert.ok((await listResponse.json()).data.some(item => item.id === conversation.id));
+
+  const messageResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/messages',
+    {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'user', content: 'Hello from the linked owner participant.' }),
+    },
+  );
+  assert.equal(messageResponse.status, 201, await messageResponse.clone().text());
+  const messageResult = await messageResponse.json();
+  assert.equal(messageResult.success, true);
+  assert.equal(server.storage.listConversationMessages(conversation.id).some(
+    message => message.content === 'Hello from the linked owner participant.',
+  ), true);
+
+  // The same principal cannot read a non-room resident-home conversation.
+  const privateHomeConversation = server.storage.createConversation({
+    id: 'owner-room-private-home-conversation',
+    resident_id: resident.id,
+    summary: 'Private resident home conversation',
+  });
+  const privateHomeResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + privateHomeConversation.id,
+    { headers: ownerHeaders },
+  );
+  assert.equal(privateHomeResponse.status, 404);
+  const privateHomeMessages = await fetch(
+    baseUrl + '/api/v1/conversations/' + privateHomeConversation.id + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(privateHomeMessages.status, 404);
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false);
+
+  // Nor can the participant discover another human's private room.
+  const otherOwner = server.storage.createHouseUser({
+    id: 'owner-room-other-owner',
+    login_name: 'owner-room-other-owner',
+    display_name: 'Other Room Owner',
+  });
+  const otherRoom = server.storage.createRoom({
+    id: 'owner-room-unrelated-private',
+    name: 'Unrelated Private Room',
+    type: 'private',
+    owner_kind: 'user',
+    owner_id: otherOwner.id,
+  });
+  const unrelatedRoom = await fetch(
+    baseUrl + '/api/v1/rooms/' + otherRoom.id,
+    { headers: ownerHeaders },
+  );
+  assert.equal(unrelatedRoom.status, 404);
+  const rooms = await fetch(baseUrl + '/api/v1/rooms', { headers: ownerHeaders });
+  assert.equal(rooms.status, 200);
+  assert.equal((await rooms.json()).data.some(room => room.id === otherRoom.id), false);
+
+  // The same browser/API credential remains the administrator for Admin APIs.
+  const adminResidents = await fetch(baseUrl + '/api/v1/residents', { headers: ownerHeaders });
+  assert.equal(adminResidents.status, 200);
+});
