@@ -63,6 +63,14 @@ The repository list is JSON. Add another `{"owner":"...","name":"..."}` object o
 
 Finally, explicitly grant `house_developer` to the resident that will maintain the repository. Keep this grant separate from ordinary workspace read/write grants. Revoke the capability or remove the private token/allowlist to disable access.
 
+## Owner configuration status
+
+The owner can inspect whether House loaded the local developer configuration:
+
+`GET /api/v1/developer/status`
+
+The owner-authenticated response reports only whether a credential is present, whether the token and allowlist are both configured, the allowlist entry count, and the required capability name. It never returns the token or repository names. The `verification` field is `local_configuration_only`: this endpoint does not contact GitHub and does not prove that the token is valid or has the required permissions. A resident still needs an explicit `house_developer` grant. Actual GitHub access is exercised when the resident lists and inspects the allowlisted repository.
+
 ## Resident operating sequence
 
 For each task, the resident should list repositories, inspect the relevant branch/default-branch files, and understand current tests before changing anything. It should create a focused branch, re-read its current head, submit a small patch, inspect the resulting diff, open a PR, and inspect the exact PR's CI result. A stale-head conflict requires reinspection; the service will not silently rebase or overwrite another change.

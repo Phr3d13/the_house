@@ -3650,6 +3650,31 @@ export class HouseServer {
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
 
+      // This owner-only view reports local configuration presence without
+      // exposing the GitHub credential or the configured repository names.
+      // It deliberately does not make a network request or claim that the
+      // credential has been validated against GitHub.
+      if (path === 'developer/status') {
+        if (principal?.kind !== 'owner') {
+          return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
+        }
+        if (method !== 'GET') {
+          return { statusCode: 405, headers: { Allow: 'GET' }, body: { success: false, error: 'Developer configuration status is read-only' } };
+        }
+        return {
+          statusCode: 200,
+          body: {
+            success: true,
+            data: {
+              ...this.developerService.status(),
+              capability: 'house_developer',
+              verification: 'local_configuration_only',
+            },
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
+
       if (path === 'directory-access' || path.startsWith('directory-access/')) {
         if (principal?.kind !== 'owner') {
           return { statusCode: 403, body: { success: false, error: 'House owner access is required' } };
