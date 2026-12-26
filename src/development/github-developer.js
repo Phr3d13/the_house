@@ -72,7 +72,8 @@ function validateRelativePath(value, { write = false } = {}) {
     throw new TypeError('Hidden repository paths are not available to resident developer tools');
   }
   const lower = value.toLowerCase();
-  if (parts.some(part => ['.git', 'node_modules', 'vendor', 'coverage', 'dist'].includes(part.toLowerCase())) ||
+  if (parts.some(part => /^(secrets?|credentials?)$/i.test(part)) ||
+      parts.some(part => ['.git', 'node_modules', 'vendor', 'coverage', 'dist'].includes(part.toLowerCase())) ||
       lower.startsWith('data/') || lower.startsWith('spaces/')) {
     throw new TypeError('This repository path is excluded from resident developer access');
   }
