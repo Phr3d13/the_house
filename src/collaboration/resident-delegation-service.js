@@ -275,6 +275,61 @@ export class ResidentDelegationService {
     return this.#detail(row);
   }
 
+  isParticipant(residentId, delegationId) {
+    try {
+      const row = this.#getRow(delegationId);
+      if (!row || ![row.requester_resident_id, row.recipient_resident_id].includes(residentId)) return false;
+      this.#resident(residentId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  recordWorkItem(residentId, delegationId, workItemId, phase) {
+    this.#resident(residentId);
+    const row = this.#assertParticipant(this.#getRow(delegationId), residentId);
+    if (typeof workItemId !== 'string' || !workItemId.trim() || workItemId.length > 200 ||
+        !['request', 'continue', 'clarification', 'update'].includes(phase)) {
+      throw new TypeError('A bounded delegation work-item ID and phase are required');
+    }
+    const prior = this.storage.db.prepare(`
+      SELECT id FROM house_resident_delegation_events
+      WHERE delegation_id = :delegation_id AND event_type = 'work_item_queued'
+        AND json_extract(details_json, '$.work_item_id') = :work_item_id
+      LIMIT 1
+    `).get({ ':delegation_id': row.id, ':work_item_id': workItemId });
+    if (prior) return { recorded: false, duplicate: true };
+    this.#appendEvent(row.id, residentId, 'work_item_queued', {
+      work_item_id: workItemId,
+      phase,
+    });
+    return { recorded: true, duplicate: false };
+  }
+
+  recordCheckpoint(residentId, delegationId, workItemId, checkpointId, turnId = null) {
+    this.#resident(residentId);
+    const row = this.#assertParticipant(this.#getRow(delegationId), residentId);
+    if (typeof workItemId !== 'string' || !workItemId.trim() ||
+        typeof checkpointId !== 'string' || !checkpointId.trim()) return false;
+    const checkpoint = this.storage.getWorkCheckpoint?.(checkpointId);
+    if (!checkpoint || checkpoint.resident_id !== residentId ||
+        checkpoint.work_item_id !== workItemId) return false;
+    const prior = this.storage.db.prepare(`
+      SELECT id FROM house_resident_delegation_events
+      WHERE delegation_id = :delegation_id AND event_type = 'checkpoint_saved'
+        AND json_extract(details_json, '$.checkpoint_id') = :checkpoint_id
+      LIMIT 1
+    `).get({ ':delegation_id': row.id, ':checkpoint_id': checkpointId });
+    if (prior) return false;
+    this.#appendEvent(row.id, residentId, 'checkpoint_saved', {
+      work_item_id: workItemId,
+      checkpoint_id: checkpointId,
+      turn_id: typeof turnId === 'string' ? turnId : null,
+    });
+    return true;
+  }
+
   canWorkOn(residentId, delegationId, phase = 'request') {
     try {
       this.#resident(residentId);
