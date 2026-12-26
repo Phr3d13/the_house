@@ -1304,13 +1304,14 @@ export class AutonomyScheduler {
       ? issue.first_seen_at : String(cursor);
     const identity = [role.id, issue.issue_id, firstSeen, category, eventId].join('\0');
     const digest = createHash('sha256').update(identity).digest('hex').slice(0, 32);
+    const roleQueueKey = createHash('sha256').update(role.id).digest('hex').slice(0, 32);
     // The canonical event identity makes duplicate delivery idempotent, while
-    // the stable role source lets distinct current incidents coalesce together.
+    // a bounded role key lets distinct current incidents coalesce together.
     const workItemId = 'steward-issue-review:' + digest;
     const enqueued = await this.workStack.enqueue(residentId, {
       id: workItemId,
       type: 'steward_issue_review',
-      source_id: 'steward-issue-review:' + role.id,
+      source_id: 'steward-issue-review:' + roleQueueKey,
       payload: {
         role_id: role.id,
         trigger: category,
@@ -1368,7 +1369,10 @@ export class AutonomyScheduler {
       if (!Array.isArray(decisions) || decisions.some(decision =>
         Number(decision.issue_revision) === Number(issue.revision)
       )) continue;
-      const id = `steward-issue-decision:${roleId}:${issue.issue_id}:${issue.revision}`;
+      const decisionKey = createHash('sha256')
+        .update([roleId, issue.issue_id, Number(issue.revision)].join('\0'))
+        .digest('hex').slice(0, 40);
+      const id = 'steward-issue-decision:' + decisionKey;
       const result = await this.workStack.enqueue(residentId, {
         id,
         type: 'steward_issue_decision',
