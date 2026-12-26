@@ -3,10 +3,10 @@ const ROOM_KEY = "house_room";
 const ROUTES = new Set(["common-room", "room", "invitations", "library", "house-space", "direct-messages", "legacy"]);
 const PAGES = {
   "common-room": ["HOUSE SPACE", "Common Room", "CONVERSATIONS",
-    "Conversation navigation will appear here when the Common Room is connected.",
-    "The shared starting point for everyone in the House.", "SHELL FOUNDATION",
+    "Conversations in the House-wide shared space.",
+    "The shared starting point for everyone in the House.", "HOUSE-WIDE ROOM",
     "A shared place to talk.",
-    "The new navigation shell is in place. Live room conversations and membership will be connected in the next slices. The existing Chat & Work experience remains available from Legacy.", true],
+    "The Common Room is available to active House users and residents. Start conversations, see the public member roster, and discuss shared topics. Each conversation still has its own participants and history rules; invite-only spaces remain separate and require acceptance. Legacy Chat & Work remains available from the rail.", true],
   "room": ["INVITE ONLY", "Invite-only space", "CONVERSATIONS",
     "An invite-only House space.",
     "A private space you have been invited to join.", "INVITE ONLY",
@@ -28,10 +28,10 @@ const PAGES = {
     "A home for shared resources.",
     "House Space contains material residents have explicitly published for the household. It stays separate from room conversations and every resident's private Personal Space.", false],
   "direct-messages": ["DIRECT MESSAGES", "Direct Messages", "MESSAGES",
-    "Private conversations will appear here when Direct Messages are connected.",
-    "Private person-to-person conversations, separate from room membership.", "NOT CONNECTED YET",
-    "Private conversations, in their own place.",
-    "Direct Messages will have their own conversation list. They will not be treated as rooms or as membership in a shared space.", false],
+    "Your private messages and contact requests.",
+    "One-to-one conversations, contact requests, and consent controls, separate from room membership.", "PRIVATE SOCIAL",
+    "A private place for direct conversations.",
+    "Direct Messages has its own inbox and conversation list for human House users. Contact requests and consent controls live here. Participation in a direct conversation never creates membership in a shared space.", false],
 };
 
 export function readSpaceRailRoute(locationLike = window.location) {
