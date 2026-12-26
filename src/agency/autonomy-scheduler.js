@@ -7,6 +7,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { ResidentWorkStack, isResidentPaused } from './resident-work-stack.js';
+import { ResidentDelegationService } from '../collaboration/resident-delegation-service.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import {
   inspectTurnRecoveryAttempts,
@@ -185,6 +186,7 @@ export class AutonomyScheduler {
     this.humanInteractionRegistry = options.humanInteractionRegistry || null;
     this.intervalMs = options.intervalMs ?? 30_000;
     this.now = options.now || (() => new Date());
+    this.delegationService = options.delegationService || new ResidentDelegationService(this.storage, { now: this.now });
     this.setIntervalFn = options.setIntervalFn || setInterval;
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
     this.timer = null;
@@ -607,6 +609,13 @@ export class AutonomyScheduler {
     if (ownerApprovedRecoveryId && item?.id === ownerApprovedRecoveryId) {
       return item.type === 'continuation' &&
         typeof item.payload?.recovery_checkpoint_id === 'string';
+    }
+    if (item?.type === 'resident_delegation') {
+      return autonomyEnabled &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_resident_collaboration') === true &&
+        this.delegationService.canWorkOn(
+          residentId, item.payload?.delegation_id, item.payload?.phase,
+        );
     }
     if (item?.type === 'social_request') {
       const socialRequest = this.#inspectSocialRequestWorkItem(residentId, item);
@@ -2212,6 +2221,24 @@ export class AutonomyScheduler {
       const intentionBefore = workItem.type === 'intention'
         ? claimedLifecycle.intentions.find(item => item.id === workItem.payload?.intention_id) || null
         : null;
+      if (workItem.type === 'resident_delegation') {
+        const capabilityGranted = autonomyEnabled &&
+          this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_resident_collaboration') === true;
+        if (!capabilityGranted) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: 'resident_collaboration_capability_revoked_before_dispatch',
+          });
+          continue;
+        }
+        if (!this.delegationService.canWorkOn(
+          resident.id, workItem.payload?.delegation_id, workItem.payload?.phase,
+        )) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: 'resident_delegation_no_longer_actionable',
+          });
+          continue;
+        }
+      }
       if (['doctor_page', 'doctor_action'].includes(workItem.type) &&
           (!autonomyEnabled ||
            this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_doctor') !== true)) {
