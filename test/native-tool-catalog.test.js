@@ -12,7 +12,7 @@ import {
 } from '../src/tool/native-tool-catalog.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
-import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/resident-capabilities.js';
+import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT, RESIDENT_MUTATING_CAPABILITIES } from '../src/security/resident-capabilities.js';
 import { getCapabilityExecutionPolicy, isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
 import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
 import { classifyCapabilityRecoveryAttempt, RECOVERY_ATTEMPT_CLASSIFICATIONS } from '../src/tool/recovery-coordinator.js';
@@ -610,3 +610,32 @@ test('Steward briefing is discoverable only with an active appointment and expli
   assert.deepEqual(executor.getNativeToolDefinitions(residentId, ['house_steward']), [],
     'ending the appointment removes the tool even when its owner grant remains enabled');
 });
+
+test('Space version restoration is discoverable and treated as a non-repeatable mutation', async () => {
+  const residentId = 'resident-space-restore-tool-test';
+  const executor = new ToolExecutor({
+    storage: {
+      getResident: id => ({ id, status: 'active' }),
+      isResidentCapabilityEnabled: (_id, capability) => capability === 'house_restore_item_version',
+    },
+  });
+  assert.ok(RESIDENT_CAPABILITIES.includes('house_restore_item_version'));
+  assert.ok(RESIDENT_MUTATING_CAPABILITIES.includes('house_restore_item_version'));
+  assert.ok(getNativeToolCategoryNames('work').includes('house_restore_item_version'));
+  assert.equal(getCapabilityExecutionPolicy('house_restore_item_version').effect_class, 'house_mutation');
+  assert.equal(isReadOnlyCapabilityAction('house_restore_item_version', {}), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_restore_item_version', {}), true);
+
+  const definition = executor.getNativeToolDefinitions(
+    residentId, ['house_restore_item_version'],
+  ).find(item => item.function.name === 'house_restore_item_version');
+  assert.ok(definition);
+  assert.deepEqual(definition.function.parameters.required, ['item_id', 'commit_sha']);
+  assert.equal(
+    definition.function.parameters.properties.commit_sha.pattern,
+    '^[a-fA-F0-9]{40}$',
+  );
+  assert.match(definition.function.description, /creating a new Git commit/i);
+  assert.match(definition.function.description, /Never rewrites history/i);
+});
+
