@@ -5731,6 +5731,11 @@ export class HouseServer {
           const result = this.api.createUserConversation(principal.subjectId, body || {});
           return { statusCode: result.success ? 201 : 400, body: result };
         }
+        if (principal?.kind === 'owner' && body?.room_id) {
+          // Room-scoped owner creation must use the dedicated route, which
+          // enforces the Common Room-only owner policy and explicit invitees.
+          return { statusCode: 404, body: { success: false, code: 'ROOM_NOT_FOUND', error: 'Room not found' } };
+        }
         return { statusCode: 201, body: this.api.createConversation(body) };
       }
       {

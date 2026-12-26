@@ -477,6 +477,19 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
   });
   assert.equal(ownerPrivateCreate.status, 404, 'owner governance must not become private-room conversation authority');
 
+  const genericOwnerPrivateCreate = await fetch(baseUrl + '/api/v1/conversations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      resident_id: resident.id,
+      room_id: privateRoom.id,
+      participant_user_ids: [alice.user.id],
+      title: 'Must also be denied through the legacy generic route',
+    }),
+  });
+  assert.equal(genericOwnerPrivateCreate.status, 404,
+    'the generic owner conversation endpoint cannot bypass the room-scoped Common Room policy');
+
   const ownerMissingInvitee = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
     method: 'POST',
     headers: ownerHeaders,
