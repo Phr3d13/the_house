@@ -5646,7 +5646,16 @@ export class HouseServer {
             })) {
               return { statusCode: 400, body: { success: false, error: 'Every conversation resident must be active' } };
             }
-            const result = this.api.createConversation({ ...(body || {}), room_id: match[1] });
+            const linkedOwnerParticipant = this.storage.getHouseUser('house-owner');
+            const result = this.api.createConversation({
+              ...(body || {}),
+              // This owner-managed Common Room creation flow still enforces
+              // its explicit audience policy, but the linked human persona is
+              // the accepted conversation creator and may participate normally.
+              ...(linkedOwnerParticipant?.is_owner_participant
+                ? { created_by_user_id: 'house-owner' } : {}),
+              room_id: match[1],
+            });
             return { statusCode: result.success ? 201 : 400, body: result };
           }
           if (principal?.kind !== 'user') {
