@@ -1098,7 +1098,6 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         spacesRecords = [];
         spacesQuery = "";
         spacesStatusMessage = "";
-        renderSpacesMembership();
         void loadSpacesMembership();
     }
 
