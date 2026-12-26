@@ -164,10 +164,12 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + bobInvitation.id + '/accept', {
     method: 'POST', headers: headers(bob),
   })).status, 200);
-  server.storage.db.prepare(`
-    UPDATE house_room_members SET role = 'admin'
-    WHERE room_id = ? AND member_kind = 'user' AND member_id = ?
-  `).run(room.id, bob.user.id);
+    const promoteBob = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + bob.user.id + '/role', {
+      method: 'PATCH', headers: headers(alice), body: JSON.stringify({ role: 'admin' }),
+    });
+  assert.equal(promoteBob.status, 200);
+  assert.equal((await promoteBob.json()).data.role, 'admin');
 
   const carolInvite = await invite(baseUrl, headers(alice), room.id, carol.user.id);
   const carolInvitation = (await carolInvite.json()).data;
@@ -211,10 +213,29 @@ test('room management snapshots and lifecycle actions are limited to the account
   const afterWithdraw = await (await fetch(managementUrl, { headers: headers(bob) })).json();
   assert.deepEqual(afterWithdraw.data.pending_invitations, []);
 
-  server.storage.db.prepare(`
-    UPDATE house_room_members SET role = 'admin'
-    WHERE room_id = ? AND member_kind = 'user' AND member_id = ?
-  `).run(room.id, carol.user.id);
+    const bobCannotPromoteDave = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + dave.user.id + '/role', {
+      method: 'PATCH', headers: headers(bob), body: JSON.stringify({ role: 'admin' }),
+    });
+  assert.equal(bobCannotPromoteDave.status, 403,
+    'delegated administrators cannot grant administrator privileges');
+  const promoteCarol = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + carol.user.id + '/role', {
+      method: 'PATCH', headers: headers(alice), body: JSON.stringify({ role: 'admin' }),
+    });
+  assert.equal(promoteCarol.status, 200);
+  assert.equal((await promoteCarol.json()).data.role, 'admin');
+  const bobCannotDemoteCarol = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + carol.user.id + '/role', {
+      method: 'PATCH', headers: headers(bob), body: JSON.stringify({ role: 'member' }),
+    });
+  assert.equal(bobCannotDemoteCarol.status, 403,
+    'delegated administrators cannot change another administrator role');
+  const ownerCannotChangeOwnRole = await fetch(baseUrl + '/api/v1/rooms/' + room.id +
+    '/members/user/' + alice.user.id + '/role', {
+      method: 'PATCH', headers: headers(alice), body: JSON.stringify({ role: 'member' }),
+    });
+  assert.equal(ownerCannotChangeOwnRole.status, 409, 'room ownership cannot be changed via member roles');
   const bobCannotRemoveAdmin = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/members/user/' + carol.user.id, {
     method: 'DELETE', headers: headers(bob),
   });
@@ -238,6 +259,11 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.ok(audit.data.some(event => event.event_type === 'invitation_withdrawn' && event.invitation_id === erinInvitation.id));
   assert.ok(audit.data.some(event => event.event_type === 'member_removed' && event.subject_id === dave.user.id));
   assert.ok(audit.data.some(event => event.event_type === 'member_removed' && event.subject_id === carol.user.id));
+  const roleChanges = audit.data.filter(event => event.event_type === 'member_role_changed');
+  assert.ok(roleChanges.some(event => event.subject_id === bob.user.id &&
+    event.details.previous_role === 'member' && event.details.role === 'admin'));
+  assert.ok(roleChanges.some(event => event.subject_id === carol.user.id &&
+    event.details.previous_role === 'member' && event.details.role === 'admin'));
 });
 
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
