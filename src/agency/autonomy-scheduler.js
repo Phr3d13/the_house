@@ -1422,22 +1422,33 @@ export class AutonomyScheduler {
       // number of resolved incidents. Catch-up must use the canonical event
       // journal instead, or an unappointed Steward could permanently miss
       // older resolved incidents when it later becomes eligible.
-      const events = this.storage.listHouseRuntimeEventsAfter(
-        checkpoint.reviewed_through_cursor, 5000,
-      );
-      if (!Array.isArray(events)) continue;
+      // Runtime journal pages also contain conversation, turn, and lifecycle
+      // events. Walk past non-issue pages instead of letting a busy House
+      // permanently hide the next issue transition from an absent Steward.
+      let cursor = checkpoint.reviewed_through_cursor;
+      let latestIssueEvent = null;
+      for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+        const events = this.storage.listHouseRuntimeEventsAfter(cursor, 5000);
+        if (!Array.isArray(events) || events.length === 0) break;
+        latestIssueEvent = events.filter(event =>
+          STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
+          event?.scope === 'owner' &&
+          event?.source?.kind === 'house' &&
+          event?.source?.component === 'issue_manager' &&
+          typeof event.event_id === 'string' &&
+          Number.isSafeInteger(event.stream_cursor) &&
+          event.stream_cursor > cursor
+        ).at(-1) || null;
+        if (latestIssueEvent) break;
+        const nextCursor = Number(events.at(-1)?.stream_cursor);
+        if (!Number.isSafeInteger(nextCursor) || nextCursor <= cursor) break;
+        cursor = nextCursor;
+        if (cursor >= bounds.latest_cursor || events.length < 5000) break;
+      }
       // Catch up on every canonical issue transition, including ordinary
       // evidence refreshes that do not cross an escalation threshold. A role
       // checkpoint is an event-journal cursor, so skipping those events could
       // leave the Steward permanently behind after a long absence.
-      const latestIssueEvent = events.filter(event =>
-        STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
-        event?.scope === 'owner' &&
-        event?.source?.kind === 'house' &&
-        event?.source?.component === 'issue_manager' &&
-        typeof event.event_id === 'string' &&
-        Number.isSafeInteger(event.stream_cursor)
-      ).at(-1);
       if (latestIssueEvent) {
         const result = await this.#queueStewardIssueReviewForRole(
           role, residentId, latestIssueEvent, 'catchup',
