@@ -1745,16 +1745,16 @@ export class AutonomyScheduler {
   async #runDueResidents() {
     const residents = this.#listAllResidents();
     this.pendingWakeResidents.clear();
-    await this.#reconcilePendingResidentDelegations().catch(error => {
-      houseDebug.log('collaboration', 'delegation_tick_reconciliation_failed', {
-        error: error?.message || String(error),
-      });
-    });
     await this.#reconcilePendingRoomConversationAttention().catch(error => {
       houseDebug.log('room_conversations', 'resident_attention_tick_reconciliation_failed', { error: error.message });
     });
     await this.#reconcilePendingStewardIssueReviews().catch(error => {
       houseDebug.log('steward', 'issue_review_tick_reconciliation_failed', { error: error.message });
+    });
+    await this.#reconcilePendingResidentDelegations().catch(error => {
+      houseDebug.log('collaboration', 'delegation_tick_reconciliation_failed', {
+        error: error?.message || String(error),
+      });
     });
     const now = this.now();
     const nowMs = now.getTime();
