@@ -358,7 +358,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes('api("/rooms/" + encodeURIComponent(room.id) + "/members")'));
     assert.ok(ownerAdminPages.includes("does not read conversations"));
     assert.ok(ownerAdminPages.includes("private memories, Personal Space"));
-    assert.ok(ownerAdminPages.includes("accountable host"));
+    assert.ok(ownerAdminPages.includes("accountable room hosts"));
     assert.ok(ownerAdminPages.includes("Spaces & Membership"));
     assert.ok(ownerAdminPages.includes('api("/residents?page=1&perPage=200")'));
     assert.ok(ownerAdminPages.includes('"/capabilities/house_library_reader"'));
