@@ -1397,7 +1397,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                                 actionButton.disabled = true;
                                 setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
                                 try {
-                                    await api("library/items/" + encodeURIComponent(item.id) + "/convert", {
+                                    await api("/library/items/" + encodeURIComponent(item.id) + "/convert", {
                                         method: "POST",
                                         body: "{}",
                                     });
