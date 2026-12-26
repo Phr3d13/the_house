@@ -26,6 +26,7 @@ export function mountCommonRoomWorkspace({
   getAccessRole = () => null,
   onLeaveRoom = () => {},
   onRoomAccessLost = () => {},
+  onRoomDetailsChanged = () => {},
 } = {}) {
   if (!root) return { setRoute() {}, refresh() {} };
 
@@ -147,15 +148,89 @@ export function mountCommonRoomWorkspace({
     }
   }
 
+  function renderRoomDetailsForm() {
+    const form = el("form", "house-room-management-details");
+    const nameLabel = el("label", "house-room-management-label", "Space name");
+    const nameInput = el("input", "house-room-management-input");
+    nameInput.type = "text";
+    nameInput.name = "name";
+    nameInput.required = true;
+    nameInput.minLength = 2;
+    nameInput.maxLength = 80;
+    nameInput.value = room?.name || "";
+    nameLabel.append(nameInput);
+
+    const descriptionLabel = el("label", "house-room-management-label", "Description");
+    const descriptionInput = el("textarea", "house-room-management-input house-room-management-textarea");
+    descriptionInput.name = "description";
+    descriptionInput.rows = 3;
+    descriptionInput.maxLength = 500;
+    descriptionInput.value = room?.description || "";
+    descriptionInput.placeholder = "What is this space for?";
+    descriptionLabel.append(descriptionInput);
+
+    const actions = el("div", "house-room-management-details-actions");
+    const save = el("button", "house-room-management-button", "Save details");
+    save.type = "submit";
+    save.disabled = Boolean(managementAction);
+    actions.append(save);
+    form.append(nameLabel, descriptionLabel, actions);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      if (name.length < 2) {
+        managementNotice = { message: "Space name must contain at least two characters.", error: true };
+        renderPeople();
+        return;
+      }
+      void saveRoomDetails({
+        name,
+        description: descriptionInput.value.trim(),
+      });
+    });
+    return form;
+  }
+
+  async function saveRoomDetails(details) {
+    if (!roomManager || !currentRoomId || managementAction) return;
+    managementAction = "details";
+    managementNotice = { message: "Saving space details…" };
+    renderPeople();
+    try {
+      const updated = await api("/rooms/" + encodeURIComponent(currentRoomId), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(details),
+      });
+      room = { ...room, ...updated };
+      if (contextTitle) contextTitle.textContent = room.name || "Invite-only space";
+      if (mainTitle) mainTitle.textContent = room.name || "Invite-only space";
+      if (mainSummary) mainSummary.textContent = "An invite-only space · " +
+        (room.type || "private") + (room.description ? " · " + room.description : "");
+      managementAction = null;
+      managementNotice = { message: "Space details saved." };
+      onRoomDetailsChanged(room);
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = {
+        message: error.message || "Space details could not be saved.",
+        error: true,
+      };
+      renderPeople();
+    }
+  }
+
   function renderRoomManagement() {
     const section = el("section", "house-room-management");
     section.append(el("h3", "house-room-people-group-title", "Manage this space"));
     section.append(el("p", "house-room-management-intro",
-      "Invitations do not grant access until accepted. New members can see conversation history from the time they join."));
+      "Update this space and manage its membership. Invitations do not grant access until accepted."));
     if (roomManagement?.error) {
       section.append(el("p", "house-room-management-error", roomManagement.error));
       return section;
     }
+    section.append(renderRoomDetailsForm());
     const data = roomManagement || {};
     const inviteForm = el("form", "house-room-management-invite");
     const label = el("label", "house-room-management-label", "Invite a House user");
