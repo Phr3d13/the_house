@@ -1311,7 +1311,10 @@ export class HouseServer {
               data: {
                 authenticated: true,
                 role: 'owner',
-                participant: { kind: 'human', available: true },
+                participant: {
+                  kind: 'human',
+                  available: Boolean(this.storage.getHouseUser('house-owner')?.is_owner_participant),
+                },
               },
             }));
             return;
@@ -1544,7 +1547,7 @@ export class HouseServer {
           ]);
           const filterEvent = principal?.kind === 'owner'
             ? event => {
-              const participantUserId = req.houseParticipantPrincipal?.subjectId || 'house-owner';
+              const participantUserId = req.houseParticipantPrincipal?.subjectId || null;
               if (event.type === 'house.replay.reset') return true;
               if (event.scope === 'social') {
                 if (!userVisibleSocialEventTypes.has(event.type)) return false;
@@ -1553,7 +1556,7 @@ export class HouseServer {
                 const involved =
                   (actor?.kind === 'user' && actor.id === participantUserId) ||
                   (target?.kind === 'user' && target.id === participantUserId);
-                if (!involved) return false;
+                if (!participantUserId || !involved) return false;
                 if (typeof event.conversation_id === 'string' &&
                     !this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id)) return false;
                 if (this.api.socialService?.isNotificationMuted?.({ kind: 'user', id: participantUserId }, event)) return false;
@@ -1561,7 +1564,8 @@ export class HouseServer {
               }
               if (typeof event.conversation_id !== 'string') return true;
               return canAccessConversationForPrincipal(this.storage, principal, event.conversation_id) ||
-                this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id);
+                Boolean(participantUserId &&
+                  this.storage.isHouseUserAuthorizedForConversation(participantUserId, event.conversation_id));
             }
             : principal?.kind === 'user'
               ? event => {
