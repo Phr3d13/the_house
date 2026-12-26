@@ -256,10 +256,11 @@ test('pull request creation is idempotent and targets only the configured defaul
   const calls = [];
   const developer = service(async (url, options = {}) => {
     const endpoint = repoUrl(url);
+    const parsedUrl = new URL(url);
     calls.push({ endpoint, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
     if (endpoint === '') return response({ default_branch: 'main' });
     if (endpoint === '/git/ref/heads/' + branch) return response({ object: { sha: SHA.commit } });
-    if (endpoint.startsWith('/pulls?')) return response([]);
+    if (endpoint === '/pulls' && parsedUrl.searchParams.has('head')) return response([]);
     if (endpoint === '/pulls' && options.method === 'POST') {
       return response({
         number: 14, html_url: 'https://github.com/example/house/pull/14', state: 'open',
@@ -286,7 +287,7 @@ test('pull request inspection paginates checks and never marks a truncated resul
   const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
   const developer = service(async (url) => {
     const parsed = new URL(url);
-    const endpoint = parsed.pathname.replace('/repos/example/house', '');
+    const endpoint = repoUrl(url);
     if (endpoint === '/pulls/15') return response({
       number: 15, title: 'Many checks', html_url: 'https://github.com/example/house/pull/15',
       state: 'open', draft: false, mergeable: true,
