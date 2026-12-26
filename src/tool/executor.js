@@ -4715,7 +4715,7 @@ export class ToolExecutor {
             throw error;
           }
           try {
-            return await stack.enqueue(targetResidentId, {
+            const item = await stack.enqueue(targetResidentId, {
               id: `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`,
               type: 'resident_delegation',
               source_id: `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`,
@@ -4725,6 +4725,11 @@ export class ToolExecutor {
                 version: delegation.version,
               },
             });
+            this.delegationService.recordWorkItem(
+              targetResidentId, delegation.id, item?.item?.id || item?.id ||
+                `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`, phase,
+            );
+            return item;
           } catch (error) {
             if (error?.not_executed !== true) error.effect_outcome_uncertain = true;
             throw error;
@@ -4748,9 +4753,7 @@ export class ToolExecutor {
                 throw markNotExecuted(new Error('Creating a delegation requires exact House turn and native tool-call provenance'));
               }
               data = this.delegationService.createRequest(residentId, args, provenance);
-              if (!data.duplicate) {
-                await queueDelegationWork(data.recipient_resident_id, data, 'request');
-              }
+              await queueDelegationWork(data.recipient_resident_id, data, 'request');
             } else if (args.action === 'accept' || args.action === 'decline' ||
                        args.action === 'ask_clarification') {
               const decision = args.action === 'accept' ? 'accept'
@@ -4772,6 +4775,7 @@ export class ToolExecutor {
               data = this.delegationService.updateProgress(
                 residentId, args.delegation_id, args.progress,
               );
+              await queueDelegationWork(data.recipient_resident_id, data, 'continue');
               await queueDelegationWork(data.requester_resident_id, data, 'update');
             } else if (args.action === 'return_result') {
               data = this.delegationService.returnResult(residentId, args.delegation_id, {
