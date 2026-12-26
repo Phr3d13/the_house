@@ -8968,9 +8968,80 @@ export class HouseAPI {
       success: false, error: 'Room management is not available to this account',
       code: 'ROOM_NOT_FOUND', timestamp,
     });
-    const settingsHistory = roomEvents
-      .filter(event => event.event_type === 'room_details_updated')
-      .slice(0, 10);
+    const identityLabels = new Map();
+    const identityLabel = (kind, id) => {
+      const key = kind + ':' + id;
+      if (identityLabels.has(key)) return identityLabels.get(key);
+      let label;
+      if (kind === 'user') {
+        const user = this.storage.getHouseUser(id);
+        label = user?.display_name || user?.login_name || 'Former House member';
+      } else if (kind === 'resident') {
+        label = this.storage.getResident(id)?.name || 'Former resident';
+      } else if (kind === 'owner') {
+        label = 'House owner';
+      } else if (kind === 'system') {
+        label = 'House';
+      } else {
+        label = 'Unknown actor';
+      }
+      identityLabels.set(key, label);
+      return label;
+    };
+    const activityHistory = roomEvents.slice(0, 50).map(event => {
+      const actorLabel = identityLabel(event.actor_kind, event.actor_id);
+      const subjectLabel = identityLabel(event.subject_kind, event.subject_id);
+      const details = event.details || {};
+      let summary;
+      switch (event.event_type) {
+        case 'invitation_created':
+          summary = 'invited ' + subjectLabel;
+          break;
+        case 'invitation_accepted':
+          summary = 'joined the space';
+          break;
+        case 'invitation_declined':
+          summary = 'declined the invitation';
+          break;
+        case 'invitation_withdrawn':
+          summary = 'withdrew the invitation for ' + subjectLabel;
+          break;
+        case 'invitation_expired':
+          summary = 'invitation expired for ' + subjectLabel;
+          break;
+        case 'invitation_cancelled':
+          summary = 'closed the invitation for ' + subjectLabel;
+          break;
+        case 'member_left':
+          summary = 'left the space';
+          break;
+        case 'member_removed':
+          summary = 'removed ' + subjectLabel;
+          break;
+        case 'member_role_changed':
+          summary = details.role === 'admin'
+            ? 'made ' + subjectLabel + ' a space administrator'
+            : 'returned ' + subjectLabel + ' to ordinary membership';
+          break;
+        case 'room_details_updated': {
+          const nameChanged = details.previous_name !== details.name;
+          const descriptionChanged = details.previous_description !== details.description;
+          summary = nameChanged && descriptionChanged
+            ? 'updated the space name and description'
+            : nameChanged ? 'updated the space name'
+              : descriptionChanged ? 'updated the space description' : 'updated space details';
+          break;
+        }
+        default:
+          summary = 'updated space activity';
+      }
+      return {
+        event_type: event.event_type,
+        actor_label: actorLabel,
+        summary,
+        created_at: event.created_at,
+      };
+    });
     return ApiResponseSchema.parse({
       success: true,
       data: {
@@ -8978,7 +9049,7 @@ export class HouseAPI {
         members: members.data,
         pending_invitations: pendingInvitations,
         invitees,
-        settings_history: settingsHistory,
+        activity_history: activityHistory,
       },
       timestamp,
     });
