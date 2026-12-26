@@ -764,9 +764,6 @@ export class ResidentSpaces {
         ? { item: current }
         : await this.#latestHistoricalItem(scope, safeResidentId, id, repo, relativePath);
       if (!latest) throw new Error('Space item not found');
-      if (scope === 'house' && latest.item.created_by_resident_id !== safeResidentId) {
-        throw new Error('House Space history is available only to the item creator');
-      }
       const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 20;
       const { stdout } = await this.#git(repo, [
         'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%an%x09%s', '--', relativePath,
