@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.68.0';
+export const SCHEMA_VERSION = '1.69.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3107,6 +3107,52 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- Keep the expanded event set on downgrade: removing role-change
       -- receipts would erase authorization history.
+    `,
+  },
+  {
+    version: '1.69.0',
+    transactional: true,
+    up: `
+      -- Space metadata changes are recorded alongside invitation and membership
+      -- events. Rebuild the journal constraint without discarding prior receipts.
+      ALTER TABLE house_room_membership_events
+        RENAME TO house_room_membership_events_legacy;
+
+      CREATE TABLE house_room_membership_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        invitation_id TEXT,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'invitation_created','invitation_accepted','invitation_declined',
+          'invitation_withdrawn','invitation_expired','invitation_cancelled',
+          'member_left','member_removed','member_role_changed','room_details_updated'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident','owner','system')),
+        actor_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind IN ('user','resident')),
+        subject_id TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (invitation_id) REFERENCES house_room_invitations(id) ON DELETE SET NULL
+      );
+
+      INSERT INTO house_room_membership_events
+        (id, room_id, invitation_id, event_type, actor_kind, actor_id,
+         subject_kind, subject_id, details, created_at)
+      SELECT id, room_id, invitation_id, event_type, actor_kind, actor_id,
+        subject_kind, subject_id, details, created_at
+      FROM house_room_membership_events_legacy;
+
+      DROP TABLE house_room_membership_events_legacy;
+
+      CREATE INDEX idx_house_room_membership_events_room
+        ON house_room_membership_events(room_id, created_at, id);
+      CREATE INDEX idx_house_room_membership_events_subject
+        ON house_room_membership_events(subject_kind, subject_id, created_at);
+    `,
+    down: `
+      -- Retain room-details events on downgrade rather than discard audit history.
     `,
   },
 ];
