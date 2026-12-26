@@ -445,6 +445,15 @@ export class GitHubResidentDeveloper {
       }
       return { operation: change.operation, path: filePath, content: change.content };
     });
+    for (let index = 0; index < changes.length; index += 1) {
+      for (let otherIndex = index + 1; otherIndex < changes.length; otherIndex += 1) {
+        const left = changes[index].path;
+        const right = changes[otherIndex].path;
+        if (left.startsWith(right + '/') || right.startsWith(left + '/')) {
+          throw new TypeError('A change set cannot use a file path as both a file and a parent directory');
+        }
+      }
+    }
 
     const head = await this.#ref(repository, branch);
     if (head !== expectedHead) {
@@ -452,13 +461,22 @@ export class GitHubResidentDeveloper {
     }
     const commit = await this.#commit(repository, head);
     const entries = await this.#tree(repository, commit.tree.sha);
-    const byPath = new Map(entries.filter(entry => entry.type === 'blob').map(entry => [entry.path, entry]));
+    const entriesByPath = new Map(entries.map(entry => [entry.path, entry]));
+    const blobsByPath = new Map(entries
+      .filter(entry => entry.type === 'blob')
+      .map(entry => [entry.path, entry]));
     const treeElements = [];
 
     for (const change of changes) {
-      const existing = byPath.get(change.path);
-      if (change.operation === 'create' && existing) throw new Error('Cannot create ' + change.path + ': the file already exists');
-      if (change.operation !== 'create' && !existing) throw new Error('Cannot ' + change.operation + ' ' + change.path + ': the file does not exist');
+      const pathEntry = entriesByPath.get(change.path);
+      const existing = blobsByPath.get(change.path);
+      const hasDescendants = entries.some(entry => entry.path.startsWith(change.path + '/'));
+      if (change.operation === 'create' && (pathEntry || hasDescendants)) {
+        throw new Error('Cannot create ' + change.path + ': a file or directory already exists at that path');
+      }
+      if (change.operation !== 'create' && !existing) {
+        throw new Error('Cannot ' + change.operation + ' ' + change.path + ': the path is not an existing regular file');
+      }
       if (change.operation === 'delete') {
         treeElements.push({ path: change.path, mode: '100644', type: 'blob', sha: null });
         continue;
