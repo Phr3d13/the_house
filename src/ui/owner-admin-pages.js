@@ -1413,6 +1413,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     }
 
     async function loadLibraryCataloguePage(requestedOffset = 0) {
+        const revision = libraryLoadRevision;
         const safeOffset = Math.max(0, Math.floor(Number(requestedOffset) / libraryPageSize) * libraryPageSize);
         let result = await api("/library?limit=" + libraryPageSize + "&offset=" + safeOffset);
         let offset = safeOffset;
@@ -1424,6 +1425,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 : 0;
             result = await api("/library?limit=" + libraryPageSize + "&offset=" + offset);
         }
+        if (revision !== libraryLoadRevision || !isOwner()) return null;
         libraryOffset = offset;
         libraryData = result;
         return result;
@@ -1686,8 +1688,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             renderLibrary();
             setLibraryStatus("House Library is unavailable: " + error.message, "error");
         } finally {
-            libraryLoading = false;
-            if (!libraryRoot.classList.contains("hidden")) renderLibrary();
+            if (revision === libraryLoadRevision) {
+                libraryLoading = false;
+                if (!libraryRoot.classList.contains("hidden")) renderLibrary();
+            }
         }
     }
 
@@ -1710,6 +1714,9 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             summonsLoadingMore = false;
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
+            libraryLoading = false;
+            libraryOffset = 0;
+            libraryData = null;
             spacesLoadRevision += 1;
             spacesRecords = [];
             spacesLoading = false;
