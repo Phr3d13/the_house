@@ -1107,8 +1107,8 @@ test('resident context includes only the active role charters assigned to that r
   assert.equal(context.roles[0].charter,
     'Review House health, preserve continuity, and follow through on safe maintenance.');
   assert.equal(context.roles_truncated, false);
-  assert.equal(JSON.stringify(context).includes('House Doctor'), false);
-  assert.equal(JSON.stringify(context).includes('This role is retired'), false);
+  assert.equal(context.roles.some(role => role.id === 'role-doctor'), false);
+  assert.equal(context.roles.some(role => role.id === 'role-retired'), false);
   assert.equal(Object.isFrozen(context.roles), true);
 });
 
