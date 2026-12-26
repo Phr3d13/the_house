@@ -10,6 +10,7 @@ import { hostname } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
+import { createPairedBackup } from './paired-backups.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import { resolveHouseTimeZone } from '../context/temporal-context.js';
@@ -442,6 +443,31 @@ export class DatabaseStorage {
     const migrations = DATABASE_MIGRATIONS.filter(
       (m) => !currentVersion || this.#compareVersions(m.version, currentVersion) > 0
     );
+
+    // Existing installations get a complete pre-migration recovery point.
+    // The database lease is already held, but residents and runtime work have
+    // not been admitted yet; createPairedBackup uses this exact SQLite
+    // connection and copies the entire Spaces tree before any schema changes.
+    const hasExistingResidentTable = Boolean(this.db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'residents'"
+    ).get());
+    if (migrations.length > 0 && hasExistingResidentTable) {
+      try {
+        const backup = await createPairedBackup({
+          databasePath: this.databasePath,
+          spacesPath: path.join(path.dirname(this.databasePath), 'spaces'),
+          backupRoot: path.join(path.dirname(this.databasePath), 'backups'),
+          sourceDb: this.db,
+          allowLeaseOwner: true,
+          reason: 'pre-migration',
+        });
+        console.info('[House storage] Created pre-migration paired backup:', backup.backup_path);
+      } catch (error) {
+        throw new Error('House migration stopped because the required paired database + Spaces backup could not be verified', {
+          cause: error,
+        });
+      }
+    }
 
     for (const migration of migrations) {
       let columnsExist = false;

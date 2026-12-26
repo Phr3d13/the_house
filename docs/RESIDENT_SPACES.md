@@ -123,14 +123,14 @@ The first resident-tool/storage slice is implemented on the active development b
 - The resident-facing capability layer and non-destructive version restore are implemented. Dedicated Personal Space and House Space WebUI destinations, owner administration, collections, and paired backup/restore integration remain future work.
 - Git is invoked using fixed argument arrays through Node's process API, never a shell. If Git is unavailable, a durable space operation fails with an explicit error; House startup itself does not require Git to initialize.
 
-The repository contents live beneath the House data directory. A complete backup must include the SQLite database **and** the entire `spaces` directory. Current backup tooling has not yet been updated to enforce this pairing.
+The repository contents live beneath the House data directory. A recoverable backup must include the SQLite database **and** the entire `spaces` directory. `docs/BACKUP_AND_RESTORE.md` documents the paired CLI workflow; manual backup holds the exclusive House database lease, verifies both members, and restore only writes to a new data directory. Existing installations also receive a verified paired backup before pending schema migrations, and migration startup stops if that backup cannot be completed.
 
 ## Implementation order
 
 1. Add dedicated House API endpoints and owner administration for Personal Space and House Space; resident tools currently call the House-owned service directly through the capability boundary.
 2. Add WebUI destinations for Personal Space and House Space, using only House APIs.
-3. Integrate the complete Spaces tree with the House database in verified backup/restore workflows and document retention/purge behavior.
+3. Expand recovery exercises and retention policy after the paired backup/restore path has been validated in deployment.
 4. Add richer revision metadata and collections only after the core lifecycle and backup path are complete.
-5. Add collections and richer document formats only after the core lifecycle and backup path are complete.
+5. Dedicated owner administration and WebUI destinations remain deferred until the backend maintenance baseline is complete.
 
 The first release should not require a project/goal association, should not auto-save ordinary thoughts, and should not automatically share resident-created material.
