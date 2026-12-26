@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm, stat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseStorage } from '../src/storage/index.js';
+import { verifyPairedBackup } from '../src/storage/paired-backups.js';
 
 async function createStorage(t) {
   const dir = await mkdtemp(join(tmpdir(), 'house-instance-lease-'));
@@ -138,3 +139,64 @@ test('House SQLite database is created with owner-only permissions on POSIX', as
   const file = await stat(databasePath);
   assert.equal(file.mode & 0o777, 0o600);
 });
+
+test('pending House migrations require a verified paired database and Spaces backup first', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-pre-migration-backup-'));
+  const databasePath = join(dir, 'house.db');
+  const first = new DatabaseStorage(databasePath);
+  t.after(async () => {
+    if (first.db) await first.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await first.initialize();
+  assert.ok(first.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.67.0'"
+  ).get());
+
+  // Model an installation one migration behind without changing earlier
+  // schema/data. The next initialize must snapshot this exact pre-migration
+  // state and all Spaces files before recreating the final migration tables.
+  first.getDatabase().exec([
+    'DROP TABLE IF EXISTS house_library_bookmarks;',
+    'DROP TABLE IF EXISTS house_library_reading_progress;',
+    "DELETE FROM schema_version WHERE version = '1.67.0';",
+  ].join('\n'));
+  await first.close();
+
+  const spacesPath = join(dir, 'spaces');
+  await mkdir(join(spacesPath, 'ephemeral', 'resident-alpha'), { recursive: true });
+  await writeFile(
+    join(spacesPath, 'ephemeral', 'resident-alpha', 'before-migration.json'),
+    '{"saved":"before schema change"}\n',
+  );
+
+  const second = new DatabaseStorage(databasePath);
+  t.after(async () => {
+    if (second.db) await second.close();
+  });
+  await second.initialize();
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.67.0'"
+  ).get());
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'house_library_bookmarks'"
+  ).get());
+  await second.close();
+
+  const backups = (await readdir(join(dir, 'backups'))).filter(name => name.startsWith('pre-migration-'));
+  assert.equal(backups.length, 1);
+  const backupPath = join(dir, 'backups', backups[0]);
+  const verified = await verifyPairedBackup(backupPath);
+  assert.equal(verified.valid, true);
+  assert.ok(verified.schema_versions.includes('1.66.0'));
+  assert.equal(verified.schema_versions.includes('1.67.0'), false);
+  assert.equal(
+    await (await import('node:fs/promises')).readFile(
+      join(backupPath, 'spaces', 'ephemeral', 'resident-alpha', 'before-migration.json'),
+      'utf8',
+    ),
+    '{"saved":"before schema change"}\n',
+  );
+});
+
