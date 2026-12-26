@@ -4866,6 +4866,15 @@ export class HouseServer {
               !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
             return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
           }
+          const projectUserWorkRows = (result, fields) => {
+            if (principal?.kind !== 'user' || !result?.success || !Array.isArray(result.data)) return result;
+            return {
+              ...result,
+              data: result.data.map(record => Object.fromEntries(
+                fields.filter(field => Object.hasOwn(record, field)).map(field => [field, record[field]]),
+              )),
+            };
+          };
           const queryOptions = {
             status: query.status,
             goal_id: query.goal_id,
@@ -4873,15 +4882,15 @@ export class HouseServer {
             offset: Math.max(parseInt(query.offset) || 0, 0),
           };
           if (collection === 'goals') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listGoals(residentId, queryOptions) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listGoals(residentId, queryOptions), ['title', 'description', 'status', 'priority', 'review_at', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createGoal(residentId, body) };
           }
           if (collection === 'tasks') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listTasks(residentId, queryOptions) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listTasks(residentId, queryOptions), ['title', 'description', 'status', 'priority', 'due_at', 'next_action', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createTask(residentId, body) };
           }
           if (collection === 'projects') {
-            if (method === 'GET') return { statusCode: 200, body: this.api.listProjects(residentId) };
+            if (method === 'GET') return { statusCode: 200, body: projectUserWorkRows(this.api.listProjects(residentId), ['title', 'description', 'status', 'created_at', 'updated_at']) };
             if (method === 'POST') return { statusCode: 201, body: this.api.createProject(residentId, body) };
           }
           if (collection === 'activity' && method === 'GET') {
