@@ -133,7 +133,12 @@ export function mountCommonRoomWorkspace({
       renderPeople();
     } catch (error) {
       if (!visible || generation !== loadGeneration || currentRoute !== "room") return;
-      roomManagement = { error: error.message || "Room management is not available." };
+      roomManager = false;
+      roomManagement = null;
+      managementNotice = {
+        message: error.message || "Room management access changed. Reload this space to refresh permissions.",
+        error: true,
+      };
       renderPeople();
     }
   }
