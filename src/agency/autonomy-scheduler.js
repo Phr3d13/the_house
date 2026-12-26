@@ -1315,7 +1315,7 @@ export class AutonomyScheduler {
       payload: {
         role_id: role.id,
         trigger: category,
-        episode_key: identity,
+        episode_key: digest,
         through_cursor: cursor,
         through_event_id: eventId,
         issue_refs: [{
