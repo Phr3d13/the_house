@@ -613,9 +613,9 @@ export class AutonomyScheduler {
     if (item?.type === 'resident_delegation') {
       return autonomyEnabled &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_resident_collaboration') === true &&
-        this.delegationService?.canWorkOn?.(
-          residentId, item.payload?.delegation_id, item.payload?.phase,
-        );
+        this.delegationService?.isParticipant?.(
+          residentId, item.payload?.delegation_id,
+        ) === true;
     }
     if (item?.type === 'social_request') {
       const socialRequest = this.#inspectSocialRequestWorkItem(residentId, item);
@@ -2545,9 +2545,31 @@ export class AutonomyScheduler {
           workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded;
         const stewardWorkItemNeedsReview =
           stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview;
+        const delegationRecord = workItem.type === 'resident_delegation'
+          ? this.delegationService?.inspect?.(resident.id, workItem.payload?.delegation_id) || null
+          : null;
+        const delegationPhase = workItem.payload?.phase;
+        const queuedDelegationContinuation = workItem.type === 'resident_delegation' &&
+          this.workStack.list(resident.id).items.some(item =>
+            item.id !== workItem.id &&
+            item.type === 'resident_delegation' &&
+            item.payload?.delegation_id === workItem.payload?.delegation_id &&
+            item.payload?.phase === 'continue' &&
+            ['pending', 'claimed'].includes(item.status)
+          );
+        const delegationRequestNeedsReview = workItem.type === 'resident_delegation' &&
+          delegationPhase === 'request' && delegationRecord?.status === 'requested';
+        const delegationRecipientNeedsReview = workItem.type === 'resident_delegation' &&
+          ['continue', 'clarification'].includes(delegationPhase) &&
+          !['returned', 'needs_clarification', 'cancelled', 'declined'].includes(delegationRecord?.status) &&
+          !(delegationRecord?.status === 'in_progress' && queuedDelegationContinuation);
+        const delegationWorkNeedsReview = delegationRequestNeedsReview || delegationRecipientNeedsReview;
+        const delegationWorkVerified = workItem.type === 'resident_delegation' &&
+          delegationPhase !== 'update' && !delegationWorkNeedsReview;
         const verifiedWorkItem = doctorPageReportVerified || doctorActionOutcome ||
-          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded;
-        const workItemNeedsReview = doctorWorkItemNeedsReview || stewardWorkItemNeedsReview;
+          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded || delegationWorkVerified;
+        const workItemNeedsReview = doctorWorkItemNeedsReview ||
+          stewardWorkItemNeedsReview || delegationWorkNeedsReview;
         if (verifiedWorkItem) {
           // Durable, provenance-checked House records are the completion proof
           // even if the conversational turn was interrupted after the commit.
@@ -2570,7 +2592,11 @@ export class AutonomyScheduler {
                   ? 'Steward incident review remains open because its exact canonical review checkpoint has not advanced through the queued issue event.'
                   : workItem.type === 'steward_issue_decision' && stewardWorkItemNeedsReview
                     ? 'Steward incident follow-through remains open because no durable decision exists for the exact current issue revision.'
-                    : result?.data?.error || result?.error ||
+                    : delegationRequestNeedsReview
+                      ? 'Resident delegation remains awaiting an explicit accept, decline, or clarification decision.'
+                      : delegationRecipientNeedsReview
+                        ? 'Accepted resident delegation remains open because no progress continuation, clarification request, or returned result was recorded.'
+                        : result?.data?.error || result?.error ||
                   (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         // Doctor pages stay pending until a matching House receipt exists.
         // Follow-up pages stay pending until an exact action result or an
@@ -2613,6 +2639,26 @@ export class AutonomyScheduler {
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
+        if (workItem.type === 'resident_delegation' &&
+            typeof settlement?.item?.checkpoint_id === 'string') {
+          try {
+            this.delegationService?.recordCheckpoint?.(
+              resident.id,
+              workItem.payload?.delegation_id,
+              workItem.id,
+              settlement.item.checkpoint_id,
+              result?.data?.turn?.id || null,
+            );
+          } catch (error) {
+            houseDebug.log('collaboration', 'delegation_checkpoint_link_failed', {
+              resident_id: resident.id,
+              delegation_id: workItem.payload?.delegation_id || null,
+              work_item_id: workItem.id,
+              checkpoint_id: settlement.item.checkpoint_id,
+              error: error?.message || String(error),
+            });
+          }
+        }
         if (workItem.type === 'steward_issue_review' && stewardIssueReviewComplete &&
             settlement?.success === true) {
           // A coalesced review payload is deliberately bounded. Use the
