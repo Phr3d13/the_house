@@ -4726,7 +4726,7 @@ export class ToolExecutor {
               },
             });
             this.delegationService.recordWorkItem(
-              targetResidentId, delegation.id, item?.item?.id || item?.id ||
+              residentId, delegation.id, item?.item?.id || item?.id ||
                 `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`, phase,
             );
             return item;
