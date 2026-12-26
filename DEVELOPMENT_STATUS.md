@@ -2,7 +2,7 @@
 
 ## Current development target
 
-**The backend maintenance implementation and its automated integration coverage are on `main`. Two host-side acceptance gates remain: a live resident-authored pull request using the owner's private GitHub configuration, and an isolated restore drill using the owner's actual House data directory. UI work remains deferred until those gates are accepted.**
+**The backend maintenance implementation, automated integration coverage, and initial built-in owner Developer Access status page are on `main`. Two host-side acceptance gates remain: a live resident-authored pull request using the owner's private GitHub configuration, and an isolated restore drill using the owner's actual House data directory.**
 
 Development uses focused feature branches and pull requests. Merge a change only after the latest PR head has completed the required House CI successfully. Keep dependent work ordered and avoid long-lived branches that diverge from current `main`.
 
@@ -29,7 +29,7 @@ Development uses focused feature branches and pull requests. Merge a change only
 
 1. Complete the owner-side resident developer acceptance: configure the token and repository allowlist only in private `server.env`, explicitly grant `house_developer`, and verify one real resident-authored PR plus its CI results.
 2. Perform the isolated paired backup/restore drill against the owner's actual configured data directory, restoring only to a new path and verifying the restored House state.
-3. After both host-side gates pass, treat the backend maintenance baseline as closed and move to owner-directed built-in admin/user UI planning. Do not add speculative backend features to avoid that handoff.
+3. After both host-side gates pass, treat the backend maintenance baseline as closed and move to resident-to-resident delegation and the broader resident coding handoff. Do not add speculative backend features to avoid that handoff.
 4. Add a Steward runbook only when a concrete operational need justifies a narrowly scoped action with safe preconditions, durable start/finish evidence, uncertainty handling, and an independent verifier.
 
 ## Operational rules
@@ -39,6 +39,6 @@ Development uses focused feature branches and pull requests. Merge a change only
 - Keep House-owned namespaces separate from historical framework-specific namespaces.
 - Use focused branches and PRs; do not merge a red or pending PR.
 - Do not expand resident capabilities merely to make a task easier. Keep authority explicit, bounded, and revocable.
-- Do not start UI work while the backend maintenance baseline remains open.
+- Keep the current Developer Access page limited to configuration visibility and setup guidance; do not turn it into a credential editor or a GitHub administration surface.
 
 See `PROJECT_STATUS.md`, `docs/resident-autonomy.md`, `docs/RESIDENT_AUTONOMY_READINESS.md`, `docs/RESIDENT_ROLES_AND_OFFICES.md`, and `docs/RESIDENT_DEVELOPER_WORKFLOW.md` for the current implementation contracts.

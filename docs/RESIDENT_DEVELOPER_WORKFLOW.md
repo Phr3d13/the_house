@@ -1,6 +1,6 @@
 # Resident developer workflow
 
-Status: backend capability implemented on `main`. It remains unavailable until the owner configures the private GitHub token and repository allowlist and explicitly grants `house_developer` to a resident. This is a House-native capability; no standalone Client screen or admin UI is added by this service.
+Status: backend capability and the built-in owner-only Operations → Developer Access status page are implemented on `main`. The capability remains unavailable until the owner configures the private GitHub token and repository allowlist and explicitly grants `house_developer` to a resident. No standalone Client screen is part of this initial maintenance path.
 
 ## Purpose
 
@@ -65,7 +65,7 @@ Finally, explicitly grant `house_developer` to the resident that will maintain t
 
 ## Owner configuration status
 
-The owner can inspect whether House loaded the local developer configuration:
+The owner can inspect whether House loaded the local developer configuration from the built-in Admin menu → Operations → Developer Access. The underlying owner-authenticated endpoint is:
 
 `GET /api/v1/developer/status`
 

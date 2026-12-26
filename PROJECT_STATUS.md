@@ -6,7 +6,7 @@
 
 House remains a local-first, self-hosted environment for persistent AI residents. House owns resident identity, canonical conversations, memories, experiences, goals, intentions, work queues, checkpoints, permissions, and recovery. The supported default runtime is House-native `house-text`; inference providers are replaceable adapters.
 
-The current work is backend-only. UI destinations, broader community presentation, and the Reading Room / Personal Space screens are intentionally deferred while the backend maintenance baseline is being completed.
+The built-in owner UI now includes an Operations → Developer Access page for secret-safe local configuration status and setup guidance. Broader community presentation and the Reading Room / Personal Space screens remain separate follow-on work while the backend maintenance acceptance gates are completed.
 
 ## Implemented foundations
 
@@ -37,6 +37,7 @@ The current work is backend-only. UI destinations, broader community presentatio
 - The explicitly granted `house_developer` capability uses a server-held GitHub token and owner-configured repository allowlist.
 - An authorized resident can inspect allowed source, create a resident-scoped branch, submit bounded changes against an inspected head, inspect diffs, open a pull request, and inspect CI/check status.
 - The developer service does not expose a shell, local process runner, GitHub token, Actions/workflow writes, direct default-branch writes, or pull-request merge.
+- The owner-only Developer Access page shows credential presence, allowlist count, required capability, and setup instructions; it does not reveal token/repository names or claim to validate GitHub access.
 
 ### Library and reading backend
 - Owner-supplied Library inventory, durable catalog, source validation, cover extraction/cache, bounded EPUB/TXT reading, and optional owner-triggered MOBI conversion.
@@ -56,7 +57,7 @@ The current work is backend-only. UI destinations, broader community presentatio
 1. Configure `HOUSE_DEVELOPER_GITHUB_TOKEN` and `HOUSE_DEVELOPER_REPOSITORIES` in the private House server environment, then explicitly grant `house_developer` to the intended resident. The developer capability remains unavailable until both configuration and grant are present.
 2. Perform an isolated paired-backup restore drill and verify the restored House database and `spaces/` tree together.
 3. Extend Steward operations only through separately reviewed, narrowly allowlisted, independently verifiable runbooks. Broader autonomous investigation, precedent learning, and permanent-improvement cycles are not implied by the initial maintenance path.
-4. Keep larger UI/community/Reading Room experiences deferred until the backend maintenance baseline is accepted.
+4. After the host-side acceptance gates, continue with resident-to-resident delegation and the broader resident coding handoff. Keep community and Reading Room expansion separately scoped.
 
 ## Important constraints
 

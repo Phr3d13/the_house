@@ -1,6 +1,7 @@
 /**
- * Owner-facing Stewardship and Roles & Offices pages for the built-in House
- * administration menu. House APIs remain the authorization and state authority.
+ * Owner-facing Stewardship, Developer Access, Library, and Roles & Offices
+ * pages for the built-in House administration menu. House APIs remain the
+ * authorization and state authority.
  */
 
 const byId = id => document.getElementById(id);
@@ -72,18 +73,21 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     const rolesRoot = byId("rolesOfficesModal");
     const libraryRoot = byId("houseLibraryModal");
     const spacesRoot = byId("spacesMembershipModal");
+    const developerRoot = byId("developerAccessModal");
     const stewardshipButton = byId("ownerStewardshipBtn");
     const rolesButton = byId("rolesOfficesBtn");
     const libraryButton = byId("houseLibraryBtn");
     const spacesMembershipButton = byId("spacesMembershipBtn");
+    const developerButton = byId("developerAccessBtn");
     const badgeHost = byId("ownerStewardshipBadge");
     const stewardshipHost = stewardshipRoot?.querySelector("[data-owner-admin-content]");
     const rolesHost = rolesRoot?.querySelector("[data-owner-admin-content]");
     const libraryHost = libraryRoot?.querySelector("[data-owner-admin-content]");
     const spacesHost = spacesRoot?.querySelector("[data-owner-admin-content]");
+    const developerHost = developerRoot?.querySelector("[data-owner-admin-content]");
 
-    if (!stewardshipRoot || !rolesRoot || !libraryRoot || !spacesRoot ||
-        !stewardshipHost || !rolesHost || !libraryHost || !spacesHost) {
+    if (!stewardshipRoot || !rolesRoot || !libraryRoot || !spacesRoot || !developerRoot ||
+        !stewardshipHost || !rolesHost || !libraryHost || !spacesHost || !developerHost) {
         return Object.freeze({ setAccessRole() {}, refresh() {} });
     }
 
@@ -597,6 +601,133 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         activeStewardshipView = "overview";
         renderStewardship();
         void loadStewardship();
+    }
+
+    // --------------------------- Developer Access ---------------------------
+
+    let developerStatusData = null;
+    let developerStatusLoading = false;
+    let developerStatusRevision = 0;
+    let developerStatusMessage = "";
+
+    function makeDeveloperAccessHeader() {
+        const header = node("header", "modal-header owner-admin-page-header");
+        const intro = node("div");
+        intro.append(
+            node("p", "owner-admin-eyebrow", "Operations"),
+            node("h2", "", "Developer Access"),
+            node("p", "owner-admin-intro", "Owner-controlled configuration for residents explicitly authorized to maintain allowlisted House source repositories.")
+        );
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button("Refresh", "btn btn-secondary", () => void loadDeveloperStatus()));
+        actions.append(button("×", "close-btn", () => developerRoot.classList.add("hidden"), {
+            "aria-label": "Close Developer Access",
+        }));
+        header.append(intro, actions);
+        return header;
+    }
+
+    function renderDeveloperAccess() {
+        developerHost.replaceChildren();
+        const page = node("div", "owner-admin-page");
+        page.append(makeDeveloperAccessHeader());
+        const status = node("p", "owner-admin-page-status");
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        status.textContent = developerStatusMessage || (developerStatusLoading
+            ? "Checking local developer configuration…"
+            : "Open this page to inspect the local configuration.");
+        page.append(status);
+
+        if (developerStatusLoading && !developerStatusData) {
+            page.append(emptyState("Checking configuration", "House is reading local configuration state. It will not contact GitHub or reveal credentials."));
+        } else if (!developerStatusData) {
+            page.append(emptyState("Developer configuration unavailable", "Refresh to retry the owner-only configuration status request."));
+        } else {
+            const data = developerStatusData;
+            const credentialPresent = data.credential_present === true;
+            const repositoryCount = Math.max(0, Number(data.repository_count) || 0);
+            const configured = data.configured === true;
+            const summary = node("section", "owner-admin-section");
+            const heading = node("div", "owner-admin-section-heading");
+            heading.append(node("h3", "", "Configuration status"));
+            heading.append(badge(configured ? "Configuration present" : "Setup required",
+                configured ? "good" : "attention"));
+            summary.append(heading);
+            const metrics = node("div", "owner-admin-metric-grid");
+            for (const [label, value] of [
+                ["GitHub credential", credentialPresent ? "Present" : "Not configured"],
+                ["Allowlisted repositories", String(repositoryCount)],
+                ["Required resident grant", data.capability || "house_developer"],
+            ]) {
+                const metric = node("div", "owner-admin-metric");
+                metric.append(node("span", "owner-admin-metric-label", label));
+                metric.append(node("strong", "owner-admin-metric-value", value));
+                metrics.append(metric);
+            }
+            summary.append(metrics);
+            summary.append(node("p", "owner-admin-muted",
+                data.verification === "local_configuration_only"
+                    ? "This is a local configuration check only. House has not contacted GitHub, validated the token, or confirmed its repository permissions."
+                    : "The verification level is not recognized; treat GitHub access as unverified."));
+            page.append(summary);
+
+            const steps = node("section", "owner-admin-section");
+            steps.append(node("h3", "", "Enable resident source maintenance"));
+            const list = node("ol", "owner-admin-steps");
+            for (const instruction of [
+                "Create a fine-grained GitHub personal access token restricted to only the repositories House should maintain.",
+                "Grant Metadata read-only, Contents read/write, Pull requests read/write, and Checks read-only. Do not grant Actions, Workflows, administration, secrets, or organization permissions.",
+                "Add HOUSE_DEVELOPER_GITHUB_TOKEN and HOUSE_DEVELOPER_REPOSITORIES to the private House server.env file. The repository allowlist is JSON; never put the token in a tracked file, workspace, resident memory, or prompt.",
+                "Restart House after changing either setting, then refresh this page. Only configuration presence and the number of allowlisted repositories are shown here; repository names and credentials remain private.",
+                "In People & Memory → Resident Manager, explicitly grant house_developer to the resident who will do the work. A role or tool-category listing alone does not grant access."
+            ]) list.append(node("li", "", instruction));
+            steps.append(list);
+            const note = node("div", "owner-admin-safe-state");
+            note.append(node("strong", "", "Important boundary"));
+            note.append(node("p", "", "A resident still needs the explicit house_developer grant at execution time. Actual GitHub access is first exercised when that resident lists and inspects an allowlisted repository. Residents can open pull requests, but cannot merge them, alter GitHub Actions/workflows, or access a shell."));
+            steps.append(note);
+            const documentation = node("p", "owner-admin-muted");
+            const link = node("a", "", "Resident developer workflow and exact setup contract");
+            link.href = "https://github.com/Phr3d13/the_house/blob/main/docs/RESIDENT_DEVELOPER_WORKFLOW.md";
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            documentation.append(link);
+            steps.append(documentation);
+            page.append(steps);
+        }
+        developerHost.append(page);
+    }
+
+    async function loadDeveloperStatus() {
+        if (!isOwner() || developerStatusLoading) return;
+        const revision = ++developerStatusRevision;
+        developerStatusLoading = true;
+        developerStatusMessage = "Checking local developer configuration…";
+        renderDeveloperAccess();
+        try {
+            const result = await api("/developer/status");
+            if (revision !== developerStatusRevision || !isOwner()) return;
+            developerStatusData = result;
+            developerStatusMessage = "Configuration status refreshed. GitHub access itself remains unverified.";
+            renderDeveloperAccess();
+        } catch (error) {
+            if (revision !== developerStatusRevision || !isOwner()) return;
+            developerStatusMessage = "Could not load developer configuration: " + error.message;
+            renderDeveloperAccess();
+        } finally {
+            if (revision === developerStatusRevision) {
+                developerStatusLoading = false;
+                if (!developerRoot.classList.contains("hidden")) renderDeveloperAccess();
+            }
+        }
+    }
+
+    function openDeveloperAccess() {
+        if (!isOwner()) return;
+        developerRoot.classList.remove("hidden");
+        renderDeveloperAccess();
+        void loadDeveloperStatus();
     }
 
     // ----------------------------- Roles & Offices -----------------------------
@@ -1710,10 +1841,16 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     stewardshipButton?.addEventListener("click", openStewardship);
     rolesButton?.addEventListener("click", openRoles);
     libraryButton?.addEventListener("click", openLibrary);
+    developerButton?.addEventListener("click", openDeveloperAccess);
 
     function setAccessRole(role) {
         if (role !== "owner") {
             stewardshipLoadRevision += 1;
+            developerStatusRevision += 1;
+            developerStatusLoading = false;
+            developerStatusData = null;
+            developerStatusMessage = "";
+            developerRoot.classList.add("hidden");
             summonsLoadingMore = false;
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
@@ -1741,6 +1878,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     rolesHost.append(emptyState("Roles & Offices", "Open this page to load House roles and appointments."));
     libraryHost.append(emptyState("House Library", "Connect an existing folder to load its catalogue."));
     spacesHost.append(emptyState("Spaces & Membership", "Open this page to inspect room metadata and authorized membership summaries."));
+    developerHost.append(emptyState("Developer Access", "Open this page to inspect the local resident developer configuration."));
 
     return Object.freeze({
         setAccessRole,
