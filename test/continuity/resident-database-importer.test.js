@@ -480,7 +480,7 @@ test('transactional import preserves selected resident history, remaps collision
   const response = await importFile(baseUrl, source, plan);
   assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
-  assert.equal(result.success, true);
+  assert.equal(result.success, true, JSON.stringify(result));
   assert.equal(result.data.imported.length, 2);
   assert.equal(result.data.already_imported.length, 0);
   assert.equal(result.data.source_house_id, source.sourceHouseId);
