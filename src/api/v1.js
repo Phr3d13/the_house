@@ -396,7 +396,11 @@ export class HouseAPI {
    */
   constructor(storage, options = {}) {
     this.storage = storage;
-    this.delegationService = options.delegationService || new ResidentDelegationService(storage);
+    this.delegationService = options.delegationService || (
+      storage?.db?.prepare && typeof storage.getResident === 'function' &&
+      typeof storage.isResidentCapabilityEnabled === 'function'
+        ? new ResidentDelegationService(storage) : null
+    );
     this.issueManager = options.issueManager || null;
     this.socialService = options.socialService || (
       typeof storage?.getHouseUser === 'function' && typeof storage?.getResident === 'function'
@@ -3236,6 +3240,9 @@ export class HouseAPI {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     }
+    if (!this.delegationService) {
+      return { success: false, error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
+    }
     try {
       return {
         success: true,
@@ -3258,6 +3265,9 @@ export class HouseAPI {
   inspectResidentDelegation(residentId, delegationId) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!this.delegationService) {
+      return { success: false, code: 'DELEGATION_SERVICE_UNAVAILABLE', error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
     }
     try {
       return {
