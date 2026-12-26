@@ -248,11 +248,11 @@ test("Agency work records are limited to residents explicitly granted to a human
     const denied = await apiRequest(baseUrl, "residents/" + residentB.id + "/" + collection, { key: user.key });
     assert.equal(denied.status, 404, collection + " must hide ungranted resident records");
   }
-  const deniedCreate = await apiRequest(baseUrl, "residents/" + residentB.id + "/goals", {
+  const deniedCreate = await apiRequest(baseUrl, "residents/" + residentA.id + "/goals", {
     method: "POST", key: user.key, body: { title: "Unauthorized goal" },
   });
   assert.equal(deniedCreate.status, 403, "human work records remain read-only even for ungranted residents");
-  const deniedUpdate = await apiRequest(baseUrl, "residents/" + residentB.id + "/tasks/" + task.id, {
+  const deniedUpdate = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks/" + task.id, {
     method: "PATCH", key: user.key, body: { status: "completed" },
   });
   assert.equal(deniedUpdate.status, 403, "human users cannot update work records");
