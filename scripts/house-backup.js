@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import { DatabaseStorage } from '../src/storage/index.js';
 import { resolve } from 'node:path';
 import {
   createPairedBackup,
@@ -32,13 +34,25 @@ async function main(argv) {
   const [command, ...args] = argv;
   if (command === 'backup') {
     const dataDir = resolve(option(args, '--data-dir', './data'));
-    const result = await createPairedBackup({
-      databasePath: path.join(dataDir, 'house.db'),
-      spacesPath: path.join(dataDir, 'spaces'),
-      backupRoot: path.join(dataDir, 'backups'),
-      reason: 'manual',
-    });
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    const databasePath = path.join(dataDir, 'house.db');
+    await fs.access(databasePath);
+    const storage = new DatabaseStorage(databasePath);
+    try {
+      // Acquiring the same instance lease as House prevents a server from
+      // starting while the paired Spaces tree is being copied.
+      await storage.initialize();
+      const result = await createPairedBackup({
+        databasePath,
+        spacesPath: path.join(dataDir, 'spaces'),
+        backupRoot: path.join(dataDir, 'backups'),
+        sourceDb: storage.getDatabase(),
+        allowLeaseOwner: true,
+        reason: 'manual',
+      });
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    } finally {
+      if (storage.db) await storage.close();
+    }
     return;
   }
   if (command === 'verify') {
