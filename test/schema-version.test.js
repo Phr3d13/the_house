@@ -707,6 +707,7 @@ test("schema 1.73 creates one protected non-loginable owner participant identity
   assert.match(migration.up, /INSERT OR IGNORE INTO house_users/);
   assert.match(migration.up, /'house-owner'/);
   assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key_update/);
   assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant/);
   assert.match(migration.down, /reserved participant row and its database guards are retained/);
 
@@ -749,10 +750,17 @@ test("schema 1.73 creates one protected non-loginable owner participant identity
     });
     assert.ok(db.prepare("SELECT id FROM house_users WHERE id = 'human-1'").get());
     assert.doesNotThrow(() => db.exec(migration.up), 'the owner participant migration can be safely replayed');
+    db.prepare(`
+      INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
+      VALUES ('ordinary-key', 'human-1', 'Ordinary', ?, 'house_user_test')
+    `).run('a'.repeat(64));
     assert.throws(() => db.prepare(`
       INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
       VALUES ('key-1', 'house-owner', 'Not allowed', ?, 'house_user_test')
-    `).run('a'.repeat(64)), /owner participant cannot have a user API key/i);
+    `).run('b'.repeat(64)), /owner participant cannot have a user API key/i);
+    assert.throws(() => db.prepare(`
+      UPDATE house_user_api_keys SET user_id = 'house-owner' WHERE id = 'ordinary-key'
+    `).run(), /owner participant cannot have a user API key/i);
     assert.throws(() => db.prepare(`
       INSERT INTO house_user_resident_access (user_id, resident_id, granted_by)
       VALUES ('house-owner', 'resident-1', 'owner')
