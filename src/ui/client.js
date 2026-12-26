@@ -250,6 +250,12 @@ spaceRail = mountSpaceRail({
             if (contextTitle) contextTitle.textContent = "Work";
             if (contextLabel) contextLabel.textContent = "RESIDENT WORK";
             if (contextEyebrow) contextEyebrow.textContent = "HOUSE WORK";
+            const mainEyebrow = document.getElementById("houseSpaceMainEyebrow");
+            const mainTitle = document.getElementById("houseSpaceMainTitle");
+            const mainSummary = document.getElementById("houseSpaceMainSummary");
+            if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / WORK";
+            if (mainTitle) mainTitle.textContent = "Work";
+            if (mainSummary) mainSummary.textContent = "Projects, goals, tasks, and next actions across the residents you can access.";
         }
         const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
         const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
