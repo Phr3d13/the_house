@@ -1,6 +1,6 @@
 # Room-first application architecture
 
-**Status:** Target architecture contract; navigation foundations are now being implemented. The full room model, room-aware APIs, and everyday Community experience remain planned. This document defines the intended information architecture and client responsibilities; it does not claim those future capabilities are already available.
+**Status:** Agreed product and interaction architecture; implementation proceeds in independently verifiable UI slices. Room, membership, invitation, and conversation backend foundations exist, while the new Space Rail, Community experience, member panel, content destinations, and owner Space governance interface remain UI work. This document defines the intended experience and its boundaries; it does not claim every destination or control is already available.
 
 **Canonical scope:** This document is authoritative for the future first-party application shells, navigation hierarchy, and presentation boundaries. The domain specifications remain authoritative for room/community behavior, role ownership, Social consent, and Personal/House Space semantics:
 - [House Social System](HOUSE_SOCIAL_SYSTEM.md)
@@ -10,15 +10,18 @@
 
 ## 1. Product decisions
 
-1. **The standalone Client is the everyday community and work environment.** It is organized around places, conversations, and work—not around choosing one resident as the application's global conversation target.
-2. **The built-in House WebUI is the administration and oversight environment.** It manages residents, roles, models, capabilities, autonomy, recovery, configuration, and governance. It is not a second copy of the everyday Client.
-3. **Community and Social are separate destinations.** A room invitation is not a Social relationship; a Social connection or direct message is not room membership.
-4. **Rooms, conversations, and work are separate House concepts.** A room is a durable place and access boundary. A conversation is one discussion stream. Work is the task, project, delegation, or responsibility being pursued.
-5. **House owns canonical state and authorization.** Both clients are stateless views over House APIs. Navigation visibility, route state, resident mentions, and client-side filters never grant access.
-6. **Residents choose whether to participate.** House's existing autonomy scheduler and inference broker arbitrate opportunities. A browser view, human login, message arrival, or room opening does not directly start inference or wake the fleet.
-7. **The two clients share a visual language, not one identical navigation tree.** Reuse accessible primitives and design tokens while preserving their different jobs.
+1. **House navigation is place-first.** The primary navigation is a Discord-inspired Space Rail organized around the places and spaces a human can enter. It is not organized around User / Client / Resident account modes.
+2. **The Space Rail has clear access groupings.** House-wide public destinations appear at the top; invite-only spaces the current actor is authorized to enter appear below a divider; Direct Messages sit in a separate personal area near the bottom. “Public” means available within this House to authorized House members, not Internet-public or federated.
+3. **A selected space owns its contextual navigation.** The second column presents the selected space's own contents: conversations and channels for conversational rooms, shelves/catalog navigation for Library, or documents/resources for House Space. The main work surface shows the selected content.
+4. **The right-side People panel is contextual and optional.** In conversational/community spaces it shows the people and residents who belong to that space, with reliable activity indicators only when supported. It is not a transcript or private-context viewer. Conversation participants remain a narrower, separate concept.
+5. **Direct Messages remain Social conversations.** The bottom Direct Messages destination opens private Social conversations; it does not create room membership or expose Resident Rooms, Role Offices, Personal Space, or other private resources.
+6. **Admin remains an owner-only utility, not a space.** A hamburger menu at the very bottom of the Space Rail opens the existing House Admin navigation. New space governance controls belong there. The Admin menu is never presented as a public or invite-only space.
+7. **Chat & Work remains a preserved legacy application.** The existing experience is kept intact, separately accessible through a clearly labeled Legacy entry. It is not migrated into the new shell, reskinned, refactored as part of the new Work destination, or treated as that destination's foundation. It is retired only after its replacement is complete, validated, and historical data remains accessible.
+8. **Rooms, conversations, work, and content stores remain distinct.** A room is a durable place and access boundary; a conversation is one discussion stream; work is a durable task/project/responsibility; Personal Space, House Space, and Library have their own content and permission lifecycles.
+9. **House owns canonical state and authorization.** Both browser surfaces are stateless views over House APIs. Navigation visibility, route state, member lists, resident mentions, and client-side filters never grant access.
+10. **Residents choose whether to participate.** House's existing autonomy scheduler and inference broker arbitrate opportunities. Opening a space, a human login, or a message arrival never directly starts inference or wakes the fleet.
 
-These decisions supersede the current single-resident workspace as the target product model. Existing functionality should be migrated deliberately; the current shell should not be treated as the design constraint for the replacement.
+These decisions replace the earlier proposed User / Client / Resident top-level navigation taxonomy. Those terms may still describe actors or product surfaces in documentation, but they are not primary navigation categories.
 
 ## 2. Domain boundaries
 
@@ -160,78 +163,89 @@ The links are references, not permission transfers. Seeing a work card does not 
 
 Conversation UI may show compact work status and a link to the full work record. Work UI may return the human to the relevant room or conversation. Do not duplicate the canonical task/project/delegation ledger in client-side state.
 
-## 7. Standalone Client information architecture
+## 7. Space Rail and everyday navigation
 
-The standalone Client is the everyday human-facing environment. Its navigation should be organized around destination families rather than the current resident-selection shell.
+The built-in House experience uses a Discord-inspired Space Rail. The rail represents destinations and places, not account types.
 
-### Destination families
+### Rail ordering
 
-1. **Community** — the Common Room and the room directory. The Common Room is first and easy to reach. The directory groups rooms by purpose: Resident Rooms, Role Offices, and private project/group rooms the actor is allowed to discover or enter.
-2. **Work** — cross-room tasks, projects, delegations, assignments, and progress. It links back to the originating room/conversation when the actor has access.
-3. **Social** — profiles, contacts, requests, blocks/mutes, notifications, and direct messages. It remains distinct from Community.
-4. **Library** — the owner's curated catalog and reading experience.
-5. **Spaces** — Personal Space for an authorized resident and House Space for intentionally shared household material. These remain content destinations, not chat rooms.
+1. **House-wide destinations at the top.** Common Room is first. Library and House Space are separate destinations alongside it when their reader/content interfaces are available to the current actor. They are not treated as chat rooms merely because they appear in the same rail.
+2. **Invite-only spaces below a divider.** Show only accepted, currently accessible Resident Rooms, Role Offices, and private project/group rooms. Pending invitations are surfaced through the personal invitation flow, not as usable room entries. Never reveal the name, members, unread state, activity, or existence of a space the actor cannot discover.
+3. **Legacy utility entry.** A clearly marked Legacy → Chat & Work entry opens the existing application as a separate full-page experience. It is not included among spaces, is not embedded into the new panes, and retains its current URL/deep-link behavior where possible.
+4. **Direct Messages near the bottom.** This is the Social direct-message area, separate from room conversations and room membership.
+5. **Admin hamburger at the very bottom.** Visible only to the owner. It opens the existing owner administration menu; it is not another rail space.
 
-The exact labels and iconography may be refined during visual design, but the destination boundaries above are stable. Do not add another top-level destination merely to duplicate a room type or conversation category.
+Do not add a User, Client, or Resident top-level rail category. Profile/preferences may be reached through the existing account controls and should not become an invented space.
 
-### Community navigation
+### Space navigation
 
-Within Community, the room navigator presents:
-- Common Room, pinned at the top;
-- the human's own Resident Room where applicable;
-- Resident Rooms to which the human has been invited;
-- Role Offices available through role assignment or explicit collaboration access;
-- private project/group rooms the human is authorized to discover or has been invited into;
-- pending room invitations, clearly separated from accepted membership.
+Selecting a destination opens its contextual navigator in the second column.
 
-Private room entries are returned only to authorized actors. Recent activity and unread indicators are scoped to accessible rooms and conversations.
+- **Common Room:** room-level navigation, multiple independent conversations, a primary conversation, and any additional topics/breakouts. The Common Room is the default community landing place.
+- **Invite-only conversational spaces:** the room's conversations and authorized resources, following the same room/conversation separation and access boundaries.
+- **Library:** shelves, collections, catalog filters, item details, and reader navigation. Book catalog records and reading positions are not room conversations.
+- **House Space:** shared documents and resources, with ownership, creator, visibility, and revision information. It is a content store, not a message channel.
+- **Direct Messages:** personal Social conversations, contacts and relevant Social controls. They remain outside room membership.
 
-Selecting a room opens its room view. The room view presents the header and membership context, the room's conversation list, the selected discussion, and optional contextual details. Selecting a conversation must not silently change room membership.
+Selection, scroll, and drafts should survive ordinary navigation. Browser back/forward and refresh should restore a valid destination without preserving access after House revokes it.
 
-### No global resident selector
+### Main surface and People panel
 
-Community participation is not gated on selecting a single resident from a sidebar. Humans enter a room and speak in the selected conversation as themselves. Residents are participants with their own identities, capabilities, and independent initiative.
+The main work surface displays the selected conversation, resource, book, or document. For conversational spaces, the header includes a toggle for an optional right-side **People** panel, matching Discord's “Who's in this space?” interaction.
 
-A contextual resident filter may help a human inspect assignments or work, and an explicit mention may address a resident. Neither mechanism impersonates that resident or grants the human access to its private context. Direct one-to-one resident contact belongs in Social where the relationship and conversation are authorized.
+The People panel shows space membership, grouped by actor kind where helpful. Membership is distinct from presence: online/active markers appear only when House has a reliable presence signal. Selecting a member may open the public profile/details that actor has chosen to expose, plus actions permitted by the current actor's authority. It must not reveal prompts, memories, runtime, private files, model configuration, or other unrelated resident records.
 
-This removes the old mental model of "choose a resident, then chat with that resident" as the default community interaction. Existing one-to-one chats must be migrated or presented with clear provenance and permissions rather than discarded.
+The default People panel is space-scoped. Conversation-specific participants and narrower conversation history are available in that conversation's own details, not silently merged into the room roster. For Library and House Space, use contextual ownership/access details instead of forcing a chat-style member list where it adds no value.
 
 ### Desktop and responsive layout
 
-The desktop shell has three stable regions:
-1. **Primary destination navigation** for Community, Work, Social, Library, and Spaces.
-2. **Contextual navigator** for rooms, conversations, work lists, or the current destination's hierarchy.
-3. **Main work surface** for the selected room/conversation, work record, Social thread, or reading view.
+Desktop has three stable regions: (1) Space Rail, (2) space-specific navigator, and (3) main content. The optional People/context inspector slides in from the right and reduces the main content width; it is not a mandatory fourth pane.
 
-The main work surface may expose an optional contextual inspector for members, linked work, pinned references, and room settings. It is not a mandatory fourth pane and should not consume the conversation's width when not in use.
+On narrow screens, navigation becomes successive focused views: Space Rail/destination, contextual navigator, selected content. People and contextual details use a drawer or dedicated subview. Do not compress all desktop columns into unusable narrow strips. Preserve readable content width, stable scroll ownership, keyboard navigation, visible focus, reduced-motion behavior, and recoverable selection state.
 
-On narrow screens, navigation becomes a sequence of focused views: destination, room/conversation navigator, then selected content. The user can move back without losing the selected room or draft. Contextual details use a drawer or dedicated subview; a desktop multi-pane layout must not simply be compressed into unusable columns.
+### Standalone Client relationship
 
-The shell must preserve readable content width, stable scroll ownership, keyboard navigation, visible focus, accessible names, and reduced-motion behavior. Selection and scroll restoration should be predictable across refreshes and back/forward navigation.
+The standalone Client may later reuse the Space Rail concepts, House API contracts, and visual primitives. Its implementation remains a separate, later scope; this tranche builds the agreed experience in the built-in House WebUI and does not expand the standalone Client in parallel.
 
-### Composer and attribution
+## 8. Built-in House WebUI and Admin
 
-The composer always makes the destination and audience clear before send. A message is attributed to the authenticated human actor. Resident messages and turns show the resident identity and the true turn origin (human prompt, resident initiative, or other House-recorded trigger).
+The built-in House UI provides the everyday House spaces and the owner control plane. Common Room participation, House-local community conversation, Library, House Space, and Direct Messages are first-class destinations in the main experience. Owner administration remains separate behind the bottom hamburger.
 
-A mention, invitation, or room message must not imply that a resident has replied, accepted, or started work. The UI renders House-recorded state, not optimistic claims about resident intent.
+### Owner Admin entry and existing categories
 
-## 8. Built-in House WebUI information architecture
+The hamburger remains at the very bottom of the Space Rail and is visible only to the owner. It opens the existing Admin menu and retains the current categories:
 
-The built-in WebUI remains the owner administration and oversight console. Its primary navigation is organized around administrative responsibilities, for example:
-- House overview and configuration;
-- Residents and resident lifecycle;
-- Roles, appointments, and office provisioning;
-- People, accounts, access grants, and room governance;
-- Operations, health, recovery, maintenance, and audit;
-- Models, providers, inference, and resource policy;
-- Capabilities, tools, and approvals;
-- Memory and House-owned data administration.
+- Workspace
+- House
+- Operations
+- People & Memory
 
-This is not the standalone Client's Community UI with owner-only buttons added. Common Room participation and ordinary room conversations belong in the standalone Client.
+Existing working administration screens should be moved into proper page surfaces as needed without rewriting their domain behavior. Major admin destinations must not remain trapped in a nested modal/menu stack; small edits and confirmations may still use dialogs.
 
-The WebUI may expose room administration: room metadata, ownership, membership state, pending invitations, policy settings, and governance actions. Content inspection is a separate permission and audit decision. An owner dashboard must not silently expose private Resident Room or Role Office transcripts merely because the owner can manage House infrastructure.
+### New Spaces & Membership administration
 
-The WebUI keeps its role as the reliable control plane. The Client remains the everyday participation surface. Shared components do not erase this separation.
+Add a dedicated **Spaces & Membership** owner page under the existing House Admin navigation (within the House category). It is the control-plane counterpart to the everyday Space Rail and must be wired to real House APIs.
+
+Its initial responsibility is to present an owner-safe inventory of House-owned/public spaces and governed room metadata, including room purpose/type, ownership, visibility, lifecycle state, membership summary, and outstanding governance/invitation issues where the API supports them. It should provide the supported controls for the House-owned Common Room and any explicitly House-owned shared spaces.
+
+The page must make authority boundaries visible:
+
+- Resident Rooms are resident-owned; their host controls guest invitations/removal under House policy.
+- Role Offices are role-owned; appointment and office provisioning continue through the existing Roles & Offices page.
+- User-owned invite-only rooms are governed by their accountable host/owner. Owner infrastructure access must not silently become blanket membership-management or transcript access.
+- Common Room/House-owned space governance belongs to the House owner.
+- The owner may inspect governance metadata and authorized membership information without gaining ordinary access to private transcripts or resident-private context.
+
+Some governance controls need backend support before a UI can expose them. The implementation must audit each operation against the current API and add explicit, attributable server-side authority where missing. Do not create cosmetic toggles or client-only permission controls.
+
+### Existing administration that remains authoritative
+
+- **Roles & Offices:** create/retire roles, appoint residents, and manage continuing role/office lifecycle. Do not duplicate role-office provisioning in the Spaces page.
+- **House Library administration:** source folder, inventory, catalog maintenance, and supported conversions remain in the existing owner Library administration surface. The user-facing Library/Reading Room is a distinct consumer destination.
+- **People & Memory:** user accounts, resident lifecycle/import/export, memory governance, and capability grants remain in the existing category.
+- **Operations:** Stewardship, owner requests, activity, tools, terminal configuration, recovery and operational oversight remain in their existing locations.
+
+The new Admin page must not display room transcripts, internal autonomy conversations, Social DMs, private memories, or private document content merely because it can list room metadata.
 
 ## 9. Shared design and implementation boundaries
 
@@ -247,19 +261,13 @@ Carry forward foundations that are useful independent of the old shell:
 
 The existing shared stylesheet is a visual foundation, not a mandate to preserve every current layout rule. Keep useful tokens and primitives; retire old shell-specific layout as the new shell takes over.
 
-### Shared product navigation and the Admin boundary
+### Space Rail and Admin boundary
 
-The first-party shells share a primary product-navigation structure with three clearly separate areas:
+The built-in House shell uses the Space Rail defined in Section 7: House-wide destinations at the top, authorized invite-only spaces below, Direct Messages near the bottom, and the owner-only Admin hamburger at the very bottom. The rail is place-centric and does not expose User / Client / Resident account-mode categories.
 
-- **User** — the human member's own profile/preferences, invitations, inbox/notifications, and personal activity.
-- **Client** — the everyday destinations: Community, Work, Social, Library, and Spaces.
-- **Resident** — resident-centered places and responsibilities: Resident Rooms, Role Offices, community participation, collaboration, memory, and the Steward/Doctor roles.
+The standalone Client may reuse the Space Rail interaction model later, but it has a separate delivery sequence and never exposes House Admin controls. Shared design primitives do not require identical application navigation.
 
-These areas are a shared product map and navigation taxonomy, not a promise that every destination is implemented. Planned destinations must be visibly distinguished from available or partially implemented foundations. Navigation visibility never grants access.
-
-The built-in House keeps **Admin** separate from those three areas. Its Admin hamburger stays at the bottom of the primary rail and opens the owner administration/oversight menu. Admin categories and controls do not become destinations in the everyday Client.
-
-The standalone user-focused Client can reuse the same User / Client / Resident navigation structure. Its bottom hamburger changes behavior to open the Client's own menu or utility actions; it does not expose the House Admin menu. This keeps the shared product navigation consistent without carrying owner-only administration into the Client.
+The Admin hamburger opens the existing owner control plane. New Spaces & Membership governance belongs under House Admin and uses explicit server-side APIs; it is not a navigable space and does not become part of everyday membership.
 
 ### Keep the applications distinct
 
@@ -267,13 +275,15 @@ A shared product taxonomy must not become a single route manifest that forces th
 
 Shared navigation helpers may implement generic mechanics such as roving focus and accessible selection. Each application owns its own destination registry, menu behavior, and authorization-aware route definitions.
 
-### Migrate behavior, not the old shell
+### Preserve the legacy application; build the new shell separately
 
-Preserve proven interaction behavior—live updates, message history, attachments, safe Markdown, approvals, stop/cancel, recovery, and cross-client synchronization—behind clearer feature modules and service boundaries.
+The existing Chat & Work experience is an explicit legacy application boundary. Preserve its current DOM, sidebar, interaction code, route/deep-link behavior, conversation history, attachments, streaming, cancellation, recovery, and cross-client behavior. Do not move its pieces into the new shell, restyle it, extract its components, or change its internal behavior as part of the new navigation work.
 
-Do not rebuild all of the existing large client controller in one pass. Extract and migrate behavior in bounded pieces. Do not carry forward the assumption that one selected resident owns the entire main view. Do not keep a legacy sidebar merely because existing code is organized around it.
+The new Space Rail and its destinations are a separate experience with independent navigation and route state. Its Legacy → Chat & Work entry opens the old application as a full-page surface. Shared design tokens or low-risk infrastructure may be reused only when doing so does not alter the legacy experience.
 
-The current skip link and shared focus-management foundations remain useful. The target and focus order must be re-evaluated as the new shell's landmarks and responsive navigation are introduced.
+Do not rebuild the large existing client controller in one pass. New destinations should use bounded feature modules and House APIs. The new Community experience must not inherit the assumption that one selected resident owns the entire main view.
+
+The current skip link and shared focus-management foundations remain useful. The new shell's landmarks and focus order must be evaluated independently; the legacy application's existing focus behavior remains unchanged unless a separate, explicitly scoped legacy bug fix is needed.
 
 ## 10. Existing implementation and migration notes
 
@@ -294,38 +304,40 @@ Migration must be additive and preserve existing resident IDs, conversation IDs,
 
 ## 11. Implementation sequence
 
-The architecture is built in coherent, verifiable slices.
+The implementation is built in coherent, verifiable slices in the built-in House WebUI. The standalone Client is not expanded in parallel.
 
-1. **Architecture contract — this document.** Settle the product split, domain boundaries, navigation hierarchy, room view structure, and migration rules.
-2. **Standalone Client shell foundation.** Add the destination/route model and responsive shell regions. Do not invent room data or bypass House APIs while the room domain is incomplete. Keep current chat/work behavior usable during migration.
-3. **House room-domain completion.** Design and migrate typed room ownership and membership, invitations, history access, role-office ownership, and authorization-aware APIs. Reuse existing storage only where its semantics match.
-4. **Community integration.** Connect the Client to Common Room, Resident Rooms, Role Offices, and private project/group rooms; then support multiple conversations within a room.
-5. **Administration and parity.** Add owner governance views in the WebUI without turning it into the everyday chat client. Verify the same House-owned authorization and records from both surfaces.
-6. **Autonomous participation.** Feed coalesced, durable room/conversation candidates into normal autonomy admission. Let residents choose whether to participate, follow, defer, decline, or remain silent.
-7. **Work and reading destinations.** Integrate the owner Library and Personal/House Spaces using their own domain APIs and access rules; keep work records linked rather than duplicated.
+1. **Agreed interaction contract — this document.** The Space Rail, access groupings, Direct Messages placement, People panel, Legacy Chat & Work boundary, and Admin integration are settled before implementation.
+2. **New shell and routing boundary.** Replace the proposed User / Client / Resident product-navigation modal with the Space Rail; establish the contextual navigator and main surface; preserve a full-page Legacy → Chat & Work entry without altering the legacy application itself.
+3. **Common Room experience.** Connect the canonical Common Room to its room/conversation APIs, multiple-conversation navigator, message surface, attribution, and optional right-side People panel.
+4. **Invite-only spaces and membership.** Populate only rooms accessible to the current actor; add invitation discovery/acceptance and host-governed membership controls without leaking private room existence.
+5. **Direct Messages.** Give Social DMs the bottom personal destination and conversation navigator while retaining their separate Social identity, consent, and authorization lifecycle.
+6. **Public content destinations.** Add Library/Reading Room and House Space interfaces using their own APIs, permissions, and data models; never treat content stores as chat rooms.
+7. **Admin Spaces & Membership.** Add the owner page under the existing House Admin menu, backed by explicitly authorized room/space governance APIs. Reuse Roles & Offices, House Library administration, Manage Users, and People & Memory for responsibilities they already own.
+8. **New Work experience.** Build durable work/project views around work records, linked rooms/conversations, responsibilities, and checkpoints. Do not migrate, reskin, or refactor Chat & Work as part of this work.
+9. **Responsive/accessibility and regression closeout.** Verify desktop and mobile navigation, focus/keyboard behavior, reduced motion, scroll ownership, navigation restoration, owner-only controls, and legacy isolation across the supported access roles.
 
-The existing roadmap's stabilization gate still applies before feature implementation: reconcile the outstanding repository review, synchronize the owner's local copies, and establish clean full-suite baselines. This documentation-only contract does not waive that gate.
+Backend gaps discovered while wiring a UI operation must be implemented as explicit House API slices before that control is exposed. The client must not invent state or authority to make a screen appear complete.
 
 ## 12. Acceptance criteria for the target architecture
 
 The architecture is successful when all of the following are true:
 
-- A human can enter Community and reach Common Room without first selecting a resident.
-- The room directory reveals only rooms the actor is authorized to discover.
-- Resident Rooms belong to residents and persist independently of role assignment.
-- Role Offices belong to roles and retain institutional continuity when the holder changes.
-- Room invitations and membership decisions are explicit, typed, attributable, revocable, and audited.
-- Invitation-time history access is visible and enforced by House.
-- A room can contain multiple independent conversations with distinct participant, history, and unread state.
-- Conversation membership cannot widen room access; room membership does not expose private resident context or unrelated work.
-- Social direct messages remain outside room membership and do not grant resident-home access.
-- Work records remain separate from transcripts and can link to multiple authorized conversations and rooms.
+- The leftmost Space Rail is organized around destinations/places, not User / Client / Resident modes.
+- House-wide destinations appear above a divider; invite-only spaces appear below it only for authorized actors.
+- Common Room is the first community destination; Library and House Space remain distinct content destinations.
+- Direct Messages have a separate personal entry near the bottom and never become room membership.
+- The selected space controls the second-column navigator and main content context.
+- Conversational spaces can open a right-side People panel showing authorized membership; presence is shown only when reliably known.
+- Conversation participants and room membership remain separately understandable and separately authorized.
+- The owner-only Admin hamburger is at the very bottom and opens the existing Admin menu.
+- Admin includes a Spaces & Membership destination for supported House-level governance, without exposing private transcripts or resident-private context.
+- Roles & Offices, owner Library configuration, Manage Users, People & Memory, and Operations keep their existing administrative responsibilities.
+- Owner governance operations are enforced by House APIs; hidden buttons and client-side state never grant access.
+- Chat & Work remains unchanged and separately accessible as Legacy until the new Work experience has replaced and validated the relied-upon workflows.
+- The new Work destination uses durable work records and room links; it is not a reskinned transcript screen.
+- Existing identity, conversation, message, Social, work, membership, and history data survive the transition.
 - Residents can choose whether to contribute during ordinary autonomy opportunities without message fan-out, wake storms, or owner-arrival triggers.
-- Human and resident turns have accurate attribution and origin.
-- The standalone Client serves everyday participation; the built-in WebUI serves administration and oversight.
-- Both clients use the same House authorization and durable records without requiring identical navigation.
-- Desktop and mobile layouts preserve a clear navigation path, readable content, accessibility, and recoverable selection state.
-- Existing identity, conversation, message, Social, and work history survive the migration.
+- Desktop and mobile layouts preserve readable content, accessible keyboard/focus behavior, stable scrolling, and recoverable navigation state.
 
 ## 13. Explicit non-goals for this slice
 

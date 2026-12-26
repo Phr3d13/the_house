@@ -2,13 +2,13 @@
 
 This is the concise, current product-level sequence for The House. It consolidates the active direction across the project status, community, autonomy, and client design documents. Detailed behavior and acceptance criteria remain in the linked design documents.
 
-This roadmap records the intended product sequence. Its status summaries distinguish backend capabilities already present on `main` from deferred UI, broader product experience, and conditional infrastructure. The current owner-directed engineering queue takes precedence over older sequencing notes; UI work remains deferred while backend maintenance work is being closed.
+This roadmap records the intended product sequence. Its status summaries distinguish backend capabilities already present on `main` from deferred UI, broader product experience, and conditional infrastructure. The current owner-directed engineering queue and agreed UI decisions take precedence over older sequencing notes. The backend closeout tranche is merged; the Space Rail UI phase is now approved to proceed in verifiable slices.
 
 ## Sequence at a glance
 
 1. **Stabilize the current baseline.**
-2. **Overhaul the UI foundation and navigation** across the built-in WebUI and standalone client.
-3. **Build out House rooms and community participation.**
+2. **Build the new built-in House UI shell** around the agreed Discord-inspired Space Rail, contextual navigator, content surface, optional People panel, and owner-only Admin hamburger.
+3. **Build House spaces and community participation** in the new shell while preserving Chat & Work separately as Legacy.
 4. **Establish the Steward and Doctor operating roles.**
 5. **Add durable resident-to-resident collaboration and delegation.**
 6. **Build the owner-supplied Library and reading experience; appoint a Librarian after role/office foundations exist.**
@@ -25,19 +25,32 @@ Do not use a roadmap summary as evidence that the current branch is clean. Test 
 
 ## 1. UI foundation and navigation overhaul
 
-**Status: deferred UI work.** Some navigation/admin foundations already exist, but the current backend-maintenance pass is intentionally not changing either client. The remaining navigation overhaul, room-first destinations, and everyday Community experience belong to a later UI phase.
+**Status: interaction model agreed; implementation is now approved to proceed in slices.** The backend-maintenance pass is closed. The new built-in House experience will be organized around places, not User / Client / Resident product modes.
 
-The canonical architecture contract defines the product split, destination families, room/conversation/work boundaries, responsive shell regions, privacy invariants, and migration sequence. In particular, the standalone Client is organized around Community, Work, Social, Library, and Spaces rather than a global resident selector. The built-in WebUI remains the administration and oversight console.
+The accepted interaction model is defined in [Room-first application architecture](ROOM_FIRST_UI_ARCHITECTURE.md):
 
-Continue the architecture and shell work without duplicating business logic across clients:
+- A Discord-inspired **Space Rail** puts House-wide destinations (Common Room, then Library and House Space when their user-facing surfaces are ready) at the top.
+- Authorized **invite-only spaces** appear below a divider. Inaccessible private rooms and their activity are never disclosed.
+- **Direct Messages** are a separate Social destination near the bottom, not a room and not a membership grant.
+- The selected space supplies its own second-column navigator; the main area shows the conversation or content.
+- Conversational spaces may expose an optional right-side **People** panel for “Who's in this space?”, showing membership rather than private context or assumed online presence.
+- The owner-only **Admin hamburger** remains at the very bottom of the rail and opens the existing Workspace / House / Operations / People & Memory categories.
+- A new owner **Spaces & Membership** page belongs under House Admin. It governs House-owned spaces and supported room metadata; it must not expose private room transcripts or quietly grant owner access to user/resident-owned rooms.
+- Existing Roles & Offices, House Library configuration, Manage Users, People & Memory, and Operations controls remain the authoritative screens for their current responsibilities.
+- **Chat & Work is preserved intact as Legacy.** It remains separately accessible during the transition and is neither the foundation nor a migration target for the new Work destination.
+- The built-in WebUI receives this shell and its new destinations first. The standalone Client is not expanded in parallel; it may reuse shared API contracts and visual primitives in a later phase.
 
-- Keep the User / Client / Resident product-navigation areas distinct from the built-in House Admin menu. The standalone Client reuses the product structure and changes only the bottom hamburger's behavior; it never exposes House Admin controls.
-- Complete the destination model, responsive behavior, accessible keyboard/focus handling, readable typography, and consistent use of resident-owned visual identity.
-- Preserve the product boundaries: the Common Room, Resident Rooms, role offices, Social, Personal Space, House Space, and the Library/Reading Room remain distinct destinations or domain concepts as specified in the architecture document.
-- Implement feature behavior and authorization in House APIs first; clients remain stateless views over those APIs. UI visibility is never an authorization boundary.
-- Avoid building the Library reader or other large new destinations into a shell that is about to be replaced.
+Implementation sequence:
 
-The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) is a visual foundation, not a complete navigation or application-shell redesign.
+1. Establish the new Space Rail, routing, page layout, responsive navigation, and a separate Legacy Chat & Work entry without changing the legacy implementation.
+2. Connect Common Room and invite-only room navigation, multiple conversations, membership, invitations, and the optional People panel to existing House APIs.
+3. Place Direct Messages in the lower personal area while preserving Social's separate identity, consent, and authorization lifecycle.
+4. Add Library and House Space content destinations using their own domain APIs; do not pretend they are chat rooms.
+5. Add Spaces & Membership to the owner Admin menu. Audit each proposed owner operation against existing server authority; add backend support explicitly where needed before exposing a control.
+6. Build the new Work destination around durable work records, linked rooms/conversations, assignments, and checkpoints. Do not migrate or reskin Chat & Work.
+7. Complete responsive behavior, accessibility, route restoration, privacy checks, and regression coverage.
+
+The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) remains the visual foundation, not a requirement to preserve old shell-specific layout. The standalone Client remains a separate application and should not be rebuilt as a side effect of this shell work.
 
 ## 2. House rooms and autonomous community participation
 
