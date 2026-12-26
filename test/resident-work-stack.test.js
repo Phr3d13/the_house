@@ -1972,3 +1972,73 @@ test('fresh intention evidence is queued during timed rest without shortening th
   assert.equal(lifecycle.session_started_at, '2026-12-11T11:00:00.000Z');
   assert.equal(lifecycle.session_id, 'session-evidence-rest');
 });
+
+
+test('Steward incident work is prioritized as evidence review without overriding resident rest', () => {
+  assert.equal(getWorkItemPolicy('steward_issue_review').priority, 88);
+  assert.equal(getWorkItemPolicy('steward_issue_review').wake, 'preserve_rest');
+  assert.equal(getWorkItemPolicy('steward_issue_decision').priority, 82);
+  assert.equal(getWorkItemPolicy('steward_issue_decision').wake, 'preserve_rest');
+});
+
+test('pending or claimed Steward issue reviews coalesce their cursor and issue references', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  const first = await stack.enqueue('resident-steward', {
+    id: 'steward-review-event-1',
+    type: 'steward_issue_review',
+    source_id: 'steward-issue-review:role-steward',
+    payload: {
+      role_id: 'role-steward',
+      through_cursor: 12,
+      through_event_id: 'issue-event-12',
+      issue_refs: [{ issue_id: 'health:storage', issue_revision: 1, event_cursor: 12 }],
+    },
+  });
+  assert.equal(first.duplicate, false);
+  const claimed = await stack.claimNext('resident-steward');
+  const coalesced = await stack.enqueue('resident-steward', {
+    id: 'steward-review-event-2',
+    type: 'steward_issue_review',
+    source_id: 'steward-issue-review:role-steward',
+    payload: {
+      role_id: 'role-steward',
+      through_cursor: 20,
+      through_event_id: 'issue-event-20',
+      issue_refs: [
+        { issue_id: 'health:storage', issue_revision: 2, event_cursor: 20 },
+        { issue_id: 'health:gpu', issue_revision: 1, event_cursor: 18 },
+      ],
+    },
+  });
+  assert.equal(coalesced.duplicate, true);
+  assert.equal(coalesced.coalesced, true);
+  assert.equal(coalesced.item.id, claimed.id);
+  assert.equal(coalesced.item.lease_id, claimed.lease_id);
+  assert.equal(coalesced.item.payload.through_cursor, 20);
+  assert.equal(coalesced.item.payload.through_event_id, 'issue-event-20');
+  assert.deepEqual(
+    coalesced.item.payload.issue_refs.map(ref => ref.issue_id).sort(),
+    ['health:gpu', 'health:storage'],
+  );
+  assert.equal(
+    coalesced.item.payload.issue_refs.find(ref => ref.issue_id === 'health:storage').issue_revision,
+    2,
+  );
+});
+
+
+test('Steward incident review work preserves a resident-chosen rest decision', async () => {
+  const stack = new ResidentWorkStack({ storage: createStorage() });
+  await stack.setMode('resident-a', 'asleep', 'resident_rest', { residentChoice: true });
+  await stack.enqueue('resident-a', {
+    id: 'steward-issue-review-rest',
+    type: 'steward_issue_review',
+    source_id: 'steward-issue-review:role-a',
+    payload: { role_id: 'role-a', through_cursor: 12, through_event_id: 'issue-12' },
+  });
+  const lifecycle = stack.list('resident-a');
+  assert.equal(lifecycle.mode, 'asleep');
+  assert.equal(lifecycle.rest_kind, 'resident_choice');
+  assert.equal(lifecycle.reason, 'resident_rest');
+  assert.equal(lifecycle.items[0].status, 'pending');
+});
