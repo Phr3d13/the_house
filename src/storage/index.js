@@ -3783,7 +3783,7 @@ export class DatabaseStorage {
       FROM house_user_api_keys k
       JOIN house_users u ON u.id = k.user_id
       WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL
-        AND u.status = 'active' AND u.is_owner_participant = 0
+        AND u.status = 'active' AND u.id <> 'house-owner'
     `).get({ ':key_hash': keyHash });
     if (!row) return null;
     this.db.prepare('UPDATE house_user_api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = :id')
