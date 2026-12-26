@@ -4968,7 +4968,7 @@ test('a successful Steward incident-review turn stays pending until the canonica
   assert.equal(calls, 1);
   const item = stack.list(resident.id).items.find(entry => entry.id === 'steward-review-exact-event');
   assert.equal(item.status, 'pending');
-  assert.match(item.last_error || item.error || item.result?.error || item.payload?.last_error || '', /canonical review checkpoint/i);
+  assert.match(item.result?.error || '', /canonical review checkpoint/i);
   assert.equal(checkpoint.reviewed_through_cursor, 0);
 });
 

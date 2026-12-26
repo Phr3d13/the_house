@@ -2549,11 +2549,16 @@ export class AutonomyScheduler {
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
-        if (workItem.type === 'steward_issue_review' && stewardIssueReviewVerified &&
+        if (workItem.type === 'steward_issue_review' && stewardIssueReviewComplete &&
             settlement?.success === true) {
+          // A coalesced review payload is deliberately bounded. Use the
+          // authoritative active-issue projection for decisions so a busy
+          // incident burst cannot omit an active issue from follow-through.
+          const currentIssueProjection = this.api.issueManager?.getSnapshot?.();
+          const currentIssueRefs = Array.isArray(currentIssueProjection?.issues)
+            ? currentIssueProjection.issues : (latestLifecycleItem.payload?.issue_refs || []);
           await this.#queueStewardIssueDecisionFollowUps(
-            resident.id, latestLifecycleItem.payload?.role_id,
-            latestLifecycleItem.payload?.issue_refs || [],
+            resident.id, latestLifecycleItem.payload?.role_id, currentIssueRefs,
           ).catch(error => {
             houseDebug.log('steward', 'issue_decision_followup_queue_failed', {
               resident_id: resident.id, work_item_id: workItem.id, error: error.message,
