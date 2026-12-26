@@ -82,7 +82,7 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpaceInviteRooms"'));
   assert.ok(html.includes('id="houseSpaceInvitationsButton"'));
   assert.ok(html.includes('data-space-route="invitations"'));
-  assert.ok(mountSource.includes('route === "room" && requestedRoomId'));
+  assert.ok(mountSource.includes('requested === "room" && requestedRoomId'));
   assert.ok(mountSource.includes('button.dataset.roomId === roomId'));
   assert.ok(inviteOnlySource.includes('await refresh();'));
   assert.ok(client.includes('mountInviteOnlySpaces({'));
