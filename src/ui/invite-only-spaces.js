@@ -398,6 +398,11 @@ export function mountInviteOnlySpaces({
   }
 
   function setRoute(nextRoute, shellVisible, roomId = null) {
+    const enteringInbox = nextRoute === "invitations" && (!visible || route !== "invitations");
+    if (enteringInbox) {
+      invitationFeedback = "";
+      invitationFeedbackState = "";
+    }
     route = nextRoute;
     visible = Boolean(shellVisible);
     if (!visible) return;

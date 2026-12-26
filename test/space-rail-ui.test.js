@@ -140,6 +140,8 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(inviteOnlySource.includes('onNavigate("room", { roomId: invitation.room_id })'));
   assert.ok(inviteOnlySource.includes("status.textContent = invitationFeedback"));
   assert.ok(inviteOnlySource.includes("invitationFeedbackState = \"error\""));
+  assert.ok(inviteOnlySource.includes('const enteringInbox = nextRoute === "invitations" && (!visible || route !== "invitations")'));
+  assert.ok(inviteOnlySource.includes("if (enteringInbox) {"));
   assert.ok(client.includes('mountCommonRoomWorkspace({'));
   assert.ok(client.includes('onRouteChange: (route, visible, roomId) => {'));
   assert.ok(client.includes('commonRoomWorkspace.setRoute(route, visible, roomId)'));
