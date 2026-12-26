@@ -699,3 +699,81 @@ test("schema 1.58 records resident-originated discussion creation and invitation
     db.close();
   }
 });
+
+
+
+test("schema 1.72 adds immutable Steward improvement proposals and owner dispositions", () => {
+  assert.equal(SCHEMA_VERSION, '1.72.0');
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === '1.72.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+
+  const db = new sqlite.DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE house_roles (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE residents (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE house_role_steward_retrospectives (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id)
+      );
+      INSERT INTO house_roles (id) VALUES ('role-steward');
+      INSERT INTO residents (id) VALUES ('resident-steward');
+      INSERT INTO house_role_steward_retrospectives
+        (id, role_id, issue_id) VALUES ('retro-1', 'role-steward', 'health:storage');
+    `);
+    db.exec(migration.up);
+    const retrospectiveColumns = new Set(
+      db.prepare('PRAGMA table_info(house_role_steward_retrospectives)').all().map(row => row.name),
+    );
+    assert.ok(retrospectiveColumns.has('improvement_needed'));
+    assert.ok(retrospectiveColumns.has('improvement_theme'));
+
+    db.prepare(`
+      INSERT INTO house_role_steward_improvement_proposals (
+        id, role_id, retrospective_id, issue_id, issue_source, issue_subsystem,
+        category, title, problem, proposed_change, expected_benefit,
+        implementation_boundary, originating_turn_id, originating_call_id,
+        created_by_resident_id
+      ) VALUES (
+        'proposal-1', 'role-steward', 'retro-1', 'health:storage', 'host_health', 'storage',
+        'monitoring', 'Earlier recurrence warning', 'Storage pressure recurs',
+        'Summarize canonical recurrence evidence', 'Earlier bounded visibility',
+        'No permissions, retention, or cleanup policy changes',
+        'turn-1', 'call-1', 'resident-steward'
+      )
+    `).run();
+    db.prepare(`
+      INSERT INTO house_role_steward_improvement_reviews
+        (id, proposal_id, reviewed_by, decision, note)
+      VALUES ('review-1', 'proposal-1', 'house-owner', 'accepted_for_planning', 'Planning only.')
+    `).run();
+    assert.throws(() => db.prepare(
+      "UPDATE house_role_steward_improvement_proposals SET title = 'changed' WHERE id = 'proposal-1'",
+    ).run(), /immutable/);
+    assert.throws(() => db.prepare(
+      "DELETE FROM house_role_steward_improvement_proposals WHERE id = 'proposal-1'",
+    ).run(), /immutable/);
+    assert.throws(() => db.prepare(
+      "UPDATE house_role_steward_improvement_reviews SET note = 'changed' WHERE id = 'review-1'",
+    ).run(), /append-only/);
+    assert.throws(() => db.prepare(
+      "DELETE FROM house_role_steward_improvement_reviews WHERE id = 'review-1'",
+    ).run(), /append-only/);
+
+    db.exec(migration.down);
+    const rolledBackColumns = new Set(
+      db.prepare('PRAGMA table_info(house_role_steward_retrospectives)').all().map(row => row.name),
+    );
+    assert.equal(rolledBackColumns.has('improvement_needed'), false);
+    assert.equal(rolledBackColumns.has('improvement_theme'), false);
+    assert.equal(db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'house_role_steward_improvement_proposals'",
+    ).get(), undefined);
+  } finally {
+    db.close();
+  }
+});
