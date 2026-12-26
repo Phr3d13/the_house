@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   authorize,
   createOwnerPrincipal,
+  createOwnerParticipantPrincipal,
   createResidentPrincipal,
   createServicePrincipal,
   isHousePrincipal,
@@ -40,4 +41,25 @@ test('service principal is limited to explicitly granted capabilities', () => {
   const service = createServicePrincipal('runtime', ['resident:conversation:write']);
   assert.equal(authorize(service, 'resident:conversation:write').allowed, true);
   assert.equal(authorize(service, 'house:admin').allowed, false);
+});
+
+test('owner-linked participant principal can participate without administrator or resident-home authority', () => {
+  const participant = createOwnerParticipantPrincipal();
+  assert.equal(isHousePrincipal(participant), true);
+  assert.equal(participant.kind, 'owner-participant');
+  assert.equal(participant.subjectId, 'house-owner');
+  assert.equal(participant.capabilities.includes('house:admin'), false);
+
+  assert.equal(authorize(participant, 'room:read', { isCommonRoom: true }).allowed, true);
+  assert.equal(authorize(participant, 'room:read', { isMember: true }).allowed, true);
+  assert.equal(authorize(participant, 'room:read', { isMember: false }).allowed, false);
+  assert.equal(authorize(participant, 'conversation:write', { isMember: true }).allowed, true);
+  assert.equal(authorize(participant, 'conversation:read', { isMember: false }).allowed, false);
+
+  // Even a mistakenly supplied grant cannot turn the participant persona into
+  // a route to resident-private resources. Admin authority remains separate.
+  assert.equal(authorize(participant, 'resident:read', { hasResidentGrant: true }).allowed, false);
+  assert.equal(authorize(participant, 'resident:conversation:write', { hasResidentGrant: true }).allowed, false);
+  assert.equal(authorize(participant, 'shared-conversation:read', { isMember: true }).allowed, false);
+  assert.equal(authorize(participant, 'house:admin').allowed, false);
 });
