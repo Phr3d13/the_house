@@ -67,7 +67,7 @@ test('developer configuration status is unavailable without owner authentication
   });
 
   const response = await fetch(`${baseUrl}/api/v1/developer/status`);
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 401);
 });
 
 test('owner status distinguishes an absent credential and repository allowlist', async t => {
