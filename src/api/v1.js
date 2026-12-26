@@ -3240,6 +3240,13 @@ export class HouseAPI {
     if (!this.storage.getResident(residentId)) {
       return { success: false, error: 'Resident not found', timestamp: new Date().toISOString() };
     }
+    // HouseAPI is constructed before DatabaseStorage.initialize() opens SQLite.
+    // Resolve the service on first use, after the database is ready.
+    if (!this.delegationService && this.storage?.db?.prepare &&
+        typeof this.storage.getResident === 'function' &&
+        typeof this.storage.isResidentCapabilityEnabled === 'function') {
+      this.delegationService = new ResidentDelegationService(this.storage);
+    }
     if (!this.delegationService) {
       return { success: false, error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
     }
@@ -3265,6 +3272,11 @@ export class HouseAPI {
   inspectResidentDelegation(residentId, delegationId) {
     if (!this.storage.getResident(residentId)) {
       return { success: false, code: 'RESIDENT_NOT_FOUND', error: 'Resident not found', timestamp: new Date().toISOString() };
+    }
+    if (!this.delegationService && this.storage?.db?.prepare &&
+        typeof this.storage.getResident === 'function' &&
+        typeof this.storage.isResidentCapabilityEnabled === 'function') {
+      this.delegationService = new ResidentDelegationService(this.storage);
     }
     if (!this.delegationService) {
       return { success: false, code: 'DELEGATION_SERVICE_UNAVAILABLE', error: 'Resident delegation service is unavailable', timestamp: new Date().toISOString() };
