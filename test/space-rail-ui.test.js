@@ -15,6 +15,7 @@ const railSource = mountSource;
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
 const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
+const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 
@@ -137,6 +138,26 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
 });
 
 
+test("House Space is a dedicated read-only reader for intentionally shared content", () => {
+  assert.ok(client.includes('import { mountHouseSpaceWorkspace } from "./house-space.js"'));
+  assert.ok(client.includes("houseSpaceWorkspace = mountHouseSpaceWorkspace({"));
+  assert.ok(client.includes("houseSpaceWorkspace?.setRoute(route, visible)"));
+  assert.ok(houseSpaceSource.includes('"/house-space?limit=100"'));
+  assert.ok(houseSpaceSource.includes('"/house-space/search?q="'));
+  assert.ok(houseSpaceSource.includes('"/house-space/items/"'));
+  assert.ok(houseSpaceSource.includes("textContent = item.content"));
+  assert.ok(houseSpaceSource.includes("Private Personal Space material stays private"));
+  assert.ok(houseSpaceSource.includes("function setRoute(route, shellVisible)"));
+  assert.ok(!houseSpaceSource.includes("created_by_resident_id"));
+  assert.ok(!houseSpaceSource.includes("git_commit"));
+  assert.ok(!houseSpaceSource.includes('method: "POST"'));
+  assert.ok(!houseSpaceSource.includes('method: "PATCH"'));
+  assert.ok(css.includes(".house-space-reader-search"));
+  assert.ok(css.includes(".house-space-reader-document"));
+  assert.ok(railSource.includes('"SHARED LIBRARY"'));
+  assert.ok(railSource.includes("explicitly published for the household"));
+});
+
 test("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
   const shellIndex = html.indexOf('id="houseSpaceShell"');
   const legacySocialIndex = html.indexOf('id="socialWorkspaceRoot"');
@@ -181,6 +202,12 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(clientSource, /from "\.\/space-rail\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/common-room\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/house-space\.js\?v=[a-f0-9]{64}"/);
+
+  const houseSpaceResponse = await fetch(baseUrl + "/src/ui/house-space.js");
+  const houseSpaceModule = await houseSpaceResponse.text();
+  assert.equal(houseSpaceResponse.status, 200);
+  assert.match(houseSpaceModule, /export function mountHouseSpaceWorkspace/);
 
   const inviteResponse = await fetch(baseUrl + "/src/ui/invite-only-spaces.js");
   const inviteSource = await inviteResponse.text();
@@ -204,5 +231,6 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(cssResponse.headers.get("Content-Type"), /text\/css/);
   assert.match(cssSource, /\.house-space-shell/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.js'\)/);
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/house-space\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
 });

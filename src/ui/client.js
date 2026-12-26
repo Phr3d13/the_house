@@ -15,6 +15,7 @@ import { mountProductNavigation } from "./product-navigation.js";
 import { mountSpaceRail } from "./space-rail.js";
 import { mountCommonRoomWorkspace } from "./common-room.js";
 import { mountInviteOnlySpaces } from "./invite-only-spaces.js";
+import { mountHouseSpaceWorkspace } from "./house-space.js";
 
 /**
  * The House Client
@@ -42,6 +43,7 @@ let currentAccessRole = null;
 let socialWorkspace = null;
 let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
+let houseSpaceWorkspace = null;
 
 let activeWorkspaceLocalStorage = null;
 let activeWorkspaceSessionStorage = null;
@@ -222,6 +224,7 @@ spaceRail = mountSpaceRail({
     onRouteChange: (route, visible, roomId) => {
         commonRoomWorkspace.setRoute(route, visible, roomId);
         inviteOnlySpaces?.setRoute(route, visible, roomId);
+        houseSpaceWorkspace?.setRoute(route, visible);
         const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
         const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
         const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
@@ -251,6 +254,11 @@ inviteOnlySpaces = mountInviteOnlySpaces({
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
     onNavigate: (route, options) => spaceRail.navigate(route, options),
+});
+houseSpaceWorkspace = mountHouseSpaceWorkspace({
+    root: document.getElementById("houseSpaceShell"),
+    request: apiFetch,
+    apiBaseUrl: API_BASE_URL,
 });
 
 // User / Client / Resident navigation is shared product navigation. The
