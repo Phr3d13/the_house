@@ -777,14 +777,16 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
     min-width: 170px;
 }
 .owner-admin-resolve-form,
-.owner-admin-appoint-form {
+.owner-admin-appoint-form,
+.owner-admin-role-editor {
     display: grid;
     gap: 9px;
     padding-top: 10px;
     border-top: 1px solid var(--house-border);
 }
 .owner-admin-resolve-form label,
-.owner-admin-appoint-form label {
+.owner-admin-appoint-form label,
+.owner-admin-role-editor-field {
     display: grid;
     gap: 6px;
     color: var(--house-muted);
