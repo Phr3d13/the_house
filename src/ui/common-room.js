@@ -566,6 +566,9 @@ export function mountCommonRoomWorkspace({
 
   function renderCreateForm() {
     if (!mainContent || !room) return;
+    const role = getAccessRole();
+    const ownerManagedCommonRoomCreation = role === "owner" &&
+      (currentRoute === "common-room" || !getParticipantAvailable());
     mainContent.replaceChildren();
     const card = el("section", "house-room-create-card");
     card.append(el("p", "house-space-state-label", currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"));
@@ -593,15 +596,13 @@ export function mountCommonRoomWorkspace({
     titleLabel.append(titleInput);
     form.append(residentLabel, titleLabel);
 
-    const role = getAccessRole();
-    const ownerManagedCommonRoomCreation = role === "owner" &&
-      (currentRoute === "common-room" || !getParticipantAvailable());
     if (ownerManagedCommonRoomCreation) {
       const participants = el("fieldset", "house-room-invitees");
       participants.append(el("legend", "house-room-form-label", "Invite House members"));
-      for (const member of humanMembers()
+      const inviteableHumanMembers = humanMembers()
         .filter(item => item.member_id !== "house-owner")
-        .sort((a, b) => memberName(a).localeCompare(memberName(b)))) {
+        .sort((a, b) => memberName(a).localeCompare(memberName(b)));
+      for (const member of inviteableHumanMembers) {
         const label = el("label", "house-room-invitee");
         const checkbox = el("input");
         checkbox.type = "checkbox";
@@ -609,7 +610,7 @@ export function mountCommonRoomWorkspace({
         label.append(checkbox, el("span", "", memberName(member)));
         participants.append(label);
       }
-      if (!humanMembers().length) participants.append(el("p", "house-room-empty", "No active House member accounts are available to invite."));
+      if (!inviteableHumanMembers.length) participants.append(el("p", "house-room-empty", "No other active House members are available to invite."));
       form.append(participants);
     }
 
