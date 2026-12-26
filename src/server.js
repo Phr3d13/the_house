@@ -3754,7 +3754,7 @@ export class HouseServer {
               body: { success: true, data: items.map(publicItem) } };
           }
 
-          const itemMatch = path.match(/^house-space\\/items\\/([^/]+)$/);
+          const itemMatch = path.match(/^house-space\/items\/([^/]+)$/);
           if (itemMatch) {
             let itemId;
             try { itemId = decodeURIComponent(itemMatch[1]); }
