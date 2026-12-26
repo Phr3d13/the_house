@@ -4821,8 +4821,10 @@ async function refreshResidentLifecycles() {
         catch (error) { console.warn("Resident work recovery unavailable:", error.message); }
         try { await refreshResidentWorkRuns(resident.id); }
         catch (error) { console.warn("Resident long-running work status unavailable:", error.message); }
-        try { await refreshResidentCollaboration(resident.id); }
-        catch (error) { console.warn("Resident collaboration overview unavailable:", error.message); }
+        if (currentAccessRole === "owner") {
+            try { await refreshResidentCollaboration(resident.id); }
+            catch (error) { console.warn("Resident collaboration overview unavailable:", error.message); }
+        }
     }));
     renderResidentList();
 }
