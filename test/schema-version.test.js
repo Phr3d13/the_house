@@ -556,6 +556,78 @@ test("schema 1.57 stores resident conversation follow decisions and coalesced at
 });
 
 
+test("schema 1.69 adds room details changes to the durable room journal without losing receipts", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.69.0");
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /room_details_updated/);
+  assert.match(migration.up, /ALTER TABLE house_room_membership_events/);
+  assert.match(migration.up, /FROM house_room_membership_events_legacy/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE rooms (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE house_room_invitations (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE house_room_membership_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        invitation_id TEXT,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'invitation_created','invitation_accepted','invitation_declined',
+          'invitation_withdrawn','invitation_expired','invitation_cancelled',
+          'member_left','member_removed','member_role_changed'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident','owner','system')),
+        actor_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind IN ('user','resident')),
+        subject_id TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (invitation_id) REFERENCES house_room_invitations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_room_membership_events_room
+        ON house_room_membership_events(room_id, created_at, id);
+      CREATE INDEX idx_house_room_membership_events_subject
+        ON house_room_membership_events(subject_kind, subject_id, created_at);
+      INSERT INTO rooms (id) VALUES ('room-a');
+      INSERT INTO house_room_membership_events
+        (id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id, details)
+      VALUES ('existing-event', 'room-a', 'member_role_changed', 'user', 'owner-a', 'user', 'member-a',
+        '{"previous_role":"member","role":"admin"}');
+    `);
+
+    db.exec(migration.up);
+    const preserved = db.prepare(
+      "SELECT event_type, details FROM house_room_membership_events WHERE id = 'existing-event'",
+    ).get();
+    assert.equal(preserved.event_type, "member_role_changed");
+    assert.deepEqual(JSON.parse(preserved.details), { previous_role: "member", role: "admin" });
+
+    db.prepare(`
+      INSERT INTO house_room_membership_events
+        (id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "details-event", "room-a", "room_details_updated", "user", "owner-a", "user", "owner-a",
+      JSON.stringify({ previous_name: "Old", name: "New" }),
+    );
+    assert.equal(
+      db.prepare("SELECT event_type FROM house_room_membership_events WHERE id = 'details-event'").get().event_type,
+      "room_details_updated",
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_membership_events
+        (id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id)
+      VALUES ('invalid-event', 'room-a', 'unrecognized', 'user', 'owner-a', 'user', 'owner-a')
+    `).run(), /CHECK constraint failed/i);
+  } finally {
+    db.close();
+  }
+});
+
 test("schema 1.58 records resident-originated discussion creation and invitation actors", () => {
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.58.0");
   assert.ok(migration, "resident-initiated discussion migration exists");
