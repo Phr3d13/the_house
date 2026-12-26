@@ -1,6 +1,6 @@
 # Resident developer workflow
 
-Status: backend implementation is in progress on `feat/resident-developer-workflow`. This is a House-native capability; it does not add a standalone Client screen or an admin UI.
+Status: backend capability implemented on `main`. It remains unavailable until the owner configures the private GitHub token and repository allowlist and explicitly grants `house_developer` to a resident. This is a House-native capability; no standalone Client screen or admin UI is added by this service.
 
 ## Purpose
 
