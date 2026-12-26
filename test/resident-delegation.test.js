@@ -186,4 +186,46 @@ test('resident collaboration capability queues an identifier-only private work i
   assert.deepEqual(Object.keys(queued.payload).sort(), ['delegation_id', 'phase', 'version']);
   assert.equal(JSON.stringify(queued).includes('Only assess the supplied proposal'), false);
   assert.equal(JSON.stringify(queued).includes('risk assessment'), false);
+  const requestRecord = executor.delegationService.inspect(recipient.id, result.data.id);
+  assert.ok(requestRecord.events.some(event =>
+    event.event_type === 'work_item_queued' &&
+    event.details.work_item_id === queued.id &&
+    event.actor_resident_id === recipient.id
+  ));
+
+  const recipientConversation = storage.createConversation({
+    resident_id: recipient.id,
+    kind: 'autonomy',
+    summary: 'Private specialist autonomy context',
+  });
+  const recipientProvenance = {
+    agency_cycle: true,
+    conversation_id: recipientConversation.id,
+    turn_id: 'specialist-turn-1',
+    call_id: 'specialist-call-1',
+  };
+  const accepted = await executor.executeResidentCapability(
+    recipient.id, 'house_resident_collaboration',
+    { action: 'accept', delegation_id: result.data.id, response: 'I can assess this bounded proposal.' },
+    createResidentPrincipal(recipient.id), null, recipientProvenance,
+  );
+  assert.equal(accepted.success, true, accepted.error);
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal(executor.delegationService.canWorkOn(recipient.id, result.data.id, 'request'), false);
+  assert.equal(executor.delegationService.canWorkOn(recipient.id, result.data.id, 'continue'), true);
+
+  const progress = await executor.executeResidentCapability(
+    recipient.id, 'house_resident_collaboration',
+    { action: 'update_progress', delegation_id: result.data.id, progress: 'Reviewed the stated proposal and identified two risks.' },
+    createResidentPrincipal(recipient.id), null,
+    { ...recipientProvenance, turn_id: 'specialist-turn-2', call_id: 'specialist-call-2' },
+  );
+  assert.equal(progress.success, true, progress.error);
+  assert.equal(progress.data.status, 'in_progress');
+  assert.ok(stack.list(recipient.id).items.some(item =>
+    item.type === 'resident_delegation' &&
+    item.payload?.delegation_id === result.data.id &&
+    item.payload?.phase === 'continue' &&
+    item.payload?.version === progress.data.version
+  ));
 });
