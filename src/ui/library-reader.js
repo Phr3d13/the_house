@@ -169,6 +169,7 @@ export function mountHouseLibraryWorkspace({
     clearSearchButton.type = "button";
     clearSearchButton.hidden = true;
     clearSearchButton.addEventListener("click", () => {
+      if (busy) return;
       if (searchInput) searchInput.value = "";
       searchQuery = "";
       if (clearSearchButton) clearSearchButton.hidden = true;
@@ -333,8 +334,11 @@ export function mountHouseLibraryWorkspace({
     const current = generation;
     const residentId = activeResidentId;
     busy = true;
+    if (residentSelect) residentSelect.disabled = true;
+    if (shelfSelect) shelfSelect.disabled = true;
     if (searchButton) searchButton.disabled = true;
     if (searchInput) searchInput.disabled = true;
+    if (clearSearchButton) clearSearchButton.disabled = true;
     if (loadMoreButton) loadMoreButton.disabled = true;
     setContextStatus(searchQuery ? "Searching the catalog…" : "Loading the catalog…");
     try {
@@ -375,7 +379,9 @@ export function mountHouseLibraryWorkspace({
         busy = false;
         if (searchButton) searchButton.disabled = false;
         if (searchInput) searchInput.disabled = false;
+        if (clearSearchButton) clearSearchButton.disabled = false;
         if (loadMoreButton) loadMoreButton.disabled = false;
+        if (shelfSelect) shelfSelect.disabled = false;
         if (residentSelect) residentSelect.disabled = residents.length < 2;
       }
     }
@@ -753,6 +759,11 @@ export function mountHouseLibraryWorkspace({
     const current = ++generation;
     const residentId = activeResidentId;
     busy = true;
+    if (residentSelect) residentSelect.disabled = true;
+    if (searchButton) searchButton.disabled = true;
+    if (searchInput) searchInput.disabled = true;
+    if (clearSearchButton) clearSearchButton.disabled = true;
+    if (shelfSelect) shelfSelect.disabled = true;
     clearReaderState();
     try {
       const [data, progress] = await Promise.all([
@@ -782,6 +793,8 @@ export function mountHouseLibraryWorkspace({
         if (residentSelect) residentSelect.disabled = residents.length < 2;
         if (searchButton) searchButton.disabled = false;
         if (searchInput) searchInput.disabled = false;
+        if (clearSearchButton) clearSearchButton.disabled = false;
+        if (shelfSelect) shelfSelect.disabled = false;
       }
     }
   }
