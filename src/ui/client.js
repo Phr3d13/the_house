@@ -237,6 +237,20 @@ spaceRail = mountSpaceRail({
         const houseWorkArea = document.getElementById("houseSpaceWorkArea");
         if (houseWorkArea) houseWorkArea.hidden = !workActive;
         const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
+        const workContext = document.getElementById("houseSpaceWorkContext");
+        const contextEmpty = document.getElementById("houseSpaceContextEmpty");
+        const conversationList = document.getElementById("houseSpaceConversationList");
+        if (workContext) workContext.hidden = !workActive;
+        if (contextEmpty) contextEmpty.hidden = workActive;
+        if (conversationList) conversationList.hidden = workActive;
+        if (workActive) {
+            const contextTitle = document.getElementById("houseSpaceContextTitle");
+            const contextLabel = document.getElementById("houseSpaceContextLabel");
+            const contextEyebrow = document.getElementById("houseSpaceContextEyebrow");
+            if (contextTitle) contextTitle.textContent = "Work";
+            if (contextLabel) contextLabel.textContent = "RESIDENT WORK";
+            if (contextEyebrow) contextEyebrow.textContent = "HOUSE WORK";
+        }
         const directMessagesArea = document.getElementById("houseSpaceDirectMessagesArea");
         const directMessagesRoot = document.getElementById("houseSpaceDirectMessagesRoot");
         const commonRoomContent = document.getElementById("houseSpaceMainContent");
