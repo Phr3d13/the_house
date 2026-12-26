@@ -166,6 +166,8 @@ test('owner API key can accept room and conversation invitations and participate
     state: {},
   });
   server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false,
+    'room membership must not grant private resident access');
 
   const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
   const invitedConversationResponse = await fetch(conversationsUrl, {
