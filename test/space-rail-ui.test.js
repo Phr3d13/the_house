@@ -14,6 +14,7 @@ const serverSource = await readFile(new URL("../src/server.js", import.meta.url)
 const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
 const railSource = mountSource;
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
+const storageSource = await readFile(new URL("../src/storage/index.js", import.meta.url), "utf8");
 const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
