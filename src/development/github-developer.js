@@ -197,6 +197,9 @@ export class GitHubResidentDeveloper {
         throw new Error('GitHub rejected the request because the repository state or requested change conflicts');
       }
       if (response.status === 429) throw new Error('GitHub rate limit reached; retry after the limit resets');
+      if (method !== 'GET' && response.status >= 500) {
+        throw new Error('GitHub returned a server error during a write; the write outcome is unknown. Inspect repository state before retrying.');
+      }
       throw new Error('GitHub API request failed with HTTP ' + response.status);
     }
     if (response.status === 204) return null;
