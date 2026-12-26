@@ -362,19 +362,24 @@ test('owner API key uses the linked human identity for consent-based Social dire
   assert.equal(bobReply.metadata.sender.kind, 'user');
   assert.equal(bobReply.metadata.sender.id, bob.user.id);
 
-  const ownerMessages = await fetch(
+  const ownerMessagesResponse = await fetch(
     baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
     { headers: ownerHeaders },
   );
-  assert.equal(ownerMessages.status, 200);
-  assert.deepEqual((await ownerMessages.json()).data.map(item => item.id), [
-    request.message_id || (await Promise.resolve(null)),
-    'owner-participant-social-message-1',
-    'owner-participant-social-message-2',
-  ].filter(Boolean).slice(-2));
-  // The accepted request opener is present; both later messages retain their human sender attribution.
-  const finalMessages = (await ownerMessages.json().catch(() => null));
-  assert.ok(finalMessages === null || Array.isArray(finalMessages.data));
+  assert.equal(ownerMessagesResponse.status, 200);
+  const ownerMessages = (await ownerMessagesResponse.json()).data;
+  assert.equal(ownerMessages.length, 3, 'the accepted request opener and both direct replies are visible');
+  assert.deepEqual(ownerMessages.map(item => item.content), [
+    'Hello from the House owner participating as a person.',
+    'A direct message sent as the human owner participant.',
+    'Hello back.',
+  ]);
+  assert.deepEqual(ownerMessages.map(item => item.metadata.sender.id), [
+    'house-owner',
+    'house-owner',
+    bob.user.id,
+  ]);
+  assert.ok(ownerMessages.every(item => item.metadata.sender.kind === 'user'));
 
   const outsiderRead = await fetch(
     baseUrl + '/api/v1/social/direct/' + accepted.conversation_id + '/messages',
@@ -382,5 +387,4 @@ test('owner API key uses the linked human identity for consent-based Social dire
   );
   assert.notEqual(outsiderRead.status, 200,
     'an unrelated House user cannot read a direct conversation it did not join');
-  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', 'nonexistent-resident'), false);
 });
