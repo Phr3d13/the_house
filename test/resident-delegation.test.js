@@ -74,6 +74,9 @@ test('delegations keep requester and recipient scope, provenance, and lifecycle 
   assert.equal(request.recipient_resident_id, recipient.id);
   assert.equal(request.events.length, 1);
   assert.equal(request.events[0].event_type, 'requested');
+  assert.deepEqual(service.listDispatchCandidates(), [{
+    id: request.id, version: 1, target_resident_id: recipient.id, phase: 'request',
+  }]);
   assert.equal(service.createRequest(requester.id, {
     recipient_resident_id: recipient.id,
     objective: 'Review a focused implementation proposal.',
@@ -89,8 +92,14 @@ test('delegations keep requester and recipient scope, provenance, and lifecycle 
 
   const clarification = service.respond(recipient.id, request.id, 'needs_clarification', 'Which proposal revision should I assess?');
   assert.equal(clarification.status, 'needs_clarification');
+  assert.deepEqual(service.listDispatchCandidates(), [{
+    id: request.id, version: clarification.version, target_resident_id: requester.id, phase: 'update',
+  }]);
   const clarified = service.clarify(requester.id, request.id, 'Assess revision 4 only.');
   assert.equal(clarified.status, 'accepted');
+  assert.deepEqual(service.listDispatchCandidates(), [{
+    id: request.id, version: clarified.version, target_resident_id: recipient.id, phase: 'continue',
+  }]);
   const progress = service.updateProgress(recipient.id, request.id, 'I reviewed revision 4 and identified two compatibility risks.');
   assert.equal(progress.status, 'in_progress');
   const returned = service.returnResult(recipient.id, request.id, {
@@ -102,6 +111,9 @@ test('delegations keep requester and recipient scope, provenance, and lifecycle 
   assert.equal(returned.outcome, 'completed');
   assert.equal(returned.result_references[0], 'review-note:revision-4');
   assert.equal(returned.events.at(-1).event_type, 'result_returned');
+  assert.deepEqual(service.listDispatchCandidates(), [{
+    id: request.id, version: returned.version, target_resident_id: requester.id, phase: 'update',
+  }]);
 
   assert.throws(() => storage.db.prepare(
     "UPDATE house_resident_delegation_events SET event_type = 'changed' WHERE delegation_id = ?",
