@@ -2281,6 +2281,73 @@ export class DatabaseStorage {
       FROM rooms WHERE id = :id`).get({ ':id': id }) || null;
   }
 
+  updateRoomDetailsByActor(roomId, actorKind, actorId, changes = {}) {
+    const allowedFields = new Set(['name', 'description']);
+    const keys = changes && typeof changes === 'object' && !Array.isArray(changes)
+      ? Object.keys(changes) : [];
+    if (actorKind !== 'user' || typeof actorId !== 'string' || !actorId ||
+        !keys.length || keys.some(key => !allowedFields.has(key))) {
+      return { outcome: 'invalid' };
+    }
+    let name;
+    let description;
+    if (Object.hasOwn(changes, 'name')) {
+      if (typeof changes.name !== 'string') return { outcome: 'invalid' };
+      name = changes.name.trim();
+      if (name.length < 2 || name.length > 80) return { outcome: 'invalid' };
+    }
+    if (Object.hasOwn(changes, 'description')) {
+      if (typeof changes.description !== 'string' || changes.description.length > 500) {
+        return { outcome: 'invalid' };
+      }
+      description = changes.description.trim() || null;
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const room = this.getRoom(roomId);
+      const actor = this.getHouseUser(actorId);
+      if (!room || room.owner_kind !== 'user' || !['private', 'shared'].includes(room.type) ||
+          room.canonical_purpose || this.isRoleOfficeRoom(roomId) ||
+          !actor || actor.status !== 'active' ||
+          !this.canManageRoomForActor(roomId, 'user', actorId)) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      const nextName = name ?? room.name;
+      const nextDescription = description !== undefined ? description : (room.description || null);
+      const previousDescription = room.description || null;
+      if (nextName === room.name && nextDescription === previousDescription) {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', room };
+      }
+
+      this.db.prepare(`UPDATE rooms SET name = :name, description = :description,
+        updated_at = CURRENT_TIMESTAMP WHERE id = :id`)
+        .run({ ':name': nextName, ':description': nextDescription, ':id': roomId });
+      const updated = this.getRoom(roomId);
+      this.#recordRoomMembershipEvent({
+        roomId,
+        eventType: 'room_details_updated',
+        actorKind: 'user',
+        actorId,
+        subjectKind: 'user',
+        subjectId: actorId,
+        details: {
+          previous_name: room.name,
+          name: updated.name,
+          previous_description: previousDescription,
+          description: updated.description || null,
+        },
+      });
+      this.db.exec('COMMIT');
+      return { outcome: 'updated', room: updated };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listRooms(type = null) {
     const params = type ? { ':type': type } : {};
     const whereClause = type ? 'WHERE type = :type' : '';
