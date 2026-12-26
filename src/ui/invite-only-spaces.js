@@ -70,6 +70,10 @@ export function mountInviteOnlySpaces({
       button.type = "button";
       button.dataset.spaceRoute = "room";
       button.dataset.roomId = room.id;
+      const routeParams = new URLSearchParams(window.location.search || "");
+      const selected = routeParams.get("house_space") === "room" && routeParams.get("house_room") === room.id;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-current", selected ? "page" : "false");
       button.title = room.name || "Invite-only space";
       button.setAttribute("aria-label", "Open invite-only space " + (room.name || "Invite-only space"));
       const icon = make("span", "house-space-rail-icon", "◇");
@@ -104,6 +108,14 @@ export function mountInviteOnlySpaces({
     if (!mainContent || !visible || route !== "invitations") return;
     setInboxChrome();
     mainContent.replaceChildren();
+    if (accessRole !== "user") {
+      const restricted = make("section", "house-room-invitations-page");
+      restricted.append(make("p", "house-space-state-label", "PERSONAL / ROOM ACCESS"));
+      restricted.append(make("h2", "", "Invitations are for human accounts"));
+      restricted.append(make("p", "house-room-invitations-intro", "Room invitations are addressed to a human House user. This owner session does not have a separate user inbox."));
+      mainContent.append(restricted);
+      return;
+    }
     const page = make("section", "house-room-invitations-page");
     page.append(make("p", "house-space-state-label", "PERSONAL / ROOM ACCESS"));
     page.append(make("h2", "", "Room invitations"));
@@ -232,7 +244,7 @@ export function mountInviteOnlySpaces({
       onNavigate("common-room", { replace: true });
       return;
     }
-    if (!rooms.length) await refresh();
+    await refresh();
     if (!visible || route !== "room") return;
     if (!rooms.some(room => room.id === roomId)) {
       onNavigate("common-room", { replace: true });
@@ -256,14 +268,13 @@ export function mountInviteOnlySpaces({
     visible = Boolean(shellVisible);
     if (!visible) return;
     if (route === "invitations") {
-      if (accessRole === "user" && !invitations.length) void refresh();
+      if (accessRole === "user") void refresh();
       renderInbox();
     } else if (route === "room") {
       void validateRoomRoute(roomId);
     }
   }
 
-  invitationsButton?.addEventListener("click", () => onNavigate("invitations"));
   renderRoomRail();
   renderInvitationCount();
 

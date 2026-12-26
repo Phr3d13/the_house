@@ -38,6 +38,8 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?model=qwen3")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/#existing-anchor")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=room&house_room=room-123")), "room");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
 test("space routes preserve unrelated query parameters and fragments", () => {
@@ -45,6 +47,15 @@ test("space routes preserve unrelated query parameters and fragments", () => {
   assert.equal(readSpaceRailRoute(url), "common-room");
   assert.equal(buildSpaceRailRouteUrl(url, "direct-messages"), "/?model=qwen3&house_space=direct-messages#details");
   assert.throws(() => buildSpaceRailRouteUrl(url, "private-memory"), /Unknown House space route/);
+  assert.equal(
+    buildSpaceRailRouteUrl(url, "room", "room-123"),
+    "/?model=qwen3&house_space=room&house_room=room-123#details",
+  );
+  assert.throws(() => buildSpaceRailRouteUrl(url, "room"), /accepted room ID/);
+  assert.equal(
+    buildSpaceRailRouteUrl(new URL("https://house.test/?house_space=room&house_room=room-123"), "common-room"),
+    "/?house_space=common-room",
+  );
 });
 
 test("the Space Rail is a separate layer and leaves the legacy app mounted", () => {
@@ -70,6 +81,10 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpacePeopleList"'));
   assert.ok(html.includes('id="houseSpaceInviteRooms"'));
   assert.ok(html.includes('id="houseSpaceInvitationsButton"'));
+  assert.ok(html.includes('data-space-route="invitations"'));
+  assert.ok(mountSource.includes('route === "room" && requestedRoomId'));
+  assert.ok(mountSource.includes('button.dataset.roomId === roomId'));
+  assert.ok(inviteOnlySource.includes('await refresh();'));
   assert.ok(client.includes('mountInviteOnlySpaces({'));
   assert.ok(inviteOnlySource.includes('/room-invitations'));
   assert.ok(inviteOnlySource.includes('/rooms'));

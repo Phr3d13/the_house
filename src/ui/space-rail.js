@@ -40,9 +40,10 @@ export function readSpaceRailRoute(locationLike = window.location) {
   const requestedRoomId = params.get(ROOM_KEY);
   if (requested === "room" && requestedRoomId) return "room";
   if (requested === "room") return "common-room";
+  if (params.has(ROOM_KEY)) return "legacy";
   if (ROUTES.has(requested)) return requested;
   // Preserve existing deep links and fragment navigation by leaving them in Legacy.
-  if ([...params.keys()].some(key => key !== QUERY_KEY && key !== ROOM_KEY) || locationLike.hash) return "legacy";
+  if ([...params.keys()].some(key => key !== QUERY_KEY) || locationLike.hash) return "legacy";
   return "common-room";
 }
 
