@@ -29,6 +29,7 @@ import { HumanInteractionLeaseController } from "./human-interaction-lease.js";
 import { HouseSocialWorkspace } from "./social-workspace.js";
 import { mountDirectoryAccessManager } from "./directory-access-manager.js";
 import { mountOwnerAdminPages } from "./owner-admin-pages.js";
+import { loadAllResidentAccessOptions } from "./resident-access-pagination.js";
 import { searchManagedModelCatalog as rankManagedModelSuggestions } from "../model-catalog-search.js";
 
 const API_BASE_URL = `${window.location.origin}/api/v1`;
@@ -8907,16 +8908,13 @@ async function loadHouseUserManagement() {
     houseUsersStatus.textContent = "Loading accounts and access grants…";
     houseUsersList.replaceChildren();
     try {
-        const [usersResponse, residentsResponse] = await Promise.all([
+        const [usersResponse, allResidents] = await Promise.all([
             apiFetch(API_BASE_URL + "/users", { cache: "no-store" }),
-            apiFetch(API_BASE_URL + "/residents", { cache: "no-store" }),
+            loadAllResidentAccessOptions({ apiFetch, apiBaseUrl: API_BASE_URL, perPage: 200 }),
         ]);
         const usersResult = await usersResponse.json();
-        const residentsResult = await residentsResponse.json();
         if (!usersResponse.ok || !usersResult.success) throw new Error(usersResult.error || "Could not load users");
-        if (!residentsResponse.ok || !residentsResult.success) throw new Error(residentsResult.error || "Could not load residents");
         const users = Array.isArray(usersResult.data) ? usersResult.data : [];
-        const allResidents = residentsResult.data?.data || residentsResult.data || [];
         if (!users.length) {
             houseUsersStatus.textContent = "No human user accounts have been created.";
             return;
