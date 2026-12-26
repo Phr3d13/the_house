@@ -1,6 +1,6 @@
 const QUERY_KEY = "house_space";
 const ROOM_KEY = "house_room";
-const ROUTES = new Set(["common-room", "room", "invitations", "library", "house-space", "direct-messages", "legacy"]);
+const ROUTES = new Set(["common-room", "room", "invitations", "library", "house-space", "work", "direct-messages", "legacy"]);
 const PAGES = {
   "common-room": ["HOUSE SPACE", "Common Room", "CONVERSATIONS",
     "Conversations in the House-wide shared space.",
@@ -27,6 +27,11 @@ const PAGES = {
     "Shared documents and resources for the House.", "SHARED LIBRARY",
     "A home for shared resources.",
     "House Space contains material residents have explicitly published for the household. It stays separate from room conversations and every resident's private Personal Space.", false],
+  "work": ["HOUSE WORK", "Work", "RESIDENT WORK",
+    "Goals, tasks, projects, and the next actions residents are working through.",
+    "A shared overview of the work residents have recorded in House.", "WORK OVERVIEW",
+    "See what is active and what comes next.",
+    "Choose a resident to review their projects, goals, and tasks. This is a read-only view of shared work records.", false],
   "direct-messages": ["DIRECT MESSAGES", "Direct Messages", "MESSAGES",
     "Your private messages and contact requests.",
     "One-to-one conversations, contact requests, and consent controls, separate from room membership.", "PRIVATE SOCIAL",
@@ -68,6 +73,8 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   const contextTitle = $("houseSpaceContextTitle");
   const contextLabel = $("houseSpaceContextLabel");
   const contextEmpty = $("houseSpaceContextEmpty");
+  const conversationList = $("houseSpaceConversationList");
+  const workContext = $("houseSpaceWorkContext");
   const contextToggle = $("houseSpaceContextToggle");
   const mainEyebrow = $("houseSpaceMainEyebrow");
   const mainTitle = $("houseSpaceMainTitle");
@@ -117,7 +124,12 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (contextTitle) contextTitle.textContent = page[1];
     if (contextLabel) contextLabel.textContent = page[2];
     if (contextEmpty) contextEmpty.textContent = page[3];
+    const workActive = shellVisible && route === "work";
+    if (contextEmpty) contextEmpty.hidden = workActive;
+    if (conversationList) conversationList.hidden = workActive;
+    if (workContext) workContext.hidden = !workActive;
     if (mainEyebrow) mainEyebrow.textContent =
+      workActive ? "THE HOUSE / WORK" :
       ["direct-messages", "invitations"].includes(route) ? "THE HOUSE / PERSONAL" :
       route === "room" ? "THE HOUSE / INVITE ONLY" : "THE HOUSE / SHARED SPACE";
     if (mainTitle) mainTitle.textContent = page[1];
