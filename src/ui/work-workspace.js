@@ -235,6 +235,7 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
         loadRevision += 1;
         loadingResidents = true;
         loadingWork = false;
+        residents = [];
         selectedWork = null;
         setStatus("");
         renderContext();
