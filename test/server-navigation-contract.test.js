@@ -387,3 +387,12 @@ test("resident role and Reading Room capability controls explain their separate 
     assert.ok(ownerAdminPages.includes("Reader capability enabled"));
     assert.ok(ownerAdminPages.includes("Enable Reading Room"));
 });
+
+test("Stewardship owner requests expose older pages beyond the first 100 records", () => {
+    assert.ok(ownerAdminPages.includes("let summonsTotal = 0"));
+    assert.ok(ownerAdminPages.includes('api("/owner/summons?status=all&limit=100&offset=" + offset)'));
+    assert.ok(ownerAdminPages.includes('"Load older requests"'));
+    assert.match(ownerAdminPages, /"Showing " \+ summons\.length \+ " of " \+ summonsTotal/);
+    assert.ok(ownerAdminPages.includes("appendOlderRequestsControl(content)"));
+    assert.ok(ownerAdminPages.includes("revision !== stewardshipLoadRevision"));
+});
