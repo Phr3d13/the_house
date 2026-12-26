@@ -32,6 +32,7 @@ import {
 import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';
 import { HouseSocialService } from '../social/social-service.js';
+import { ResidentDelegationService } from '../collaboration/resident-delegation-service.js';
 import { isReadOnlyCapabilityAction } from './idempotency.js';
 import {
   createAgencyActionLimitRejection,
@@ -588,6 +589,7 @@ export class ToolExecutor {
     this.directoryAccessManager = options.directoryAccessManager || null;
     this.spaces = options.spaces || null;
     this.workStack = options.workStack || null;
+    this.delegationService = options.delegationService || (this.storage ? new ResidentDelegationService(this.storage) : null);
     this.turnCoordinator = options.turnCoordinator || null;
     this.autonomyScheduler = options.autonomyScheduler || null;
     this.dreamingCoordinator = options.dreamingCoordinator || null;
@@ -620,6 +622,7 @@ export class ToolExecutor {
       : typeof this.storage?.getHouseUser === 'function' &&
           typeof this.storage?.getResident === 'function'
         ? new HouseSocialService(this.storage, { eventBus: this.eventBus }) : null;
+    this.delegationService = this.storage ? new ResidentDelegationService(this.storage) : null;
   }
 
   setResidencyBroker(broker) {
@@ -822,7 +825,25 @@ export class ToolExecutor {
     if (!isHousePrincipal(principal) || principal.kind !== 'resident' || principal.subjectId !== resident.id) {
       throw new Error('A trusted principal bound to this House resident is required');
     }
+
     if (!isResidentCapability(capability)) throw new Error('Unknown resident capability');
+    if (capability === 'house_resident_collaboration') {
+      if (this.storage.isResidentCapabilityEnabled?.(resident.id, capability) !== true) {
+        return {
+          success: false,
+          error: 'Resident collaboration requires the owner-granted house_resident_collaboration capability.',
+          not_executed: true,
+        };
+      }
+      if (provenance.agency_cycle !== true ||
+          !isPrivateStewardAutonomyConversation(this.storage, resident.id, provenance.conversation_id)) {
+        return {
+          success: false,
+          error: 'Resident delegation is available only from your own private autonomy work turn, not shared rooms or Social conversations.',
+          not_executed: true,
+        };
+      }
+    }
     if (capability === 'house_librarian') {
       const role = getCurrentLibrarianRole(this.storage, resident.id);
       if (!role || this.storage.isResidentCapabilityEnabled?.(resident.id, capability) !== true) {
@@ -4677,6 +4698,98 @@ export class ToolExecutor {
           if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
           throw error;
         }
+
+      } else if (capability === 'house_resident_collaboration') {
+        if (!this.delegationService) throw markNotExecuted(new Error('House resident delegation service is unavailable'));
+        const actions = new Set([
+          'list', 'inspect', 'create_request', 'accept', 'decline',
+          'ask_clarification', 'clarify', 'update_progress', 'return_result', 'cancel',
+        ]);
+        if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported resident collaboration action'));
+        const queueDelegationWork = async (targetResidentId, delegation, phase) => {
+          const stack = this.workStack || this.api?.workStack ||
+            this.storage.getServerInstance?.()?.api?.workStack;
+          if (!stack || typeof stack.enqueue !== 'function') {
+            const error = new Error('House cannot queue the durable delegation opportunity; the delegation record remains saved for reconciliation');
+            error.effect_outcome_uncertain = true;
+            throw error;
+          }
+          try {
+            return await stack.enqueue(targetResidentId, {
+              id: `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`,
+              type: 'resident_delegation',
+              source_id: `resident-delegation:${delegation.id}:${phase}:v${delegation.version}`,
+              payload: {
+                delegation_id: delegation.id,
+                phase,
+                version: delegation.version,
+              },
+            });
+          } catch (error) {
+            if (error?.not_executed !== true) error.effect_outcome_uncertain = true;
+            throw error;
+          }
+        };
+        if (args.action === 'list') {
+          data = this.delegationService.list(residentId, {
+            direction: args.direction || 'all',
+            status: args.status || 'all',
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+          });
+        } else if (args.action === 'inspect') {
+          data = this.delegationService.inspect(residentId, args.delegation_id);
+        } else {
+          beginEffect();
+          try {
+            if (args.action === 'create_request') {
+              if (typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+                  typeof provenance.call_id !== 'string' || !provenance.call_id.trim()) {
+                throw markNotExecuted(new Error('Creating a delegation requires exact House turn and native tool-call provenance'));
+              }
+              data = this.delegationService.createRequest(residentId, args, provenance);
+              if (!data.duplicate) {
+                await queueDelegationWork(data.recipient_resident_id, data, 'request');
+              }
+            } else if (args.action === 'accept' || args.action === 'decline' ||
+                       args.action === 'ask_clarification') {
+              const decision = args.action === 'accept' ? 'accept'
+                : args.action === 'decline' ? 'decline' : 'needs_clarification';
+              data = this.delegationService.respond(
+                residentId, args.delegation_id, decision, args.response || args.clarification_text || '',
+              );
+              if (decision === 'accept') {
+                await queueDelegationWork(data.recipient_resident_id, data, 'continue');
+              } else {
+                await queueDelegationWork(data.requester_resident_id, data, 'update');
+              }
+            } else if (args.action === 'clarify') {
+              data = this.delegationService.clarify(
+                residentId, args.delegation_id, args.clarification_text,
+              );
+              await queueDelegationWork(data.recipient_resident_id, data, 'clarification');
+            } else if (args.action === 'update_progress') {
+              data = this.delegationService.updateProgress(
+                residentId, args.delegation_id, args.progress,
+              );
+              await queueDelegationWork(data.requester_resident_id, data, 'update');
+            } else if (args.action === 'return_result') {
+              data = this.delegationService.returnResult(residentId, args.delegation_id, {
+                outcome: args.outcome,
+                result: args.result,
+                references: args.result_references || [],
+              });
+              await queueDelegationWork(data.requester_resident_id, data, 'update');
+            } else if (args.action === 'cancel') {
+              data = this.delegationService.cancel(
+                residentId, args.delegation_id, args.reason || '',
+              );
+            }
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true) markNotExecuted(error);
+            throw error;
+          }
+        }
       } else if (capability === 'house_propose_color_palette') {
         beginEffect();
         data = proposeResidentPalette(this.storage, residentId, args);
@@ -5473,6 +5586,38 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
+
+      ['house_resident_collaboration', 'Delegate a bounded task to another active House resident without transferring identity, model, memory, tools, credentials, or workspace access. The target must have this owner-granted capability and may accept, decline, or request clarification. Use list and inspect to review only requests you sent or received. The requester supplies a specific objective, expected deliverable, and a bounded context note; do not copy whole private conversations or include secrets. The recipient works under their own identity and permissions, can report progress, ask for clarification, and return a completed or failed result with optional references. A returned result is a record of the recipient’s report, not automatic proof that external work was applied or verified. These actions are available only during your own private autonomy work turn.',
+        {
+          type: 'object', properties: {
+            action: { type: 'string', enum: [
+              'list', 'inspect', 'create_request', 'accept', 'decline',
+              'ask_clarification', 'clarify', 'update_progress', 'return_result', 'cancel',
+            ] },
+            direction: { type: 'string', enum: ['incoming', 'outgoing', 'all'] },
+            status: { type: 'string', enum: [
+              'requested', 'accepted', 'needs_clarification', 'in_progress',
+              'declined', 'returned', 'cancelled', 'all',
+            ] },
+            delegation_id: { type: 'string', minLength: 1, maxLength: 200 },
+            recipient_resident_id: { type: 'string', minLength: 1, maxLength: 200 },
+            objective: { type: 'string', minLength: 1, maxLength: 4000 },
+            expected_deliverable: { type: 'string', minLength: 1, maxLength: 1500 },
+            request_context: { type: 'string', maxLength: 8000 },
+            response: { type: 'string', maxLength: 2000 },
+            clarification_text: { type: 'string', minLength: 1, maxLength: 4000 },
+            progress: { type: 'string', minLength: 1, maxLength: 2500 },
+            outcome: { type: 'string', enum: ['completed', 'failed'] },
+            result: { type: 'string', minLength: 1, maxLength: 8000 },
+            result_references: {
+              type: 'array', items: { type: 'string', minLength: 1, maxLength: 500 },
+              maxItems: 12,
+            },
+            reason: { type: 'string', maxLength: 1000 },
+            limit: { type: 'integer', minimum: 1, maximum: 100 },
+            offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+          }, required: ['action'],
+        }],
       ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
         type: 'object', properties: {
           name: { type: 'string', minLength: 1, maxLength: 100 },
