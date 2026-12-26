@@ -89,7 +89,7 @@ test('resident manager loads every paginated resident instead of only the first 
 });
 
 test('changing access roles re-renders visibility without hiding granted human-user residents', () => {
-  const roleStart = client.indexOf('function setAccessRole(role)');
+  const roleStart = client.indexOf('function setAccessRole(role, participant = null)');
   const roleEnd = client.indexOf('\n}', roleStart) + 2;
   const roleHandler = client.slice(roleStart, roleEnd);
   assert.match(roleHandler, /renderResidentList\(\)/);

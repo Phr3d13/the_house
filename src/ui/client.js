@@ -43,6 +43,7 @@ const ownerAdminPages = mountOwnerAdminPages({
 let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
+let currentParticipantAvailable = false;
 let socialWorkspace = null;
 let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
@@ -162,19 +163,23 @@ socialWorkspaceTab?.addEventListener("click", () => {
     setSocialMenuOpen(open);
 });
 
-function setAccessRole(role) {
+function setAccessRole(role, participant = null) {
     const existingDirectMessagesWorkspace = directMessagesWorkspace;
     currentAccessRole = role === "user" ? "user" : "owner";
+    currentParticipantAvailable = currentAccessRole === "user" || participant?.available === true;
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     ownerAdminPages.setAccessRole(currentAccessRole);
     inviteOnlySpaces?.setAccessRole(currentAccessRole);
-    spaceRail.setAccessRole(currentAccessRole);
+    spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable);
     houseLibraryWorkspace?.setAccessRole(currentAccessRole);
     houseWorkWorkspace?.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
-    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentAccessRole);
+    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(
+        currentParticipantAvailable ? "user" : null,
+        { includeAccountSettings: currentAccessRole === "user" },
+    );
     setSocialMenuOpen(false);
     if (houseAdminRail) houseAdminRail.hidden = false;
     for (const entry of SERVER_NAVIGATION_CATEGORIES) {
@@ -240,7 +245,7 @@ spaceRail = mountSpaceRail({
         const workActive = Boolean(visible && route === "work");
         const houseWorkArea = document.getElementById("houseSpaceWorkArea");
         if (houseWorkArea) houseWorkArea.hidden = !workActive;
-        const directMessagesActive = Boolean(visible && route === "direct-messages" && currentAccessRole === "user");
+        const directMessagesActive = Boolean(visible && route === "direct-messages" && currentParticipantAvailable);
         const workContext = document.getElementById("houseSpaceWorkContext");
         const contextEmpty = document.getElementById("houseSpaceContextEmpty");
         const conversationList = document.getElementById("houseSpaceConversationList");
@@ -273,6 +278,7 @@ spaceRail = mountSpaceRail({
                     apiBaseUrl: API_BASE_URL,
                     request: (url, init) => apiFetch(url, init),
                     role: "user",
+                    includeAccountSettings: currentAccessRole === "user",
                     title: "Direct Messages",
                     description: "Private one-to-one conversations, contact requests, and consent controls.",
                 });
@@ -518,7 +524,7 @@ ownerLoginForm?.addEventListener("submit", async event => {
         // The raw key exists only in this form and this one login request.
         // The server replaces it with an HttpOnly session cookie.
         ownerApiKeyInput.value = "";
-        setAccessRole(result.data?.role || "owner");
+        setAccessRole(result.data?.role || "owner", result.data?.participant);
         if (currentAccessRole === "user") await loadUserTimeZone();
         ownerLoginError.textContent = "";
         ownerLoginModal.classList.add("hidden");
@@ -9464,7 +9470,7 @@ async function init() {
         const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" });
         const session = sessionResponse.ok ? await sessionResponse.json() : null;
         if (session?.data?.authenticated) {
-            setAccessRole(session.data.role);
+            setAccessRole(session.data.role, session.data.participant);
             if (currentAccessRole === "user") await loadUserTimeZone();
         } else {
             // A House restart invalidates its in-memory browser sessions. Do not
@@ -10049,7 +10055,7 @@ fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
     .then(response => response.ok ? response.json() : null)
     .then(result => {
         const role = result?.data?.authenticated ? result.data.role : null;
-        if (role) setAccessRole(role);
+        if (role) setAccessRole(role, result?.data?.participant);
         if (role === "owner") startToolApprovalWatch();
     })
     .catch(() => {});

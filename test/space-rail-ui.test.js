@@ -98,7 +98,7 @@ test("the Space Rail is a separate layer and leaves the legacy app mounted", () 
   assert.ok(html.includes('id="productNavigationMenu"'));
   assert.ok(html.includes('data-house-space-shell hidden'));
   assert.ok(client.includes('mountProductNavigation()'));
-  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole)"));
+  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
 });
 
 test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
@@ -330,7 +330,7 @@ test("Library Space mounts a resident-scoped Reading Room without owner imperson
   assert.ok(css.includes(".house-library-reading-text"));
 });
 
-test("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
+test("Direct Messages is a human-participant Social surface and leaves owner Admin separate", () => {
   const shellIndex = html.indexOf('id="houseSpaceShell"');
   const legacySocialIndex = html.indexOf('id="socialWorkspaceRoot"');
   const newSocialIndex = html.indexOf('id="houseSpaceDirectMessagesRoot"');
@@ -339,13 +339,31 @@ test("Direct Messages is an independent user-only Social surface and leaves Lega
   assert.ok(html.includes('id="houseSpaceDirectMessagesArea"'));
   assert.ok(html.includes('id="houseSpaceDirectMessagesButton" type="button" data-space-route="direct-messages" aria-current="false" hidden'));
   assert.ok(client.includes("directMessagesWorkspace = new HouseSocialWorkspace"));
+  assert.ok(client.includes('setAccessRole(session.data.role, session.data.participant)'));
+  assert.ok(client.includes('setAccessRole(result.data?.role || "owner", result.data?.participant)'));
   assert.ok(client.includes('root: directMessagesRoot'));
   assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
-  assert.ok(client.includes('existingDirectMessagesWorkspace.setRole(currentAccessRole)'));
+  assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(\n        currentParticipantAvailable ? \"user\" : null,\n        { includeAccountSettings: currentAccessRole === \"user\" },") );
   assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
   assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
-  assert.ok(railSource.includes('directMessagesButton.hidden = accessRole !== "user"'));
+  assert.ok(railSource.includes("let participantAvailable = accessRole === \"user\";"));
+  assert.ok(railSource.includes("directMessagesButton.hidden = !participantAvailable"));
+  assert.ok(railSource.includes("function setAccessRole(role, linkedParticipantAvailable = role === \"user\")"));
+  assert.ok(railSource.includes("if (!participantAvailable && route === \"direct-messages\")"));
+  assert.ok(client.includes("let currentParticipantAvailable = false;"));
+  assert.ok(client.includes("function setAccessRole(role, participant = null)"));
+  assert.ok(client.includes("currentParticipantAvailable = currentAccessRole === \"user\" || participant?.available === true;"));
+  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
+  assert.ok(client.includes('currentParticipantAvailable ? "user" : null'));
+  assert.ok(client.includes('const directMessagesActive = Boolean(visible && route === "direct-messages" && currentParticipantAvailable)'));
+  assert.ok(client.includes("socialWorkspace?.setRole(currentAccessRole)"),
+    "the separate owner oversight workspace must retain the administrator role");
+  assert.ok(client.includes('includeAccountSettings: currentAccessRole === "user"'));
+  assert.ok(client.includes('{ includeAccountSettings: currentAccessRole === "user" }'));
+  assert.ok(socialWorkspaceSource.includes("includeAccountSettings = true"));
+  assert.ok(socialWorkspaceSource.includes('this.role === "user" && this.includeAccountSettings ? this.api("users/me") : Promise.resolve(null)'),
+    "the linked owner participant does not attempt to load or edit a separate managed-user account");
   assert.ok(railSource.includes('navigate("common-room", { replace: true, focus: false })'));
   assert.ok(css.includes('.house-space-shell.is-social-route .house-space-context{display:none}'));
   assert.ok(css.includes('.house-space-main-content[hidden]{display:none!important}'));
