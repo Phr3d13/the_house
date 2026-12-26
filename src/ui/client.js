@@ -13,6 +13,7 @@ import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_O
 import { createDialogFocusManager } from "./dialog-focus.js";
 import { mountProductNavigation } from "./product-navigation.js";
 import { mountSpaceRail } from "./space-rail.js";
+import { mountCommonRoomWorkspace } from "./common-room.js";
 
 /**
  * The House Client
@@ -193,10 +194,17 @@ const houseSpaceAdminButton = document.getElementById("houseSpaceAdminButton");
 if (sidebarMenu && document.querySelector(".app")?.contains(sidebarMenu)) {
     document.body.append(sidebarMenu);
 }
+const commonRoomWorkspace = mountCommonRoomWorkspace({
+    root: document.getElementById("houseSpaceShell"),
+    request: apiFetch,
+    apiBaseUrl: API_BASE_URL,
+    getAccessRole: () => currentAccessRole,
+});
 const spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),
     getAccessRole: () => currentAccessRole,
     onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden), { restoreFocus: !sidebarMenu?.hidden }),
+    onRouteChange: (route, visible) => commonRoomWorkspace.setRoute(route, visible),
 });
 
 // User / Client / Resident navigation is shared product navigation. The

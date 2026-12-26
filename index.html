@@ -2177,7 +2177,11 @@ html, body { height: 100%; min-height: 0; }
         </nav>
         <aside class="house-space-context" id="houseSpaceContext" aria-label="Space navigation">
             <header class="house-space-context-header"><p id="houseSpaceContextEyebrow">HOUSE SPACE</p><h2 id="houseSpaceContextTitle">Common Room</h2></header>
-            <div class="house-space-context-content"><p class="house-space-context-label" id="houseSpaceContextLabel">CONVERSATIONS</p><div class="house-space-context-empty" id="houseSpaceContextEmpty">Conversation navigation will appear here when the Common Room is connected.</div></div>
+            <div class="house-space-context-content">
+                <p class="house-space-context-label" id="houseSpaceContextLabel">CONVERSATIONS</p>
+                <div class="house-space-context-empty" id="houseSpaceContextEmpty">Loading Common Room…</div>
+                <div id="houseSpaceConversationList" class="house-room-conversation-list"></div>
+            </div>
         </aside>
         <main class="house-space-main" id="houseSpaceMain" tabindex="-1">
             <header class="house-space-main-header">
@@ -2187,17 +2191,18 @@ html, body { height: 100%; min-height: 0; }
                     <button class="house-space-people-toggle" id="houseSpacePeopleToggle" type="button" aria-expanded="false" aria-controls="houseSpacePeoplePanel">People</button>
                 </div>
             </header>
-            <section class="house-space-main-content" aria-live="polite">
+            <section class="house-space-main-content house-room-main-content" id="houseSpaceMainContent" aria-live="off">
                 <div class="house-space-welcome"><span class="house-space-welcome-mark" aria-hidden="true">⌂</span><p class="house-space-state-label" id="houseSpaceStateLabel">SHELL FOUNDATION</p><h2 id="houseSpaceStateTitle">A shared place to talk.</h2><p id="houseSpaceStateDescription">The new navigation shell is in place. Live room conversations and membership will be connected in the next slices. The existing Chat &amp; Work experience remains available from Legacy.</p></div>
             </section>
             <aside class="house-space-people-panel" id="houseSpacePeoplePanel" aria-label="People in this space" hidden>
                 <header><div><p>SPACE MEMBERS</p><h2>People</h2></div><button type="button" id="houseSpacePeopleClose" aria-label="Close People panel">×</button></header>
-                <p>The Common Room member roster will appear here when live room membership is connected.</p>
+                <p id="houseSpacePeopleDescription">Everyone with an active House identity is visible here. Conversation membership remains separate.</p>
+                <div id="houseSpacePeopleList" class="house-room-people-list"></div>
             </aside>
         </main>
     </div>
 
-    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
+    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
     <div class="modal hidden" id="ownerLoginModal" role="dialog" aria-modal="true" aria-labelledby="ownerLoginTitle">
         <div class="modal-content">
             <div class="modal-header">
