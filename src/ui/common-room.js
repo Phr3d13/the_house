@@ -279,7 +279,7 @@ export function mountCommonRoomWorkspace({
     }
     section.append(historySection);
 
-    const notice = el("p", "house-room-management-status", managementNotice?.message || "Membership changes are recorded in the room journal.");
+    const notice = el("p", "house-room-management-status", managementNotice?.message || "Space and membership changes are recorded in the room journal.");
     notice.setAttribute("role", "status");
     notice.setAttribute("aria-live", "polite");
     if (managementNotice?.error) notice.dataset.state = "error";
