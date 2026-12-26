@@ -4002,10 +4002,16 @@ export class HouseServer {
         return { statusCode: result.success ? 200 : 400, body: result };
       }
       if (path.startsWith('social/')) {
-        if (principal?.kind !== 'user') {
-          return { statusCode: 403, body: { success: false, error: 'House Social actions require an authenticated human or trusted resident capability' } };
+        if (!['user', 'owner-participant'].includes(principal?.kind)) {
+          return { statusCode: 403, body: { success: false, error: 'House Social actions require an authenticated human participant or trusted resident capability' } };
         }
-        const actor = { kind: 'user', id: principal.subjectId };
+        // The owner participant principal is never supplied by the caller.
+        // The owner session selects this fixed linked human actor; ordinary
+        // human user sessions continue to use their own canonical user ID.
+        const actor = {
+          kind: 'user',
+          id: principal.kind === 'owner-participant' ? 'house-owner' : principal.subjectId,
+        };
         const finish = (result, successStatus = 200) => ({
           statusCode: result.success ? successStatus : 400,
           body: result,
