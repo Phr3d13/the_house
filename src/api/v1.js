@@ -8819,7 +8819,35 @@ export class HouseAPI {
       });
     }
 
-    const members = this.storage.listRoomMembers(room_id);
+    const room = this.storage.getRoom(room_id);
+    let members;
+    if (room?.canonical_purpose === 'common') {
+      // Common Room membership is House-wide, not a collection of explicit
+      // membership rows. Return only active public identities; never include
+      // account secrets or resident-private fields in this roster projection.
+      const users = this.storage.listHouseUsers()
+        .filter(user => user.status === 'active')
+        .map(user => ({
+          room_id, member_kind: 'user', member_id: user.id,
+          role: 'member', joined_at: null,
+        }));
+      const firstPage = this.storage.listResidents({ page: 1, perPage: 1000, status: 'active' });
+      const residents = [...(firstPage?.data || [])];
+      const totalPages = Math.max(1, Number(firstPage?.pagination?.total_pages) || 1);
+      for (let page = 2; page <= totalPages; page += 1) {
+        const nextPage = this.storage.listResidents({ page, perPage: 1000, status: 'active' });
+        residents.push(...(nextPage?.data || []));
+      }
+      members = [
+        ...users,
+        ...residents.filter(resident => resident?.status === 'active').map(resident => ({
+          room_id, member_kind: 'resident', member_id: resident.id,
+          role: 'member', joined_at: null,
+        })),
+      ];
+    } else {
+      members = this.storage.listRoomMembers(room_id);
+    }
 
     // Room membership exposes public identity only. It does not grant a
     // participant access to a resident's private prompt, state, or runtime data,

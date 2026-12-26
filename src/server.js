@@ -5271,6 +5271,29 @@ export class HouseServer {
           return { statusCode: result.success ? 200 : 404, body: result };
         }
         if (match && method === 'POST') {
+          if (principal?.kind === 'owner') {
+            // Owner-created room discussions are limited to the canonical
+            // Common Room. The owner must explicitly invite at least one
+            // active House user; invitation acceptance remains separate.
+            if (!this.storage.isCanonicalHouseRoom(match[1])) {
+              return { statusCode: 404, body: { success: false, code: 'ROOM_NOT_FOUND', error: 'Room not found' } };
+            }
+            const invitedUsers = body?.participant_user_ids;
+            if (!Array.isArray(invitedUsers) || invitedUsers.length < 1 ||
+                invitedUsers.some(id => typeof id !== 'string' || !this.storage.getHouseUser(id) ||
+                  this.storage.getHouseUser(id).status !== 'active')) {
+              return { statusCode: 400, body: { success: false, error: 'Owner-created Common Room conversations must invite at least one active House user' } };
+            }
+            const residentIds = [body?.resident_id, ...(Array.isArray(body?.participant_resident_ids) ? body.participant_resident_ids : [])];
+            if (!body?.resident_id || residentIds.some(id => {
+              const resident = typeof id === 'string' ? this.storage.getResident(id) : null;
+              return !resident || (resident.status && resident.status !== 'active');
+            })) {
+              return { statusCode: 400, body: { success: false, error: 'Every conversation resident must be active' } };
+            }
+            const result = this.api.createConversation({ ...(body || {}), room_id: match[1] });
+            return { statusCode: result.success ? 201 : 400, body: result };
+          }
           if (principal?.kind !== 'user') {
             return { statusCode: 403, body: { success: false, error: 'A human room member must create this conversation' } };
           }

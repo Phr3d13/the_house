@@ -390,3 +390,97 @@ test('room directory, metadata, and roster reads are scoped to the authenticated
   assert.equal(server.api.getRoom(officeId, firstPrincipal).code, 'ROOM_NOT_FOUND');
   assert.equal(server.api.listRooms(null, secondPrincipal).data.some(room => room.id === officeId), true);
 });
+
+
+test('Common Room roster is House-wide, exposes public identities only, and owner thread creation is Common-only', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'common-roster-alice');
+  const disabled = createUser(server, 'common-roster-disabled');
+  server.storage.setHouseUserStatus(disabled.user.id, 'disabled');
+
+  const resident = server.storage.createResident({
+    id: 'common-roster-resident',
+    name: 'Common Room Resident',
+    system_prompt: 'COMMON_ROSTER_PRIVATE_PROMPT',
+    state: { private_marker: 'COMMON_ROSTER_PRIVATE_STATE' },
+  });
+  const deactivatedResident = server.storage.createResident({
+    id: 'common-roster-deactivated',
+    name: 'Deactivated Resident',
+    system_prompt: 'PRIVATE',
+    state: {},
+  });
+  server.storage.updateResident(deactivatedResident.id, { status: 'deactivated' });
+
+  const common = server.storage.getCanonicalRoom('common', 'house', 'house-owner');
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+
+  for (const headers of [ownerHeaders, aliceHeaders]) {
+    const response = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/members', { headers });
+    assert.equal(response.status, 200);
+    const members = (await response.json()).data;
+    assert.ok(members.some(member => member.member_kind === 'user' && member.member_id === alice.user.id));
+    assert.ok(members.some(member => member.member_kind === 'resident' && member.member_id === resident.id));
+    assert.equal(members.some(member => member.member_id === disabled.user.id), false);
+    assert.equal(members.some(member => member.member_id === deactivatedResident.id), false);
+    assert.doesNotMatch(JSON.stringify(members), /login_name|system_prompt|COMMON_ROSTER_PRIVATE_PROMPT|COMMON_ROSTER_PRIVATE_STATE/);
+    assert.equal(members.find(member => member.member_id === alice.user.id).user.display_name, alice.user.display_name);
+    assert.equal(members.find(member => member.member_id === resident.id).resident.name, 'Common Room Resident');
+  }
+
+  const ownerCreate = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      resident_id: resident.id,
+      title: 'House welcome',
+      summary: 'Welcome to the Common Room',
+      participant_user_ids: [alice.user.id],
+    }),
+  });
+  assert.equal(ownerCreate.status, 201);
+  const conversation = (await ownerCreate.json()).data;
+  assert.equal(conversation.room_id, common.id);
+  assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === alice.user.id).status, 'pending');
+
+  const userBeforeAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    headers: aliceHeaders,
+  })).json();
+  assert.deepEqual(userBeforeAcceptance.data, [], 'a pending thread invite does not expose the conversation');
+
+  const accept = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations/accept', {
+    method: 'POST', headers: aliceHeaders,
+  });
+  assert.equal(accept.status, 200);
+  const userAfterAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    headers: aliceHeaders,
+  })).json();
+  assert.ok(userAfterAcceptance.data.some(item => item.id === conversation.id));
+
+  const privateRoom = server.storage.createRoom({
+    id: 'common-roster-private-room',
+    name: 'Private user room',
+    type: 'private',
+    owner_kind: 'user',
+    owner_id: alice.user.id,
+  });
+  server.storage.addRoomMemberForActor(privateRoom.id, 'resident', resident.id, 'member');
+  const ownerPrivateCreate = await fetch(baseUrl + '/api/v1/rooms/' + privateRoom.id + '/conversations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      resident_id: resident.id,
+      participant_user_ids: [alice.user.id],
+      title: 'Must be denied',
+    }),
+  });
+  assert.equal(ownerPrivateCreate.status, 404, 'owner governance must not become private-room conversation authority');
+
+  const ownerMissingInvitee = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({ resident_id: resident.id, title: 'No audience' }),
+  });
+  assert.equal(ownerMissingInvitee.status, 400);
+});
