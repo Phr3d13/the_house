@@ -927,3 +927,49 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
  .owner-admin-space-summary{align-items:flex-start;flex-direction:column}
  .owner-admin-space-member{align-items:flex-start;flex-direction:column}
 }
+
+
+/* Owner Stewardship: immutable improvement proposals and review history. */
+.owner-admin-proposal-list{display:grid;gap:11px;min-width:0}
+.owner-admin-proposal-card{
+  display:grid;gap:12px;min-width:0;padding:14px;
+  border:1px solid var(--house-border);border-radius:10px;background:var(--house-surface);
+}
+.owner-admin-proposal-card[data-status="pending_owner_review"]{border-left:3px solid var(--house-accent)}
+.owner-admin-proposal-heading{align-items:flex-start}
+.owner-admin-proposal-heading h3{min-width:0;margin:0;font-size:1rem;overflow-wrap:anywhere}
+.owner-admin-proposal-details,
+.owner-admin-proposal-retrospectives,
+.owner-admin-proposal-history,
+.owner-admin-proposal-review{padding-top:10px;border-top:1px solid var(--house-border)}
+.owner-admin-proposal-details summary,
+.owner-admin-proposal-retrospectives summary,
+.owner-admin-proposal-history summary,
+.owner-admin-proposal-review summary{
+  color:var(--house-link);cursor:pointer;font-size:.84rem;font-weight:650;
+}
+.owner-admin-proposal-details[open],
+.owner-admin-proposal-retrospectives[open],
+.owner-admin-proposal-history[open],
+.owner-admin-proposal-review[open]{display:grid;gap:10px}
+.owner-admin-proposal-field{
+  display:grid;gap:5px;min-width:0;padding-top:9px;border-top:1px solid var(--house-border);
+}
+.owner-admin-proposal-field h5{margin:0;color:var(--house-muted);font-size:.78rem;font-weight:700}
+.owner-admin-proposal-field p{margin:0;font-size:.88rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.owner-admin-proposal-retrospective,
+.owner-admin-proposal-event{
+  display:grid;gap:8px;min-width:0;padding:11px;border:1px solid var(--house-border);
+  border-radius:8px;background:var(--house-surface);
+}
+.owner-admin-proposal-retrospective p,
+.owner-admin-proposal-event p{margin:0;font-size:.84rem;line-height:1.45;overflow-wrap:anywhere}
+.owner-admin-proposal-retrospective-list,
+.owner-admin-proposal-events{display:grid;gap:8px;padding-top:8px}
+.owner-admin-proposal-review-form{display:grid;gap:10px;padding-top:10px}
+.owner-admin-proposal-review-form label{display:grid;gap:6px;color:var(--house-muted);font-size:.82rem}
+.owner-admin-proposal-review-form select{max-width:360px}
+@media(max-width:520px){
+  .owner-admin-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .owner-admin-proposal-card{padding:11px}
+}
