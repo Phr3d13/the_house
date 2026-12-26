@@ -105,7 +105,7 @@ export class ResidentDelegationService {
 
   #appendEvent(delegationId, actorResidentId, eventType, details = {}) {
     const serialized = JSON.stringify(details);
-    if (serialized.length > 12000) throw new TypeError('Delegation event details exceed the storage limit');
+    if (serialized.length > 18000) throw new TypeError('Delegation event details exceed the storage limit');
     this.storage.db.prepare(`
       INSERT INTO house_resident_delegation_events
         (id, delegation_id, actor_resident_id, event_type, details_json, created_at)
