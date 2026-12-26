@@ -4087,8 +4087,28 @@ export class HouseAPI {
                 'For the exact current revision, choose one evidence-backed decision: continue_investigation, maintain_safe_hold, request_doctor_review, or no_action. Call house_steward action=record_decision with the exact role_id, issue_id, issue_revision, source_event_ids (including the current issue latest_event_id), decision, rationale, authority_basis, and planned_action. The planned action is a record, not executable permission. This is the only mutation in this slice.',
                 'Request Doctor review only when an independent specialist assessment is useful and the overview identifies an eligible separately appointed Doctor. Doctor advice does not authorize remediation. Do not execute_follow_through in this slice; any later maintenance must pass House’s exact runbook and fresh preflight. Never ask the owner to diagnose facts that House already records; owner summons are created only by explicit House owner-action boundaries.',
               ].join('\n')
-          : workItem.type === 'steward_doctor_response'
+          : workItem.type === 'steward_retrospective'
             ? [
+                'HOUSE STEWARD RETROSPECTIVE: House has recorded a terminal canonical verification for one of your previous role-owned decisions. This is a learning task, not permission to repeat or execute the previous plan.',
+                `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
+                `DECISION ID: ${workItem.payload?.decision_id || 'unknown'}`,
+                `VERIFICATION ID: ${workItem.payload?.verification_id || 'unknown'}`,
+                'Use house_tool_catalog with the exact query "house_steward". First call house_steward action=overview and inspect the exact prior decision and its immutable verification history. Then call action=precedents with the exact decision_id and verification_id to retrieve prior retrospectives from this role for the same issue source and subsystem. Compare prior outcomes and lessons, but do not assume a precedent applies when the evidence or conditions differ.',
+                'Record one retrospective with action=record_retrospective, citing the exact decision_id and verification_id. Choose assessment=effective, partially_effective, ineffective, or inconclusive. Explain the observed outcome, what worked, what failed, and one carefully bounded reusable lesson. A verified issue outcome does not prove the Steward’s planned action caused it; a failed verification means the issue regressed or did not resolve; an inconclusive verification is not evidence of success.',
+                'Set improvement_needed=true only when the lesson identifies a recurring or systemic House-level gap that merits a permanent improvement proposal. If so, provide a concise improvement_theme; otherwise set it false. Do not create generic proposals for one-off incidents. Do not include resident-private conversations, memories, files, patient data, raw logs, or stack traces.',
+              ].join('\\n')
+            : workItem.type === 'steward_improvement_proposal'
+              ? [
+                  'HOUSE STEWARD IMPROVEMENT PROPOSAL: A prior retrospective identified a possible systemic House-level improvement. Your task is to draft a recommendation for owner review, not to implement it.',
+                  `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
+                  `RETROSPECTIVE ID: ${workItem.payload?.retrospective_id || 'unknown'}`,
+                  `DECISION ID: ${workItem.payload?.decision_id || 'unknown'}`,
+                  'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Inspect the exact retrospective, its canonical verification, and same-subsystem precedent. If the alleged improvement is not supported by the history, do not invent a broader problem.',
+                  'Use action=propose_improvement with the exact retrospective_id. State the operational problem, bounded proposed change, expected benefit, risks, and an explicit implementation_boundary. The boundary must say what the proposal must not change or bypass, including permissions, safety holds, owner approval, privacy, and existing verifiers where relevant.',
+                  'A proposal is an immutable suggestion only. You cannot approve it, edit House policy, modify runbooks, grant capabilities, change owner settings, write code, deploy, or execute the proposal. The owner decides whether it is accepted for planning, deferred, or declined; even acceptance for planning does not authorize implementation.',
+                ].join('\\n')
+            : workItem.type === 'steward_doctor_response'
+              ? [
                 'HOUSE STEWARD: A Doctor has submitted an independent response to one of your pending role-owned consultation requests.',
                 `CONSULTATION ID: ${workItem.payload?.consultation_id || 'unknown'}`,
                 `STEWARD ROLE ID: ${workItem.payload?.steward_role_id || 'unknown'}`,
