@@ -11,6 +11,7 @@ const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "
 const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
 const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
+const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 async function startIsolatedSpaceRailServer(t) {
@@ -37,6 +38,8 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?model=qwen3")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/#existing-anchor")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=room&house_room=room-123")), "room");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
 test("space routes preserve unrelated query parameters and fragments", () => {
@@ -44,6 +47,15 @@ test("space routes preserve unrelated query parameters and fragments", () => {
   assert.equal(readSpaceRailRoute(url), "common-room");
   assert.equal(buildSpaceRailRouteUrl(url, "direct-messages"), "/?model=qwen3&house_space=direct-messages#details");
   assert.throws(() => buildSpaceRailRouteUrl(url, "private-memory"), /Unknown House space route/);
+  assert.equal(
+    buildSpaceRailRouteUrl(url, "room", "room-123"),
+    "/?model=qwen3&house_space=room&house_room=room-123#details",
+  );
+  assert.throws(() => buildSpaceRailRouteUrl(url, "room"), /accepted room ID/);
+  assert.equal(
+    buildSpaceRailRouteUrl(new URL("https://house.test/?house_space=room&house_room=room-123"), "common-room"),
+    "/?house_space=common-room",
+  );
 });
 
 test("the Space Rail is a separate layer and leaves the legacy app mounted", () => {
@@ -67,8 +79,28 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpaceConversationList"'));
   assert.ok(html.includes('id="houseSpaceMainContent"'));
   assert.ok(html.includes('id="houseSpacePeopleList"'));
+  assert.ok(html.includes('id="houseSpaceInviteRooms"'));
+  assert.ok(html.includes('id="houseSpaceInvitationsButton"'));
+  assert.ok(html.includes('data-space-route="invitations"'));
+  assert.ok(mountSource.includes('requested === "room" && requestedRoomId'));
+  assert.ok(mountSource.includes('button.dataset.roomId === roomId'));
+  assert.ok(inviteOnlySource.includes('await refresh();'));
+  assert.ok(client.includes('mountInviteOnlySpaces({'));
+  assert.ok(inviteOnlySource.includes('/room-invitations'));
+  assert.ok(inviteOnlySource.includes('/rooms'));
+  assert.ok(inviteOnlySource.includes('onNavigate("room", { roomId: invitation.room_id })'));
   assert.ok(client.includes('mountCommonRoomWorkspace({'));
-  assert.ok(client.includes('onRouteChange: (route, visible) => commonRoomWorkspace.setRoute(route, visible)'));
+  assert.ok(client.includes('onRouteChange: (route, visible, roomId) => {'));
+  assert.ok(client.includes('commonRoomWorkspace.setRoute(route, visible, roomId)'));
+  assert.ok(client.includes('inviteOnlySpaces?.setRoute(route, visible, roomId)'));
+  assert.ok(commonRoomSource.includes('onLeaveRoom = () => {}'));
+  assert.ok(commonRoomSource.includes("onRoomAccessLost()"));
+  assert.ok(client.includes('onRoomAccessLost: () => {'));
+  assert.ok(commonRoomSource.includes('"/membership"'));
+  assert.ok(commonRoomSource.includes('currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"'));
+  assert.ok(commonRoomSource.includes('leaveRoomStatus.hidden = true'));
+  assert.ok(html.includes('id="houseSpaceLeaveRoomButton"'));
+  assert.ok(html.includes('id="houseSpaceLeaveRoomStatus"'));
   assert.ok(commonRoomSource.includes('/rooms?type=commons'));
   assert.ok(commonRoomSource.includes('/conversations/'));
   assert.ok(commonRoomSource.includes('houseRoomMessages'));
@@ -105,6 +137,12 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.equal(clientResponse.status, 200);
   assert.match(clientSource, /from "\.\/space-rail\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/common-room\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
+
+  const inviteResponse = await fetch(baseUrl + "/src/ui/invite-only-spaces.js");
+  const inviteSource = await inviteResponse.text();
+  assert.equal(inviteResponse.status, 200);
+  assert.match(inviteSource, /export function mountInviteOnlySpaces/);
 
   const commonRoomResponse = await fetch(baseUrl + "/src/ui/common-room.js");
   const commonRoomModule = await commonRoomResponse.text();

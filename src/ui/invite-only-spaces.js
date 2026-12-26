@@ -1,0 +1,282 @@
+const make = (tag, className = "", text = null) => {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== null && text !== undefined) element.textContent = String(text);
+  return element;
+};
+
+function dateLabel(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString([], {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+}
+
+export function mountInviteOnlySpaces({
+  root = document.getElementById("houseSpaceShell"),
+  request = (url, init) => fetch(url, init),
+  apiBaseUrl = window.location.origin + "/api/v1",
+  getAccessRole = () => null,
+  onNavigate = () => {},
+} = {}) {
+  if (!root) return { setAccessRole() {}, setRoute() {}, refresh: async () => {} };
+
+  const roomList = root.querySelector("#houseSpaceInviteRooms");
+  const invitationsButton = root.querySelector("#houseSpaceInvitationsButton");
+  const invitationsCount = root.querySelector("#houseSpaceInvitationCount");
+  const mainContent = root.querySelector("#houseSpaceMainContent");
+  const mainTitle = root.querySelector("#houseSpaceMainTitle");
+  const mainSummary = root.querySelector("#houseSpaceMainSummary");
+  const contextTitle = root.querySelector("#houseSpaceContextTitle");
+  const contextLabel = root.querySelector("#houseSpaceContextLabel");
+  const contextEmpty = root.querySelector("#houseSpaceContextEmpty");
+  let accessRole = getAccessRole();
+  let route = null;
+  let visible = false;
+  let rooms = [];
+  let invitations = [];
+  let loading = false;
+  let generation = 0;
+  let actionInFlight = null;
+
+  async function api(path, init = {}) {
+    const response = await request(apiBaseUrl + path, {
+      ...init,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) {
+      const error = new Error(result.error || "House could not complete this request.");
+      error.status = response.status;
+      error.code = result.code || null;
+      throw error;
+    }
+    return result.data;
+  }
+
+  function renderRoomRail() {
+    if (!roomList) return;
+    roomList.replaceChildren();
+    if (accessRole !== "user") return;
+    const available = rooms.filter(room => room && room.id && room.canonical_purpose !== "common");
+    if (!available.length) {
+      roomList.append(make("p", "house-space-invite-empty", "No invite-only spaces yet."));
+      return;
+    }
+    for (const room of available) {
+      const button = make("button", "house-space-room-rail-button");
+      button.type = "button";
+      button.dataset.spaceRoute = "room";
+      button.dataset.roomId = room.id;
+      const routeParams = new URLSearchParams(window.location.search || "");
+      const selected = routeParams.get("house_space") === "room" && routeParams.get("house_room") === room.id;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-current", selected ? "page" : "false");
+      button.title = room.name || "Invite-only space";
+      button.setAttribute("aria-label", "Open invite-only space " + (room.name || "Invite-only space"));
+      const icon = make("span", "house-space-rail-icon", "◇");
+      icon.setAttribute("aria-hidden", "true");
+      const label = make("span", "house-space-room-rail-name", room.name || "Private space");
+      button.append(icon, label);
+      roomList.append(button);
+    }
+  }
+
+  function renderInvitationCount() {
+    const count = accessRole === "user" ? invitations.length : 0;
+    if (invitationsButton) invitationsButton.hidden = accessRole !== "user";
+    if (invitationsCount) {
+      invitationsCount.hidden = count < 1;
+      invitationsCount.textContent = count > 99 ? "99+" : String(count);
+    }
+  }
+
+  function setInboxChrome() {
+    if (mainTitle) mainTitle.textContent = "Invitations";
+    if (mainSummary) mainSummary.textContent = "Review invitations to private House spaces.";
+    if (contextTitle) contextTitle.textContent = "Invitations";
+    if (contextLabel) contextLabel.textContent = "PENDING";
+    if (contextEmpty) {
+      contextEmpty.hidden = false;
+      contextEmpty.textContent = "Pending invitations are separate from accepted spaces.";
+    }
+  }
+
+  function renderInbox() {
+    if (!mainContent || !visible || route !== "invitations") return;
+    setInboxChrome();
+    mainContent.replaceChildren();
+    if (accessRole !== "user") {
+      const restricted = make("section", "house-room-invitations-page");
+      restricted.append(make("p", "house-space-state-label", "PERSONAL / ROOM ACCESS"));
+      restricted.append(make("h2", "", "Invitations are for human accounts"));
+      restricted.append(make("p", "house-room-invitations-intro", "Room invitations are addressed to a human House user. This owner session does not have a separate user inbox."));
+      mainContent.append(restricted);
+      return;
+    }
+    const page = make("section", "house-room-invitations-page");
+    page.append(make("p", "house-space-state-label", "PERSONAL / ROOM ACCESS"));
+    page.append(make("h2", "", "Room invitations"));
+    page.append(make("p", "house-room-invitations-intro",
+      "An invitation is not membership until you accept it. Accepted spaces then appear in the Invite Only section of the rail."));
+    const status = make("p", "house-room-invitations-status");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    const list = make("div", "house-room-invitation-list");
+    if (loading && !invitations.length) {
+      list.append(make("p", "house-room-empty", "Loading invitations…"));
+    } else if (!invitations.length) {
+      list.append(make("p", "house-room-empty", "You have no pending room invitations."));
+    } else {
+      for (const invitation of invitations) {
+        const card = make("article", "house-room-invitation-card");
+        const heading = make("div", "house-room-invitation-heading");
+        heading.append(make("h3", "", invitation.room_name || "Invite-only space"));
+        heading.append(make("span", "house-room-invitation-type", invitation.room_type || "private"));
+        card.append(heading);
+        const inviter = invitation.inviter_display_name || "A House member";
+        card.append(make("p", "house-room-invitation-copy", "Invited by " + inviter));
+        const history = invitation.history_access === "all_history"
+          ? "Accepting grants access to the room history."
+          : "Accepting grants access from the time you join; earlier history remains unavailable.";
+        card.append(make("p", "house-room-invitation-history", history));
+        const expiry = dateLabel(invitation.expires_at);
+        if (expiry) card.append(make("p", "house-room-invitation-expiry", "Expires " + expiry));
+        const actions = make("div", "house-room-invitation-actions");
+        const accept = make("button", "house-room-action-button", "Accept");
+        accept.type = "button";
+        const decline = make("button", "house-room-cancel-button", "Decline");
+        decline.type = "button";
+        const disabled = actionInFlight === invitation.id;
+        accept.disabled = disabled;
+        decline.disabled = disabled;
+        accept.addEventListener("click", () => void respond(invitation, "accept", status));
+        decline.addEventListener("click", () => void respond(invitation, "decline", status));
+        actions.append(accept, decline);
+        card.append(actions);
+        list.append(card);
+      }
+    }
+    page.append(list, status);
+    mainContent.append(page);
+  }
+
+  async function respond(invitation, decision, statusNode) {
+    if (!invitation?.id || actionInFlight) return;
+    actionInFlight = invitation.id;
+    if (statusNode) statusNode.textContent = decision === "accept" ? "Accepting invitation…" : "Declining invitation…";
+    renderInbox();
+    try {
+      await api("/room-invitations/" + encodeURIComponent(invitation.id) + "/" + decision, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      await refresh();
+      if (decision === "accept" && rooms.some(room => room.id === invitation.room_id)) {
+        onNavigate("room", { roomId: invitation.room_id });
+      } else if (route === "invitations" && visible) {
+        renderInbox();
+        const status = mainContent?.querySelector(".house-room-invitations-status");
+        if (status) status.textContent = decision === "accept" ? "Invitation accepted. The space is now in your rail." : "Invitation declined.";
+      }
+    } catch (error) {
+      if (route === "invitations" && visible) {
+        renderInbox();
+        const status = mainContent?.querySelector(".house-room-invitations-status");
+        if (status) status.textContent = error.message || "The invitation could not be updated.";
+        if (status) status.dataset.state = "error";
+      }
+    } finally {
+      actionInFlight = null;
+      if (route === "invitations" && visible) renderInbox();
+    }
+  }
+
+  async function refresh() {
+    const current = ++generation;
+    if (accessRole !== "user") {
+      rooms = [];
+      invitations = [];
+      renderRoomRail();
+      renderInvitationCount();
+      return;
+    }
+    loading = true;
+    renderRoomRail();
+    renderInvitationCount();
+    try {
+      const [roomData, invitationData] = await Promise.all([
+        api("/rooms"),
+        api("/room-invitations"),
+      ]);
+      if (current !== generation) return;
+      rooms = Array.isArray(roomData) ? roomData.filter(room => room?.canonical_purpose !== "common") : [];
+      invitations = Array.isArray(invitationData) ? invitationData : [];
+      renderRoomRail();
+      renderInvitationCount();
+    } catch (error) {
+      if (current !== generation) return;
+      rooms = [];
+      invitations = [];
+      renderRoomRail();
+      renderInvitationCount();
+      if (route === "invitations" && visible) {
+        renderInbox();
+        const status = mainContent?.querySelector(".house-room-invitations-status");
+        if (status) {
+          status.textContent = error.message || "Room invitations could not be loaded.";
+          status.dataset.state = "error";
+        }
+      }
+    } finally {
+      if (current === generation) {
+        loading = false;
+        if (route === "invitations" && visible) renderInbox();
+      }
+    }
+  }
+
+  async function validateRoomRoute(roomId) {
+    if (accessRole !== "user" || !roomId) {
+      onNavigate("common-room", { replace: true });
+      return;
+    }
+    await refresh();
+    if (!visible || route !== "room") return;
+    if (!rooms.some(room => room.id === roomId)) {
+      onNavigate("common-room", { replace: true });
+    }
+  }
+
+  function setAccessRole(role) {
+    accessRole = role === "user" ? "user" : role === "owner" ? "owner" : null;
+    if (accessRole === "user") void refresh();
+    else {
+      generation += 1;
+      rooms = [];
+      invitations = [];
+      renderRoomRail();
+      renderInvitationCount();
+    }
+  }
+
+  function setRoute(nextRoute, shellVisible, roomId = null) {
+    route = nextRoute;
+    visible = Boolean(shellVisible);
+    if (!visible) return;
+    if (route === "invitations") {
+      if (accessRole === "user") void refresh();
+      renderInbox();
+    } else if (route === "room") {
+      void validateRoomRoute(roomId);
+    }
+  }
+
+  renderRoomRail();
+  renderInvitationCount();
+
+  return { setAccessRole, setRoute, refresh };
+}

@@ -100,6 +100,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/product-navigation-plan.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/common-room.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/invite-only-spaces.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/space-rail.css'),
     resolve(SERVER_SOURCE_DIR, 'ui/design-system.css'),
   ];
@@ -3465,6 +3466,17 @@ export class HouseServer {
       }
     }
 
+    // Serve the independent invite-only spaces and room-invitations controller.
+    if (method === 'GET' && pathname === '/src/ui/invite-only-spaces.js') {
+      try {
+        const module = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/invite-only-spaces.js'), 'utf-8');
+        return { statusCode: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }, body: module };
+      } catch (error) {
+        console.error('Failed to serve invite-only spaces module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load invite-only spaces module' } };
+      }
+    }
+
     // Serve the independent Space Rail stylesheet.
     if (method === 'GET' && pathname === '/src/ui/space-rail.css') {
       try {
@@ -3663,6 +3675,7 @@ export class HouseServer {
           .replace('from "./active-workspace.js"', `from "./active-workspace.js?v=${await getUiClientVersion()}"`)
           .replace('from "./space-rail.js"', `from "./space-rail.js?v=${await getUiClientVersion()}"`)
           .replace('from "./common-room.js"', `from "./common-room.js?v=${await getUiClientVersion()}"`)
+          .replace('from "./invite-only-spaces.js"', `from "./invite-only-spaces.js?v=${await getUiClientVersion()}"`)
           .replace('from "./dialog-focus.js"', `from "./dialog-focus.js?v=${await getUiClientVersion()}"`)
           .replace('from "./model-catalog.js"', `from "./model-catalog.js?v=${await getUiClientVersion()}"`)
           .replace('from "../model-catalog-search.js"', `from "../model-catalog-search.js?v=${await getUiClientVersion()}"`)
