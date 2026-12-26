@@ -149,8 +149,8 @@ test('a paired backup restores a real House data directory and starts with resid
       residentId,
       item_id: sharedDocument.id,
     });
-    assert.ok(personalHistory.length >= 1, 'Personal Space Git history remains readable');
-    assert.ok(houseHistory.length >= 1, 'House Space Git history remains readable');
+    assert.ok(personalHistory.history.length >= 1, 'Personal Space Git history remains readable');
+    assert.ok(houseHistory.history.length >= 1, 'House Space Git history remains readable');
   } finally {
     await restored.stop();
   }
