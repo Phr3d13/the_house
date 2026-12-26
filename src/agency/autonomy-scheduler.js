@@ -1751,11 +1751,13 @@ export class AutonomyScheduler {
     await this.#reconcilePendingStewardIssueReviews().catch(error => {
       houseDebug.log('steward', 'issue_review_tick_reconciliation_failed', { error: error.message });
     });
-    await this.#reconcilePendingResidentDelegations().catch(error => {
-      houseDebug.log('collaboration', 'delegation_tick_reconciliation_failed', {
-        error: error?.message || String(error),
+    if (typeof this.delegationService?.listDispatchCandidates === 'function') {
+      await this.#reconcilePendingResidentDelegations().catch(error => {
+        houseDebug.log('collaboration', 'delegation_tick_reconciliation_failed', {
+          error: error?.message || String(error),
+        });
       });
-    });
+    }
     const now = this.now();
     const nowMs = now.getTime();
     const lastAdmissionStartIndex = residents.findIndex(
