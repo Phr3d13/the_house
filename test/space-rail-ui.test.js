@@ -266,4 +266,3 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/library-reader\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
 });
-\n  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/library-reader\.js'\)/);
