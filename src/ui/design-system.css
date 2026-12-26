@@ -903,3 +903,25 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
         font-size: .82rem;
     }
 }
+
+/* Owner Spaces & Membership directory: metadata and public identity summaries only. */
+.owner-admin-space-list{display:grid;gap:10px;min-width:0}
+.owner-admin-space-card{min-width:0;border:1px solid var(--house-border);border-radius:10px;background:var(--house-surface);overflow:hidden}
+.owner-admin-space-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;cursor:pointer;list-style:none}
+.owner-admin-space-summary::-webkit-details-marker{display:none}
+.owner-admin-space-summary:focus-visible{outline:2px solid var(--house-primary);outline-offset:-2px}
+.owner-admin-space-heading{display:grid;gap:4px;min-width:0}
+.owner-admin-space-heading strong{overflow-wrap:anywhere}
+.owner-admin-space-body{display:grid;gap:12px;padding:0 12px 12px}
+.owner-admin-space-metadata{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.owner-admin-space-members{display:grid;gap:8px}
+.owner-admin-space-members h4{margin:0;font-size:.9rem}
+.owner-admin-space-member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:6px}
+.owner-admin-space-member{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;padding:8px;border:1px solid var(--house-border);border-radius:8px}
+.owner-admin-space-member-identity{display:grid;gap:3px;min-width:0}
+.owner-admin-space-member-identity strong{overflow-wrap:anywhere}
+.owner-admin-space-search{display:grid;gap:6px;max-width:520px;color:var(--house-muted);font-size:.82rem}
+@media(max-width:560px){
+ .owner-admin-space-summary{align-items:flex-start;flex-direction:column}
+ .owner-admin-space-member{align-items:flex-start;flex-direction:column}
+}
