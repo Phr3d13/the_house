@@ -64,8 +64,8 @@ export const HOUSE_TOOL_CATEGORIES = Object.freeze({
   }),
   communication_relationships: Object.freeze({
     label: 'Communication & relationships',
-    description: 'House-local social identity, contacts, and direct messages.',
-    tools: Object.freeze(['house_social_profile', 'house_social_contacts', 'house_social_messages']),
+    description: 'House-local social identity, contacts, direct messages, and bounded resident-to-resident delegation.',
+    tools: Object.freeze(['house_social_profile', 'house_social_contacts', 'house_social_messages', 'house_resident_collaboration']),
   }),
   rooms_community: Object.freeze({
     label: 'Rooms & community',
