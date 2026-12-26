@@ -151,11 +151,11 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
             node("h2", "", selectedWork?.residentName ? selectedWork.residentName + "’s work" : "Resident work"),
             node("p", "", "A shared overview of projects, goals, tasks, and next actions."),
         );
-        const refresh = node("button", "house-work-refresh", "Refresh");
-        refresh.type = "button";
-        refresh.disabled = loadingResidents || loadingWork;
-        refresh.addEventListener("click", () => void refresh());
-        header.append(titleGroup, refresh);
+        const refreshButton = node("button", "house-work-refresh", "Refresh");
+        refreshButton.type = "button";
+        refreshButton.disabled = loadingResidents || loadingWork;
+        refreshButton.addEventListener("click", () => void refresh());
+        header.append(titleGroup, refreshButton);
         page.append(header);
 
         const status = node("p", "house-work-status", statusMessage);
