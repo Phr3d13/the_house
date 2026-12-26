@@ -148,6 +148,98 @@ test('room invitations stay private until acceptance and preserve explicit histo
   assert.ok(auditAfterLeave.data.some(event => event.event_type === 'member_left'));
 });
 
+test('room management snapshots and lifecycle actions are limited to the accountable room owner and administrators', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'room-manage-alice');
+  const bob = createUser(server, 'room-manage-bob');
+  const carol = createUser(server, 'room-manage-carol');
+  const dave = createUser(server, 'room-manage-dave');
+  const erin = createUser(server, 'room-manage-erin');
+  const headers = user => ({ 'X-API-Key': user.key, 'Content-Type': 'application/json' });
+
+  const room = await createUserRoom(baseUrl, headers(alice), 'Managed team space');
+  const bobInvite = await invite(baseUrl, headers(alice), room.id, bob.user.id);
+  const bobInvitation = (await bobInvite.json()).data;
+  assert.equal(bobInvite.status, 201);
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + bobInvitation.id + '/accept', {
+    method: 'POST', headers: headers(bob),
+  })).status, 200);
+  server.storage.db.prepare(`
+    UPDATE house_room_members SET role = 'admin'
+    WHERE room_id = ? AND member_kind = 'user' AND member_id = ?
+  `).run(room.id, bob.user.id);
+
+  const carolInvite = await invite(baseUrl, headers(alice), room.id, carol.user.id);
+  const carolInvitation = (await carolInvite.json()).data;
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + carolInvitation.id + '/accept', {
+    method: 'POST', headers: headers(carol),
+  })).status, 200);
+  const daveInvite = await invite(baseUrl, headers(alice), room.id, dave.user.id);
+  const daveInvitation = (await daveInvite.json()).data;
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + daveInvitation.id + '/accept', {
+    method: 'POST', headers: headers(dave),
+  })).status, 200);
+
+  const managementUrl = baseUrl + '/api/v1/rooms/' + room.id + '/management';
+  const managerSnapshot = await fetch(managementUrl, { headers: headers(bob) });
+  assert.equal(managerSnapshot.status, 200);
+  const managerData = (await managerSnapshot.json()).data;
+  assert.equal(managerData.room.id, room.id);
+  assert.deepEqual(new Set(managerData.members.map(member => member.member_id)),
+    new Set([alice.user.id, bob.user.id, carol.user.id, dave.user.id]));
+  assert.deepEqual(managerData.pending_invitations, []);
+  assert.deepEqual(managerData.invitees.map(user => user.id), [erin.user.id],
+    'invitee discovery returns only active users who are neither members nor already invited');
+  assert.equal((await fetch(managementUrl, { headers: headers(carol) })).status, 403,
+    'ordinary members cannot read management identities or invitation state');
+  assert.equal((await fetch(managementUrl, { headers: headers(erin) })).status, 403,
+    'non-members cannot inspect room management');
+  assert.equal((await fetch(managementUrl, { headers: { 'X-API-Key': TEST_OWNER_API_KEY } })).status, 403,
+    'the House owner does not gain private-room management access');
+
+  const erinInvite = await invite(baseUrl, headers(bob), room.id, erin.user.id);
+  assert.equal(erinInvite.status, 201);
+  const erinInvitation = (await erinInvite.json()).data;
+  const pendingSnapshot = await (await fetch(managementUrl, { headers: headers(bob) })).json();
+  assert.equal(pendingSnapshot.data.pending_invitations.length, 1);
+  assert.equal(pendingSnapshot.data.pending_invitations[0].invitee_id, erin.user.id);
+  assert.equal((await fetch(baseUrl + '/api/v1/rooms/' + room.id, { headers: headers(erin) })).status, 404,
+    'a pending invite does not disclose the room before acceptance');
+  assert.equal((await fetch(baseUrl + '/api/v1/room-invitations/' + erinInvitation.id, {
+    method: 'DELETE', headers: headers(bob),
+  })).status, 200);
+  const afterWithdraw = await (await fetch(managementUrl, { headers: headers(bob) })).json();
+  assert.deepEqual(afterWithdraw.data.pending_invitations, []);
+
+  server.storage.db.prepare(`
+    UPDATE house_room_members SET role = 'admin'
+    WHERE room_id = ? AND member_kind = 'user' AND member_id = ?
+  `).run(room.id, carol.user.id);
+  const bobCannotRemoveAdmin = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/members/user/' + carol.user.id, {
+    method: 'DELETE', headers: headers(bob),
+  });
+  assert.equal(bobCannotRemoveAdmin.status, 404,
+    'a room administrator cannot remove another administrator');
+  const managerRemovesMember = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/members/user/' + dave.user.id, {
+    method: 'DELETE', headers: headers(bob),
+  });
+  assert.equal(managerRemovesMember.status, 200);
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', dave.user.id), false);
+  const ownerRemovesAdmin = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/members/user/' + carol.user.id, {
+    method: 'DELETE', headers: headers(alice),
+  });
+  assert.equal(ownerRemovesAdmin.status, 200,
+    'the accountable room owner retains authority to remove an administrator');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', carol.user.id), false);
+
+  const audit = await (await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/membership-events', {
+    headers: headers(bob),
+  })).json();
+  assert.ok(audit.data.some(event => event.event_type === 'invitation_withdrawn' && event.invitation_id === erinInvitation.id));
+  assert.ok(audit.data.some(event => event.event_type === 'member_removed' && event.subject_id === dave.user.id));
+  assert.ok(audit.data.some(event => event.event_type === 'member_removed' && event.subject_id === carol.user.id));
+});
+
 test('invitees may decline; inviters may withdraw; managers may remove members', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-actions-alice');
