@@ -256,22 +256,19 @@ export function mountCommonRoomWorkspace({
       pendingSection.append(list);
     }
     section.append(pendingSection);
-    const settingsHistory = Array.isArray(data.settings_history) ? data.settings_history : [];
-    const historySection = el("div", "house-room-settings-history");
-    historySection.append(el("h4", "house-room-management-subtitle", "Recent detail changes"));
-    if (!settingsHistory.length) {
-      historySection.append(el("p", "house-room-management-empty", "No detail changes recorded yet."));
+    const activityHistory = Array.isArray(data.activity_history) ? data.activity_history : [];
+    const historySection = el("div", "house-room-activity-history");
+    historySection.append(el("h4", "house-room-management-subtitle", "Recent space activity"));
+    if (!activityHistory.length) {
+      historySection.append(el("p", "house-room-management-empty", "No room activity has been recorded yet."));
     } else {
-      const historyList = el("ul", "house-room-settings-history-list");
-      for (const event of settingsHistory.slice(0, 5)) {
-        const item = el("li", "house-room-settings-history-item");
-        const details = event.details || {};
-        const nameChanged = details.previous_name !== details.name;
-        const descriptionChanged = details.previous_description !== details.description;
-        const changeCopy = nameChanged && descriptionChanged ? "Name and description updated"
-          : nameChanged ? "Name changed from “" + details.previous_name + "” to “" + details.name + "”"
-            : "Description updated";
-        item.append(el("span", "", changeCopy));
+      const historyList = el("ul", "house-room-activity-history-list");
+      for (const event of activityHistory.slice(0, 20)) {
+        const item = el("li", "house-room-activity-history-item");
+        const copy = el("span", "house-room-activity-copy");
+        copy.append(el("strong", "", event.actor_label || "House"));
+        copy.append(document.createTextNode(" " + (event.summary || "updated space activity")));
+        item.append(copy);
         item.append(el("small", "", messageTime(event.created_at)));
         historyList.append(item);
       }
