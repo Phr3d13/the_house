@@ -704,7 +704,7 @@ test("schema 1.73 creates one protected non-loginable owner participant identity
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.73.0");
   assert.ok(migration, "linked owner participant identity migration exists");
   assert.equal(migration.transactional, true);
-  assert.match(migration.up, /INSERT OR IGNORE INTO house_users/);
+  assert.match(migration.up, /INSERT INTO house_users[\s\S]*ON CONFLICT\(id\) DO NOTHING/);
   assert.match(migration.up, /'house-owner'/);
   assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key/);
   assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key_update/);
