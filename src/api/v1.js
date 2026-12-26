@@ -4068,8 +4068,17 @@ export class HouseAPI {
                 'Invoke house_doctor action=reconcile_stale_work with exactly the patient resident_id and work_item_id above. This call must display the existing one-use owner approval request. Do not change identifiers, substitute another item, or do any unrelated action in this slice.',
                 'If the owner denies or the approval expires, no reconciliation occurs. Even after approval House rechecks all safety preconditions and exact attempt evidence. Never unpause the patient or replay a provider request/tool call. Report only what House actually confirms.',
               ].join('\n')
-          : workItem.type === 'steward_retrospective'
+          : workItem.type === 'steward_improvement_proposal'
             ? [
+                'HOUSE STEWARD SYSTEMIC IMPROVEMENT PROPOSAL: A prior verified-outcome retrospective identified a recurring or systemic House gap. Your task is to submit a bounded recommendation for owner review, not to implement it.',
+                `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
+                `RETROSPECTIVE ID: ${workItem.payload?.retrospective_id || 'unknown'}`,
+                'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Inspect the exact retrospective, its canonical verification, and the same-source/same-subsystem precedents already presented. If those records do not support a systemic issue, do not invent one or generalize from unrelated history.',
+                'Call house_steward action=propose_improvement with the exact role_id and retrospective_id. State the operational problem, the proposed bounded change, the expected benefit, the risks, and a clear implementation_boundary. Explain what must not be changed or bypassed, especially privacy, permissions, safe holds, owner approvals, and existing verifiers.',
+                'A proposal is an immutable suggestion. You cannot approve it, edit policy, change a runbook, grant capabilities, write or modify code, deploy, or execute the proposal. The owner alone can accept it for planning, defer it, or decline it. Even acceptance for planning is not implementation authorization; implementation follows the owner-governed engineering and release workflow.',
+              ].join('\\\\n')
+            : workItem.type === 'steward_retrospective'
+              ? [
                 'HOUSE STEWARD RETROSPECTIVE: House has recorded a later canonical verification for one of your prior evidence-linked decisions. This is an institutional learning task, not a new incident decision or an operational authorization.',
                 `STEWARD ROLE ID: ${workItem.payload?.role_id || 'unknown'}`,
                 `DECISION ID: ${workItem.payload?.decision_id || 'unknown'}`,
@@ -5192,6 +5201,9 @@ export class HouseAPI {
             } : null,
             decisions,
             follow_through: followThrough,
+            improvement_proposals: this.storage.listHouseStewardImprovementProposals?.({
+              status: 'all', limit: 50, offset: 0,
+            }) || { proposals: [], total: 0 },
           },
           summons: {
             open: summons.summons || [],
@@ -5203,6 +5215,46 @@ export class HouseAPI {
       };
     } catch (error) {
       return { success: false, code: 'OWNER_STEWARDSHIP_DIGEST_FAILED', error: error.message, timestamp };
+    }
+  }
+
+  listOwnerStewardImprovementProposals(principal, query = {}) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required for Steward improvement proposals', timestamp };
+    }
+    try {
+      const status = typeof query.status === 'string' ? query.status : 'proposed';
+      const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
+      const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
+      const data = this.storage.listHouseStewardImprovementProposals?.({ status, limit, offset });
+      return data
+        ? { success: true, data, timestamp }
+        : { success: false, code: 'STEWARD_IMPROVEMENTS_UNAVAILABLE', error: 'Steward improvement proposals are unavailable', timestamp };
+    } catch (error) {
+      return { success: false, code: 'INVALID_STEWARD_IMPROVEMENT_QUERY', error: error.message, timestamp };
+    }
+  }
+
+  reviewOwnerStewardImprovementProposal(proposalId, body = {}, principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner') {
+      return { success: false, code: 'OWNER_REQUIRED', error: 'House owner access is required to review Steward improvement proposals', timestamp };
+    }
+    try {
+      const result = this.storage.recordHouseStewardImprovementReview?.(
+        proposalId, principal.subjectId, body.decision, body.note || '',
+      );
+      return result
+        ? { success: true, data: result, timestamp }
+        : { success: false, code: 'STEWARD_IMPROVEMENT_NOT_FOUND', error: 'Steward improvement proposal not found', timestamp };
+    } catch (error) {
+      return {
+        success: false,
+        code: error.code || 'STEWARD_IMPROVEMENT_REVIEW_FAILED',
+        error: error.message,
+        timestamp,
+      };
     }
   }
 
