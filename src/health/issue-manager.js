@@ -180,6 +180,10 @@ export class HouseIssueManager {
     this.maintenanceRunbooks = options.maintenanceRunbooks || null;
     this.getResourceDecision = options.getResourceDecision || (() => null);
     this.now = options.now || (() => new Date());
+    this.maxReplayPages = options.maxReplayPages ?? 100;
+    if (!Number.isSafeInteger(this.maxReplayPages) || this.maxReplayPages < 1 || this.maxReplayPages > 1000) {
+      throw new TypeError('maxReplayPages must be an integer between 1 and 1000');
+    }
     this.activeIssues = new Map();
     this.recentResolved = [];
     this.recentRuntimeFailures = new Map();
@@ -189,15 +193,41 @@ export class HouseIssueManager {
     this.lastJournalError = null;
     this.unsubscribe = null;
     this.isStarted = false;
+    this.isReplaying = false;
+    this.bufferedEvents = [];
+    this.replayedThroughCursor = 0;
   }
 
   async start() {
     if (this.isStarted) return this.getSnapshot();
-    await this.#replay();
+    this.isReplaying = true;
+    this.bufferedEvents = [];
     this.unsubscribe = this.eventBus?.subscribe?.(event => {
-      if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
-      else this.#observeRuntimeEvent(event);
+      if (this.isReplaying) {
+        this.bufferedEvents.push(event);
+        return;
+      }
+      this.#applyEvent(event);
     }) || null;
+    await this.#replay();
+
+    // Subscribe before replay so no journal event can fall between the replay
+    // snapshot and live observation. Ignore buffered events already contained
+    // in the replay cursor, then apply only the newer tail in stream order.
+    const replayedThroughCursor = this.replayedThroughCursor;
+    const buffered = this.bufferedEvents;
+    this.bufferedEvents = [];
+    this.isReplaying = false;
+    buffered.sort((left, right) =>
+      (finite(left?.stream_cursor) ?? Number.MAX_SAFE_INTEGER) -
+      (finite(right?.stream_cursor) ?? Number.MAX_SAFE_INTEGER)
+    );
+    for (const event of buffered) {
+      const cursor = finite(event?.stream_cursor);
+      if (cursor !== null && cursor <= replayedThroughCursor) continue;
+      this.#applyEvent(event);
+    }
+
     this.isStarted = true;
     return this.getSnapshot();
   }
@@ -215,13 +245,15 @@ export class HouseIssueManager {
     this.recentRuntimeFailures.clear();
     this.latestAssessmentAt = null;
     this.historyComplete = true;
+    this.lastJournalError = null;
+    this.replayedThroughCursor = 0;
     if (!this.eventBus?.replayAfter) {
       this.historyComplete = false;
       this.journalAvailable = false;
       return;
     }
     let cursor = 0;
-    for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+    for (let pageNumber = 0; pageNumber < this.maxReplayPages; pageNumber += 1) {
       let page;
       try {
         page = this.eventBus.replayAfter(cursor, 5000);
@@ -232,23 +264,47 @@ export class HouseIssueManager {
       }
       if (page?.reset_required) {
         this.historyComplete = false;
-        break;
+        this.lastJournalError = 'The canonical event journal requires a reset; startup replay is incomplete.';
+        return;
       }
       const events = Array.isArray(page?.events) ? page.events : [];
-      for (const event of events) {
-        if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
-        else this.#observeRuntimeEvent(event);
+      for (const event of events) this.#applyEvent(event);
+      if (!events.length) {
+        const latestCursor = finite(page?.bounds?.latest_cursor);
+        if (latestCursor !== null && latestCursor > cursor) {
+          this.historyComplete = false;
+          this.lastJournalError = 'The canonical event journal returned an empty replay page before its latest cursor.';
+        }
+        return;
       }
-      if (!events.length) break;
       const nextCursor = finite(events.at(-1)?.stream_cursor);
       if (nextCursor === null || nextCursor <= cursor) {
         this.historyComplete = false;
-        break;
+        this.lastJournalError = 'The canonical event journal returned a non-advancing replay page.';
+        return;
       }
       cursor = nextCursor;
-      if (cursor >= finite(page?.bounds?.latest_cursor)) break;
-      if (events.length < 5000) break;
+      this.replayedThroughCursor = cursor;
+      const latestCursor = finite(page?.bounds?.latest_cursor);
+      if (latestCursor !== null && cursor >= latestCursor) return;
+      if (events.length < 5000) {
+        if (latestCursor !== null && cursor < latestCursor) {
+          this.historyComplete = false;
+          this.lastJournalError = 'The canonical event journal returned a short replay page before its latest cursor.';
+        }
+        return;
+      }
+      if (pageNumber === this.maxReplayPages - 1) {
+        this.historyComplete = false;
+        this.lastJournalError = `The canonical event journal replay exceeded ${this.maxReplayPages} pages; the issue history is incomplete.`;
+        return;
+      }
     }
+  }
+
+  #applyEvent(event) {
+    if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
+    else this.#observeRuntimeEvent(event);
   }
 
   #applyIssueEvent(event) {

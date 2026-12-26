@@ -260,3 +260,104 @@ test('HouseIssueManager reports incomplete event history instead of claiming no 
   assert.equal(snapshot.status, 'history_incomplete');
   await manager.stop();
 });
+
+
+test('HouseIssueManager marks journal history incomplete when startup replay reaches its page cap', async () => {
+  const events = Array.from({ length: 5000 }, (_, index) => ({
+    stream_cursor: index + 1,
+    type: 'unrelated.event',
+  }));
+  const eventBus = {
+    subscribe() { return () => {}; },
+    async publish() {},
+    replayAfter() {
+      return {
+        events,
+        bounds: { oldest_cursor: 1, latest_cursor: 5001 },
+        reset_required: false,
+      };
+    },
+  };
+  const manager = new HouseIssueManager({ eventBus, maxReplayPages: 1 });
+  const snapshot = await manager.start();
+  assert.equal(snapshot.history_complete, false);
+  assert.equal(snapshot.status, 'history_incomplete');
+  assert.match(snapshot.last_journal_error, /exceeded 1 pages/i);
+  await manager.stop();
+});
+
+test('HouseIssueManager marks a short replay page incomplete when its cursor has not reached the journal head', async () => {
+  const eventBus = {
+    subscribe() { return () => {}; },
+    async publish() {},
+    replayAfter() {
+      return {
+        events: [{ stream_cursor: 10, type: 'unrelated.event' }],
+        bounds: { oldest_cursor: 1, latest_cursor: 11 },
+        reset_required: false,
+      };
+    },
+  };
+  const manager = new HouseIssueManager({ eventBus });
+  const snapshot = await manager.start();
+  assert.equal(snapshot.history_complete, false);
+  assert.equal(snapshot.status, 'history_incomplete');
+  assert.match(snapshot.last_journal_error, /short replay page/i);
+  await manager.stop();
+});
+
+
+test('HouseIssueManager buffers events that arrive between startup replay and live subscription', async () => {
+  const priorIssue = {
+    issue_id: 'health:storage',
+    status: 'open',
+    revision: 1,
+    title: 'Storage issue from replay',
+  };
+  const liveIssue = {
+    issue_id: 'health:memory',
+    status: 'open',
+    revision: 1,
+    title: 'Memory issue published during replay',
+  };
+  const listeners = new Set();
+  let publishedDuringReplay = false;
+  const eventBus = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async publish() {},
+    replayAfter(cursor) {
+      const events = cursor < 1 ? [{
+        stream_cursor: 1,
+        event_id: 'replay-storage',
+        type: 'house.issue.opened',
+        data: { issue: priorIssue },
+      }] : [];
+      if (!publishedDuringReplay) {
+        publishedDuringReplay = true;
+        const liveEvent = {
+          stream_cursor: 2,
+          event_id: 'live-memory',
+          type: 'house.issue.opened',
+          data: { issue: liveIssue },
+        };
+        for (const listener of listeners) listener(liveEvent);
+      }
+      return {
+        events,
+        bounds: { oldest_cursor: 1, latest_cursor: 1 },
+        reset_required: false,
+      };
+    },
+  };
+  const manager = new HouseIssueManager({ eventBus });
+  const snapshot = await manager.start();
+  assert.equal(snapshot.history_complete, true);
+  assert.deepEqual(
+    snapshot.issues.map(issue => issue.issue_id).sort(),
+    ['health:memory', 'health:storage'],
+  );
+  await manager.stop();
+});
