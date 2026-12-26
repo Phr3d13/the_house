@@ -1440,7 +1440,7 @@ export class AutonomyScheduler {
       ).at(-1);
       if (latestIssueEvent) {
         const result = await this.#queueStewardIssueReviewForRole(
-          role, residentId, latestIssueEvent, stewardIssueTrigger(latestIssueEvent) || 'catchup',
+          role, residentId, latestIssueEvent, 'catchup',
         );
         if (result?.item) queued += 1;
       }
