@@ -4878,6 +4878,75 @@ test('canonical Steward verifications queue low-priority immutable retrospective
   await scheduler.stop();
 });
 
+test('Steward improvement proposals are queued only for marked retrospectives and preserve resident rest', async () => {
+  const resident = { id: 'proposal-steward-resident', status: 'active' };
+  const role = {
+    id: 'proposal-steward-role',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  const retrospectives = [
+    { id: 'retro-systemic', improvement_needed: true },
+    { id: 'retro-no-change', improvement_needed: false },
+  ];
+  const autonomy = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    extended_timeout_ms: 120000,
+    hard_timeout_ms: 180000,
+    next_wake_at: null,
+    lifecycle: {
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'resident_rest',
+      owner_paused: false,
+      system_paused: false,
+      rest_kind: 'resident_choice',
+      rest_until: null,
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (id, capability) =>
+      id === resident.id && capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(autonomy),
+    updateResidentAutonomySettings: (_id, value) => {
+      Object.assign(autonomy, structuredClone(value));
+      return structuredClone(autonomy);
+    },
+    listRoleStewardRetrospectives: () => retrospectives,
+    getRoleStewardImprovementProposalByRetrospective: () => null,
+  };
+  const stack = new ResidentWorkStack({ storage, now: () => new Date('2026-12-26T12:00:00.000Z') });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {},
+    workStack: stack,
+    intervalMs: 600000,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
+  await scheduler.tick();
+  await scheduler.stop();
+
+  const items = stack.list(resident.id).items.filter(item =>
+    item.type === 'steward_improvement_proposal'
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].payload.retrospective_id, 'retro-systemic');
+  assert.deepEqual(Object.keys(items[0].payload).sort(), ['retrospective_id', 'role_id']);
+  assert.equal(stack.list(resident.id).mode, 'asleep');
+  assert.equal(stack.list(resident.id).rest_kind, 'resident_choice');
+});
+
 test('House issue transitions queue one coalesced, role-bound Steward review item', async () => {
   const resident = { id: 'steward-resident', status: 'active' };
   const role = {
