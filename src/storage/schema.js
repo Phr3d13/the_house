@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.70.0';
+export const SCHEMA_VERSION = '1.71.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3242,6 +3242,101 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_resident_delegations_recipient_recent;
       DROP INDEX IF EXISTS idx_house_resident_delegations_requester_recent;
       DROP TABLE IF EXISTS house_resident_delegations;
+    `,
+  },
+
+  {
+    version: '1.71.0',
+    transactional: true,
+    up: `
+      -- Preserve the canonical issue taxonomy on each institutional decision so
+      -- historical precedent remains classifiable after event-journal retention.
+      ALTER TABLE house_role_steward_decisions ADD COLUMN issue_source TEXT;
+      ALTER TABLE house_role_steward_decisions ADD COLUMN issue_subsystem TEXT;
+      ALTER TABLE house_role_steward_decisions ADD COLUMN issue_title TEXT;
+
+      UPDATE house_role_steward_decisions
+      SET
+        issue_source = (
+          SELECT json_extract(e.payload, '$.data.issue.source')
+          FROM house_runtime_events e
+          WHERE e.event_id IN (
+            SELECT value FROM json_each(house_role_steward_decisions.source_event_ids_json)
+          )
+          ORDER BY e.cursor DESC LIMIT 1
+        ),
+        issue_subsystem = (
+          SELECT json_extract(e.payload, '$.data.issue.subsystem')
+          FROM house_runtime_events e
+          WHERE e.event_id IN (
+            SELECT value FROM json_each(house_role_steward_decisions.source_event_ids_json)
+          )
+          ORDER BY e.cursor DESC LIMIT 1
+        ),
+        issue_title = (
+          SELECT json_extract(e.payload, '$.data.issue.title')
+          FROM house_runtime_events e
+          WHERE e.event_id IN (
+            SELECT value FROM json_each(house_role_steward_decisions.source_event_ids_json)
+          )
+          ORDER BY e.cursor DESC LIMIT 1
+        );
+
+      CREATE INDEX idx_role_steward_decisions_precedent
+        ON house_role_steward_decisions(role_id, issue_source, issue_subsystem, issue_id, created_at DESC);
+
+      -- A retrospective is a role-owned learning record attached to one exact
+      -- canonical verification. It cannot be authored before that verification
+      -- has been included in the Steward's reviewed-through checkpoint.
+      CREATE TABLE house_role_steward_retrospectives (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        decision_id TEXT NOT NULL,
+        verification_id TEXT NOT NULL UNIQUE,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        outcome TEXT NOT NULL CHECK(outcome IN ('verified','failed','inconclusive')),
+        summary TEXT NOT NULL CHECK(length(trim(summary)) BETWEEN 1 AND 1600),
+        lesson TEXT NOT NULL CHECK(length(trim(lesson)) BETWEEN 1 AND 2400),
+        follow_up TEXT NOT NULL CHECK(length(trim(follow_up)) BETWEEN 1 AND 1200),
+        supporting_event_ids_json TEXT NOT NULL CHECK(
+          json_valid(supporting_event_ids_json) AND
+          json_type(supporting_event_ids_json) = 'array' AND
+          json_array_length(supporting_event_ids_json) BETWEEN 1 AND 10
+        ),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (decision_id) REFERENCES house_role_steward_decisions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (verification_id) REFERENCES house_role_steward_decision_verifications(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_retrospectives_recent
+        ON house_role_steward_retrospectives(role_id, created_at DESC, id DESC);
+      CREATE INDEX idx_role_steward_retrospectives_issue
+        ON house_role_steward_retrospectives(role_id, issue_id, created_at DESC);
+      CREATE TRIGGER house_role_steward_retrospectives_no_update
+      BEFORE UPDATE ON house_role_steward_retrospectives
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward retrospectives are immutable');
+      END;
+      CREATE TRIGGER house_role_steward_retrospectives_no_delete
+      BEFORE DELETE ON house_role_steward_retrospectives
+      BEGIN
+        SELECT RAISE(ABORT, 'Steward retrospectives are immutable');
+      END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_retrospectives_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_retrospectives_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_retrospectives_issue;
+      DROP INDEX IF EXISTS idx_role_steward_retrospectives_recent;
+      DROP TABLE IF EXISTS house_role_steward_retrospectives;
+      DROP INDEX IF EXISTS idx_role_steward_decisions_precedent;
+      -- Taxonomy columns intentionally remain on downgrade; removing them
+      -- would erase the metadata needed to classify historical decisions.
     `,
   },
 ];
