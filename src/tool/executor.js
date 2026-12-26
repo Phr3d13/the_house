@@ -5337,7 +5337,7 @@ export class ToolExecutor {
           item_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
         }, required: ['item_id'],
       }],
-      ['house_restore_item_version', 'Restore an earlier version of an existing durable Personal Space or House Space item by creating a new Git commit. Never rewrites history. Use a commit SHA returned by house_item_history for this exact item. Only the creator may restore a House Space item.', {
+      ['house_restore_item_version', 'Restore an earlier version of an existing or deleted durable Personal Space or House Space item by creating a new Git commit. Never rewrites history. Use a content-bearing commit SHA returned by house_item_history for this exact item; the deletion commit itself cannot be restored. Only the creator may restore a House Space item.', {
         type: 'object', properties: {
           scope: { type: 'string', enum: ['personal', 'house'] },
           item_id: { type: 'string' },

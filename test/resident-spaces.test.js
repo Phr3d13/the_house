@@ -271,7 +271,7 @@ test('Space version restore rejects commits from another item and malformed comm
     spaces.restoreVersion({
       residentId: 'resident-alpha', item_id: first.id, commit_sha: second.git_commit,
     }),
-    /not part of this item’s own version history/,
+    /not part of this item’s recent version history/,
   );
   await assert.rejects(
     spaces.restoreVersion({
@@ -309,3 +309,129 @@ test('House Space version restore is limited to the item creator', async t => {
   assert.equal(restored.revision, 3);
 });
 
+
+
+test('deleted Personal Space items can be restored from their own retained content history', async t => {
+  const spaces = await fixture(t);
+  const residentId = 'resident-deleted-personal';
+  const created = await spaces.create({
+    residentId, kind: 'document', title: 'Original personal item',
+    description: 'Original description.', content: 'Original private content.', tags: ['original'],
+  });
+  await spaces.update({
+    residentId, item_id: created.id,
+    title: 'Updated personal item', content: 'Updated private content.', tags: ['updated'],
+  });
+  const beforeDelete = await spaces.history({ residentId, item_id: created.id, limit: 100 });
+  const originalCommit = beforeDelete.history.at(-1).commit;
+  const deletion = await spaces.delete({ residentId, item_id: created.id });
+  assert.equal(deletion.deleted, true);
+  assert.equal(await spaces.read({ residentId, item_id: created.id }), null);
+
+  const deletedHistory = await spaces.history({ residentId, item_id: created.id, limit: 100 });
+  assert.equal(deletedHistory.deleted, true);
+  assert.equal(deletedHistory.latest_revision, 2);
+  assert.ok(deletedHistory.history.some(entry => entry.message.startsWith('Delete document')));
+  assert.equal(deletedHistory.history.at(-1).commit, originalCommit);
+
+  const restored = await spaces.restoreVersion({
+    residentId, item_id: created.id, commit_sha: originalCommit,
+  });
+  assert.equal(restored.title, 'Original personal item');
+  assert.equal(restored.description, 'Original description.');
+  assert.equal(restored.content, 'Original private content.');
+  assert.deepEqual(restored.tags, ['original']);
+  assert.equal(restored.revision, 3,
+    'restoration advances beyond the last recorded revision, not merely the selected historical revision');
+  assert.equal(restored.restored_after_delete, true);
+  assert.equal(restored.restored_from_commit, originalCommit);
+  assert.notEqual(restored.git_commit, originalCommit);
+
+  const current = await spaces.read({ residentId, item_id: created.id });
+  assert.equal(current.content, 'Original private content.');
+  assert.equal(current.revision, 3);
+  const afterRestore = await spaces.history({ residentId, item_id: created.id, limit: 100 });
+  assert.equal(afterRestore.deleted, false);
+  assert.equal(afterRestore.history[0].commit, restored.git_commit);
+  assert.equal(afterRestore.history[1].message.startsWith('Delete document'), true);
+});
+
+
+test('deleted House Space items can be restored only by their creator', async t => {
+  const spaces = await fixture(t);
+  const creator = 'resident-house-creator';
+  const otherResident = 'resident-house-reader';
+  const created = await spaces.create({
+    scope: 'house', residentId: creator, kind: 'document',
+    title: 'Shared handbook', content: 'Original shared handbook.', tags: ['house'],
+  });
+  await spaces.update({
+    scope: 'house', residentId: creator, item_id: created.id,
+    content: 'Revised shared handbook.',
+  });
+  const beforeDelete = await spaces.history({
+    scope: 'house', residentId: otherResident, item_id: created.id, limit: 100,
+  });
+  const originalCommit = beforeDelete.history.at(-1).commit;
+  await spaces.delete({ scope: 'house', residentId: creator, item_id: created.id });
+
+  const historyForReader = await spaces.history({
+    scope: 'house', residentId: otherResident, item_id: created.id, limit: 100,
+  });
+  assert.equal(historyForReader.deleted, true,
+    'shared House Space history remains readable to House residents after deletion');
+
+  await assert.rejects(
+    spaces.restoreVersion({
+      scope: 'house', residentId: otherResident, item_id: created.id, commit_sha: originalCommit,
+    }),
+    /Only the House Space item creator may restore its versions/,
+  );
+
+  const restored = await spaces.restoreVersion({
+    scope: 'house', residentId: creator, item_id: created.id, commit_sha: originalCommit,
+  });
+  assert.equal(restored.content, 'Original shared handbook.');
+  assert.equal(restored.revision, 3);
+  assert.equal(restored.restored_after_delete, true);
+  const visible = await spaces.read({
+    scope: 'house', residentId: otherResident, item_id: created.id,
+  });
+  assert.equal(visible.content, 'Original shared handbook.');
+});
+
+
+test('deleted Space restore rejects a deletion commit and unrelated repository commits', async t => {
+  const spaces = await fixture(t);
+  const created = await spaces.create({
+    residentId: 'resident-delete-rejection',
+    kind: 'document',
+    title: 'Recoverable item',
+    content: 'Retained item content.',
+  });
+  await spaces.delete({ residentId: 'resident-delete-rejection', item_id: created.id });
+  const deletedHistory = await spaces.history({
+    residentId: 'resident-delete-rejection', item_id: created.id, limit: 100,
+  });
+  const deletionCommit = deletedHistory.history.find(entry => entry.message.startsWith('Delete document')).commit;
+  const unrelated = await spaces.create({
+    residentId: 'resident-delete-rejection',
+    kind: 'document',
+    title: 'Unrelated item',
+    content: 'Not the target item.',
+  });
+
+  await assert.rejects(
+    spaces.restoreVersion({
+      residentId: 'resident-delete-rejection', item_id: created.id, commit_sha: deletionCommit,
+    }),
+    /does not contain item content/,
+  );
+  await assert.rejects(
+    spaces.restoreVersion({
+      residentId: 'resident-delete-rejection', item_id: created.id, commit_sha: unrelated.git_commit,
+    }),
+    /not part of this item’s recent version history/,
+  );
+  assert.equal(await spaces.read({ residentId: 'resident-delete-rejection', item_id: created.id }), null);
+});
