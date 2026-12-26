@@ -115,11 +115,15 @@ export function mountCommonRoomWorkspace({
     return members.filter(member => member.member_kind === "user" && member.user?.id);
   }
 
+  function isCurrentUserRoomOwner() {
+    return currentRoute === "room" && getAccessRole() === "user" && currentUserId &&
+      room?.owner_kind === "user" && room.owner_id === currentUserId;
+  }
+
   function canManageCurrentRoom() {
     if (currentRoute !== "room" || getAccessRole() !== "user" || !currentUserId || !room) return false;
-    return (room.owner_kind === "user" && room.owner_id === currentUserId) ||
-      members.some(member => member.member_kind === "user" &&
-        member.member_id === currentUserId && member.role === "admin");
+    return isCurrentUserRoomOwner() || members.some(member =>
+      member.member_kind === "user" && member.member_id === currentUserId && member.role === "admin");
   }
 
   async function refreshRoomManagement() {
@@ -282,6 +286,41 @@ export function mountCommonRoomWorkspace({
     }
   }
 
+  async function changeRoomMemberRole(member, nextRole) {
+    if (!isCurrentUserRoomOwner() || !currentRoomId || !member ||
+        member.member_kind !== "user" || member.member_id === room?.owner_id ||
+        !["member", "admin"].includes(nextRole) || managementAction) return;
+    const label = member.user?.display_name || "this member";
+    const verb = nextRole === "admin" ? "make a space administrator" : "remove space administrator privileges from";
+    const consequence = nextRole === "admin"
+      ? "They will be able to invite users and remove ordinary members, but only you can appoint administrators."
+      : "They will keep ordinary space membership and conversation access.";
+    if (typeof window.confirm === "function" &&
+        !window.confirm("Are you sure you want to " + verb + " " + label + "? " + consequence)) return;
+    managementAction = "role:" + member.member_id;
+    managementNotice = { message: nextRole === "admin" ? "Updating administrator access…" : "Updating membership role…" };
+    renderPeople();
+    try {
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/members/user/" +
+        encodeURIComponent(member.member_id) + "/role", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: nextRole }),
+        });
+      managementAction = null;
+      managementNotice = {
+        message: nextRole === "admin"
+          ? label + " is now a space administrator."
+          : label + " is now an ordinary space member.",
+      };
+      await refreshRoomManagement();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = { message: error.message || "The room role could not be updated.", error: true };
+      renderPeople();
+    }
+  }
+
   function renderPeople() {
     if (!peopleList) return;
     peopleList.replaceChildren();
@@ -303,17 +342,39 @@ export function mountCommonRoomWorkspace({
         avatar.setAttribute("aria-hidden", "true");
         const details = el("span", "house-room-person-details");
         details.append(el("strong", "", memberName(member)));
-        details.append(el("small", "", member.member_kind === "user" ? "House member" : "Resident"));
+        const isRoomOwner = member.member_kind === "user" &&
+          room?.owner_kind === "user" && member.member_id === room.owner_id;
+        const roleLabel = member.member_kind !== "user" ? "Resident"
+          : isRoomOwner ? "Space owner"
+            : member.role === "admin" ? "Space administrator" : "House member";
+        details.append(el("small", "", roleLabel));
         item.append(avatar, details);
         if (roomManager && currentRoute === "room" && member.member_kind === "user" &&
-            member.member_id !== currentUserId && member.role !== "admin" && member.member_id !== room?.owner_id) {
-          const remove = el("button", "house-room-management-quiet house-room-member-remove",
-            managementAction === "remove:" + member.member_id ? "Removing…" : "Remove");
-          remove.type = "button";
-          remove.disabled = Boolean(managementAction);
-          remove.setAttribute("aria-label", "Remove " + memberName(member) + " from this space");
-          remove.addEventListener("click", () => void removeRoomMember(member));
-          item.append(remove);
+            member.member_id !== currentUserId && !isRoomOwner) {
+          const actions = el("div", "house-room-member-actions");
+          if (isCurrentUserRoomOwner()) {
+            const nextRole = member.role === "admin" ? "member" : "admin";
+            const roleButton = el("button", "house-room-management-quiet house-room-member-role",
+              managementAction === "role:" + member.member_id
+                ? "Updating…"
+                : nextRole === "admin" ? "Make admin" : "Remove admin");
+            roleButton.type = "button";
+            roleButton.disabled = Boolean(managementAction);
+            roleButton.setAttribute("aria-label",
+              (nextRole === "admin" ? "Make " : "Remove administrator role from ") + memberName(member));
+            roleButton.addEventListener("click", () => void changeRoomMemberRole(member, nextRole));
+            actions.append(roleButton);
+          }
+          if (member.role !== "admin" || isCurrentUserRoomOwner()) {
+            const remove = el("button", "house-room-management-quiet house-room-member-remove",
+              managementAction === "remove:" + member.member_id ? "Removing…" : "Remove");
+            remove.type = "button";
+            remove.disabled = Boolean(managementAction);
+            remove.setAttribute("aria-label", "Remove " + memberName(member) + " from this space");
+            remove.addEventListener("click", () => void removeRoomMember(member));
+            actions.append(remove);
+          }
+          if (actions.childElementCount) item.append(actions);
         }
         ul.append(item);
       }
