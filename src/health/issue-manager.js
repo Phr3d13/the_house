@@ -180,6 +180,10 @@ export class HouseIssueManager {
     this.maintenanceRunbooks = options.maintenanceRunbooks || null;
     this.getResourceDecision = options.getResourceDecision || (() => null);
     this.now = options.now || (() => new Date());
+    this.maxReplayPages = options.maxReplayPages ?? 100;
+    if (!Number.isSafeInteger(this.maxReplayPages) || this.maxReplayPages < 1 || this.maxReplayPages > 1000) {
+      throw new TypeError('maxReplayPages must be an integer between 1 and 1000');
+    }
     this.activeIssues = new Map();
     this.recentResolved = [];
     this.recentRuntimeFailures = new Map();
@@ -221,7 +225,7 @@ export class HouseIssueManager {
       return;
     }
     let cursor = 0;
-    for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+    for (let pageNumber = 0; pageNumber < this.maxReplayPages; pageNumber += 1) {
       let page;
       try {
         page = this.eventBus.replayAfter(cursor, 5000);
@@ -232,22 +236,36 @@ export class HouseIssueManager {
       }
       if (page?.reset_required) {
         this.historyComplete = false;
-        break;
+        this.lastJournalError = 'The canonical event journal requires a reset; startup replay is incomplete.';
+        return;
       }
       const events = Array.isArray(page?.events) ? page.events : [];
       for (const event of events) {
         if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
         else this.#observeRuntimeEvent(event);
       }
-      if (!events.length) break;
+      if (!events.length) return;
       const nextCursor = finite(events.at(-1)?.stream_cursor);
       if (nextCursor === null || nextCursor <= cursor) {
         this.historyComplete = false;
-        break;
+        this.lastJournalError = 'The canonical event journal returned a non-advancing replay page.';
+        return;
       }
       cursor = nextCursor;
-      if (cursor >= finite(page?.bounds?.latest_cursor)) break;
-      if (events.length < 5000) break;
+      const latestCursor = finite(page?.bounds?.latest_cursor);
+      if (latestCursor !== null && cursor >= latestCursor) return;
+      if (events.length < 5000) {
+        if (latestCursor !== null && cursor < latestCursor) {
+          this.historyComplete = false;
+          this.lastJournalError = 'The canonical event journal returned a short replay page before its latest cursor.';
+        }
+        return;
+      }
+      if (pageNumber === this.maxReplayPages - 1) {
+        this.historyComplete = false;
+        this.lastJournalError = `The canonical event journal replay exceeded ${this.maxReplayPages} pages; the issue history is incomplete.`;
+        return;
+      }
     }
   }
 

@@ -260,3 +260,48 @@ test('HouseIssueManager reports incomplete event history instead of claiming no 
   assert.equal(snapshot.status, 'history_incomplete');
   await manager.stop();
 });
+
+
+test('HouseIssueManager marks journal history incomplete when startup replay reaches its page cap', async () => {
+  const events = Array.from({ length: 5000 }, (_, index) => ({
+    stream_cursor: index + 1,
+    type: 'unrelated.event',
+  }));
+  const eventBus = {
+    subscribe() { return () => {}; },
+    async publish() {},
+    replayAfter() {
+      return {
+        events,
+        bounds: { oldest_cursor: 1, latest_cursor: 5001 },
+        reset_required: false,
+      };
+    },
+  };
+  const manager = new HouseIssueManager({ eventBus, maxReplayPages: 1 });
+  const snapshot = await manager.start();
+  assert.equal(snapshot.history_complete, false);
+  assert.equal(snapshot.status, 'history_incomplete');
+  assert.match(snapshot.last_journal_error, /exceeded 1 pages/i);
+  await manager.stop();
+});
+
+test('HouseIssueManager marks a short replay page incomplete when its cursor has not reached the journal head', async () => {
+  const eventBus = {
+    subscribe() { return () => {}; },
+    async publish() {},
+    replayAfter() {
+      return {
+        events: [{ stream_cursor: 10, type: 'unrelated.event' }],
+        bounds: { oldest_cursor: 1, latest_cursor: 11 },
+        reset_required: false,
+      };
+    },
+  };
+  const manager = new HouseIssueManager({ eventBus });
+  const snapshot = await manager.start();
+  assert.equal(snapshot.history_complete, false);
+  assert.equal(snapshot.status, 'history_incomplete');
+  assert.match(snapshot.last_journal_error, /short replay page/i);
+  await manager.stop();
+});
