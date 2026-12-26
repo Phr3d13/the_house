@@ -1849,9 +1849,14 @@ export class HouseServer {
         const useOwnerSocialParticipant = isOwnerSession &&
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
         const useOwnerRoomParticipant = isOwnerSession && (
-          participantPath === 'rooms' && ['GET', 'POST'].includes(method) ||
-          /^rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
-          /^rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
+          // Keep owner-only GET /rooms and /rooms/{id}/members on the
+          // administrator principal for the existing read-only Admin directory.
+          // Participant room discovery and rosters use the explicit scoped
+          // /participant/rooms endpoints below.
+          participantPath === 'participant/rooms' && method === 'GET' ||
+          /^participant\/rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
+          participantPath === 'rooms' && method === 'POST' ||
           /^rooms\/[^/]+\/conversations$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
           /^rooms\/[^/]+\/conversations\/[^/]+$/.test(participantPath) && method === 'PATCH' ||
           /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(participantPath) && method === 'GET' ||
@@ -5992,6 +5997,34 @@ export class HouseServer {
             offset: parseInt(query.offset) || 0,
             ...(afterSequence !== null ? { after_sequence: afterSequence } : {}),
           }) };
+        }
+      }
+
+      // Explicit participant-scoped room discovery. The owner Admin
+      // directory retains GET /rooms and GET /rooms/{id}/members on the
+      // administrator principal; these routes never inherit that visibility.
+      if (path === 'participant/rooms' && method === 'GET') {
+        if (principal?.kind !== 'user') {
+          return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+        }
+        return { statusCode: 200, body: this.api.listRooms(query.type || null, principal) };
+      }
+      {
+        const match = path.match(/^participant\/rooms\/([^/]+)$/);
+        if (match && method === 'GET') {
+          if (principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+          }
+          const result = this.api.getRoom(match[1], principal);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+        const membersMatch = path.match(/^participant\/rooms\/([^/]+)\/members$/);
+        if (membersMatch && method === 'GET') {
+          if (principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+          }
+          const result = this.api.listRoomMembers(membersMatch[1], principal);
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 
