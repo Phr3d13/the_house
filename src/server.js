@@ -36,6 +36,7 @@ import { MaintenanceRunbooks } from './maintenance/runbooks.js';
 import { createWorkspaceTools } from './tool/workspace.js';
 import { DirectoryAccessManager } from './tool/directory-access.js';
 import { LibraryService } from './library/library-service.js';
+import { GitHubResidentDeveloper } from './development/github-developer.js';
 import { ResidentSpaces } from './spaces/resident-spaces.js';
 import { ScheduleRegistry } from './action/registry.js';
 import { ActionScheduler } from './action/scheduler.js';
@@ -338,6 +339,11 @@ export class HouseServer {
     });
     this.modelSpaceRegistry = new ModelSpaceRegistry({ storage: this.storage });
     this.residentSpaces = new ResidentSpaces({ dataDir: this.dataDir });
+    this.developerService = options.developerService || new GitHubResidentDeveloper({
+      token: options.developerGithubToken ?? process.env.HOUSE_DEVELOPER_GITHUB_TOKEN,
+      repositories: options.developerRepositories ?? process.env.HOUSE_DEVELOPER_REPOSITORIES,
+      fetchImpl: options.developerFetch || globalThis.fetch,
+    });
     this.eventBus = options.eventBus || new HouseEventBus({ storage: this.storage });
     this.eventStreams = new Set();
     this.uiAssetWatcher = null;
@@ -521,6 +527,7 @@ export class HouseServer {
       getTemporalContext: () => this.api.getHouseTemporalContext(),
       diagnostics: this.diagnostics,
       workspace: createWorkspaceTools({ rootDir: this.workspaceRoot }),
+      developer: this.developerService,
       providerRecoveryInspector: (residentId, sourceTurnId) => this.api.getResidentRuntimeRecovery(
         residentId, { source_turn_id: sourceTurnId },
       ),
