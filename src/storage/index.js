@@ -6268,6 +6268,8 @@ export class DatabaseStorage {
     const result = {
       id: row.id,
       role_id: row.role_id,
+      role_slug: row.role_slug || null,
+      role_name: row.role_name || null,
       title: row.title,
       category: row.category,
       problem_statement: row.problem_statement,
@@ -6353,6 +6355,43 @@ export class DatabaseStorage {
       ':role_id': roleId, ':status': status, ':limit': limit, ':offset': offset,
     });
     return rows.map(row => this.#mapRoleStewardImprovementProposal(row));
+  }
+
+  listHouseStewardImprovementProposals({
+    status = 'pending_owner_review', limit = 50, offset = 0,
+  } = {}) {
+    const allowedStatuses = new Set([
+      'pending_owner_review', 'accepted_for_planning', 'deferred', 'rejected',
+    ]);
+    if ((status !== 'all' && !allowedStatuses.has(status)) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+      throw new TypeError('House Steward improvement proposal query is invalid');
+    }
+    const rows = this.db.prepare(`
+      SELECT proposal.*, role.slug AS role_slug, role.name AS role_name
+      FROM house_role_steward_improvement_proposals proposal
+      JOIN house_roles role ON role.id = proposal.role_id
+      WHERE (:status = 'all' OR proposal.status = :status)
+      ORDER BY
+        CASE proposal.status WHEN 'pending_owner_review' THEN 0 ELSE 1 END,
+        proposal.created_at DESC, proposal.id DESC
+      LIMIT :limit OFFSET :offset
+    `).all({ ':status': status, ':limit': limit, ':offset': offset });
+    return rows.map(row => this.#mapRoleStewardImprovementProposal(row));
+  }
+
+  countHouseStewardImprovementProposals({ status = 'pending_owner_review' } = {}) {
+    const allowedStatuses = new Set([
+      'pending_owner_review', 'accepted_for_planning', 'deferred', 'rejected',
+    ]);
+    if (status !== 'all' && !allowedStatuses.has(status)) {
+      throw new TypeError('House Steward improvement proposal status is invalid');
+    }
+    return Number(this.db.prepare(`
+      SELECT COUNT(*) AS count FROM house_role_steward_improvement_proposals
+      WHERE (:status = 'all' OR status = :status)
+    `).get({ ':status': status }).count);
   }
 
   listPendingRoleStewardImprovementProposals({ limit = 100, offset = 0 } = {}) {
