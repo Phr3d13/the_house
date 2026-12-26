@@ -41,6 +41,8 @@ export function mountInviteOnlySpaces({
   let loading = false;
   let generation = 0;
   let actionInFlight = null;
+  let invitationFeedback = "";
+  let invitationFeedbackState = "";
 
   function isHumanParticipant() {
     return accessRole === "user" || (accessRole === "owner" && participantAvailable);
@@ -250,6 +252,8 @@ export function mountInviteOnlySpaces({
     const status = make("p", "house-room-invitations-status");
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
+    status.textContent = invitationFeedback;
+    if (invitationFeedbackState) status.dataset.state = invitationFeedbackState;
     const list = make("div", "house-room-invitation-list");
     if (loading && !invitations.length) {
       list.append(make("p", "house-room-empty", "Loading invitations…"));
@@ -292,7 +296,8 @@ export function mountInviteOnlySpaces({
   async function respond(invitation, decision, statusNode) {
     if (!invitation?.id || actionInFlight) return;
     actionInFlight = invitation.id;
-    if (statusNode) statusNode.textContent = decision === "accept" ? "Accepting invitation…" : "Declining invitation…";
+    invitationFeedback = decision === "accept" ? "Accepting invitation…" : "Declining invitation…";
+    invitationFeedbackState = "";
     renderInbox();
     try {
       await api("/room-invitations/" + encodeURIComponent(invitation.id) + "/" + decision, {
@@ -306,14 +311,15 @@ export function mountInviteOnlySpaces({
       } else if (route === "invitations" && visible) {
         renderInbox();
         const status = mainContent?.querySelector(".house-room-invitations-status");
-        if (status) status.textContent = decision === "accept" ? "Invitation accepted. The space is now in your rail." : "Invitation declined.";
+        invitationFeedback = decision === "accept" ? "Invitation accepted. The space is now in your rail." : "Invitation declined.";
+        invitationFeedbackState = "";
       }
     } catch (error) {
       if (route === "invitations" && visible) {
         renderInbox();
         const status = mainContent?.querySelector(".house-room-invitations-status");
-        if (status) status.textContent = error.message || "The invitation could not be updated.";
-        if (status) status.dataset.state = "error";
+        invitationFeedback = error.message || "The invitation could not be updated.";
+        invitationFeedbackState = "error";
       }
     } finally {
       actionInFlight = null;
