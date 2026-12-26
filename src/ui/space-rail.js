@@ -57,6 +57,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   const stateDescription = $("houseSpaceStateDescription");
   const peopleToggle = $("houseSpacePeopleToggle");
   const peoplePanel = $("houseSpacePeoplePanel");
+  const legacyApp = document.querySelector(".app");
   let accessRole = getAccessRole();
   let route = readSpaceRailRoute();
   let peopleOpen = false;
@@ -69,7 +70,13 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   function render() {
     const page = PAGES[route] || PAGES["common-room"];
     root.dataset.route = route;
-    root.hidden = !accessRole || route === "legacy";
+    const shellVisible = Boolean(accessRole) && route !== "legacy";
+    root.hidden = !shellVisible;
+    if (legacyApp) {
+      legacyApp.inert = shellVisible;
+      if (shellVisible) legacyApp.setAttribute("aria-hidden", "true");
+      else legacyApp.removeAttribute("aria-hidden");
+    }
     for (const button of buttons) {
       const selected = button.dataset.spaceRoute === route;
       button.classList.toggle("is-active", selected);

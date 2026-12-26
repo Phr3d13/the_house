@@ -9,6 +9,7 @@ import { HouseServer } from "./helpers/server.js";
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
 const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 async function startIsolatedSpaceRailServer(t) {
@@ -63,7 +64,10 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('aria-label="Invite-only spaces"'));
   assert.ok(html.includes('id="houseSpacePeoplePanel"'));
   assert.ok(html.includes('id="houseSpaceAdminButton"'));
-  assert.ok(client.includes("onOpenAdmin: () => houseAdminMenuButton?.click()"));
+  assert.ok(client.includes("onOpenAdmin: () => setSidebarMenuOpen(true)"));
+  assert.ok(client.includes("document.body.append(sidebarMenu)"));
+  assert.ok(client.includes("houseSpaceAdminButton?.setAttribute(\"aria-expanded\""));
+  assert.ok(mountSource.includes("legacyApp.inert = shellVisible"));
   assert.equal((client.match(/const houseAdminMenuButton =/g) || []).length, 1);
 });
 
