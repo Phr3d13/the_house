@@ -1840,15 +1840,45 @@ export class HouseServer {
           bodyRead = true;
         }
 
-        // Keep administrator operations on the owner principal. Only normal
-        // Social participant endpoints deliberately use the linked human
-        // persona; the owner oversight inspector and audit are excluded.
+        // Keep administrator operations on the owner principal. Social and
+        // room/conversation participation are deliberately routed through the
+        // linked human persona; owner oversight and resident-home operations
+        // remain administrative and are not inferred from participation.
         const participantPath = pathname.replace(/^\/api\/v1\//, '');
-        const useOwnerParticipant = req.housePrincipal?.kind === 'owner' &&
+        const isOwnerSession = req.housePrincipal?.kind === 'owner';
+        const useOwnerSocialParticipant = isOwnerSession &&
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
-        const routePrincipal = useOwnerParticipant
+        const useOwnerRoomParticipant = isOwnerSession && (
+          participantPath === 'rooms' && ['GET', 'POST'].includes(method) ||
+          /^rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          /^rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
+          /^rooms\/[^/]+\/conversations$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
+          /^rooms\/[^/]+\/conversations\/[^/]+$/.test(participantPath) && method === 'PATCH' ||
+          /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(participantPath) && method === 'GET' ||
+          /^rooms\/[^/]+\/conversations\/[^/]+\/(archive|restore)$/.test(participantPath) && method === 'POST' ||
+          /^rooms\/[^/]+\/primary-conversation$/.test(participantPath) && method === 'PUT' ||
+          /^rooms\/[^/]+\/invitations$/.test(participantPath) && method === 'POST' ||
+          /^rooms\/[^/]+\/membership$/.test(participantPath) && method === 'DELETE' ||
+          /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(participantPath) && method === 'DELETE' ||
+          /^rooms\/[^/]+\/members\/user\/[^/]+\/role$/.test(participantPath) && method === 'PATCH' ||
+          /^rooms\/[^/]+\/management$/.test(participantPath) && ['GET', 'PATCH'].includes(method) ||
+          /^rooms\/[^/]+\/membership-events$/.test(participantPath) && method === 'GET' ||
+          participantPath === 'room-invitations' && method === 'GET' ||
+          /^room-invitations\/[^/]+\/(accept|decline)$/.test(participantPath) && method === 'POST' ||
+          /^room-invitations\/[^/]+$/.test(participantPath) && method === 'DELETE' ||
+          /^conversations\/[^/]+\/(messages|state|participants)$/.test(participantPath) && ['GET', 'POST'].includes(method) ||
+          /^conversations\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(participantPath) && method === 'POST' ||
+          /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(participantPath) && method === 'POST' ||
+          /^conversations\/[^/]+\/invitations$/.test(participantPath) && method === 'POST' ||
+          participantPath === 'conversations/invitations' && method === 'GET'
+        );
+        const routePrincipal = useOwnerSocialParticipant
           ? req.houseParticipantPrincipal
-          : req.housePrincipal || null;
+          : useOwnerRoomParticipant
+            ? createUserPrincipal('house-owner')
+            : req.housePrincipal || null;
         const response = await this.#routeRequest(method, pathname, query, body, req.headers, routePrincipal);
 
         if (isModelSpaceEnrollmentRequest) {
