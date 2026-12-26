@@ -182,6 +182,80 @@ test("House Space is a dedicated read-only reader for intentionally shared conte
   assert.ok(railSource.includes("explicitly published for the household"));
 });
 
+test("New Work is a separate resident-scoped read-only destination", () => {
+  assert.ok(railSource.includes('"work": ["HOUSE WORK", "Work"'));
+  assert.ok(html.includes('data-space-route="work"'));
+  assert.ok(html.includes('id="houseSpaceWorkArea"'));
+  assert.ok(html.includes('id="houseSpaceWorkRoot"'));
+  assert.ok(html.includes('id="houseSpaceWorkContext"'));
+  assert.ok(html.includes('id="houseSpaceWorkResidentList"'));
+  assert.ok(client.includes('import { mountHouseWorkWorkspace } from "./work-workspace.js"'));
+  assert.ok(client.includes("houseWorkWorkspace = mountHouseWorkWorkspace({"));
+  assert.ok(client.includes("houseWorkWorkspace?.setRoute(route, visible, currentAccessRole)"));
+  assert.ok(workWorkspaceSource.includes('"/goals?limit=100&offset=0"'));
+  assert.ok(workWorkspaceSource.includes('"/tasks?limit=100&offset=0"'));
+  assert.ok(workWorkspaceSource.includes('"/projects"'));
+  assert.ok(workWorkspaceSource.includes("textContent"));
+  assert.ok(!workWorkspaceSource.includes("innerHTML"));
+  assert.ok(!workWorkspaceSource.includes("/work-runs"));
+  assert.ok(!workWorkspaceSource.includes("/work-recovery"));
+  assert.ok(!workWorkspaceSource.includes("/activity"));
+  assert.ok(!workWorkspaceSource.includes('method: "POST"'));
+  assert.ok(!workWorkspaceSource.includes('method: "PATCH"'));
+  assert.ok(css.includes(".house-space-work-area"));
+  assert.ok(css.includes(".house-work-resident-button"));
+  assert.ok(serverSource.includes("/src/ui/work-workspace.js"));
+  assert.ok(serverSource.includes("isHouseUserGrantedResident(principal.subjectId, residentId)"));
+});
+
+test("Agency work records are limited to residents explicitly granted to a human user", async t => {
+  const { server, baseUrl } = await startIsolatedSpaceRailServer(t);
+  const residentA = server.storage.createResident({
+    id: "new-work-resident-a", name: "Work A", system_prompt: "A", state: {},
+  });
+  const residentB = server.storage.createResident({
+    id: "new-work-resident-b", name: "Work B", system_prompt: "B", state: {},
+  });
+  const goal = server.storage.createGoal({ resident_id: residentA.id, title: "Plan the next milestone" });
+  const task = server.storage.createTask({
+    resident_id: residentA.id, goal_id: goal.id, title: "Prepare the first step",
+    next_action: "Gather the inputs",
+  });
+  server.storage.createProject({ owner_resident_id: residentA.id, title: "Resident A project" });
+  const user = createHouseUser(server, "new-work-user");
+  server.storage.grantHouseUserResidentAccess(user.user.id, residentA.id);
+
+  const ownerGoals = await apiRequest(baseUrl, "residents/" + residentB.id + "/goals", { key: TEST_OWNER_API_KEY });
+  assert.equal(ownerGoals.status, 200);
+  const grantedGoals = await apiRequest(baseUrl, "residents/" + residentA.id + "/goals?limit=100", { key: user.key });
+  assert.equal(grantedGoals.status, 200);
+  assert.equal(grantedGoals.body.data[0].title, goal.title);
+  const grantedTasks = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks?limit=100", { key: user.key });
+  assert.equal(grantedTasks.status, 200);
+  assert.equal(grantedTasks.body.data[0].id, task.id);
+  const grantedProjects = await apiRequest(baseUrl, "residents/" + residentA.id + "/projects", { key: user.key });
+  assert.equal(grantedProjects.status, 200);
+  assert.equal(grantedProjects.body.data[0].title, "Resident A project");
+
+  for (const collection of ["goals", "tasks", "projects", "activity"]) {
+    const denied = await apiRequest(baseUrl, "residents/" + residentB.id + "/" + collection, { key: user.key });
+    assert.equal(denied.status, 404, collection + " must hide ungranted resident records");
+  }
+  const deniedCreate = await apiRequest(baseUrl, "residents/" + residentB.id + "/goals", {
+    method: "POST", key: user.key, body: { title: "Unauthorized goal" },
+  });
+  assert.equal(deniedCreate.status, 404);
+  const deniedUpdate = await apiRequest(baseUrl, "residents/" + residentB.id + "/tasks/" + task.id, {
+    method: "PATCH", key: user.key, body: { status: "completed" },
+  });
+  assert.equal(deniedUpdate.status, 404);
+  assert.equal((await apiRequest(baseUrl, "residents/" + residentA.id + "/goals")).status, 401);
+
+  server.storage.revokeHouseUserResidentAccess(user.user.id, residentA.id);
+  const revoked = await apiRequest(baseUrl, "residents/" + residentA.id + "/tasks", { key: user.key });
+  assert.equal(revoked.status, 404, "the grant is rechecked for each request");
+});
+
 test("Connected Common Room and Direct Messages destinations do not advertise placeholder states", () => {
   assert.ok(railSource.includes('"HOUSE-WIDE ROOM"'));
   assert.ok(railSource.includes("Start conversations, see the public member roster"));
