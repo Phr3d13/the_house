@@ -1141,6 +1141,11 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   );
   storage.getDatabase().exec(roomDetailsJournalMigration.down);
   storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.69.0');
+  const roomRoleEventMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.68.0'
+  );
+  storage.getDatabase().exec(roomRoleEventMigration.down);
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.68.0');
   const libraryReadingStateMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.67.0'
   );
