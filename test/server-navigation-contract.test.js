@@ -363,7 +363,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes('api("/residents?page=1&perPage=200")'));
     assert.ok(ownerAdminPages.includes('"/capabilities/house_library_reader"'));
     assert.ok(ownerAdminPages.includes("independent of role appointments"));
-    assert.ok(ownerAdminPages.includes("Revoking access does not erase private reading progress"));
+    assert.ok(ownerAdminPages.includes("Revoking it does not erase private reading progress"));
 });
 
 test("Library catalogue and MOBI conversion calls use absolute API paths", () => {
