@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseStorage } from '../src/storage/index.js';
+import { ResidentDelegationService } from '../src/collaboration/resident-delegation-service.js';
+import { SCHEMA_VERSION, DATABASE_MIGRATIONS } from '../src/storage/schema.js';
+
+async function fixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'house-resident-delegation-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => {
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const createResident = name => storage.createResident({
+    id: name.toLowerCase().replaceAll(' ', '-'),
+    name,
+    system_prompt: 'Private resident prompt.',
+    state: {},
+  });
+  const requester = createResident('Delegation Requester');
+  const recipient = createResident('Delegation Specialist');
+  const unrelated = createResident('Unrelated Resident');
+  for (const resident of [requester, recipient, unrelated]) {
+    storage.setResidentCapabilityEnabled(resident.id, 'house_resident_collaboration', true);
+  }
+  const conversation = storage.createConversation({
+    resident_id: requester.id,
+    kind: 'autonomy',
+    summary: 'Private requester autonomy context',
+  });
+  const service = new ResidentDelegationService(storage);
+  const provenance = {
+    agency_cycle: true,
+    conversation_id: conversation.id,
+    turn_id: 'requester-turn-1',
+    call_id: 'requester-call-1',
+  };
+  return { storage, service, requester, recipient, unrelated, conversation, provenance };
+}
+
+test('schema 1.70 creates durable delegation records and immutable history', async t => {
+  const { storage } = await fixture(t);
+  assert.equal(SCHEMA_VERSION, '1.70.0');
+  const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.70.0');
+  assert.ok(migration);
+  assert.equal(migration.transactional, true);
+  for (const table of ['house_resident_delegations', 'house_resident_delegation_events']) {
+    assert.ok(storage.db.prepare('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = ?').get(table));
+  }
+  const triggers = storage.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()
+    .map(row => row.name);
+  assert.ok(triggers.includes('house_resident_delegation_events_no_update'));
+  assert.ok(triggers.includes('house_resident_delegation_events_no_delete'));
+});
+
+test('delegations keep requester and recipient scope, provenance, and lifecycle history', async t => {
+  const { storage, service, requester, recipient, unrelated, provenance } = await fixture(t);
+  const request = service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review a focused implementation proposal.',
+    expected_deliverable: 'A recommendation with risks and test suggestions.',
+    request_context: 'Review only the stated proposal; do not access unrelated private records.',
+  }, provenance);
+
+  assert.equal(request.status, 'requested');
+  assert.equal(request.requester_resident_id, requester.id);
+  assert.equal(request.recipient_resident_id, recipient.id);
+  assert.equal(request.events.length, 1);
+  assert.equal(request.events[0].event_type, 'requested');
+  assert.equal(service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review a focused implementation proposal.',
+    expected_deliverable: 'A recommendation with risks and test suggestions.',
+    request_context: 'Review only the stated proposal; do not access unrelated private records.',
+  }, provenance).duplicate, true);
+
+  assert.equal(service.inspect(recipient.id, request.id).objective, request.objective);
+  assert.throws(() => service.inspect(unrelated.id, request.id), /not found/i);
+  assert.throws(() => service.inspect(requester.id, 'missing-delegation'), /not found/i);
+  assert.deepEqual(service.list(requester.id, { direction: 'outgoing' }).map(item => item.id), [request.id]);
+  assert.deepEqual(service.list(recipient.id, { direction: 'incoming' }).map(item => item.id), [request.id]);
+
+  const clarification = service.respond(recipient.id, request.id, 'needs_clarification', 'Which proposal revision should I assess?');
+  assert.equal(clarification.status, 'needs_clarification');
+  const clarified = service.clarify(requester.id, request.id, 'Assess revision 4 only.');
+  assert.equal(clarified.status, 'accepted');
+  const progress = service.updateProgress(recipient.id, request.id, 'I reviewed revision 4 and identified two compatibility risks.');
+  assert.equal(progress.status, 'in_progress');
+  const returned = service.returnResult(recipient.id, request.id, {
+    outcome: 'completed',
+    result: 'The proposal is viable after addressing the compatibility risks described in the review.',
+    references: ['review-note:revision-4'],
+  });
+  assert.equal(returned.status, 'returned');
+  assert.equal(returned.outcome, 'completed');
+  assert.equal(returned.result_references[0], 'review-note:revision-4');
+  assert.equal(returned.events.at(-1).event_type, 'result_returned');
+
+  assert.throws(() => storage.db.prepare(
+    "UPDATE house_resident_delegation_events SET event_type = 'changed' WHERE delegation_id = ?",
+  ).run(request.id), /immutable/i);
+  assert.throws(() => storage.db.prepare(
+    'DELETE FROM house_resident_delegation_events WHERE delegation_id = ?',
+  ).run(request.id), /immutable/i);
+});
+
+test('delegation creation rejects missing grants, self-delegation, and non-private work provenance', async t => {
+  const { storage, service, requester, recipient, provenance } = await fixture(t);
+  storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', false);
+  assert.throws(() => service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review the change.',
+    expected_deliverable: 'A short review.',
+  }, provenance), /owner-granted/i);
+
+  storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', true);
+  assert.throws(() => service.createRequest(requester.id, {
+    recipient_resident_id: requester.id,
+    objective: 'Review the change.',
+    expected_deliverable: 'A short review.',
+  }, provenance), /cannot delegate work to itself/i);
+
+  const shared = storage.createConversation({
+    resident_id: requester.id,
+    room_id: 'room-not-used-here',
+    kind: 'chat',
+    summary: 'Not a private autonomy context',
+  });
+  assert.throws(() => service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review the change.',
+    expected_deliverable: 'A short review.',
+  }, { ...provenance, conversation_id: shared.id }), /private autonomy/i);
+  assert.throws(() => service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review the change.',
+    expected_deliverable: 'A short review.',
+  }, { ...provenance, agency_cycle: false }), /private autonomy/i);
+});
+
+test('only the requester can cancel and terminal delegation states cannot be reopened', async t => {
+  const { service, requester, recipient, provenance } = await fixture(t);
+  const request = service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Check the bounded design.',
+    expected_deliverable: 'A concise assessment.',
+  }, provenance);
+  assert.throws(() => service.cancel(recipient.id, request.id, 'No longer needed'), /only the requester/i);
+  const cancelled = service.cancel(requester.id, request.id, 'The design changed.');
+  assert.equal(cancelled.status, 'cancelled');
+  assert.throws(() => service.respond(recipient.id, request.id, 'accept'), /no longer awaiting/i);
+});
