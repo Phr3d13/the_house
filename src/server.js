@@ -1852,12 +1852,73 @@ export class HouseServer {
         // Keep administrator operations on the owner principal. Only normal
         // Social participant endpoints deliberately use the linked human
         // persona; the owner oversight inspector and audit are excluded.
+        // Keep administrator operations on the owner principal. Ordinary
+        // Social and room participation use the linked human persona; explicit
+        // owner oversight, Admin room metadata, and resident-home operations
+        // remain separate.
         const participantPath = pathname.replace(/^\/api\/v1\//, '');
-        const useOwnerParticipant = req.housePrincipal?.kind === 'owner' &&
+        const isOwnerSession = req.housePrincipal?.kind === 'owner';
+        const useOwnerSocialParticipant = isOwnerSession &&
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
-        const routePrincipal = useOwnerParticipant
+        const conversationPathMatch = participantPath.match(/^conversations\/([^/]+)(?:\/.*)?$/);
+        const ownerParticipantConversationId = conversationPathMatch?.[1] || null;
+        const roomConversationPathMatch = participantPath.match(/^rooms\/([^/]+)\/conversations$/);
+        const ownerManagedCommonRoomCreation = Boolean(
+          isOwnerSession && method === 'POST' && roomConversationPathMatch &&
+          this.storage.isCanonicalHouseRoom(roomConversationPathMatch[1])
+        );
+        const ownerParticipantRoomConversation = Boolean(
+          isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
+          this.storage.getConversation(ownerParticipantConversationId)?.room_id &&
+          this.storage.isHouseUserAuthorizedForConversation('house-owner', ownerParticipantConversationId)
+        );
+        const ownerParticipantPendingRoomInvitation = Boolean(
+          isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
+          this.storage.getConversation(ownerParticipantConversationId)?.room_id &&
+          this.storage.listPendingConversationInvitations('house-owner')
+            .some(invitation => invitation.conversation_id === ownerParticipantConversationId)
+        );
+        const useOwnerRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
+          // Admin GET /rooms, /rooms/:id, and /rooms/:id/members remain on the
+          // owner principal. The linked persona uses the explicit scoped
+          // /participant/rooms discovery endpoints.
+          participantPath === 'participant/rooms' && method === 'GET' ||
+          /^participant\/rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
+          (participantPath === 'rooms' && method === 'POST' &&
+            (!body?.owner_kind || body.owner_kind === 'user')) ||
+          /^rooms\/[^/]+\/conversations$/.test(participantPath) &&
+            (method === 'GET' || (method === 'POST' && !ownerManagedCommonRoomCreation)) ||
+          /^rooms\/[^/]+\/conversations\/[^/]+$/.test(participantPath) && method === 'PATCH' ||
+          /^rooms\/[^/]+\/conversations\/[^/]+\/events$/.test(participantPath) && method === 'GET' ||
+          /^rooms\/[^/]+\/conversations\/[^/]+\/(archive|restore)$/.test(participantPath) && method === 'POST' ||
+          /^rooms\/[^/]+\/primary-conversation$/.test(participantPath) && method === 'PUT' ||
+          /^rooms\/[^/]+\/invitations$/.test(participantPath) && method === 'POST' ||
+          /^rooms\/[^/]+\/membership$/.test(participantPath) && method === 'DELETE' ||
+          /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(participantPath) && method === 'DELETE' ||
+          /^rooms\/[^/]+\/members\/user\/[^/]+\/role$/.test(participantPath) && method === 'PATCH' ||
+          /^rooms\/[^/]+\/management$/.test(participantPath) && ['GET', 'PATCH'].includes(method) ||
+          /^rooms\/[^/]+\/membership-events$/.test(participantPath) && method === 'GET' ||
+          participantPath === 'room-invitations' && method === 'GET' ||
+          /^room-invitations\/[^/]+\/(accept|decline)$/.test(participantPath) && method === 'POST' ||
+          /^room-invitations\/[^/]+$/.test(participantPath) && method === 'DELETE' ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/(messages|state|participants)$/.test(participantPath) &&
+            ['GET', 'POST'].includes(method)) ||
+          (ownerParticipantRoomConversation && /^conversations\/[^/]+$/.test(participantPath) && method === 'GET') ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/.test(participantPath) && method === 'GET') ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(participantPath) && method === 'POST') ||
+          (ownerParticipantPendingRoomInvitation &&
+            /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(participantPath) && method === 'POST') ||
+          participantPath === 'conversations/invitations' && method === 'GET'
+        );
+        const routePrincipal = useOwnerSocialParticipant
           ? req.houseParticipantPrincipal
-          : req.housePrincipal || null;
+          : useOwnerRoomParticipant
+            ? createUserPrincipal('house-owner')
+            : req.housePrincipal || null;
         const response = await this.#routeRequest(method, pathname, query, body, req.headers, routePrincipal);
 
         if (isModelSpaceEnrollmentRequest) {
@@ -5593,6 +5654,11 @@ export class HouseServer {
           }
           const result = this.api.createUserConversation(principal.subjectId, {
             ...(body || {}),
+            // The owner-created Common Room route historically used
+            // participant_user_ids; the human participant API uses user_ids.
+            ...(Array.isArray(body?.participant_user_ids) && body?.user_ids === undefined
+              ? { user_ids: body.participant_user_ids }
+              : {}),
             room_id: match[1],
           });
           const statusCode = result.success ? 201 : result.code === 'ROOM_NOT_FOUND' ? 404 : 400;
@@ -5971,6 +6037,34 @@ export class HouseServer {
             offset: parseInt(query.offset) || 0,
             ...(afterSequence !== null ? { after_sequence: afterSequence } : {}),
           }) };
+        }
+      }
+
+      // Explicit participant-scoped room discovery. The owner Admin
+      // directory retains GET /rooms and GET /rooms/{id}/members on the
+      // administrator principal; these routes never inherit that visibility.
+      if (path === 'participant/rooms' && method === 'GET') {
+        if (principal?.kind !== 'user') {
+          return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+        }
+        return { statusCode: 200, body: this.api.listRooms(query.type || null, principal) };
+      }
+      {
+        const match = path.match(/^participant\/rooms\/([^/]+)$/);
+        if (match && method === 'GET') {
+          if (principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+          }
+          const result = this.api.getRoom(match[1], principal);
+          return { statusCode: result.success ? 200 : 404, body: result };
+        }
+        const membersMatch = path.match(/^participant\/rooms\/([^/]+)\/members$/);
+        if (membersMatch && method === 'GET') {
+          if (principal?.kind !== 'user') {
+            return { statusCode: 403, body: { success: false, code: 'PARTICIPANT_REQUIRED', error: 'A human participant identity is required' } };
+          }
+          const result = this.api.listRoomMembers(membersMatch[1], principal);
+          return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
 
