@@ -1224,7 +1224,7 @@ export class HouseServer {
               `house_user_session=; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=0`,
             ]
           });
-          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
+          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner', participant: { kind: 'human', available: Boolean(this.storage.getHouseUser('house-owner')?.is_owner_participant) } } }));
           return;
         }
 
@@ -1479,8 +1479,13 @@ export class HouseServer {
           // The same owner session has a separately derived human persona for
           // Social participation. Administrative authority remains on
           // housePrincipal and is never copied into this participant identity.
+          const linkedOwnerParticipant = principal.kind === 'owner'
+            ? this.storage.getHouseUser('house-owner')
+            : null;
           req.houseParticipantPrincipal = principal.kind === 'owner'
-            ? createOwnerParticipantPrincipal()
+            ? linkedOwnerParticipant?.is_owner_participant === true
+              ? createOwnerParticipantPrincipal()
+              : null
             : principal.kind === 'user' ? principal : null;
         }
 
