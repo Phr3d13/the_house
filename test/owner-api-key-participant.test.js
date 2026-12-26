@@ -484,3 +484,101 @@ test('owner API key participates in consent-based resident Social conversations 
     display_name: server.storage.getHouseUser('house-owner').display_name,
   });
 });
+
+test('owner API key delivers a resident Social message as the linked human without resident-home access', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: 'owner-participant-resident-delivery',
+    name: 'Owner Participant Delivery Resident',
+    system_prompt: 'Resident-only context marker must stay inside this resident turn.',
+    state: {},
+  });
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_social_messages', true);
+  const residentActor = { kind: 'resident', id: resident.id };
+  const preferencesUpdated = server.api.updateSocialMessagePreferences(
+    residentActor,
+    { message_request_policy: 'open' },
+  );
+  assert.equal(preferencesUpdated.success, true);
+
+  const requestResponse = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'resident',
+      other_actor_id: resident.id,
+      message: 'A request from the owner participant.',
+    }),
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = (await requestResponse.json()).data.request;
+  assert.equal(request.requester_id, 'house-owner');
+  assert.equal(request.recipient_id, resident.id);
+
+  const accepted = server.api.respondSocialMessageRequest(
+    residentActor, request.id, 'accept',
+  );
+  assert.equal(accepted.success, true);
+  const conversationId = accepted.data.conversation_id;
+
+  const runtimeRequests = [];
+  server.api.runtime = {
+    adapterId: 'owner-resident-social-test-runtime',
+    activeSessions: new Map([[resident.id, { agentId: 'owner-resident-social-test-agent' }]]),
+    requiresHouseContext: true,
+    async executeTurn(turnRequest) {
+      runtimeRequests.push(turnRequest);
+      return { content: 'I received your message.' };
+    },
+  };
+
+  const messageResponse = await fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        id: 'owner-resident-social-delivery-message',
+        content: 'Please consider this note from the House owner as a human participant.',
+      }),
+    },
+  );
+  assert.equal(messageResponse.status, 201);
+  const delivered = (await messageResponse.json()).data;
+  assert.equal(delivered.status, 'completed');
+  assert.equal(delivered.turn.resident_id, resident.id);
+  assert.equal(delivered.user_message.metadata.source, 'house_social_direct');
+  assert.deepEqual(delivered.user_message.metadata.sender, {
+    kind: 'user',
+    id: 'house-owner',
+    display_name: server.storage.getHouseUser('house-owner').display_name,
+  });
+
+  assert.equal(runtimeRequests.length, 1);
+  assert.equal(runtimeRequests[0].resident_id, resident.id);
+  assert.equal(runtimeRequests[0].house_context.current_speaker.kind, 'user');
+  assert.equal(runtimeRequests[0].house_context.current_speaker.id, 'house-owner');
+
+  const transcriptResponse = await fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(transcriptResponse.status, 200);
+  const transcript = (await transcriptResponse.json()).data;
+  const restoredMessage = transcript.find(item => item.id === 'owner-resident-social-delivery-message');
+  assert.ok(restoredMessage);
+  assert.equal(restoredMessage.delivery_status, 'completed');
+  assert.equal(restoredMessage.metadata.sender.id, 'house-owner');
+
+  const inboxResponse = await fetch(baseUrl + '/api/v1/social/inbox', {
+    headers: ownerHeaders,
+  });
+  assert.equal(inboxResponse.status, 200);
+  const inboxItem = (await inboxResponse.json()).data.find(
+    item => item.conversation_id === conversationId,
+  );
+  assert.equal(inboxItem.last_delivery_status, 'completed');
+
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false,
+    'accepted Social messaging does not grant the owner private resident-home access');
+});
