@@ -68,7 +68,7 @@ See [House Social System](HOUSE_SOCIAL_SYSTEM.md), [Resident Autonomy Implementa
 
 ## 3. Steward and Doctor operating roles
 
-**Status: operational backend and owner-facing UI foundations implemented; broader autonomous improvement remains.** House has durable roles/offices/appointments, Steward event-to-review-to-decision handling, canonical verification, one allowlisted cleanup runbook, scoped Doctor consultation/response, and durable owner summons/digest APIs. The built-in owner Admin includes Stewardship review and summons surfaces. The Steward does not have arbitrary repair authority; broader investigation, precedent learning, and permanent-improvement cycles remain the substantive unfinished work.
+**Status: bounded operational backend and owner review foundations implemented.** House has durable roles/offices/appointments, Steward event-to-review-to-decision handling, canonical verification, one allowlisted cleanup runbook, scoped Doctor consultation/response, immutable terminal-outcome retrospectives, same-subsystem precedent lookup, and owner-reviewed improvement proposals. The built-in owner Admin includes Stewardship review and summons surfaces; owner-only APIs now expose proposal dispositions. The Steward does not have arbitrary repair or implementation authority. Broader autonomous investigation coverage and client reflection remain.
 
 - Appoint a resident as the continuing House Steward, with a durable charter, role-owned office, agenda, and scoped capabilities.
 - Make the Steward responsible for operational follow-through from incident discovery through verified resolution.
