@@ -54,7 +54,7 @@ function createUser(server, loginName) {
 }
 
 test('schema 1.53 creates durable role, office, appointment, and audit records', () => {
-  assert.equal(SCHEMA_VERSION, '1.71.0');
+  assert.equal(SCHEMA_VERSION, '1.72.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.53.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -338,7 +338,7 @@ test('Steward Doctor consultations persist a bounded confidential packet and one
 
 
 test('Steward retrospectives require reviewed canonical verification and provide exact-taxonomy precedents to the Doctor', async t => {
-  const { server } = await startIsolatedServer(t);
+  const { server, baseUrl } = await startIsolatedServer(t);
   const steward = createResident(server, 'Retrospective Steward');
   const doctor = createResident(server, 'Retrospective Doctor');
   const stewardRole = server.storage.createRole({
@@ -444,6 +444,8 @@ test('Steward retrospectives require reviewed canonical verification and provide
     lesson: 'For storage pressure, retain the distinction between measured capacity recovery and proof that a particular cleanup caused it.',
     follow_up: 'Keep checking capacity trends before considering any broader permanent remediation.',
     supporting_event_ids: [opened.event_id, resolved.event_id],
+    improvement_needed: true,
+    improvement_theme: 'Improve detection of recurring storage pressure before capacity becomes critical.',
     turn_id: 'retrospective-record-turn',
     call_id: 'retrospective-record-call',
   };
@@ -466,6 +468,133 @@ test('Steward retrospectives require reviewed canonical verification and provide
   assert.equal(retrospective.outcome, 'verified');
   assert.equal(retrospective.verification_id, verification.id);
   assert.deepEqual(retrospective.supporting_event_ids, [opened.event_id, resolved.event_id]);
+  assert.equal(retrospective.improvement_needed, true);
+  assert.equal(retrospective.improvement_theme, retrospectiveInput.improvement_theme);
+
+  const proposalInput = {
+    retrospective_id: retrospective.id,
+    category: 'monitoring',
+    title: 'Track recurring storage pressure earlier',
+    problem: 'The current issue history does not provide a compact view of repeated storage pressure across separate incident episodes.',
+    proposed_change: 'Add a bounded recurrence summary derived only from canonical House issue events for the same host-health storage subsystem.',
+    expected_benefit: 'The Steward can distinguish a new isolated alert from repeated capacity pressure without searching raw logs.',
+    risk_notes: 'Do not retain filesystem listings, user content, or resident-private information.',
+    implementation_boundary: 'Do not change cleanup eligibility, retention policy, capability grants, safe holds, owner-action thresholds, or existing database-integrity checks.',
+    turn_id: 'steward-improvement-proposal-turn',
+    call_id: 'steward-improvement-proposal-call',
+  };
+  const proposal = server.storage.recordRoleStewardImprovementProposal(
+    stewardRole.id, steward.id, proposalInput,
+  );
+  assert.equal(proposal.duplicate, false);
+  assert.equal(proposal.review_status, 'proposed');
+  assert.equal(proposal.issue_source, 'host_health');
+  assert.equal(proposal.issue_subsystem, 'storage');
+  const stewardAutonomy = server.storage.createConversation({
+    resident_id: steward.id,
+    kind: 'autonomy',
+    summary: 'Private Steward improvement proposal turn.',
+  });
+  const invokedProposal = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'propose_improvement',
+      role_id: stewardRole.id,
+      ...proposalInput,
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    {
+      agency_cycle: true,
+      house_native_runtime: true,
+      conversation_id: stewardAutonomy.id,
+      turn_id: 'steward-improvement-executor-turn',
+      call_id: 'steward-improvement-executor-call',
+    },
+  );
+  assert.equal(invokedProposal.success, true, invokedProposal.error);
+  assert.equal(invokedProposal.data.id, proposal.id);
+  assert.equal(invokedProposal.data.duplicate, true);
+  assert.equal(
+    server.storage.recordRoleStewardImprovementProposal(stewardRole.id, steward.id, proposalInput).duplicate,
+    true,
+  );
+  assert.throws(
+    () => server.storage.recordRoleStewardImprovementProposal(stewardRole.id, steward.id, {
+      ...proposalInput,
+      turn_id: 'different-proposal-turn',
+      call_id: 'different-proposal-call',
+      proposed_change: 'A different proposal for the same immutable retrospective.',
+    }),
+    error => error.code === 'STEWARD_IMPROVEMENT_IDEMPOTENCY_CONFLICT',
+  );
+
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_improvement_proposals SET title = ? WHERE id = ?',
+    ).run('mutated proposal', proposal.id),
+    /immutable/,
+  );
+  const ownerDisposition = server.storage.recordHouseStewardImprovementReview(
+    proposal.id,
+    'house-owner',
+    'accepted_for_planning',
+    'Worth scoping in the next owner-directed reliability planning pass; implementation remains separately reviewed.',
+  );
+  assert.equal(ownerDisposition.review_status, 'accepted_for_planning');
+  assert.equal(ownerDisposition.latest_review.reviewed_by, 'house-owner');
+  assert.equal(server.storage.listHouseStewardImprovementProposals().total, 0,
+    'the default owner proposal list contains only proposals still awaiting disposition');
+  assert.equal(server.storage.listHouseStewardImprovementProposals({ status: 'all' }).total, 1);
+  assert.equal(
+    server.storage.recordHouseStewardImprovementReview(
+      proposal.id,
+      'house-owner',
+      'accepted_for_planning',
+      'Worth scoping in the next owner-directed reliability planning pass; implementation remains separately reviewed.',
+    ).review_duplicate,
+    true,
+  );
+  assert.equal(server.storage.listHouseStewardImprovementReviews(proposal.id).length, 1);
+  assert.throws(
+    () => server.storage.db.prepare(
+      'UPDATE house_role_steward_improvement_reviews SET note = ? WHERE proposal_id = ?',
+    ).run('mutated owner decision', proposal.id),
+    /append-only/,
+  );
+
+  const ownerListResponse = await fetch(baseUrl + '/api/v1/owner/stewardship/improvements?status=all', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(ownerListResponse.status, 200);
+  const ownerList = await ownerListResponse.json();
+  assert.equal(ownerList.data.total, 1);
+  assert.equal(ownerList.data.proposals[0].id, proposal.id);
+  assert.equal(ownerList.data.proposals[0].review_status, 'accepted_for_planning');
+
+  const ordinaryUser = server.storage.createHouseUser({
+    login_name: 'steward-proposal-reader',
+    display_name: 'Steward Proposal Reader',
+  });
+  const userKey = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: ordinaryUser.id,
+    key_hash: userKey.key_hash,
+    key_prefix: userKey.key_prefix,
+  });
+  const deniedResponse = await fetch(baseUrl + '/api/v1/owner/stewardship/improvements', {
+    headers: { 'X-API-Key': userKey.key },
+  });
+  assert.equal(deniedResponse.status, 403, 'ordinary House users cannot access the owner-only proposal queue');
+
+  const digestResponse = await fetch(baseUrl + '/api/v1/owner/stewardship/digest', {
+    headers: { 'X-API-Key': TEST_OWNER_API_KEY },
+  });
+  assert.equal(digestResponse.status, 200);
+  const digest = await digestResponse.json();
+  assert.equal(digest.data.stewardship.improvement_proposals.proposals[0].id, proposal.id);
+
   assert.deepEqual(
     server.storage.listRoleStewardRetrospectiveCandidates(stewardRole.id),
     [],
@@ -574,7 +703,7 @@ test('Steward retrospectives require reviewed canonical verification and provide
 });
 
 test('schema 1.63 adds immutable role-scoped Steward–Doctor consultation and response records', () => {
-  assert.equal(SCHEMA_VERSION, '1.71.0');
+  assert.equal(SCHEMA_VERSION, '1.72.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.63.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
