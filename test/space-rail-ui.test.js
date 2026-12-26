@@ -68,6 +68,7 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=room&house_room=room-123")), "room");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=work")), "work");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=create-space")), "create-space");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
@@ -123,6 +124,7 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpaceMainContent"'));
   assert.ok(html.includes('id="houseSpacePeopleList"'));
   assert.ok(html.includes('id="houseSpaceInviteRooms"'));
+  assert.ok(html.includes('id="houseSpaceCreateSpaceButton"'));
   assert.ok(html.includes('id="houseSpaceInvitationsButton"'));
   assert.ok(html.includes('data-space-route="invitations"'));
   assert.ok(mountSource.includes('requested === "room" && requestedRoomId'));
@@ -130,6 +132,9 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(inviteOnlySource.includes('await refresh();'));
   assert.ok(client.includes('mountInviteOnlySpaces({'));
   assert.ok(inviteOnlySource.includes('/room-invitations'));
+  assert.ok(inviteOnlySource.includes('api("/rooms", {'));
+  assert.ok(inviteOnlySource.includes('onNavigate("create-space")'));
+  assert.ok(inviteOnlySource.includes('route === "create-space"'));
   assert.ok(inviteOnlySource.includes('/rooms'));
   assert.ok(inviteOnlySource.includes('onNavigate("room", { roomId: invitation.room_id })'));
   assert.ok(client.includes('mountCommonRoomWorkspace({'));
@@ -138,6 +143,14 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(client.includes('inviteOnlySpaces?.setRoute(route, visible, roomId)'));
   assert.ok(commonRoomSource.includes('onLeaveRoom = () => {}'));
   assert.ok(commonRoomSource.includes("onRoomAccessLost()"));
+  assert.ok(commonRoomSource.includes('"/management"'));
+  assert.ok(commonRoomSource.includes('"/invitations"'));
+  assert.ok(commonRoomSource.includes('"/members/user/"'));
+  assert.ok(commonRoomSource.includes('member.role !== "admin"'));
+  assert.ok(commonRoomSource.includes("renderRoomManagement"));
+  assert.ok(serverSource.includes("getRoomManagement(match[1], principal)"));
+  assert.ok(css.includes(".house-room-management{"));
+  assert.ok(css.includes(".house-room-create-card"));
   assert.ok(client.includes('onRoomAccessLost: () => {'));
   assert.ok(commonRoomSource.includes('"/membership"'));
   assert.ok(commonRoomSource.includes('currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"'));
