@@ -6875,10 +6875,18 @@ export class DatabaseStorage {
         last_seen_at: boundedText(issue.last_seen_at, 80),
         last_updated_at: boundedText(issue.last_updated_at, 80),
       });
+      const precedentRecords = decisionRow.issue_source && decisionRow.issue_subsystem
+        ? (this.listRoleStewardDecisionPrecedents(stewardRoleId, {
+            source: decisionRow.issue_source,
+            subsystem: decisionRow.issue_subsystem,
+            excludeIssueId: decisionRow.issue_id,
+            limit: 3,
+          }) || [])
+        : [];
       const packet = {
         schema_version: 1,
         scope: 'house_operational_issue',
-        privacy_boundary: 'This packet contains only bounded House operational issue metadata and the linked Steward decision. It excludes resident conversations, messages, memories, prompts, personal files, attachments, Social content, raw logs, and stack traces.',
+        privacy_boundary: 'This packet contains bounded House operational issue metadata, the linked Steward decision, and at most three same-source-and-subsystem institutional precedents. It excludes resident conversations, messages, memories, prompts, personal files, attachments, Social content, raw logs, and stack traces.',
         question,
         issue: projectIssue(latestIssue.data.issue),
         decision: {
@@ -6892,6 +6900,22 @@ export class DatabaseStorage {
           event_type: event.event_type,
           occurred_at: boundedText(event.payload.timestamp, 80),
           issue: projectIssue(event.payload.data.issue),
+        })),
+        precedents: precedentRecords.map(precedent => ({
+          match_basis: precedent.match_basis,
+          issue_id: precedent.issue_id,
+          issue_title: boundedText(precedent.issue_title, 240),
+          issue_revision: precedent.issue_revision,
+          decision: precedent.decision,
+          rationale: boundedText(precedent.rationale, 1200),
+          planned_action: boundedText(precedent.planned_action, 700),
+          outcome: precedent.outcome,
+          verification_summary: boundedText(precedent.verification_summary, 700),
+          verification_event_id: precedent.verification_event_id,
+          retrospective_summary: boundedText(precedent.retrospective_summary, 700),
+          lesson: boundedText(precedent.lesson, 900),
+          follow_up: boundedText(precedent.follow_up, 500),
+          supporting_event_ids: precedent.supporting_event_ids.slice(0, 10),
         })),
       };
       const packetJson = JSON.stringify(packet);
@@ -7010,8 +7034,13 @@ export class DatabaseStorage {
         });
       }
       const packet = JSON.parse(consultationRow.case_packet_json);
-      const allowedEvidence = new Set((Array.isArray(packet.evidence) ? packet.evidence : [])
-        .map(event => event?.event_id).filter(id => typeof id === 'string'));
+      const allowedEvidence = new Set([
+        ...(Array.isArray(packet.evidence) ? packet.evidence : [])
+          .map(event => event?.event_id).filter(id => typeof id === 'string'),
+        ...(Array.isArray(packet.precedents) ? packet.precedents : [])
+          .map(precedent => precedent?.verification_event_id)
+          .filter(id => typeof id === 'string'),
+      ]);
       if (evidenceEventIds.some(id => !allowedEvidence.has(id))) {
         throw Object.assign(new Error('Doctor response may cite only evidence included in this exact consultation packet'), {
           code: 'DOCTOR_CONSULTATION_EVIDENCE_INVALID',
