@@ -5097,7 +5097,7 @@ export class HouseServer {
           const result = this.api.listOwnerStewardImprovementProposals(principal, query);
           return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 400, body: result };
         }
-        match = path.match(/^owner\\/stewardship\\/improvements\\/([^/]+)\\/review$/);
+        match = path.match(/^owner\/stewardship\/improvements\/([^/]+)\/review$/);
         if (match && method === 'POST') {
           const result = this.api.reviewOwnerStewardImprovementProposal(
             decodeURIComponent(match[1]), body || {}, principal,
