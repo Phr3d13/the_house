@@ -198,6 +198,33 @@ export class ResidentSpaces {
     }
   }
 
+
+  async #latestHistoricalItem(scope, residentId, id, repo, relativePath) {
+    try { await fs.access(path.join(repo, '.git')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+    const { stdout } = await this.#git(repo, [
+      'log', '-1', '--diff-filter=AM', '--format=%H', '--', relativePath,
+    ]);
+    const commit = stdout.trim();
+    if (!/^[a-f0-9]{40}$/i.test(commit)) return null;
+    const { stdout: raw } = await this.#git(repo, ['show', commit + ':' + relativePath]);
+    let item;
+    try { item = JSON.parse(raw); }
+    catch { throw new Error('The latest stored Space version is not valid JSON'); }
+    if (!item || item.id !== id || item.scope !== scope ||
+        !['document', 'scratch'].includes(item.kind) ||
+        !Number.isSafeInteger(item.revision) || item.revision < 1 ||
+        typeof item.created_by_resident_id !== 'string' ||
+        (scope === 'personal' &&
+          (item.resident_id !== residentId || item.created_by_resident_id !== residentId))) {
+      throw new Error('The latest stored Space version does not match its repository identity');
+    }
+    return { item, commit };
+  }
+
   async create({ scope = 'personal', residentId, kind = 'document', ...input }) {
     const normalized = validateItem(input);
     if (!['document', 'scratch'].includes(kind)) throw markNotExecuted(new Error('Item kind must be document or scratch'));
@@ -720,27 +747,43 @@ export class ResidentSpaces {
   }
 
   async history({ scope = 'personal', residentId, item_id, limit = 20 }) {
+    if (!['personal', 'house'].includes(scope)) throw new Error('Space must be personal or house');
     const id = validateId(item_id, 'item ID');
-    const current = await this.read({ scope, residentId, item_id: id });
-    if (!current) throw new Error('Space item not found');
-    if (!current.git_versioned) {
-      return { item_id: id, git_versioned: false, history: [], note: 'Disposable scratch notes are not stored in Git and have no version history.' };
-    }
-    const repo = this.#repoPath(scope, residentId);
+    const safeResidentId = validateId(residentId, 'resident ID');
+    const repo = this.#repoPath(scope, safeResidentId);
     const relativePath = this.#itemPath(id);
-    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 20;
-    const { stdout } = await this.#git(repo, [
-      'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%an%x09%s', '--', relativePath,
-    ]);
-    return {
-      item_id: id,
-      git_versioned: true,
-      history: stdout.trim() ? stdout.trim().split('\n').map(line => {
-        const [commit, committed_at, author, ...message] = line.split('\t');
-        return { commit, committed_at, author, message: message.join('\t') };
-      }) : [],
-    };
+    return this.#withRepoLock(repo, async () => {
+      const current = await this.read({ scope, residentId: safeResidentId, item_id: id });
+      if (current && !current.git_versioned) {
+        return {
+          item_id: id, git_versioned: false, deleted: false, history: [],
+          note: 'Disposable scratch notes are not stored in Git and have no version history.',
+        };
+      }
+      const latest = current
+        ? { item: current }
+        : await this.#latestHistoricalItem(scope, safeResidentId, id, repo, relativePath);
+      if (!latest) throw new Error('Space item not found');
+      if (scope === 'house' && latest.item.created_by_resident_id !== safeResidentId) {
+        throw new Error('House Space history is available only to the item creator');
+      }
+      const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 20;
+      const { stdout } = await this.#git(repo, [
+        'log', `-${safeLimit}`, '--format=%H%x09%aI%x09%an%x09%s', '--', relativePath,
+      ]);
+      return {
+        item_id: id,
+        git_versioned: true,
+        deleted: !current,
+        latest_revision: latest.item.revision,
+        history: stdout.trim() ? stdout.trim().split('\\n').map(line => {
+          const [commit, committed_at, author, ...message] = line.split('\\t');
+          return { commit, committed_at, author, message: message.join('\\t') };
+        }) : [],
+      };
+    });
   }
+
 
   async restoreVersion({ scope = 'personal', residentId, item_id, commit_sha }) {
     if (!['personal', 'house'].includes(scope)) {
@@ -757,10 +800,13 @@ export class ResidentSpaces {
 
     return this.#withRepoLock(repo, async () => {
       const current = await this.#readDurable(scope, safeResidentId, id);
-      if (!current) {
-        throw markNotExecuted(new Error('Only an existing durable Space item can be restored; the item is missing or disposable'));
+      const latest = current
+        ? { item: current.item }
+        : await this.#latestHistoricalItem(scope, safeResidentId, id, repo, relativePath);
+      if (!latest) {
+        throw markNotExecuted(new Error('Only a durable Space item with retained Git history can be restored; disposable scratch has no version history'));
       }
-      const item = current.item;
+      const item = latest.item;
       if (item.id !== id || item.scope !== scope ||
           (scope === 'personal' &&
             (item.resident_id !== safeResidentId || item.created_by_resident_id !== safeResidentId))) {
@@ -770,20 +816,25 @@ export class ResidentSpaces {
         throw markNotExecuted(new Error('Only the House Space item creator may restore its versions'));
       }
       if (!Number.isSafeInteger(item.revision) || item.revision < 1) {
-        throw markNotExecuted(new Error('Current Space item revision metadata is invalid'));
+        throw markNotExecuted(new Error('Stored Space item revision metadata is invalid'));
       }
 
       const { stdout: historyOutput } = await this.#git(repo, [
-        'log', '--format=%H', '--', relativePath,
+        'log', '-100', '--format=%H', '--', relativePath,
       ]);
-      const itemCommits = historyOutput.trim().split('\n').filter(Boolean);
+      const itemCommits = historyOutput.trim().split('\\n').filter(Boolean);
       if (!itemCommits.includes(requestedCommit)) {
-        throw markNotExecuted(new Error('The selected commit is not part of this item’s own version history'));
+        throw markNotExecuted(new Error('The selected commit is not part of this item’s recent version history'));
       }
 
-      const { stdout: historicalRaw } = await this.#git(repo, [
-        'show', requestedCommit + ':' + relativePath,
-      ]);
+      let historicalRaw;
+      try {
+        ({ stdout: historicalRaw } = await this.#git(repo, [
+          'show', requestedCommit + ':' + relativePath,
+        ]));
+      } catch {
+        throw markNotExecuted(new Error('The selected commit does not contain item content; choose a version before deletion'));
+      }
       let historical;
       try { historical = JSON.parse(historicalRaw); }
       catch { throw markNotExecuted(new Error('The selected historical Space version is not valid JSON')); }
@@ -809,7 +860,11 @@ export class ResidentSpaces {
         revision: item.revision + 1,
         updated_by_resident_id: safeResidentId,
       };
-      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(restored, null, 2), { mode: 0o600 });
+      await fs.mkdir(path.dirname(path.join(repo, relativePath)), { recursive: true, mode: 0o700 });
+      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(restored, null, 2), {
+        mode: 0o600,
+        flag: current ? 'w' : 'wx',
+      });
       const commit = await this.#commit(
         repo,
         relativePath,
@@ -821,9 +876,11 @@ export class ResidentSpaces {
         git_versioned: true,
         git_commit: commit,
         restored_from_commit: requestedCommit,
+        restored_after_delete: !current,
       };
     });
   }
+
 
   async publish({ residentId, item_id }) {
     let source;
