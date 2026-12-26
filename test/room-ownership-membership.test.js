@@ -437,6 +437,8 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
       title: 'House welcome',
       summary: 'Welcome to the Common Room',
       participant_user_ids: [alice.user.id],
+      // A forged body field must not choose the creator identity.
+      created_by_user_id: alice.user.id,
     }),
   });
   assert.equal(ownerCreate.status, 201);
