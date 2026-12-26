@@ -562,6 +562,14 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
+  // Rewind the linked owner identity marker first. Its down migration retains
+  // the reserved actor and guards; the migration can be replayed safely.
+  const ownerParticipantMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.73.0'
+  );
+  storage.db.exec(ownerParticipantMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.73.0');
+
   // Rewind resident discussion and follow schemas before earlier migration fixtures.
   // Rewind the newest membership journal format before replaying earlier migrations.
   const stewardImprovementMigration = DATABASE_MIGRATIONS.find(
@@ -1173,6 +1181,14 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
     status: 'interrupted',
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
+
+  // Rewind the linked owner identity marker first. Its down migration retains
+  // the reserved actor and guards; the migration can be replayed safely.
+  const ownerParticipantMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.73.0'
+  );
+  storage.db.exec(ownerParticipantMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.73.0');
 
   // Rewind the newest role-owned review checkpoint before replaying the
   // historical migration chain below.
