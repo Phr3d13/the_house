@@ -19,6 +19,7 @@ const WORK_ITEM_POLICY = Object.freeze({
   steward_doctor_response: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),
   steward_issue_review: Object.freeze({ priority: 88, classification: 'external_signal', wake: 'preserve_rest' }),
   steward_issue_decision: Object.freeze({ priority: 82, classification: 'evidence_review', wake: 'preserve_rest' }),
+  resident_delegation: Object.freeze({ priority: 72, classification: 'external_request', wake: 'preserve_rest' }),
   work_run: Object.freeze({ priority: 85, classification: 'owner_authorized_work', wake: 'interrupt_rest' }),
   tool_result: Object.freeze({ priority: 80, classification: 'evidence_only', wake: 'preserve_rest' }),
   memory_review: Object.freeze({ priority: 78, classification: 'evidence_review', wake: 'preserve_rest' }),

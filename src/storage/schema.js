@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.69.0';
+export const SCHEMA_VERSION = '1.70.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3153,6 +3153,95 @@ export const DATABASE_MIGRATIONS = [
     `,
     down: `
       -- Retain room-details events on downgrade rather than discard audit history.
+    `,
+  },
+
+  {
+    version: '1.70.0',
+    transactional: true,
+    up: `
+      -- Resident-to-resident delegation is a separate durable task contract,
+      -- not an implicit extension of room or Social conversation membership.
+      CREATE TABLE house_resident_delegations (
+        id TEXT PRIMARY KEY NOT NULL,
+        requester_resident_id TEXT NOT NULL,
+        recipient_resident_id TEXT NOT NULL,
+        objective TEXT NOT NULL CHECK(length(trim(objective)) BETWEEN 1 AND 4000),
+        expected_deliverable TEXT NOT NULL CHECK(length(trim(expected_deliverable)) BETWEEN 1 AND 1500),
+        request_context TEXT NOT NULL DEFAULT '' CHECK(length(request_context) <= 8000),
+        status TEXT NOT NULL CHECK(status IN (
+          'requested','accepted','needs_clarification','in_progress',
+          'declined','returned','cancelled'
+        )),
+        outcome TEXT CHECK(outcome IS NULL OR outcome IN ('completed','failed')),
+        progress_text TEXT CHECK(progress_text IS NULL OR length(progress_text) <= 2500),
+        clarification_text TEXT CHECK(clarification_text IS NULL OR length(clarification_text) <= 4000),
+        result_text TEXT CHECK(result_text IS NULL OR length(result_text) <= 8000),
+        result_references_json TEXT NOT NULL DEFAULT '[]' CHECK(
+          json_valid(result_references_json) AND json_type(result_references_json) = 'array'
+          AND length(result_references_json) <= 8000
+        ),
+        originating_conversation_id TEXT NOT NULL,
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+        accepted_at TEXT,
+        returned_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(requester_resident_id <> recipient_resident_id),
+        CHECK(
+          (status = 'returned' AND outcome IS NOT NULL AND returned_at IS NOT NULL)
+          OR (status <> 'returned' AND outcome IS NULL AND returned_at IS NULL)
+        ),
+        FOREIGN KEY (requester_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (recipient_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        FOREIGN KEY (originating_conversation_id) REFERENCES conversations(id) ON DELETE RESTRICT,
+        UNIQUE(requester_resident_id, originating_turn_id, originating_call_id)
+      );
+
+      CREATE INDEX idx_house_resident_delegations_requester_recent
+        ON house_resident_delegations(requester_resident_id, updated_at DESC, id DESC);
+      CREATE INDEX idx_house_resident_delegations_recipient_recent
+        ON house_resident_delegations(recipient_resident_id, updated_at DESC, id DESC);
+      CREATE INDEX idx_house_resident_delegations_status_recent
+        ON house_resident_delegations(status, updated_at DESC, id DESC);
+
+      CREATE TABLE house_resident_delegation_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        delegation_id TEXT NOT NULL,
+        actor_resident_id TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'requested','accepted','declined','clarification_requested',
+          'clarification_provided','progress_updated','result_returned','cancelled',
+          'work_item_queued','checkpoint_saved'
+        )),
+        details_json TEXT NOT NULL CHECK(
+          json_valid(details_json) AND json_type(details_json) = 'object'
+          AND length(details_json) <= 18000
+        ),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (delegation_id) REFERENCES house_resident_delegations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (actor_resident_id) REFERENCES residents(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_house_resident_delegation_events_recent
+        ON house_resident_delegation_events(delegation_id, created_at, id);
+      CREATE TRIGGER house_resident_delegation_events_no_update
+        BEFORE UPDATE ON house_resident_delegation_events
+        BEGIN SELECT RAISE(ABORT, 'Resident delegation history is immutable'); END;
+      CREATE TRIGGER house_resident_delegation_events_no_delete
+        BEFORE DELETE ON house_resident_delegation_events
+        BEGIN SELECT RAISE(ABORT, 'Resident delegation history is immutable'); END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_resident_delegation_events_no_delete;
+      DROP TRIGGER IF EXISTS house_resident_delegation_events_no_update;
+      DROP INDEX IF EXISTS idx_house_resident_delegation_events_recent;
+      DROP TABLE IF EXISTS house_resident_delegation_events;
+      DROP INDEX IF EXISTS idx_house_resident_delegations_status_recent;
+      DROP INDEX IF EXISTS idx_house_resident_delegations_recipient_recent;
+      DROP INDEX IF EXISTS idx_house_resident_delegations_requester_recent;
+      DROP TABLE IF EXISTS house_resident_delegations;
     `,
   },
 ];

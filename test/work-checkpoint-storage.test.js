@@ -564,6 +564,11 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
 
   // Rewind resident discussion and follow schemas before earlier migration fixtures.
   // Rewind the newest membership journal format before replaying earlier migrations.
+  const residentDelegationMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.70.0'
+  );
+  storage.db.exec(residentDelegationMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.70.0');
   const roomDetailsJournalMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.69.0'
   );
@@ -1162,6 +1167,11 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   // Rewind the newest role-owned review checkpoint before replaying the
   // historical migration chain below.
   // Rewind the newest membership journal format before replaying earlier migrations.
+  const residentDelegationMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.70.0'
+  );
+  storage.db.exec(residentDelegationMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.70.0');
   const roomDetailsJournalMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.69.0'
   );
