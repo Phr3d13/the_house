@@ -893,6 +893,11 @@ test('owner delegation overview is summary-only by default and full details requ
     key_prefix: credential.key_prefix,
     label: 'Delegation overview boundary test',
   });
+  const capabilityResponse = await fetch(
+    baseUrl + '/api/v1/residents/' + requester.id + '/capabilities',
+    { headers: { 'X-API-Key': credential.key } },
+  );
+  assert.equal(capabilityResponse.status, 403);
   const userResponse = await fetch(endpoint, {
     headers: { 'X-API-Key': credential.key },
   });
