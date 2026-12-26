@@ -98,6 +98,7 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(client.includes('onRoomAccessLost: () => {'));
   assert.ok(commonRoomSource.includes('"/membership"'));
   assert.ok(html.includes('id="houseSpaceLeaveRoomButton"'));
+  assert.ok(html.includes('id="houseSpaceLeaveRoomStatus"'));
   assert.ok(commonRoomSource.includes('/rooms?type=commons'));
   assert.ok(commonRoomSource.includes('/conversations/'));
   assert.ok(commonRoomSource.includes('houseRoomMessages'));

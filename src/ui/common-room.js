@@ -25,6 +25,7 @@ export function mountCommonRoomWorkspace({
   apiBaseUrl = window.location.origin + "/api/v1",
   getAccessRole = () => null,
   onLeaveRoom = () => {},
+  onRoomAccessLost = () => {},
 } = {}) {
   if (!root) return { setRoute() {}, refresh() {} };
 
