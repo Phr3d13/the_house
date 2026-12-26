@@ -236,7 +236,7 @@ test('branch diff inspection is restricted to the resident branch and returns bo
     if (endpoint === '') return response({ default_branch: 'main' });
     if (endpoint === '/git/ref/heads/' + branch) return response({ object: { sha: SHA.commit } });
     if (endpoint === '/compare/main...' + branch) return response({
-      ahead_by: 1, behind_by: 0,
+      ahead_by: 1, behind_by: 0, head_commit: { sha: SHA.commit },
       files: [{ filename: 'src/example.js', status: 'modified', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\\n-old\\n+new' }],
     });
     return response({}, 404);
@@ -278,4 +278,56 @@ test('pull request creation is idempotent and targets only the configured defaul
   assert.equal(create.body.head, branch);
   assert.equal(create.body.draft, true);
   assert.equal(create.body.maintainer_can_modify, true);
+});
+
+
+test('pull request inspection paginates checks and never marks a truncated result complete', async () => {
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  const developer = service(async (url) => {
+    const parsed = new URL(url);
+    const endpoint = parsed.pathname.replace('/repos/example/house', '');
+    if (endpoint === '/pulls/15') return response({
+      number: 15, title: 'Many checks', html_url: 'https://github.com/example/house/pull/15',
+      state: 'open', draft: false, mergeable: true,
+      head: { ref: branch, sha: SHA.commit, repo: { full_name: 'example/house' } },
+      base: { ref: 'main' },
+    });
+    if (endpoint === '/commits/' + SHA.commit + '/check-runs') {
+      const page = Number(parsed.searchParams.get('page') || 1);
+      if (page === 1) {
+        return response({ check_runs: Array.from({ length: 100 }, (_, index) => ({
+          name: 'Check ' + index, status: 'completed', conclusion: 'success',
+        })) });
+      }
+      return response({ check_runs: [{ name: 'Late check', status: 'in_progress', conclusion: null }] });
+    }
+    if (endpoint === '') return response({ default_branch: 'main' });
+    return response({}, 404);
+  });
+
+  const result = await developer.execute('jarvis_ii', {
+    action: 'inspect_pull_request', repository: 'example/house', number: 15,
+  });
+  assert.equal(result.checks.length, 101);
+  assert.equal(result.checks_truncated, false);
+  assert.equal(result.checks_complete, false);
+  assert.equal(result.checks.at(-1).name, 'Late check');
+});
+
+test('a timed-out GitHub write is reported as an unknown outcome, not as a confirmed failure', async () => {
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  const developer = service(async (url, options = {}) => {
+    const endpoint = repoUrl(url);
+    if (endpoint === '') return response({ default_branch: 'main' });
+    if (endpoint === '/git/ref/heads/main') return response({ object: { sha: SHA.base } });
+    if (endpoint === '/git/refs' && options.method === 'POST') throw new Error('simulated connection loss after dispatch');
+    return response({}, 404);
+  });
+
+  await assert.rejects(
+    developer.execute('jarvis_ii', {
+      action: 'create_branch', repository: 'example/house', title: 'Fix a contained issue',
+    }),
+    /write outcome is unknown.*Inspect the branch.*before retrying/i,
+  );
 });
