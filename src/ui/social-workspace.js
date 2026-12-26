@@ -49,12 +49,15 @@ const idempotencyId = () => globalThis.crypto?.randomUUID?.() ||
   ("social-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
 
 export class HouseSocialWorkspace {
-  constructor({ root, apiBaseUrl = "/api/v1", request, role = null, tabElement = null } = {}) {
+  constructor({ root, apiBaseUrl = "/api/v1", request, role = null, tabElement = null,
+    title = null, description = null } = {}) {
     if (!root || typeof request !== "function") throw new TypeError("Social workspace requires a root and authenticated request function");
     this.root = root;
     this.apiBaseUrl = apiBaseUrl.replace(/\/$/, "");
     this.request = request;
     this.tabElement = tabElement;
+    this.surfaceTitle = typeof title === "string" && title.trim() ? title.trim() : null;
+    this.surfaceDescription = typeof description === "string" && description.trim() ? description.trim() : null;
     this.role = null;
     this.roleGeneration = 0;
     this.viewGeneration = 0;
@@ -192,12 +195,19 @@ export class HouseSocialWorkspace {
     void this.open(this.section);
   }
 
-  hide() {
+  hide({ clearContent = false } = {}) {
     this.visible = false;
     this.pendingBackgroundRefresh = false;
     this.flushBackgroundRefresh = null;
     this.viewGeneration += 1;
     this.root.hidden = true;
+    if (clearContent) {
+      this.root.replaceChildren();
+      this.content = null;
+      this.status = null;
+      this.nav = null;
+      this.navButtons.clear();
+    }
   }
 
   async api(path, init = {}) {
@@ -223,10 +233,10 @@ export class HouseSocialWorkspace {
     const shell = el("div", "", "house-social-shell");
     const heading = el("div", "", "house-social-header");
     const title = el("div");
-    title.append(el("h2", this.role === "owner" ? "Social oversight" : "House Social"));
-    title.append(el("p", this.role === "owner"
+    title.append(el("h2", this.role === "owner" ? "Social oversight" : (this.surfaceTitle || "House Social")));
+    title.append(el("p", this.surfaceDescription || (this.role === "owner"
       ? "Read-only resident-to-resident transcripts. Every inspection is audited."
-      : "Your local contacts, consent requests, and direct conversations."));
+      : "Your local contacts, consent requests, and direct conversations.")));
     title.append(el("p",
       "House Doctor appointments are identified in Social. Direct Doctor-patient Social conversations are participant-only. The Doctor role grants no access to other residents' private messages or memories; House owner retains separate, audited read-only oversight. This is an in-House confidentiality policy, not legal doctor-patient privilege.",
       "house-social-note"));

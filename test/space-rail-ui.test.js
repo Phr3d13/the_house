@@ -8,11 +8,15 @@ import { HouseServer } from "./helpers/server.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
+const htmlSource = html;
 const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
 const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
+const railSource = mountSource;
 const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", import.meta.url), "utf8");
+const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
+const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 
 async function startIsolatedSpaceRailServer(t) {
   const directory = await mkdtemp(join(tmpdir(), "house-space-rail-"));
@@ -76,6 +80,16 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   }
   assert.ok(html.includes('aria-label="Invite-only spaces"'));
   assert.ok(html.includes('id="houseSpacePeoplePanel"'));
+  assert.ok(html.includes('id="houseSpaceDirectMessagesArea"'));
+  assert.ok(html.includes('id="houseSpaceDirectMessagesRoot"'));
+  assert.ok(html.includes('id="houseSpaceDirectMessagesButton"'));
+  assert.ok(html.includes('id="socialWorkspaceRoot"'));
+  assert.ok(client.includes('root: directMessagesRoot'));
+  assert.ok(client.includes('title: "Direct Messages"'));
+  assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
+  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
+  assert.ok(socialWorkspaceSource.includes('title = null, description = null'));
+  assert.ok(socialWorkspaceSource.includes('hide({ clearContent = false } = {})'));
   assert.ok(html.includes('id="houseSpaceConversationList"'));
   assert.ok(html.includes('id="houseSpaceMainContent"'));
   assert.ok(html.includes('id="houseSpacePeopleList"'));
@@ -116,6 +130,18 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(mountSource.includes("legacyApp.inert = shellVisible"));
   assert.ok(mountSource.includes('skipLink.href = shellVisible ? "#houseSpaceMain" : "#mainContent"'));
   assert.equal((client.match(/const houseAdminMenuButton =/g) || []).length, 1);
+});
+
+
+test("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
+  assert.ok(html.includes('id="houseSpaceDirectMessagesRoot"'));
+  assert.ok(html.includes('id="socialWorkspaceRoot"'));
+  assert.ok(client.includes("directMessagesWorkspace = new HouseSocialWorkspace"));
+  assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
+  assert.ok(client.includes('directMessagesWorkspace?.setRole(currentAccessRole)'));
+  assert.ok(railSource.includes('directMessagesButton.hidden = accessRole !== "user"'));
+  assert.ok(railSource.includes('navigate("common-room", { replace: true, focus: false })'));
+  assert.ok(css.includes('.house-space-shell.is-social-route .house-space-context{display:none}'));
 });
 
 test("the shell has responsive layouts and a separate People drawer", () => {
