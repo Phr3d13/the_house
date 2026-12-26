@@ -14,7 +14,9 @@ function messageTime(value) {
 }
 
 function responseError(result, fallback) {
-  return new Error(typeof result?.error === "string" && result.error.trim() ? result.error : fallback);
+  const error = new Error(typeof result?.error === "string" && result.error.trim() ? result.error : fallback);
+  error.code = result?.code || null;
+  return error;
 }
 
 export function mountCommonRoomWorkspace({
@@ -55,7 +57,9 @@ export function mountCommonRoomWorkspace({
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || result.success !== true) {
-      throw responseError(result, "House could not complete this request.");
+      const error = responseError(result, "House could not complete this request.");
+      error.status = response.status;
+      throw error;
     }
     return result.data;
   }
@@ -186,11 +190,14 @@ export function mountCommonRoomWorkspace({
 
   function renderLoading() {
     if (conversationList) conversationList.replaceChildren(el("p", "house-room-empty", "Loading conversations…"));
-    renderEmptyMain("Opening the Common Room…", "Loading authorized conversations and the public member roster.");
+    renderEmptyMain(
+      currentRoute === "room" ? "Opening invite-only space…" : "Opening the Common Room…",
+      currentRoute === "room" ? "Rechecking membership and loading this space." : "Loading authorized conversations and the public member roster.",
+    );
   }
 
   function renderError(error) {
-    const detail = error?.message || "The Common Room could not be loaded.";
+    const detail = error?.message || "The selected space could not be loaded.";
     if (conversationList) {
       conversationList.replaceChildren(el("p", "house-room-error", detail));
       const retry = el("button", "house-room-action-button", "Try again");
@@ -198,7 +205,7 @@ export function mountCommonRoomWorkspace({
       retry.addEventListener("click", () => void loadRoom());
       conversationList.append(retry);
     }
-    renderEmptyMain("The Common Room could not load.", detail, "Retry", () => void loadRoom());
+    renderEmptyMain(currentRoute === "room" ? "This invite-only space could not load." : "The Common Room could not load.", detail, "Retry", () => void loadRoom());
   }
 
   function renderCreateForm() {
@@ -395,6 +402,10 @@ export function mountCommonRoomWorkspace({
       renderMessages(state.messages || [], silent);
       setStatus("");
     } catch (error) {
+      if (generation === messageGeneration && error.status === 404) {
+        await refreshConversations(false);
+        return;
+      }
       if (generation === messageGeneration) setStatus(error.message || "Could not refresh messages.", true);
     }
   }
@@ -413,6 +424,21 @@ export function mountCommonRoomWorkspace({
         renderEmptyMain("Conversation access changed.", "This conversation is no longer available to your account.");
       }
     } catch (error) {
+      if (currentRoute === "room" && error.status === 404) {
+        messageGeneration += 1;
+        activeConversationId = null;
+        room = null;
+        currentUserId = null;
+        members = [];
+        conversations = [];
+        setSelectedConversationQuery(null);
+        renderConversationList();
+        peopleList?.replaceChildren();
+        if (leaveRoomButton) leaveRoomButton.hidden = true;
+        renderEmptyMain("Space access changed.", "House no longer lists this room for your account.");
+        onRoomAccessLost();
+        return;
+      }
       if (!silent) setStatus(error.message || "Conversation list could not refresh.", true);
     }
   }
@@ -491,6 +517,10 @@ export function mountCommonRoomWorkspace({
         || conversations[0];
       await selectConversation(selected.id, { updateQuery: !requested || requested !== selected.id });
     } catch (error) {
+      if (generation === loadGeneration && currentRoute === "room" && error.status === 404) {
+        onRoomAccessLost();
+        return;
+      }
       if (generation === loadGeneration) renderError(error);
     }
   }

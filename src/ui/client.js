@@ -203,7 +203,14 @@ const commonRoomWorkspace = mountCommonRoomWorkspace({
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
-    onLeaveRoom: () => spaceRail?.navigate("common-room"),
+    onLeaveRoom: () => {
+        void inviteOnlySpaces?.refresh();
+        spaceRail?.navigate("common-room");
+    },
+    onRoomAccessLost: () => {
+        void inviteOnlySpaces?.refresh();
+        spaceRail?.navigate("common-room", { replace: true });
+    },
 });
 spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),

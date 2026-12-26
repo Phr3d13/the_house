@@ -134,3 +134,9 @@
  .house-space-room-rail-button{flex:0 0 64px;width:64px;min-height:54px;height:54px;font-size:.52rem}
  .house-space-invitations-button{border:0}
 }
+
+.house-space-leave-toggle{min-height:35px;padding:6px 10px;border:1px solid var(--house-border,#465263);border-radius:8px;background:transparent;color:var(--house-muted,#aab5c4);cursor:pointer;font-size:.7rem;font-weight:650}
+.house-space-leave-toggle:hover{border-color:var(--house-danger,#c77);color:var(--house-text,#f0f3f7)}
+.house-space-leave-toggle[hidden],.house-space-leave-status[hidden]{display:none!important}
+.house-space-leave-status{color:var(--house-muted,#98a5b5);font-size:.63rem}
+.house-space-leave-status[data-state="error"]{color:var(--house-danger,#e28a8a)}
