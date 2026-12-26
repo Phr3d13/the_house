@@ -195,6 +195,20 @@ export class ResidentDelegationService {
         return { ...this.#detail(prior), duplicate: true };
       }
 
+      const activeForRequester = this.storage.db.prepare(`
+        SELECT COUNT(*) AS count FROM house_resident_delegations
+        WHERE requester_resident_id = :id
+          AND status IN ('requested','accepted','needs_clarification','in_progress')
+      `).get({ ':id': requesterId }).count;
+      const activeForRecipient = this.storage.db.prepare(`
+        SELECT COUNT(*) AS count FROM house_resident_delegations
+        WHERE recipient_resident_id = :id
+          AND status IN ('requested','accepted','needs_clarification','in_progress')
+      `).get({ ':id': recipientId }).count;
+      if (activeForRequester >= 20 || activeForRecipient >= 20) {
+        throw new Error('A resident may have at most 20 active delegation requests at a time');
+      }
+
       const id = this.createId();
       const now = this.#timestamp();
       this.storage.db.prepare(`
@@ -272,7 +286,7 @@ export class ResidentDelegationService {
       }
       if (row.requester_resident_id === residentId) {
         return phase === 'update' &&
-          ['needs_clarification', 'declined', 'returned', 'cancelled'].includes(row.status);
+          ['in_progress', 'needs_clarification', 'declined', 'returned', 'cancelled'].includes(row.status);
       }
       return false;
     } catch {
