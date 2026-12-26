@@ -243,6 +243,28 @@ export class ResidentDelegationService {
     });
   }
 
+  listDispatchCandidates({ limit = 500 } = {}) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
+      throw new TypeError('Delegation reconciliation limit is invalid');
+    }
+    const rows = this.storage.db.prepare(`
+      SELECT * FROM house_resident_delegations
+      WHERE status IN ('requested','accepted','needs_clarification','in_progress','declined','returned')
+      ORDER BY updated_at ASC, id ASC
+      LIMIT :limit
+    `).all({ ':limit': limit });
+    return rows.map(row => {
+      const delegation = this.#map(row);
+      if (row.status === 'requested') {
+        return { ...delegation, target_resident_id: row.recipient_resident_id, phase: 'request' };
+      }
+      if (row.status === 'accepted' || row.status === 'in_progress') {
+        return { ...delegation, target_resident_id: row.recipient_resident_id, phase: 'continue' };
+      }
+      return { ...delegation, target_resident_id: row.requester_resident_id, phase: 'update' };
+    });
+  }
+
   list(residentId, { direction = 'all', status = 'all', limit = 50, offset = 0 } = {}) {
     this.#resident(residentId);
     if (!['incoming', 'outgoing', 'all'].includes(direction)) throw new TypeError('Delegation direction is invalid');
