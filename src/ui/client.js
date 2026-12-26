@@ -196,7 +196,7 @@ if (sidebarMenu && document.querySelector(".app")?.contains(sidebarMenu)) {
 const spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),
     getAccessRole: () => currentAccessRole,
-    onOpenAdmin: () => setSidebarMenuOpen(true),
+    onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden), { restoreFocus: !sidebarMenu?.hidden }),
 });
 
 // User / Client / Resident navigation is shared product navigation. The
@@ -359,7 +359,8 @@ sidebarMenu?.addEventListener("click", event => {
 
 document.addEventListener("pointerdown", event => {
     if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
-        houseAdminRail?.contains(event.target) || editModal?.contains(event.target)) return;
+        houseAdminRail?.contains(event.target) || houseSpaceAdminButton?.contains(event.target) ||
+        editModal?.contains(event.target)) return;
     closeSidebarMenu();
 });
 
