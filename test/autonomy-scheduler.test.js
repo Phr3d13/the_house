@@ -4894,3 +4894,80 @@ test('House issue transitions queue one coalesced, role-bound Steward review ite
   );
   await scheduler.stop();
 });
+
+
+test('a successful Steward incident-review turn stays pending until the canonical role checkpoint advances', async () => {
+  const clock = fakeClock('2026-12-25T12:30:00.000Z');
+  const resident = { id: 'steward-review-proof', status: 'active' };
+  const role = {
+    id: 'role-steward-review-proof',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-25T12:29:00.000Z',
+  };
+  let checkpoint = {
+    role_id: role.id,
+    reviewed_through_cursor: 0,
+    reviewed_through_event_id: null,
+    revision: 0,
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => structuredClone(checkpoint),
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  await stack.enqueue(resident.id, {
+    id: 'steward-review-exact-event',
+    type: 'steward_issue_review',
+    source_id: 'steward-issue-review:' + role.id,
+    payload: {
+      role_id: role.id,
+      through_cursor: 12,
+      through_event_id: 'house-issue:health:storage:1',
+      issue_refs: [{
+        issue_id: 'health:storage',
+        issue_revision: 1,
+        event_id: 'house-issue:health:storage:1',
+        event_cursor: 12,
+      }],
+    },
+  });
+  let calls = 0;
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      async runAgencyCycle() {
+        calls += 1;
+        // A completed model response is deliberately not accompanied by
+        // house_steward action=complete_review or a durable checkpoint update.
+        return { success: true, data: { status: 'completed', content: 'I reviewed the incident.' } };
+      },
+    },
+    workStack: stack,
+    now: clock.now,
+    setIntervalFn: () => null,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(calls, 1);
+  const item = stack.list(resident.id).items.find(entry => entry.id === 'steward-review-exact-event');
+  assert.equal(item.status, 'pending');
+  assert.match(item.last_error || item.error || item.result?.error || item.payload?.last_error || '', /canonical review checkpoint/i);
+  assert.equal(checkpoint.reviewed_through_cursor, 0);
+});

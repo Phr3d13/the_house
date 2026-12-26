@@ -5,7 +5,7 @@
  * it advances durable resident-owned work while preserving one inference at a
  * time. Inference slices are bounded; a resident's waking period is not.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ResidentWorkStack, isResidentPaused } from './resident-work-stack.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import {
@@ -42,7 +42,7 @@ function stewardIssueTrigger(event) {
   return null;
 }
 
-function stewardIssueReviewVerified(storage, item) {
+function hasStewardIssueReviewCheckpoint(storage, item) {
   const roleId = item?.payload?.role_id;
   const cursor = item?.payload?.through_cursor;
   const eventId = item?.payload?.through_event_id;
@@ -1302,11 +1302,11 @@ export class AutonomyScheduler {
         typeof eventId !== 'string' || !eventId || !category) return null;
     const firstSeen = typeof issue.first_seen_at === 'string' && issue.first_seen_at
       ? issue.first_seen_at : String(cursor);
-    const identity = [role.id, issue.issue_id, firstSeen, category].join('\0');
-    const suffix = randomUUID().replace(/-/g, '').slice(0, 16);
-    // Event IDs make retries idempotent; the issue/episode/category tuple is
-    // retained in the payload so repeated health observations coalesce.
-    const workItemId = 'steward-issue-review:' + randomUUID();
+    const identity = [role.id, issue.issue_id, firstSeen, category, eventId].join('\0');
+    const digest = createHash('sha256').update(identity).digest('hex').slice(0, 32);
+    // The canonical event identity makes duplicate delivery idempotent, while
+    // the stable role source lets distinct current incidents coalesce together.
+    const workItemId = 'steward-issue-review:' + digest;
     const enqueued = await this.workStack.enqueue(residentId, {
       id: workItemId,
       type: 'steward_issue_review',
@@ -2471,15 +2471,18 @@ export class AutonomyScheduler {
         const latestLifecycleItem = this.workStack.list(resident.id).items.find(
           item => item.id === workItem.id,
         ) || workItem;
-        const stewardIssueReviewVerified = workItem.type === 'steward_issue_review' &&
-          stewardIssueReviewVerified(this.storage, latestLifecycleItem);
+        const stewardIssueReviewComplete = workItem.type === 'steward_issue_review' &&
+          hasStewardIssueReviewCheckpoint(this.storage, latestLifecycleItem);
         const stewardIssueDecisionIsRecorded = workItem.type === 'steward_issue_decision' &&
           stewardIssueDecisionVerified(this.storage, latestLifecycleItem);
+        const stewardIssueReviewNeedsReview =
+          workItem.type === 'steward_issue_review' && !stewardIssueReviewComplete;
+        const stewardIssueDecisionNeedsReview =
+          workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded;
         const stewardWorkItemNeedsReview =
-          (workItem.type === 'steward_issue_review' && !stewardIssueReviewVerified) ||
-          (workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded);
+          stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview;
         const verifiedWorkItem = doctorPageReportVerified || doctorActionOutcome ||
-          stewardIssueReviewVerified || stewardIssueDecisionIsRecorded;
+          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded;
         const workItemNeedsReview = doctorWorkItemNeedsReview || stewardWorkItemNeedsReview;
         if (verifiedWorkItem) {
           // Durable, provenance-checked House records are the completion proof
