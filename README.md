@@ -451,7 +451,7 @@ The Steward reviews canonical House incidents through durable event/checkpoint w
 
 The backend also includes resident-chosen rest and bounded autonomy, Personal Space and House Space with Git history, paired SQLite/Space backups and migration safety, role offices, room-conversation invitations/follows/contributions, the owner Library catalog, Librarian curation, and authenticated resident Reading Room APIs.
 
-**Verification:** The merged Steward handoff change passed the full House test suite and vendored Ollama tool-parser tests in GitHub Actions on December 26, 2026. Follow-up recovery work is tracked independently; use the latest PR head for its CI result. Backup restoration still requires a separate drill against an isolated data directory, never the live House database.
+**Verification:** The merged Steward handoff change passed the full House test suite and vendored Ollama tool-parser tests in GitHub Actions on December 26, 2026. The deleted Personal Space and House Space recovery slice also passed the full House test suite and vendored Ollama tool-parser tests and was merged on December 26, 2026. Backup restoration still requires a separate drill against an isolated data directory, never the live House database.
 
 **Remaining backend setup:** The resident developer service requires a private `HOUSE_DEVELOPER_GITHUB_TOKEN`, an explicit `HOUSE_DEVELOPER_REPOSITORIES` allowlist, and an explicit `house_developer` capability grant to the intended resident. Broader Steward repair/improvement operations must be added only as separately reviewed, allowlisted runbooks.
 
