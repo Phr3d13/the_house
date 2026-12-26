@@ -649,6 +649,10 @@ export class AutonomyScheduler {
         )?.[0];
         return Boolean(verification && latest?.id === verification.id &&
           verification.role_id === item.payload.role_id &&
+          verification.event_scope === 'runtime' &&
+          ['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(verification.event_type) &&
+          typeof verification.issue_source === 'string' && verification.issue_source &&
+          typeof verification.issue_subsystem === 'string' && verification.issue_subsystem &&
           ['verified', 'failed', 'inconclusive'].includes(verification.status) &&
           !this.storage.getRoleStewardRetrospective?.(
             item.payload.role_id, item.payload.decision_id, item.payload.verification_id,
@@ -1480,7 +1484,13 @@ export class AutonomyScheduler {
       const verification = this.storage.listRoleStewardDecisionVerifications(
         decision.id, { limit: 1 },
       )?.[0] || null;
-      if (!verification || !['verified', 'failed', 'inconclusive'].includes(verification.status)) continue;
+      const verificationContext = verification &&
+        this.storage.getRoleStewardDecisionVerification?.(decision.id, verification.id);
+      if (!verification || !verificationContext ||
+          verificationContext.event_scope !== 'runtime' ||
+          !['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(verificationContext.event_type) ||
+          !verificationContext.issue_source || !verificationContext.issue_subsystem ||
+          !['verified', 'failed', 'inconclusive'].includes(verification.status)) continue;
       const retrospective = this.storage.getRoleStewardRetrospective?.(
         roleId, decision.id, verification.id,
       );
@@ -2404,6 +2414,9 @@ export class AutonomyScheduler {
           workItem.payload?.decision_id, { limit: 1 },
         )?.[0];
         if (!verification || verification.role_id !== workItem.payload?.role_id ||
+            verification.event_scope !== 'runtime' ||
+            !['house.issue.opened', 'house.issue.updated', 'house.issue.resolved'].includes(verification.event_type) ||
+            !verification.issue_source || !verification.issue_subsystem ||
             latest?.id !== verification.id ||
             !['verified', 'failed', 'inconclusive'].includes(verification.status) ||
             this.storage.getRoleStewardRetrospective?.(
