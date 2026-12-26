@@ -296,7 +296,44 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 .palace-detail { background: var(--house-surface, #191919); border-color: var(--house-border, #393939); border-radius: var(--house-radius-md); }
 .palace-detail-content { color: var(--house-text, #e5e5e5); }
 .palace-empty { color: var(--house-muted, #999); border-color: var(--house-border, #514a3e); }
+.resident-work-history-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
+  align-items: start; min-width: 0; margin-top: 7px;
+}
+.resident-work-history-grid > * { min-width: 0; }
 .resident-work-recovery-toggle, .inference-usage-toggle { min-height: 31px; border-radius: 999px; }
+.resident-collaboration-panel {
+  min-width: 0; margin-top: 7px; padding: 9px; border: 1px solid var(--house-border, #393939);
+  border-radius: var(--house-radius-sm); background: var(--house-surface, #1a1a1a); cursor: default;
+}
+.resident-collaboration-heading { display: grid; gap: 6px; color: var(--house-text, #e5e5e5); font-size: .75rem; }
+.resident-collaboration-grant { display: flex; align-items: flex-start; gap: 6px; font-weight: 560; line-height: 1.35; }
+.resident-collaboration-grant input { flex: 0 0 auto; margin: 2px 0 0; }
+.resident-collaboration-help, .resident-collaboration-status, .resident-collaboration-empty,
+.resident-collaboration-error, .resident-delegation-updated, .resident-delegation-detail-state {
+  margin: 5px 0 0; color: var(--house-muted, #999); font-size: .68rem; line-height: 1.4; overflow-wrap: anywhere;
+}
+.resident-delegation-list-heading { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--house-border, #333); color: var(--house-text, #ddd); font-size: .72rem; font-weight: 650; }
+.resident-delegation-summary { min-width: 0; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--house-border, #333); }
+.resident-delegation-summary-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; color: var(--house-muted, #aaa); font-size: .67rem; }
+.resident-delegation-status { padding: 1px 5px; border: 1px solid var(--house-border, #444); border-radius: 999px; text-transform: capitalize; }
+.resident-delegation-status.returned, .resident-delegation-status.accepted, .resident-delegation-status.in_progress { color: var(--house-primary, #8bb8e6); }
+.resident-delegation-status.declined, .resident-delegation-status.cancelled { color: var(--house-muted, #999); }
+.resident-delegation-objective { margin: 4px 0; color: var(--house-text, #ddd); font-size: .72rem; line-height: 1.4; overflow-wrap: anywhere; }
+.resident-delegation-detail-button {
+  min-height: 27px; margin-top: 5px; padding: 3px 7px; border: 1px solid var(--house-border, #444);
+  border-radius: var(--house-radius-xs); background: transparent; color: var(--house-link, #9bc4ee);
+  font-size: .68rem; cursor: pointer;
+}
+.resident-delegation-details { display: grid; gap: 7px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--house-border, #333); }
+.resident-delegation-detail-field { min-width: 0; color: var(--house-text, #ddd); font-size: .68rem; line-height: 1.4; overflow-wrap: anywhere; }
+.resident-delegation-detail-field strong { display: block; margin-bottom: 2px; color: var(--house-muted, #aaa); font-size: .66rem; }
+.resident-delegation-detail-field > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.resident-delegation-details h5 { margin: 3px 0 0; color: var(--house-text, #ddd); font-size: .7rem; }
+.resident-delegation-events { display: grid; gap: 7px; margin: 0; padding-left: 18px; }
+.resident-delegation-events li { min-width: 0; color: var(--house-muted, #aaa); font-size: .66rem; }
+.resident-delegation-events li strong, .resident-delegation-events li time { display: block; overflow-wrap: anywhere; }
+.resident-delegation-events pre { max-height: 180px; overflow: auto; margin: 4px 0 0; padding: 6px; border-radius: var(--house-radius-xs); background: var(--house-panel, #121212); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .62rem; }
 .resident-work-recovery-panel, .resident-work-runs-panel {
   border-color: var(--house-border, #444); border-radius: var(--house-radius-sm); background: var(--house-surface, #1a1a1a);
 }
@@ -351,6 +388,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
   .chat-container { padding: 18px 20px; }
 }
 @media (max-width: 680px) {
+  .resident-work-history-grid { grid-template-columns: minmax(0, 1fr); }
   .app { flex-direction: column; }
   .sidebar {
     flex: 0 0 auto; width: 100%; max-height: 36vh; border-right: 0;
