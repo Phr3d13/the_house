@@ -48,26 +48,20 @@ The principal is resolved at the HTTP boundary from validated credentials/sessio
 - Resident operations must use the resident's own identity and current capability grants. A shared-conversation membership may authorize that shared resource, but it does not grant access to another resident's private home.
 - Internal service principals are restricted to their explicitly assigned capabilities.
 
-## Approved owner participation model (implementation pending)
+## Implemented owner participation model (2026-12-26)
 
-The approved product direction is **one owner login/session with two distinct identities**, so the owner can participate in House Social and room conversations without signing in as a separate human user.
+House now implements the approved **one owner login/session with two distinct identities** model. The owner can participate in House Social and authorized room conversations without signing in as a separate human user.
 
 - The **owner principal** remains the administrative identity. It continues to administer House configuration, permissions, safety, operations, and lifecycle through owner-only APIs and UI.
-- The owner account also has one **linked human participant identity/profile**. The same validated owner login/session is sufficient to use it; House must not require a second user account, API key, password, or login.
-- House derives the acting identity from the authenticated session and the operation being performed. Administrative operations act as the owner principal; ordinary room and Social operations act as the linked human participant. A request body, path, query parameter, or client-selected actor ID must never choose or mint the acting identity.
+- The owner also has one **linked human participant identity/profile**, represented by the reserved house-owner human actor record. It is deliberately non-loginable: there is no second password, user API key, user session, or separately managed user account. Database guards prevent adding user API keys or resident-home grants to the linked record, and preserve the identity for durable participation history.
+- House derives the acting identity from the authenticated owner session and endpoint. Administrative operations act as the owner principal; ordinary Social and room operations act as the linked human participant. A request body, path, query parameter, or client-selected actor ID cannot choose or mint the acting identity.
 - Participant actions—including messages, contact requests and decisions, invitation acceptance, room participation, and profile/preferences—are attributed to the linked human identity. That identity follows the same membership, invitation, consent, contact, block/mute, and privacy rules as any other human participant.
-- The linked participant receives no administrative capabilities. Conversely, owner authority does not automatically grant the participant membership in private rooms, access to private messages, resident homes, prompts, memories, workspaces, or private resident-to-resident transcripts. Access is evaluated as the participant identity against ordinary participant rules.
-- The existing owner-only oversight path remains separately attributed, audited, and read-only. It is not a way to reply or post as a participant, and participation is not a way to invoke owner oversight.
-- The owner uses the same built-in House UI and session for both kinds of work. Keep owner Admin access separate from participant-facing Social and room navigation, and make message attribution visibly human-participant rather than administrative.
-- The linked profile follows the normal human profile privacy defaults and controls. Creating or linking it does not silently make it public/discoverable, add contacts, accept invitations, or wake residents merely because the owner logged in.
+- The linked participant receives no administrative capabilities. Owner authority does not automatically grant membership in private rooms, access to private messages, resident homes, prompts, memories, workspaces, or private resident-to-resident transcripts. Access is evaluated as the participant identity against ordinary participant rules.
+- Owner-only administration and resident-to-resident oversight remain separately attributed. The oversight inspector is audited and read-only; it cannot post as a participant or use participation as a route to owner administration.
+- The built-in WebUI exposes the linked persona through Direct Messages, participant profile/preferences, Common Room conversations, invite-only spaces, room invitations, and accepted room conversations. The bottom owner Admin entry and read-only Social Oversight remain separate.
+- The linked profile uses ordinary human privacy defaults. Linking it does not make it public/discoverable, add contacts, accept invitations, or wake residents merely because the owner logged in.
 
-This decision fixes the product and security requirements, not the storage representation. Before implementation, inspect the existing user/profile schema and session plumbing and choose the smallest migration-safe mapping. Preserve existing human users and histories; take the required database backup before any identity/authorization migration.
-
-Implementation order:
-1. Establish the owner-to-participant link and resolve it server-side from the authenticated owner session without creating a second login or accepting caller-supplied actor IDs.
-2. Extend the relevant Social, room, and participant event-stream paths to use that linked identity while keeping owner-only administration and oversight paths distinct.
-3. Expose the participant workspace in the existing built-in UI for the owner session while retaining the owner-only Admin hamburger and clear participant attribution.
-4. Add regression tests proving same-login participation, separation of administrative and participant audit attribution, ordinary membership/consent enforcement, private-room and transcript isolation, and that no second user credential is needed.
+Implementation is delivered in stages: the trusted participant principal and protected schema identity; Social API, notifications, and event-stream routing; built-in Direct Messages; membership-scoped room APIs; Common Room creator attribution; and invite-only room navigation, invitation inbox, and private-room participation. Regression tests cover same-login attribution, authority separation, consent/membership rules, and private-room/resident-home isolation.
 
 ## Authorization rules
 
