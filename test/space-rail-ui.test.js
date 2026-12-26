@@ -11,6 +11,25 @@ const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "
 const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
+async function startIsolatedSpaceRailServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), "house-space-rail-"));
+  const server = new HouseServer({ dataDir: directory });
+  server.port = 0;
+  server.initialize = async function initializeSpaceRailTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return baseUrl;
+}
+
 test("Space Rail defaults to Common Room but preserves legacy query and fragment links", () => {
   assert.equal(readSpaceRailRoute(new URL("https://house.test/")), "common-room");
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?model=qwen3")), "legacy");
@@ -25,7 +44,7 @@ test("space routes preserve unrelated query parameters and fragments", () => {
   assert.throws(() => buildSpaceRailRouteUrl(url, "private-memory"), /Unknown House space route/);
 });
 
-test("the Space Rail is separate and leaves the legacy app mounted", () => {
+test("the Space Rail is a separate layer and leaves the legacy app mounted", () => {
   const app = html.indexOf('<div class="app">');
   const oldMain = html.indexOf('<main class="main" id="mainContent"');
   const shell = html.indexOf('<div class="house-space-shell" id="houseSpaceShell"');
@@ -45,6 +64,7 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(html.includes('id="houseSpacePeoplePanel"'));
   assert.ok(html.includes('id="houseSpaceAdminButton"'));
   assert.ok(client.includes("onOpenAdmin: () => houseAdminMenuButton?.click()"));
+  assert.equal((client.match(/const houseAdminMenuButton =/g) || []).length, 1);
 });
 
 test("the shell has responsive layouts and a separate People drawer", () => {
@@ -55,21 +75,28 @@ test("the shell has responsive layouts and a separate People drawer", () => {
 });
 
 test("House serves and fingerprints both Space Rail assets", async t => {
-  const dataDir = await mkdtemp(join(tmpdir(), "house-space-rail-"));
-  const server = await HouseServer.create({ dataDir });
-  t.after(async () => { await server.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const page = await server.handleRequest({ method: "GET", url: "/" });
-  assert.equal(page.statusCode, 200);
-  assert.match(page.body, /space-rail\.css\?v=[a-f0-9]{64}/);
-  const module = await server.handleRequest({ method: "GET", url: "/src/ui/space-rail.js" });
-  assert.equal(module.statusCode, 200);
-  assert.match(module.headers["Content-Type"], /javascript/);
-  assert.match(module.body, /export function mountSpaceRail/);
-  const stylesheet = await server.handleRequest({ method: "GET", url: "/src/ui/space-rail.css" });
-  assert.equal(stylesheet.statusCode, 200);
-  assert.match(stylesheet.headers["Content-Type"], /text\/css/);
-  assert.match(stylesheet.body, /\.house-space-shell/);
+  const baseUrl = await startIsolatedSpaceRailServer(t);
+  const pageResponse = await fetch(baseUrl + "/");
+  const page = await pageResponse.text();
+  assert.equal(pageResponse.status, 200);
+  assert.match(page, /space-rail\.css\?v=[a-f0-9]{64}/);
+
+  const clientResponse = await fetch(baseUrl + "/src/ui/client.js?v=space-rail-test");
+  const clientSource = await clientResponse.text();
+  assert.equal(clientResponse.status, 200);
+  assert.match(clientSource, /from "\.\/space-rail\.js\?v=[a-f0-9]{64}"/);
+
+  const moduleResponse = await fetch(baseUrl + "/src/ui/space-rail.js");
+  const moduleSource = await moduleResponse.text();
+  assert.equal(moduleResponse.status, 200);
+  assert.match(moduleResponse.headers.get("Content-Type"), /javascript/);
+  assert.match(moduleSource, /export function mountSpaceRail/);
+
+  const cssResponse = await fetch(baseUrl + "/src/ui/space-rail.css");
+  const cssSource = await cssResponse.text();
+  assert.equal(cssResponse.status, 200);
+  assert.match(cssResponse.headers.get("Content-Type"), /text\/css/);
+  assert.match(cssSource, /\.house-space-shell/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
-  assert.match(serverSource, /from "\.\/space-rail\.js"/);
 });
