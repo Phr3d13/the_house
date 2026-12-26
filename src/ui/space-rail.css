@@ -353,3 +353,6 @@
 .house-room-member-remove{margin-left:auto;flex:0 0 auto;min-height:26px;padding:4px 7px;font-size:.59rem}
 .house-room-person{min-width:0}
 @media(max-width:520px){.house-room-create-card{margin:12px auto;padding:16px}.house-room-management{padding:10px}}
+
+.house-room-member-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px;margin-left:auto}
+.house-room-member-role,.house-room-member-remove{margin-left:0;min-height:26px;padding:4px 7px;font-size:.57rem}
