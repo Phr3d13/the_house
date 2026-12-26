@@ -1008,7 +1008,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         scopeNote.append(
             node("h3", "", "What this page can see"),
             node("p", "owner-admin-muted",
-                "This is a metadata and membership directory, not an owner back door into private spaces. It requests only GET /rooms and GET /rooms/{id}/members. It does not read conversations, private memories, Personal Space, invitation records, or membership-event history. Invite, accept, and removal controls remain with the room's accountable host; role offices remain governed by Roles & Offices.")
+                "This is a metadata and membership directory, not an owner back door into private spaces. It requests only GET /rooms and GET /rooms/{id}/members. It does not read conversations, private memories, Personal Space, invitation records, or membership-event history. This first slice is read-only: it does not add owner invite, acceptance, or member-removal controls. Those lifecycle actions must continue to respect accountable room hosts and their existing permissions; role offices remain governed by Roles & Offices.")
         );
         page.append(scopeNote);
 
