@@ -1224,7 +1224,7 @@ export class HouseServer {
               `house_user_session=; HttpOnly; SameSite=Strict; Path=/${secureCookie}; Max-Age=0`,
             ]
           });
-          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner' } }));
+          res.end(JSON.stringify({ success: true, data: { authenticated: true, role: 'owner', participant: { kind: 'human', available: true } } }));
           return;
         }
 
@@ -1469,6 +1469,12 @@ export class HouseServer {
             }
           }
           req.housePrincipal = principal;
+          // Keep the owner administrator principal intact. The linked human
+          // participant is a separate, server-derived identity used only by
+          // explicitly selected Social/room participant routes.
+          req.houseParticipantPrincipal = principal.kind === 'owner'
+            ? createOwnerParticipantPrincipal()
+            : principal.kind === 'user' ? principal : null;
         }
 
         // Parse request
@@ -1810,8 +1816,18 @@ export class HouseServer {
           bodyRead = true;
         }
 
-        // Route request
-        const response = await this.#routeRequest(method, pathname, query, body, req.headers, req.housePrincipal || null);
+        // Route request. An owner session remains the administrator for the
+        // entire request pipeline; only ordinary Social participant endpoints
+        // are deliberately routed through its linked human persona. The
+        // owner-only transcript inspector and Social audit keep the owner
+        // principal and their existing read-only authority.
+        const participantPath = pathname.replace(/^\/api\/v1\//, '');
+        const useOwnerParticipant = req.housePrincipal?.kind === 'owner' &&
+          /^social\/(?!owner\/|audit$)/.test(participantPath);
+        const routePrincipal = useOwnerParticipant
+          ? req.houseParticipantPrincipal
+          : req.housePrincipal || null;
+        const response = await this.#routeRequest(method, pathname, query, body, req.headers, routePrincipal);
 
         if (isModelSpaceEnrollmentRequest) {
           if (response.statusCode >= 200 && response.statusCode < 300) {
