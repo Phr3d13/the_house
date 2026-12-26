@@ -704,11 +704,11 @@ test("schema 1.73 creates one protected non-loginable owner participant identity
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.73.0");
   assert.ok(migration, "linked owner participant identity migration exists");
   assert.equal(migration.transactional, true);
-  assert.match(migration.up, /ADD COLUMN is_owner_participant/);
+  assert.match(migration.up, /INSERT OR IGNORE INTO house_users/);
   assert.match(migration.up, /'house-owner'/);
-  assert.match(migration.up, /house_owner_participant_no_api_key/);
-  assert.match(migration.up, /house_owner_participant_no_resident_grant/);
-  assert.match(migration.down, /Retain the linked actor identity/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_api_key/);
+  assert.match(migration.up, /CREATE TRIGGER IF NOT EXISTS house_owner_participant_no_resident_grant/);
+  assert.match(migration.down, /reserved participant row and its database guards are retained/);
 
   const db = new sqlite.DatabaseSync(":memory:");
   try {
@@ -740,15 +740,15 @@ test("schema 1.73 creates one protected non-loginable owner participant identity
     `);
     db.exec(migration.up);
 
-    const linked = db.prepare("SELECT id, login_name, display_name, status, is_owner_participant FROM house_users WHERE id = 'house-owner'").get();
+    const linked = db.prepare("SELECT id, login_name, display_name, status FROM house_users WHERE id = 'house-owner'").get();
     assert.deepEqual({ ...linked }, {
       id: 'house-owner',
       login_name: '!house-owner-participant',
       display_name: 'House Owner',
       status: 'active',
-      is_owner_participant: 1,
     });
-    assert.equal(db.prepare("SELECT is_owner_participant FROM house_users WHERE id = 'human-1'").get().is_owner_participant, 0);
+    assert.ok(db.prepare("SELECT id FROM house_users WHERE id = 'human-1'").get());
+    assert.doesNotThrow(() => db.exec(migration.up), 'the owner participant migration can be safely replayed');
     assert.throws(() => db.prepare(`
       INSERT INTO house_user_api_keys (id, user_id, label, key_hash, key_prefix)
       VALUES ('key-1', 'house-owner', 'Not allowed', ?, 'house_user_test')
