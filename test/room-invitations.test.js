@@ -193,8 +193,13 @@ test('room management snapshots and lifecycle actions are limited to the account
   assert.deepEqual(new Set(managerData.members.map(member => member.member_id)),
     new Set([alice.user.id, bob.user.id, carol.user.id, dave.user.id]));
   assert.deepEqual(managerData.pending_invitations, []);
-  assert.deepEqual(managerData.invitees.map(user => user.id), [erin.user.id],
-    'invitee discovery returns only active users who are neither members nor already invited');
+  assert.deepEqual(new Set(managerData.invitees.map(user => user.id)),
+    new Set([erin.user.id, 'house-owner']),
+    'invitee discovery includes the linked owner participant and active users who are neither members nor already invited');
+  const linkedOwnerInvitee = managerData.invitees.find(user => user.id === 'house-owner');
+  assert.ok(linkedOwnerInvitee);
+  assert.equal(linkedOwnerInvitee.login_name, null,
+    'the internal owner participant login sentinel is never exposed in invitee discovery');
   assert.equal((await fetch(managementUrl, { headers: headers(carol) })).status, 403,
     'ordinary members cannot read management identities or invitation state');
   assert.equal((await fetch(managementUrl, { headers: headers(erin) })).status, 403,
