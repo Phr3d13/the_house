@@ -1425,20 +1425,33 @@ export class AutonomyScheduler {
       const events = this.storage.listHouseRuntimeEventsAfter(
         checkpoint.reviewed_through_cursor, 5000,
       );
-      if (!Array.isArray(events) || events.length === 0) continue;
-      const latestTrigger = events.filter(event =>
+      if (!Array.isArray(events)) continue;
+      // Catch up on every canonical issue transition, including ordinary
+      // evidence refreshes that do not cross an escalation threshold. A role
+      // checkpoint is an event-journal cursor, so skipping those events could
+      // leave the Steward permanently behind after a long absence.
+      const latestIssueEvent = events.filter(event =>
         STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
         event?.scope === 'owner' &&
         event?.source?.kind === 'house' &&
         event?.source?.component === 'issue_manager' &&
-        stewardIssueTrigger(event) !== null
+        typeof event.event_id === 'string' &&
+        Number.isSafeInteger(event.stream_cursor)
       ).at(-1);
-      if (!latestTrigger) continue;
+      if (latestIssueEvent) {
+        const result = await this.#queueStewardIssueReviewForRole(
+          role, residentId, latestIssueEvent, stewardIssueTrigger(latestIssueEvent) || 'catchup',
+        );
+        if (result?.item) queued += 1;
+      }
 
-      const result = await this.#queueStewardIssueReviewForRole(
-        role, residentId, latestTrigger, 'catchup',
+      // Reconcile decision delivery independently from review delivery. This
+      // closes the crash window after a durable checkpoint advance but before
+      // the corresponding decision work item was enqueued.
+      const decisionCount = await this.#queueStewardIssueDecisionFollowUps(
+        residentId, role.id, Array.isArray(snapshot.issues) ? snapshot.issues : [],
       );
-      if (result?.item) queued += 1;
+      queued += decisionCount;
     }
     return queued;
   }
