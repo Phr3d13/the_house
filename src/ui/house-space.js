@@ -215,7 +215,7 @@ export function mountHouseSpaceWorkspace({
   }
 
   async function loadResources() {
-    if (!active || loading) return;
+    if (!active) return;
     const generation = ++listGeneration;
     loading = true;
     updateSearchControls();
