@@ -536,14 +536,21 @@ test('Steward retrospectives require reviewed canonical verification and provide
     ).run('mutated proposal', proposal.id),
     /immutable/,
   );
-  const ownerDisposition = server.storage.recordHouseStewardImprovementReview(
-    proposal.id,
-    'house-owner',
-    'accepted_for_planning',
-    'Worth scoping in the next owner-directed reliability planning pass; implementation remains separately reviewed.',
-  );
-  assert.equal(ownerDisposition.review_status, 'accepted_for_planning');
-  assert.equal(ownerDisposition.latest_review.reviewed_by, 'house-owner');
+  const ownerReviewResponse = await fetch(baseUrl + `/api/v1/owner/stewardship/improvements/${proposal.id}/review`, {
+    method: 'POST',
+    headers: {
+      'X-API-Key': TEST_OWNER_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      decision: 'accepted_for_planning',
+      note: 'Worth scoping in the next owner-directed reliability planning pass; implementation remains separately reviewed.',
+    }),
+  });
+  assert.equal(ownerReviewResponse.status, 200);
+  const ownerDisposition = await ownerReviewResponse.json();
+  assert.equal(ownerDisposition.data.review_status, 'accepted_for_planning');
+  assert.equal(ownerDisposition.data.latest_review.reviewed_by, 'house-owner');
   assert.equal(server.storage.listHouseStewardImprovementProposals().total, 0,
     'the default owner proposal list contains only proposals still awaiting disposition');
   assert.equal(server.storage.listHouseStewardImprovementProposals({ status: 'all' }).total, 1);
@@ -587,6 +594,15 @@ test('Steward retrospectives require reviewed canonical verification and provide
     headers: { 'X-API-Key': userKey.key },
   });
   assert.equal(deniedResponse.status, 403, 'ordinary House users cannot access the owner-only proposal queue');
+  const deniedReviewResponse = await fetch(baseUrl + `/api/v1/owner/stewardship/improvements/${proposal.id}/review`, {
+    method: 'POST',
+    headers: {
+      'X-API-Key': userKey.key,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ decision: 'accepted_for_planning', note: 'Not authorized.' }),
+  });
+  assert.equal(deniedReviewResponse.status, 403, 'ordinary House users cannot disposition owner-only Steward proposals');
 
   const digestResponse = await fetch(baseUrl + '/api/v1/owner/stewardship/digest', {
     headers: { 'X-API-Key': TEST_OWNER_API_KEY },
