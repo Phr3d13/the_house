@@ -40,7 +40,7 @@ A future `session_only` mode may bind disposable notes to a conversation/session
 
 ## Documents and revisions
 
-A document has a stable ID, scope (`personal` or `house`), creator/owner identity, title, description, content, format, tags, source references, status, and timestamps. Updates create immutable revision records so residents can inspect or restore prior versions. Search is bounded and lexical initially; do not describe it as semantic/vector search. Source references are metadata and do not imply that the referenced web content is trusted.
+A document has a stable ID, scope (`personal` or `house`), creator/owner identity, title, description, content, format, tags, source references, status, and timestamps. Updates create immutable Git-backed revisions so residents can inspect prior versions and restore an earlier version by committing its content as a new revision. Search is bounded and lexical initially; do not describe it as semantic/vector search. Source references are metadata and do not imply that the referenced web content is trusted.
 
 ## Access and authority
 
@@ -113,14 +113,14 @@ The first resident-tool/storage slice is implemented on the active development b
 - Durable Personal Space items are stored in one Git repository per resident under `<dataDir>/spaces/git/personal/<resident-id>`. Resident repositories are physically separate; House tools never accept raw paths or Git commands.
 - House Space uses a separate Git repository at `<dataDir>/spaces/git/house`.
 - Durable documents and persistent scratch notes are JSON item records committed to Git on create, update, and delete. Commit messages identify the operation, item ID, and resident; Git author metadata identifies the resident actor. Item records retain creator, update actor, and publication source/revision metadata.
-- `house_item_history` exposes bounded, readable Git history for persistent notes and documents. Disposable notes report that no Git history exists. Version restore is not implemented yet.
+- `house_item_history` exposes bounded, readable Git history for persistent notes and documents. `house_restore_item_version` restores a selected revision by creating a new commit; it never resets or rewrites history. The commit must belong to that exact item’s history, private items remain resident-scoped, and only the creator may restore a House Space item. Disposable notes have no Git history and cannot be restored. Restoring a currently deleted item is not supported yet.
 - Private-to-shared publication copies a personal document into House Space as a new item and new Git history. Later private edits do not alter the shared copy.
 - House Space items are readable by all residents. The creator alone may update or delete their item; a separate owner-admin override is not implemented yet.
 - Disposable scratch notes are stored outside Git under `<dataDir>/spaces/ephemeral/<resident-id>`, default to 24 hours, and accept a bounded TTL of 1–720 hours. Expired notes are removed during retrieval and by a House-managed cleanup pass every 30 minutes. They are deliberately excluded from durable Git history.
 - Persistent scratch notes are Git-versioned. Deleting one removes it from the current tree but does not erase prior Git commits.
-- Thirteen resident-space capabilities are registered and wired through both Letta SDK tools and House-native tool schemas. Every operation is still checked against the bound resident principal and the live capability enablement state.
+- Fifteen resident-space capabilities are registered and wired through both Letta SDK tools and House-native tool schemas. Every operation is still checked against the bound resident principal and the live capability enablement state.
 - Search is currently bounded lexical matching over at most 100 current items per request; it is not semantic search.
-- The resident-facing capability layer is implemented, but dedicated Personal Space and House Space WebUI destinations, owner administration, version restore, collections, and backup/restore integration remain future work.
+- The resident-facing capability layer and non-destructive version restore are implemented. Dedicated Personal Space and House Space WebUI destinations, owner administration, collections, and paired backup/restore integration remain future work.
 - Git is invoked using fixed argument arrays through Node's process API, never a shell. If Git is unavailable, a durable space operation fails with an explicit error; House startup itself does not require Git to initialize.
 
 The repository contents live beneath the House data directory. A complete backup must include the SQLite database **and** the entire `spaces` directory. Current backup tooling has not yet been updated to enforce this pairing.
@@ -129,8 +129,8 @@ The repository contents live beneath the House data directory. A complete backup
 
 1. Add dedicated House API endpoints and owner administration for Personal Space and House Space; resident tools currently call the House-owned service directly through the capability boundary.
 2. Add WebUI destinations for Personal Space and House Space, using only House APIs.
-3. Add safe version restore and richer revision metadata while keeping Git as the sole durable version history.
-4. Integrate spaces repositories into backup/restore and document retention/purge behavior.
+3. Integrate the complete Spaces tree with the House database in verified backup/restore workflows and document retention/purge behavior.
+4. Add richer revision metadata and collections only after the core lifecycle and backup path are complete.
 5. Add collections and richer document formats only after the core lifecycle and backup path are complete.
 
 The first release should not require a project/goal association, should not auto-save ordinary thoughts, and should not automatically share resident-created material.
