@@ -3421,8 +3421,8 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_role_steward_improvements_subsystem;
       DROP INDEX IF EXISTS idx_role_steward_improvements_recent;
       DROP TABLE IF EXISTS house_role_steward_improvement_proposals;
-      -- SQLite cannot drop columns on every supported runtime; rebuilding the
-      -- retrospective table is intentionally omitted from downgrade support.
+      ALTER TABLE house_role_steward_retrospectives DROP COLUMN improvement_theme;
+      ALTER TABLE house_role_steward_retrospectives DROP COLUMN improvement_needed;
     `,
   },
 ];
