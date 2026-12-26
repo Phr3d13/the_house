@@ -158,7 +158,7 @@ test('pending House migrations require a verified paired database and Spaces bac
 
   // Model an installation one migration behind without changing earlier
   // schema/data. The next initialize must snapshot this exact pre-migration
-  // state and all Spaces files before rebuilding the membership journal.
+  // state and all Spaces files before adding the Steward retrospective tables.
   const stewardRetrospectiveMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.71.0');
   first.getDatabase().exec(stewardRetrospectiveMigration.down);
   first.getDatabase().exec(
@@ -180,6 +180,9 @@ test('pending House migrations require a verified paired database and Spaces bac
   await second.initialize();
   assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+  ).get());
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
   ).get());
   assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_house_room_membership_events_subject'"
@@ -257,6 +260,9 @@ test('a failed paired backup blocks a pending migration and releases the startup
   await second.initialize();
   assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM schema_version WHERE version = '1.70.0'"
+  ).get());
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.71.0'"
   ).get());
   await second.close();
 });
