@@ -4076,7 +4076,7 @@ export class HouseAPI {
                 'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Inspect the exact retrospective, its canonical verification, and the same-source/same-subsystem precedents already presented. If those records do not support a systemic issue, do not invent one or generalize from unrelated history.',
                 'Call house_steward action=propose_improvement with the exact role_id and retrospective_id. State the operational problem, the proposed bounded change, the expected benefit, the risks, and a clear implementation_boundary. Explain what must not be changed or bypassed, especially privacy, permissions, safe holds, owner approvals, and existing verifiers.',
                 'A proposal is an immutable suggestion. You cannot approve it, edit policy, change a runbook, grant capabilities, write or modify code, deploy, or execute the proposal. The owner alone can accept it for planning, defer it, or decline it. Even acceptance for planning is not implementation authorization; implementation follows the owner-governed engineering and release workflow.',
-              ].join('\\\\n')
+              ].join('\n')
             : workItem.type === 'steward_retrospective'
               ? [
                 'HOUSE STEWARD RETROSPECTIVE: House has recorded a later canonical verification for one of your prior evidence-linked decisions. This is an institutional learning task, not a new incident decision or an operational authorization.',
