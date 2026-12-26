@@ -3436,15 +3436,6 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_role_steward_improvement_proposals;
     `,
   },
-];
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.58.0',
-    },
-  },
   {
     version: '1.73.0',
     transactional: true,
@@ -3494,5 +3485,14 @@ export const INITIAL_DATA = [
       -- Retain the linked actor identity and its non-loginability guards across
       -- rollback; room, conversation, and Social history may already reference it.
     `,
+  },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.58.0',
+    },
   },
 ];
