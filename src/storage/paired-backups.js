@@ -80,18 +80,20 @@ function schemaVersions(db) {
 }
 
 function validateDatabase(db, allowLeaseOwner = false) {
-  const integrity = db.prepare('PRAGMA integrity_check').all();
-  if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
-    reject('SQLite integrity_check failed');
-  }
-  const foreignKeys = db.prepare('PRAGMA foreign_key_check').all();
-  if (foreignKeys.length) reject('SQLite foreign_key_check found ' + foreignKeys.length + ' violation(s)');
+  // Check ownership before running integrity scans so an active House instance
+  // is rejected immediately rather than competing for a long SQLite read.
   if (tableExists(db, 'house_instance_lease')) {
     const lease = db.prepare("SELECT pid FROM house_instance_lease WHERE id = 'primary'").get();
     if (lease && !allowLeaseOwner) {
       reject('House database lease is present (PID ' + lease.pid + '); stop House gracefully first');
     }
   }
+  const integrity = db.prepare('PRAGMA integrity_check').all();
+  if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
+    reject('SQLite integrity_check failed');
+  }
+  const foreignKeys = db.prepare('PRAGMA foreign_key_check').all();
+  if (foreignKeys.length) reject('SQLite foreign_key_check found ' + foreignKeys.length + ' violation(s)');
   return schemaVersions(db);
 }
 
