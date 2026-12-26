@@ -176,7 +176,10 @@ function setAccessRole(role, participant = null) {
     houseWorkWorkspace?.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
-    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(currentParticipantAvailable ? "user" : null);
+    if (existingDirectMessagesWorkspace) existingDirectMessagesWorkspace.setRole(
+        currentParticipantAvailable ? "user" : null,
+        { includeAccountSettings: currentAccessRole === "user" },
+    );
     setSocialMenuOpen(false);
     if (houseAdminRail) houseAdminRail.hidden = false;
     for (const entry of SERVER_NAVIGATION_CATEGORIES) {
@@ -275,6 +278,7 @@ spaceRail = mountSpaceRail({
                     apiBaseUrl: API_BASE_URL,
                     request: (url, init) => apiFetch(url, init),
                     role: "user",
+                    includeAccountSettings: currentAccessRole === "user",
                     title: "Direct Messages",
                     description: "Private one-to-one conversations, contact requests, and consent controls.",
                 });
