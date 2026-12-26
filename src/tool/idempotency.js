@@ -170,7 +170,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
     'get_inbox', 'get_preferences', 'list_mutes', 'list_requests', 'list_conversations', 'list_messages',
   ])],
   ['house_resident_room', new Set(['get_overview', 'list_invitations', 'list_membership_events'])],
-  ['house_developer', new Set(['list_repositories', 'inspect_repository', 'list_files', 'read_file', 'inspect_pull_request'])],
+  ['house_developer', new Set(['list_repositories', 'inspect_repository', 'list_files', 'read_file', 'inspect_branch_diff', 'inspect_pull_request'])],
   ['house_room_conversations', new Set([
     'list_invitations', 'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
   ])],
