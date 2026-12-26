@@ -1,6 +1,6 @@
 const QUERY_KEY = "house_space";
 const ROOM_KEY = "house_room";
-const ROUTES = new Set(["common-room", "room", "invitations", "library", "house-space", "work", "direct-messages", "legacy"]);
+const ROUTES = new Set(["common-room", "room", "create-space", "invitations", "library", "house-space", "work", "direct-messages", "legacy"]);
 const PAGES = {
   "common-room": ["HOUSE SPACE", "Common Room", "CONVERSATIONS",
     "Conversations in the House-wide shared space.",
@@ -12,6 +12,11 @@ const PAGES = {
     "A private space you have been invited to join.", "INVITE ONLY",
     "A shared place for this group.",
     "Conversations are available only while your House account has accepted membership in this space.", true],
+  "create-space": ["INVITE ONLY", "Create a space", "NEW SPACE",
+    "Set up a private or shared space for a group.",
+    "Create a space you own and manage.", "SPACE SETUP",
+    "Create a place for a group to work together.",
+    "Choose a name and visibility. You can invite other active House users after creating the space.", false],
   "invitations": ["PERSONAL", "Invitations", "ROOM INVITATIONS",
     "Pending invitations are separate from accepted spaces.",
     "Review invitations to private House spaces.", "ROOM ACCESS",
