@@ -563,6 +563,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     async function loadStewardship() {
         if (!isOwner() || stewardshipLoading) return;
         const revision = ++stewardshipLoadRevision;
+        summonsLoadingMore = false;
         stewardshipLoading = true;
         if (stewardshipStatus) setStewardshipStatus("Refreshing the stewardship digest…");
         try {
