@@ -7036,6 +7036,36 @@ export class DatabaseStorage {
     }
   }
 
+  getRoleStewardDecisionVerification(decisionId, verificationId) {
+    if (![decisionId, verificationId].every(value =>
+      typeof value === 'string' && value.trim()
+    )) return null;
+    const row = this.db.prepare(`
+      SELECT id, decision_id, role_id, issue_id, status, summary, event_id,
+        event_cursor, issue_revision, issue_status, observed_status, created_at
+      FROM house_role_steward_decision_verifications
+      WHERE decision_id = :decision_id AND id = :verification_id
+    `).get({ ':decision_id': decisionId, ':verification_id': verificationId });
+    if (!row) return null;
+    const eventRow = this.db.prepare(`
+      SELECT event_scope, event_type, payload FROM house_runtime_events
+      WHERE event_id = :event_id
+    `).get({ ':event_id': row.event_id });
+    let issue = null;
+    try { issue = eventRow ? JSON.parse(eventRow.payload)?.data?.issue || null : null; } catch {}
+    return {
+      ...row,
+      event_cursor: Number(row.event_cursor),
+      issue_revision: Number(row.issue_revision),
+      issue_source: typeof issue?.source === 'string' ? issue.source : null,
+      issue_subsystem: typeof issue?.subsystem === 'string' ? issue.subsystem : null,
+      issue_title: typeof issue?.title === 'string' ? issue.title : null,
+      issue_severity: typeof issue?.severity === 'string' ? issue.severity : null,
+      canonical_event: eventRow && eventRow.event_scope === 'runtime' &&
+        eventRow.event_type === row.status ? undefined : undefined,
+    };
+  }
+
   listRoleStewardDecisionVerifications(decisionId, { limit = 20 } = {}) {
     if (typeof decisionId !== 'string' || !decisionId.trim() ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
