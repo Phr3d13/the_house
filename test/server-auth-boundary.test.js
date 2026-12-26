@@ -2512,25 +2512,10 @@ test('owner-linked human participates in rooms without gaining resident-home or 
     message => message.content === 'Hello from the linked owner participant.',
   ), true);
 
-  // The same principal cannot read a non-room resident-home conversation.
-  const privateHomeConversation = server.storage.createConversation({
-    id: 'owner-room-private-home-conversation',
-    resident_id: resident.id,
-    summary: 'Private resident home conversation',
-  });
-  const privateHomeResponse = await fetch(
-    baseUrl + '/api/v1/conversations/' + privateHomeConversation.id,
-    { headers: ownerHeaders },
-  );
-  assert.equal(privateHomeResponse.status, 404);
-  const privateHomeMessages = await fetch(
-    baseUrl + '/api/v1/conversations/' + privateHomeConversation.id + '/messages',
-    { headers: ownerHeaders },
-  );
-  assert.equal(privateHomeMessages.status, 404);
-  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false);
-
-  // Nor can the participant discover another human's private room.
+  // Owner access to an unrelated private room conversation stays denied,
+  // even though owner administration still retains its separate house-level
+  // metadata visibility. This is the private-room boundary; ordinary
+  // non-room owner Chat & Work remains on the pre-existing owner path.
   const otherOwner = server.storage.createHouseUser({
     id: 'owner-room-other-owner',
     login_name: 'owner-room-other-owner',
@@ -2543,6 +2528,26 @@ test('owner-linked human participates in rooms without gaining resident-home or 
     owner_kind: 'user',
     owner_id: otherOwner.id,
   });
+  server.storage.addRoomMemberForActor(otherRoom.id, 'resident', resident.id);
+  const privateRoomConversation = server.storage.createConversation({
+    id: 'owner-room-private-room-conversation',
+    resident_id: resident.id,
+    room_id: otherRoom.id,
+    summary: 'Private room conversation',
+  });
+  const privateRoomResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + privateRoomConversation.id,
+    { headers: ownerHeaders },
+  );
+  assert.equal(privateRoomResponse.status, 404);
+  const privateRoomMessages = await fetch(
+    baseUrl + '/api/v1/conversations/' + privateRoomConversation.id + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(privateRoomMessages.status, 404);
+  assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false);
+
+  // The participant persona cannot discover another human's private room.
   const unrelatedRoom = await fetch(
     baseUrl + '/api/v1/participant/rooms/' + otherRoom.id,
     { headers: ownerHeaders },
