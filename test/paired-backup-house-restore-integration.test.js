@@ -11,10 +11,40 @@ import {
 } from '../src/storage/paired-backups.js';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 
+function createBackupRestoreTestRuntime() {
+  const sessions = new Set();
+  return {
+    contractVersion: 1,
+    adapterId: 'paired-backup-restore-test',
+    runtimeId: 'paired-backup-restore-test-runtime',
+    isInitialized: false,
+    async initialize() { this.isInitialized = true; },
+    async provisionResident(resident) {
+      sessions.add(resident.id);
+      return { association: {} };
+    },
+    async restoreResident(residentId) {
+      sessions.add(residentId);
+      return { association: {} };
+    },
+    async executeTurn() {
+      throw new Error('The paired backup restore test must not execute resident inference');
+    },
+    async deleteResident(residentId) { sessions.delete(residentId); },
+    async cancelResidentTurn() {
+      return { cancelled: false, reason: 'No inference is dispatched by this test adapter' };
+    },
+    async stop() {
+      sessions.clear();
+      this.isInitialized = false;
+    },
+  };
+}
+
 async function startIsolatedHouse(dataDir) {
   const server = new HouseServer({
     dataDir,
-    ownerApiKey: TEST_OWNER_API_KEY,
+    ownerApiKey: TEST_OWNER_API_KEY,\n    runtimeFactory: async () => createBackupRestoreTestRuntime(),
   });
   server.port = 0;
 
