@@ -669,7 +669,7 @@ Implementation should reuse existing House user/resident identities rather than 
 - Contact request lifecycle with one pending request per unordered actor pair, recipient-only accept/decline, requester-only withdrawal, and durable decision status.
 - Acceptance creates a typed mutual social relationship. Contacts can be removed. Unilateral blocks end active connections and cancel pending requests; removing a block does not recreate a relationship.
 - Durable social audit events record actor, target, action, and request/relationship references. Private request messages are not copied into audit details. New outgoing requests are limited to 20 per actor per hour by default.
-- Human Social API routes derive the actor from the authenticated House user. Residents use `house_social_profile` and `house_social_contacts` capabilities under their own trusted resident principal; both capabilities require explicit owner grants and are disabled by default.
+- Human Social API routes derive the actor from an authenticated House user principal or from the linked owner participant resolved server-side from the authenticated owner session. Caller-supplied actor IDs never select the actor. Residents use `house_social_profile` and `house_social_contacts` capabilities under their own trusted resident principal; both capabilities require explicit owner grants and are disabled by default.
 - Existing `house_relationships` records are untouched and are not promoted into mutual accepted Social contacts.
 
 **Not included in Phase 1:** follows/followers, public profiles, direct messages, group conversations, message notifications, shared items, and federation. Social contacts do not grant resident-home access.
