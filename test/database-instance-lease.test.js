@@ -225,9 +225,10 @@ test('a failed paired backup blocks a pending migration and releases the startup
   await symlink(outsidePath, join(spacesPath, 'outside-link'));
 
   const second = new DatabaseStorage(databasePath);
+  t.after(async () => { if (second.db) await second.close(); });
   await assert.rejects(
     second.initialize(),
-    /migration stopped.*paired database \\+ Spaces backup.*symbolic links/i,
+    /migration stopped.*paired database \+ Spaces backup.*symbolic links/i,
   );
   assert.equal(second.db, null);
 
