@@ -5225,3 +5225,155 @@ test('Steward catch-up finds resolved incidents beyond the bounded recent-issue 
     'catch-up creates durable work but does not bypass disabled autonomy');
   await scheduler.stop();
 });
+
+
+test('Steward catch-up reviews benign issue updates even when no escalation transition occurred', async () => {
+  const clock = fakeClock('2026-12-25T16:00:00.000Z');
+  const resident = { id: 'steward-benign-update', status: 'active' };
+  const role = {
+    id: 'role-steward-benign-update',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let settings = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const issue = {
+    issue_id: 'health:gpu',
+    revision: 3,
+    first_seen_at: '2026-12-25T15:30:00.000Z',
+    status: 'open',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  const updateEvent = {
+    schema_version: 1,
+    event_id: 'house-issue:health:gpu:3',
+    type: 'house.issue.updated',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    stream_cursor: 33,
+    data: { issue },
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => ({
+      role_id: role.id, reviewed_through_cursor: 0,
+      reviewed_through_event_id: null, revision: 0,
+    }),
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: 33 }),
+    listHouseRuntimeEventsAfter: cursor => cursor < 33 ? [updateEvent] : [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'managing', journal_available: true, history_complete: true,
+        issues: [issue], recently_resolved: [],
+      }),
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+
+  const review = stack.list(resident.id).items.find(item => item.type === 'steward_issue_review');
+  assert.ok(review, 'every unreviewed canonical issue transition is covered by catch-up');
+  assert.equal(review.payload.trigger, 'catchup');
+  assert.equal(review.payload.issue_refs[0].issue_id, issue.issue_id);
+  assert.equal(review.payload.through_cursor, updateEvent.stream_cursor);
+  assert.equal(review.status, 'pending');
+  await scheduler.stop();
+});
+
+
+test('Steward decision work is recreated when a crash occurs after review checkpoint commit', async () => {
+  const clock = fakeClock('2026-12-25T17:00:00.000Z');
+  const resident = { id: 'steward-decision-handoff', status: 'active' };
+  const role = {
+    id: 'role-steward-decision-handoff',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let settings = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const issue = {
+    issue_id: 'health:storage',
+    revision: 5,
+    status: 'open',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  const checkpoint = {
+    role_id: role.id,
+    reviewed_through_cursor: 50,
+    reviewed_through_event_id: 'house-issue:health:storage:5',
+    revision: 4,
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => structuredClone(checkpoint),
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: 50 }),
+    listHouseRuntimeEventsAfter: () => [],
+    getLatestHouseIssueTransition: () => ({
+      cursor: 50,
+      event_id: checkpoint.reviewed_through_event_id,
+      issue_revision: issue.revision,
+      event_type: 'house.issue.updated',
+    }),
+    listRoleStewardDecisions: () => [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'managing', journal_available: true, history_complete: true,
+        issues: [issue], recently_resolved: [],
+      }),
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+
+  const decision = stack.list(resident.id).items.find(item => item.type === 'steward_issue_decision');
+  assert.ok(decision,
+    'startup reconciliation recreates the missing decision task from the durable reviewed checkpoint');
+  assert.equal(decision.payload.role_id, role.id);
+  assert.equal(decision.payload.issue_id, issue.issue_id);
+  assert.equal(decision.payload.issue_revision, issue.revision);
+  assert.equal(decision.status, 'pending',
+    'decision work remains durable and respects disabled autonomy');
+  await scheduler.stop();
+});
