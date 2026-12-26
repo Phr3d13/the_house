@@ -16,6 +16,7 @@ const commonRoomSource = await readFile(new URL("../src/ui/common-room.js", impo
 const socialWorkspaceSource = await readFile(new URL("../src/ui/social-workspace.js", import.meta.url), "utf8");
 const inviteOnlySource = await readFile(new URL("../src/ui/invite-only-spaces.js", import.meta.url), "utf8");
 const houseSpaceSource = await readFile(new URL("../src/ui/house-space.js", import.meta.url), "utf8");
+const libraryReaderSource = await readFile(new URL("../src/ui/library-reader.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
 
 
@@ -158,7 +159,7 @@ test("House Space is a dedicated read-only reader for intentionally shared conte
   assert.ok(railSource.includes("explicitly published for the household"));
 });
 
-test("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
+test("Library Space mounts a resident-scoped Reading Room without owner impersonation", () => {\n  assert.ok(client.includes('import { mountHouseLibraryWorkspace } from "./library-reader.js"'));\n  assert.ok(client.includes("houseLibraryWorkspace = mountHouseLibraryWorkspace({"));\n  assert.ok(client.includes("houseLibraryWorkspace?.setRoute(route, visible, currentAccessRole)"));\n  assert.ok(client.includes("houseLibraryWorkspace?.setAccessRole(currentAccessRole)"));\n  assert.ok(libraryReaderSource.includes('api("/residents")'));\n  assert.ok(libraryReaderSource.includes('"/reading-room?limit=100&offset=0"'));\n  assert.ok(libraryReaderSource.includes('"/reading-room/search?q="'));\n  assert.ok(libraryReaderSource.includes('"/reading-room/items/"'));\n  assert.ok(libraryReaderSource.includes('"/reading-room/progress?item_id="'));\n  assert.ok(libraryReaderSource.includes('method: "PUT"'));\n  assert.ok(libraryReaderSource.includes('method: "POST"'));\n  assert.ok(libraryReaderSource.includes('method: "DELETE"'));\n  assert.ok(libraryReaderSource.includes("LIBRARY_READER_CAPABILITY_REQUIRED"));\n  assert.ok(libraryReaderSource.includes("house_library_reader"));\n  assert.ok(libraryReaderSource.includes("ownerNotice()"));\n  assert.ok(libraryReaderSource.includes("textContent = chunk.text ||"));\n  assert.ok(!libraryReaderSource.includes("innerHTML"));\n  assert.ok(!libraryReaderSource.includes('api("/library'));\n  assert.ok(railSource.includes('"READING ROOM"'));\n  assert.ok(css.includes(".house-library-reader"));\n  assert.ok(css.includes(".house-library-reading-text"));\n});\n\ntest("Direct Messages is an independent user-only Social surface and leaves Legacy mounted", () => {
   const shellIndex = html.indexOf('id="houseSpaceShell"');
   const legacySocialIndex = html.indexOf('id="socialWorkspaceRoot"');
   const newSocialIndex = html.indexOf('id="houseSpaceDirectMessagesRoot"');
@@ -203,8 +204,9 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(clientSource, /from "\.\/common-room\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/house-space\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/library-reader\.js\?v=[a-f0-9]{64}"/);
 
-  const houseSpaceResponse = await fetch(baseUrl + "/src/ui/house-space.js");
+  const libraryResponse = await fetch(baseUrl + "/src/ui/library-reader.js");\n  const libraryModule = await libraryResponse.text();\n  assert.equal(libraryResponse.status, 200);\n  assert.match(libraryModule, /export function mountHouseLibraryWorkspace/);\n\n  const houseSpaceResponse = await fetch(baseUrl + "/src/ui/house-space.js");
   const houseSpaceModule = await houseSpaceResponse.text();
   assert.equal(houseSpaceResponse.status, 200);
   assert.match(houseSpaceModule, /export function mountHouseSpaceWorkspace/);
@@ -234,3 +236,4 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/house-space\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
 });
+\n  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/library-reader\.js'\)/);
