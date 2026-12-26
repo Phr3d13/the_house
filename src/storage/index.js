@@ -7196,21 +7196,28 @@ export class DatabaseStorage {
       const id = createId();
       this.db.prepare(`
         INSERT INTO house_role_steward_decisions (
-          id, role_id, issue_id, issue_revision, source_event_ids_json,
-          decision, rationale, authority_basis, planned_action,
-          review_checkpoint_cursor, review_checkpoint_revision,
-          verification_status, originating_turn_id, originating_call_id,
-          created_by_resident_id, created_at
+          id, role_id, issue_id, issue_source, issue_subsystem, issue_title,
+          issue_revision, source_event_ids_json, decision, rationale,
+          authority_basis, planned_action, review_checkpoint_cursor,
+          review_checkpoint_revision, verification_status,
+          originating_turn_id, originating_call_id, created_by_resident_id, created_at
         ) VALUES (
-          :id, :role_id, :issue_id, :issue_revision, :source_event_ids_json,
-          :decision, :rationale, :authority_basis, :planned_action,
-          :review_checkpoint_cursor, :review_checkpoint_revision,
-          'not_started', :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
+          :id, :role_id, :issue_id, :issue_source, :issue_subsystem, :issue_title,
+          :issue_revision, :source_event_ids_json, :decision, :rationale,
+          :authority_basis, :planned_action, :review_checkpoint_cursor,
+          :review_checkpoint_revision, 'not_started',
+          :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
         )
       `).run({
         ':id': id,
         ':role_id': roleId,
         ':issue_id': issueId,
+        ':issue_source': typeof latestIssueEvent?.data?.issue?.source === 'string'
+          ? latestIssueEvent.data.issue.source.trim().slice(0, 120) || null : null,
+        ':issue_subsystem': typeof latestIssueEvent?.data?.issue?.subsystem === 'string'
+          ? latestIssueEvent.data.issue.subsystem.trim().slice(0, 120) || null : null,
+        ':issue_title': typeof latestIssueEvent?.data?.issue?.title === 'string'
+          ? latestIssueEvent.data.issue.title.trim().slice(0, 240) || null : null,
         ':issue_revision': issueRevision,
         ':source_event_ids_json': JSON.stringify(sourceIdsInJournalOrder),
         ':decision': decision,
