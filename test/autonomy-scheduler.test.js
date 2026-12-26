@@ -5377,3 +5377,87 @@ test('Steward decision work is recreated when a crash occurs after review checkp
     'decision work remains durable and respects disabled autonomy');
   await scheduler.stop();
 });
+
+
+test('Steward catch-up pages past unrelated runtime events to find older issue transitions', async () => {
+  const clock = fakeClock('2026-12-25T18:00:00.000Z');
+  const resident = { id: 'steward-noisy-journal', status: 'active' };
+  const role = {
+    id: 'role-steward-noisy-journal',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let settings = {
+    enabled: false,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: null,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const issue = {
+    issue_id: 'health:storage',
+    revision: 1,
+    first_seen_at: '2026-12-25T17:30:00.000Z',
+    status: 'open',
+    severity: 'warning',
+    owner_action_required: false,
+  };
+  const issueEvent = {
+    schema_version: 1,
+    event_id: 'house-issue:health:storage:1',
+    type: 'house.issue.opened',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    stream_cursor: 5001,
+    data: { issue },
+  };
+  const unrelatedPage = Array.from({ length: 5000 }, (_, index) => ({
+    schema_version: 1,
+    event_id: 'turn-event:' + (index + 1),
+    type: 'turn.completed',
+    scope: 'runtime',
+    source: { kind: 'house', component: 'turn_coordinator' },
+    stream_cursor: index + 1,
+  }));
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+    listWorkRuns: () => [],
+    getRoleReviewCheckpoint: () => ({
+      role_id: role.id, reviewed_through_cursor: 0,
+      reviewed_through_event_id: null, revision: 0,
+    }),
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: 5001 }),
+    listHouseRuntimeEventsAfter: cursor => cursor === 0
+      ? unrelatedPage
+      : cursor === 5000 ? [issueEvent] : [],
+  };
+  const api = {
+    issueManager: {
+      getSnapshot: () => ({
+        status: 'managing', journal_available: true, history_complete: true,
+        issues: [issue], recently_resolved: [],
+      }),
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const scheduler = new AutonomyScheduler({
+    storage, api, workStack: stack, now: clock.now,
+    setIntervalFn: () => null, clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await scheduler.tick();
+
+  const review = stack.list(resident.id).items.find(item => item.type === 'steward_issue_review');
+  assert.ok(review, 'the issue event on the second journal page is not hidden by unrelated runtime events');
+  assert.equal(review.payload.issue_refs[0].issue_id, issue.issue_id);
+  assert.equal(review.payload.through_cursor, issueEvent.stream_cursor);
+  assert.equal(review.status, 'pending');
+  await scheduler.stop();
+});
