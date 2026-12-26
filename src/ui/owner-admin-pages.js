@@ -71,16 +71,19 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     const stewardshipRoot = byId("ownerStewardshipModal");
     const rolesRoot = byId("rolesOfficesModal");
     const libraryRoot = byId("houseLibraryModal");
+    const spacesRoot = byId("spacesMembershipModal");
     const stewardshipButton = byId("ownerStewardshipBtn");
     const rolesButton = byId("rolesOfficesBtn");
     const libraryButton = byId("houseLibraryBtn");
+    const spacesMembershipButton = byId("spacesMembershipBtn");
     const badgeHost = byId("ownerStewardshipBadge");
     const stewardshipHost = stewardshipRoot?.querySelector("[data-owner-admin-content]");
     const rolesHost = rolesRoot?.querySelector("[data-owner-admin-content]");
     const libraryHost = libraryRoot?.querySelector("[data-owner-admin-content]");
+    const spacesHost = spacesRoot?.querySelector("[data-owner-admin-content]");
 
-    if (!stewardshipRoot || !rolesRoot || !libraryRoot ||
-        !stewardshipHost || !rolesHost || !libraryHost) {
+    if (!stewardshipRoot || !rolesRoot || !libraryRoot || !spacesRoot ||
+        !stewardshipHost || !rolesHost || !libraryHost || !spacesHost) {
         return Object.freeze({ setAccessRole() {}, refresh() {} });
     }
 
@@ -858,6 +861,249 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     }
 
 
+
+    // ------------------------- Spaces & Membership -------------------------
+
+    let spacesRecords = [];
+    let spacesLoading = false;
+    let spacesLoadRevision = 0;
+    let spacesStatus = null;
+    let spacesStatusMessage = "";
+    let spacesStatusState = "info";
+    let spacesQuery = "";
+
+    function setSpacesStatus(message, state = "info") {
+        spacesStatusMessage = String(message || "");
+        spacesStatusState = state;
+        if (!spacesStatus) return;
+        spacesStatus.textContent = spacesStatusMessage;
+        spacesStatus.dataset.state = spacesStatusState;
+    }
+
+    function spacesOwnerLabel(room) {
+        const kind = String(room?.owner_kind || "unknown");
+        if (kind === "house") return "House";
+        const label = titleCase(kind) + "-owned";
+        return room?.owner_id ? label + " · " + room.owner_id : label;
+    }
+
+    function renderSpaceMember(member) {
+        const row = node("div", "owner-admin-space-member");
+        const identity = member?.member_kind === "user"
+            ? (member.user?.display_name || "House member")
+            : (member?.resident?.name || "Resident");
+        const details = node("div", "owner-admin-space-member-identity");
+        details.append(
+            node("strong", "", identity),
+            node("span", "owner-admin-muted", titleCase(member?.member_kind || "member") +
+                (member?.role ? " · " + titleCase(member.role) : ""))
+        );
+        row.append(details);
+        if (member?.joined_at) row.append(node("span", "owner-admin-muted", "Joined " + formatDate(member.joined_at)));
+        return row;
+    }
+
+    function renderSpaceCard(record) {
+        const room = record.room || {};
+        const members = record.members;
+        const details = node("details", "owner-admin-space-card");
+        const summary = node("summary", "owner-admin-space-summary");
+        const identity = node("span", "owner-admin-space-heading");
+        identity.append(
+            node("strong", "", room.name || "Unnamed space"),
+            node("span", "owner-admin-muted",
+                [titleCase(room.canonical_purpose || ""), titleCase(room.type || "room")]
+                    .filter(Boolean).join(" · "))
+        );
+        const countLabel = members === null
+            ? "Membership unavailable"
+            : members.length + " member" + (members.length === 1 ? "" : "s");
+        summary.append(identity, badge(countLabel, members === null ? "muted" : "neutral"));
+        details.append(summary);
+
+        const body = node("div", "owner-admin-space-body");
+        const metadata = node("div", "owner-admin-space-metadata");
+        metadata.append(
+            detailRow("Space type", titleCase(room.type || "unknown")),
+            detailRow("Owner", spacesOwnerLabel(room)),
+            detailRow("Created", formatDate(room.created_at)),
+            detailRow("Updated", formatDate(room.updated_at))
+        );
+        body.append(metadata);
+        if (room.description) body.append(node("p", "owner-admin-muted", room.description));
+
+        const membersSection = node("section", "owner-admin-space-members");
+        membersSection.append(node("h4", "", "Membership"));
+        if (members === null) {
+            membersSection.append(node("p", "owner-admin-muted",
+                "The server did not return a membership projection for this space: " + (record.error || "unavailable") + "."));
+        } else if (!members.length) {
+            membersSection.append(node("p", "owner-admin-muted", "No explicit members were returned."));
+        } else {
+            const list = node("div", "owner-admin-space-member-list");
+            for (const member of members.slice(0, 200)) list.append(renderSpaceMember(member));
+            membersSection.append(list);
+            if (members.length > 200) {
+                membersSection.append(node("p", "owner-admin-muted",
+                    "Showing 200 of " + members.length + " memberships. The server returned the full list."));
+            }
+        }
+        body.append(membersSection);
+        details.append(body);
+        details.dataset.search = [
+            room.name, room.description, room.type, room.owner_kind, room.owner_id,
+            room.canonical_purpose,
+            ...(Array.isArray(members) ? members.map(member =>
+                member.member_kind === "user" ? member.user?.display_name : member.resident?.name
+            ) : []),
+        ].filter(Boolean).join(" ").toLocaleLowerCase();
+        return details;
+    }
+
+    function renderSpacesMembership() {
+        spacesHost.replaceChildren();
+        const page = node("div", "owner-admin-page");
+        const header = node("header", "modal-header owner-admin-page-header");
+        const copy = node("div");
+        copy.append(
+            node("p", "owner-admin-eyebrow", "House"),
+            node("h2", "", "Spaces & Membership"),
+            node("p", "owner-admin-intro",
+                "A directory of House rooms, their ownership, and the public membership details the server makes available to the owner.")
+        );
+        const actions = node("div", "owner-admin-header-actions");
+        actions.append(button(spacesLoading ? "Refreshing…" : "Refresh", "btn btn-secondary", event => {
+            event.currentTarget.disabled = true;
+            void loadSpacesMembership();
+        }));
+        actions.append(button("×", "close-btn", () => spacesRoot.classList.add("hidden"), {
+            "aria-label": "Close Spaces & Membership",
+        }));
+        header.append(copy, actions);
+        page.append(header);
+
+        spacesStatus = node("p", "owner-admin-page-status");
+        spacesStatus.setAttribute("role", "status");
+        spacesStatus.setAttribute("aria-live", "polite");
+        page.append(spacesStatus);
+        const metrics = node("div", "owner-admin-metric-grid");
+        const houseOwned = spacesRecords.filter(item => item.room?.owner_kind === "house").length;
+        const residentOwned = spacesRecords.filter(item => item.room?.owner_kind === "resident").length;
+        const userOwned = spacesRecords.filter(item => item.room?.owner_kind === "user").length;
+        const roleOwned = spacesRecords.filter(item => item.room?.owner_kind === "role").length;
+        for (const [label, value] of [
+            ["Spaces", spacesRecords.length],
+            ["House-owned", houseOwned],
+            ["Resident-owned", residentOwned],
+            ["User / role-owned", userOwned + roleOwned],
+        ]) {
+            const metric = node("div", "owner-admin-metric");
+            metric.append(node("span", "owner-admin-metric-label", label),
+                node("strong", "owner-admin-metric-value", value));
+            metrics.append(metric);
+        }
+        page.append(metrics);
+
+        const scopeNote = node("section", "owner-admin-section");
+        scopeNote.append(
+            node("h3", "", "What this page can see"),
+            node("p", "owner-admin-muted",
+                "This is a metadata and membership directory, not an owner back door into private spaces. It requests only GET /rooms and GET /rooms/{id}/members. It does not read conversations, private memories, Personal Space, invitation records, or membership-event history. Invite, accept, and removal controls remain with the room's accountable host; role offices remain governed by Roles & Offices.")
+        );
+        page.append(scopeNote);
+
+        const directory = node("section", "owner-admin-section");
+        directory.append(node("h3", "", "Room directory"));
+        const searchLabel = node("label", "owner-admin-space-search");
+        searchLabel.append(node("span", "", "Filter spaces"));
+        const search = node("input", "form-input");
+        search.type = "search";
+        search.autocomplete = "off";
+        search.placeholder = "Search by name, type, owner, or member";
+        search.value = spacesQuery;
+        search.setAttribute("aria-label", "Filter spaces by name, type, owner, or member");
+        searchLabel.append(search);
+        directory.append(searchLabel);
+
+        const cards = node("div", "owner-admin-space-list");
+        const noMatches = emptyState("No matching spaces", "Change the filter to see other rooms.");
+        noMatches.hidden = true;
+        if (spacesLoading && !spacesRecords.length) {
+            cards.append(emptyState("Loading spaces…", "House is retrieving room metadata and authorized membership summaries."));
+        } else if (!spacesRecords.length) {
+            cards.append(emptyState("No rooms were returned", "House has not created any rooms yet."));
+        } else {
+            for (const record of spacesRecords) cards.append(renderSpaceCard(record));
+        }
+        cards.append(noMatches);
+        search.addEventListener("input", () => {
+            spacesQuery = search.value;
+            const query = spacesQuery.trim().toLocaleLowerCase();
+            let visible = 0;
+            for (const card of cards.querySelectorAll(".owner-admin-space-card")) {
+                card.hidden = Boolean(query) && !card.dataset.search.includes(query);
+                if (!card.hidden) visible += 1;
+            }
+            noMatches.hidden = visible > 0 || !query;
+        });
+        if (spacesQuery) search.dispatchEvent(new Event("input"));
+        directory.append(cards);
+        page.append(directory);
+        spacesHost.append(page);
+        setSpacesStatus(spacesStatusMessage, spacesStatusState);
+    }
+
+    async function loadSpacesMembership() {
+        if (!isOwner() || spacesLoading) return;
+        const revision = ++spacesLoadRevision;
+        spacesLoading = true;
+        renderSpacesMembership();
+        try {
+            const result = await api("/rooms");
+            const rooms = Array.isArray(result) ? result : (Array.isArray(result?.data) ? result.data : []);
+            const records = [];
+            for (let index = 0; index < rooms.length; index += 8) {
+                const batch = await Promise.all(rooms.slice(index, index + 8).map(async room => {
+                    try {
+                        const members = await api("/rooms/" + encodeURIComponent(room.id) + "/members");
+                        return { room, members: Array.isArray(members) ? members : [] };
+                    } catch (error) {
+                        return { room, members: null, error: error.message || String(error) };
+                    }
+                }));
+                records.push(...batch);
+                if (revision !== spacesLoadRevision || !isOwner()) return;
+            }
+            if (revision !== spacesLoadRevision || !isOwner()) return;
+            spacesRecords = records;
+            renderSpacesMembership();
+            setSpacesStatus("Loaded " + records.length + " room record" + (records.length === 1 ? "" : "s") +
+                ". Membership summaries are public-identity projections only.");
+        } catch (error) {
+            if (revision !== spacesLoadRevision) return;
+            spacesRecords = [];
+            renderSpacesMembership();
+            setSpacesStatus("Spaces & Membership is unavailable: " + error.message, "error");
+        } finally {
+            if (revision === spacesLoadRevision) {
+                spacesLoading = false;
+                if (!spacesRoot.classList.contains("hidden")) renderSpacesMembership();
+            }
+        }
+    }
+
+    function openSpacesMembership() {
+        if (!isOwner()) return;
+        spacesRoot.classList.remove("hidden");
+        spacesRecords = [];
+        spacesQuery = "";
+        spacesStatusMessage = "";
+        renderSpacesMembership();
+        void loadSpacesMembership();
+    }
+
+    spacesMembershipButton?.addEventListener("click", openSpacesMembership);
+
     // -------------------------------- Library --------------------------------
 
     let libraryData = null;
@@ -1251,6 +1497,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             stewardshipLoadRevision += 1;
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
+            spacesLoadRevision += 1;
+            spacesRecords = [];
+            spacesLoading = false;
+            spacesRoot.classList.add("hidden");
             readerAccessLoadRevision += 1;
             readerAccessLoading = false;
             readerResidents = null;
@@ -1267,6 +1517,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     stewardshipHost.append(emptyState("Stewardship", "Open this page to load the current owner digest."));
     rolesHost.append(emptyState("Roles & Offices", "Open this page to load House roles and appointments."));
     libraryHost.append(emptyState("House Library", "Connect an existing folder to load its catalogue."));
+    spacesHost.append(emptyState("Spaces & Membership", "Open this page to inspect room metadata and authorized membership summaries."));
 
     return Object.freeze({
         setAccessRole,
