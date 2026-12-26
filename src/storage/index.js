@@ -7061,8 +7061,8 @@ export class DatabaseStorage {
       issue_subsystem: typeof issue?.subsystem === 'string' ? issue.subsystem : null,
       issue_title: typeof issue?.title === 'string' ? issue.title : null,
       issue_severity: typeof issue?.severity === 'string' ? issue.severity : null,
-      canonical_event: eventRow && eventRow.event_scope === 'runtime' &&
-        eventRow.event_type === row.status ? undefined : undefined,
+      event_scope: eventRow?.event_scope || null,
+      event_type: eventRow?.event_type || null,
     };
   }
 
