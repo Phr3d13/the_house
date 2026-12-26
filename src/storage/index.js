@@ -6278,6 +6278,8 @@ export class DatabaseStorage {
       originating_turn_id: row.originating_turn_id,
       originating_call_id: row.originating_call_id,
       created_by_resident_id: row.created_by_resident_id || null,
+      improvement_needed: Number(row.improvement_needed || 0) === 1,
+      improvement_theme: row.improvement_theme || null,
       created_at: row.created_at,
     };
   }
@@ -6472,6 +6474,8 @@ export class DatabaseStorage {
     const lesson = typeof input.lesson === 'string' ? input.lesson.trim() : '';
     const followUp = typeof input.follow_up === 'string' ? input.follow_up.trim() : '';
     const supportingEventIds = input.supporting_event_ids;
+    const improvementNeeded = input.improvement_needed === true;
+    const improvementTheme = typeof input.improvement_theme === 'string' ? input.improvement_theme.trim() : '';
     const turnId = input.turn_id;
     const callId = input.call_id;
     if (typeof roleId !== 'string' || !roleId.trim() ||
@@ -6486,6 +6490,8 @@ export class DatabaseStorage {
         supportingEventIds.length > 10 ||
         supportingEventIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 200) ||
         new Set(supportingEventIds).size !== supportingEventIds.length ||
+        (improvementNeeded && (!improvementTheme || improvementTheme.length > 800)) ||
+        (!improvementNeeded && improvementTheme.length > 800) ||
         typeof turnId !== 'string' || !turnId.trim() || turnId.length > 200 ||
         typeof callId !== 'string' || !callId.trim() || callId.length > 200) {
       throw Object.assign(new TypeError('A bounded Steward retrospective with exact verification and turn/call provenance is required'), {
@@ -6517,6 +6523,8 @@ export class DatabaseStorage {
           prior.summary === summary &&
           prior.lesson === lesson &&
           prior.follow_up === followUp &&
+          prior.improvement_needed === improvementNeeded &&
+          prior.improvement_theme === (improvementNeeded ? improvementTheme : null) &&
           JSON.stringify(prior.supporting_event_ids) === JSON.stringify(supportingEventIds);
         if (!same) {
           throw Object.assign(new Error('This Steward turn/call identity already records a different retrospective'), {
@@ -6584,11 +6592,11 @@ export class DatabaseStorage {
         INSERT INTO house_role_steward_retrospectives (
           id, role_id, decision_id, verification_id, issue_id, outcome,
           summary, lesson, follow_up, supporting_event_ids_json,
-          originating_turn_id, originating_call_id, created_by_resident_id, created_at
+          improvement_needed, improvement_theme, originating_turn_id, originating_call_id, created_by_resident_id, created_at
         ) VALUES (
           :id, :role_id, :decision_id, :verification_id, :issue_id, :outcome,
           :summary, :lesson, :follow_up, :supporting_event_ids_json,
-          :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
+          :improvement_needed, :improvement_theme, :turn_id, :call_id, :resident_id, CURRENT_TIMESTAMP
         )
       `).run({
         ':id': id,
@@ -6601,6 +6609,8 @@ export class DatabaseStorage {
         ':lesson': lesson,
         ':follow_up': followUp,
         ':supporting_event_ids_json': JSON.stringify(supportingEventIds),
+        ':improvement_needed': improvementNeeded ? 1 : 0,
+        ':improvement_theme': improvementNeeded ? improvementTheme : null,
         ':turn_id': turnId,
         ':call_id': callId,
         ':resident_id': residentId,
