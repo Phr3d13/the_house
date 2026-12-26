@@ -160,6 +160,8 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
 
         const status = node("p", "house-work-status", statusMessage);
         status.id = "houseWorkStatus";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
         status.hidden = !statusMessage;
         page.append(status);
 
@@ -240,7 +242,16 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
         try {
             const data = await api("/residents?page=1&perPage=200");
             if (revision !== residentRevision || !visible) return;
-            const rows = Array.isArray(data?.data) ? data.data : safeList(data);
+            const firstPage = Array.isArray(data?.data) ? data.data : safeList(data);
+            const totalPages = Math.max(1, Number(data?.pagination?.total_pages) || 1);
+            const rows = [...firstPage];
+            for (let page = 2; page <= totalPages; page += 1) {
+                const nextPage = await api("/residents?page=" + page + "&perPage=200");
+                if (revision !== residentRevision || !visible) return;
+                const pageRows = Array.isArray(nextPage?.data) ? nextPage.data : safeList(nextPage);
+                if (!pageRows.length) break;
+                rows.push(...pageRows);
+            }
             residents = rows.filter(resident => resident && typeof resident.id === "string");
             const current = residents.find(resident => resident.id === selectedResidentId);
             selectedResidentId = current?.id || residents[0]?.id || null;
