@@ -98,7 +98,7 @@ test("the Space Rail is a separate layer and leaves the legacy app mounted", () 
   assert.ok(html.includes('id="productNavigationMenu"'));
   assert.ok(html.includes('data-house-space-shell hidden'));
   assert.ok(client.includes('mountProductNavigation()'));
-  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole)"));
+  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
 });
 
 test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
