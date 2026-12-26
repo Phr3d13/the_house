@@ -3376,7 +3376,6 @@ export class HouseServer {
           .replace('src="/src/ui/client.js"', `src="/src/ui/client.js?v=${version}"`)
           .replace('href="/src/ui/design-system.css"', `href="/src/ui/design-system.css?v=${version}"`)
           .replace('href="/src/ui/space-rail.css"', `href="/src/ui/space-rail.css?v=${version}"`);
-          .replace('href="/src/ui/space-rail.css"', `href="/src/ui/space-rail.css?v=${version}"`);
         return {
           statusCode: 200,
           headers: {
