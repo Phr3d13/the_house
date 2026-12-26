@@ -1397,11 +1397,11 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                                 actionButton.disabled = true;
                                 setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
                                 try {
-                                    await api("library/items/" + encodeURIComponent(item.id) + "/convert", {
+                                    await api("/library/items/" + encodeURIComponent(item.id) + "/convert", {
                                         method: "POST",
                                         body: "{}",
                                     });
-                                    libraryData = await api("library?limit=50&offset=0");
+                                    libraryData = await api("/library?limit=50&offset=0");
                                     renderLibrary();
                                     setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
                                 } catch (error) {
