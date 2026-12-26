@@ -1415,7 +1415,7 @@ export class HouseServer {
               /^rooms\/[^/]+\/membership$/.test(path) && req.method === 'DELETE' ||
               /^rooms\/[^/]+\/members\/(user|resident)\/[^/]+$/.test(path) && req.method === 'DELETE' ||
               /^rooms\/[^/]+\/members\/user\/[^/]+\/role$/.test(path) && req.method === 'PATCH' ||
-              /^rooms\/[^/]+\/management$/.test(path) && req.method === 'GET' ||
+              /^rooms\/[^/]+\/management$/.test(path) && ['GET', 'PATCH'].includes(req.method) ||
               /^rooms\/[^/]+\/membership-events$/.test(path) && req.method === 'GET' ||
               (path === 'room-invitations' && req.method === 'GET') ||
               /^room-invitations\/[^/]+\/(accept|decline)$/.test(path) && req.method === 'POST' ||
@@ -5380,6 +5380,13 @@ export class HouseServer {
         if (match && method === 'GET') {
           const result = this.api.getRoomManagement(match[1], principal);
           return { statusCode: result.success ? 200 : result.code === 'ROOM_MANAGE_REQUIRED' ? 403 : 404, body: result };
+        }
+        if (match && method === 'PATCH') {
+          const result = this.api.updateRoomDetails(match[1], body || {}, principal);
+          const statusCode = result.success ? 200
+            : result.code === 'ROOM_MANAGE_REQUIRED' ? 403
+              : result.code === 'INVALID_ROOM_DETAILS' ? 400 : 404;
+          return { statusCode, body: result };
         }
         match = path.match(/^rooms\/([^/]+)\/members\/user\/([^/]+)\/role$/);
         if (match && method === 'PATCH') {
