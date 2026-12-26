@@ -2253,8 +2253,6 @@ test('one owner login exposes a linked human Social participant without changing
       bio: 'The human participant profile linked to the House owner.',
       visibility: 'private',
       discoverable: false,
-      actor_kind: 'user',
-      actor_id: recipient.id,
     }),
   });
   assert.equal(updatedProfile.status, 200, await updatedProfile.clone().text());
@@ -2292,8 +2290,9 @@ test('one owner login exposes a linked human Social participant without changing
   const ownerContacts = await fetch(`${baseUrl}/api/v1/social/contacts`, { headers: ownerHeaders });
   assert.equal(ownerContacts.status, 200);
   const contactsData = (await ownerContacts.json()).data;
-  assert.ok(contactsData.some(contact => contact.actor_id === recipient.id || contact.id === recipient.id),
-    'the linked owner persona can use the normal accepted-contact API');
+  assert.ok(contactsData.some(contact =>
+    contact.actor_kind === 'user' && contact.actor_id === recipient.id),
+  'the linked owner persona can use the normal accepted-contact API');
 
   // Owner-only transcript inspection and Social audit remain on the
   // administrator principal, are read-only, and do not imply room membership.
