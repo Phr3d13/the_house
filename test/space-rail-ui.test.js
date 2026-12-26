@@ -437,3 +437,26 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/library-reader\.js'\)/);
   assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
 });
+
+test("the linked owner participant uses the existing invite-only rooms and Common Room UI", () => {
+  assert.ok(client.includes("inviteOnlySpaces?.setAccessRole(currentAccessRole, currentParticipantAvailable)"),
+    "the room rail receives participant availability separately from the owner role");
+  assert.ok(inviteOnlySource.includes("function isHumanParticipant()"));
+  assert.ok(inviteOnlySource.includes('accessRole === "owner" && participantAvailable'));
+  assert.ok(inviteOnlySource.includes("function participantScopedPath(path, init = {})"));
+  assert.ok(inviteOnlySource.includes('return "/participant/rooms" + query'));
+  assert.ok(inviteOnlySource.includes('pathname.replace(/^\\/rooms/, "/participant/rooms") + query'));
+  assert.ok(inviteOnlySource.includes("function setAccessRole(role, linkedParticipantAvailable = role === \"user\")"));
+  assert.ok(inviteOnlySource.includes("if (!isHumanParticipant() || !roomId)"));
+
+  assert.ok(client.includes("getParticipantAvailable: () => currentParticipantAvailable"));
+  assert.ok(commonRoomSource.includes("getParticipantAvailable = () => getAccessRole() === \"user\""));
+  assert.ok(commonRoomSource.includes("function isHumanParticipantSession()"));
+  assert.ok(commonRoomSource.includes("function participantScopedPath(path, init = {})"));
+  assert.ok(commonRoomSource.includes('return "/participant/rooms" + query'));
+  assert.ok(commonRoomSource.includes("currentUserId = \"house-owner\""));
+  assert.ok(commonRoomSource.includes("ownerManagedCommonRoomCreation"));
+  assert.ok(commonRoomSource.includes('currentRoute === "common-room" || !getParticipantAvailable()'),
+    "Common Room's owner-managed thread creation keeps its explicit invite requirement");
+  assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
+});
