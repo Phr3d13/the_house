@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, mkdir, readdir, readFile, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
+import sqlite from 'node:sqlite';
 import { DatabaseStorage } from '../src/storage/index.js';
 import { verifyPairedBackup } from '../src/storage/paired-backups.js';
 
@@ -198,5 +199,59 @@ test('pending House migrations require a verified paired database and Spaces bac
     ),
     '{"saved":"before schema change"}\n',
   );
+});
+
+test('a failed paired backup blocks a pending migration and releases the startup lease', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'house-pre-migration-backup-fail-'));
+  const databasePath = join(dir, 'house.db');
+  const first = new DatabaseStorage(databasePath);
+  t.after(async () => {
+    if (first.db) await first.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await first.initialize();
+  first.getDatabase().exec([
+    'DROP TABLE IF EXISTS house_library_bookmarks;',
+    'DROP TABLE IF EXISTS house_library_reading_progress;',
+    "DELETE FROM schema_version WHERE version = '1.67.0';",
+  ].join('\n'));
+  await first.close();
+
+  const spacesPath = join(dir, 'spaces');
+  await mkdir(spacesPath, { recursive: true });
+  const outsidePath = join(dir, 'outside.txt');
+  await writeFile(outsidePath, 'not part of Spaces');
+  await symlink(outsidePath, join(spacesPath, 'outside-link'));
+
+  const second = new DatabaseStorage(databasePath);
+  await assert.rejects(
+    second.initialize(),
+    /migration stopped.*paired database \\+ Spaces backup.*symbolic links/i,
+  );
+  assert.equal(second.db, null);
+
+  // A failed preflight must not apply the migration or strand the owner lease.
+  const inspection = new sqlite.Database(databasePath);
+  try {
+    assert.ok(inspection.prepare(
+      "SELECT 1 FROM schema_version WHERE version = '1.66.0'"
+    ).get());
+    assert.equal(inspection.prepare(
+      "SELECT 1 FROM schema_version WHERE version = '1.67.0'"
+    ).get(), undefined);
+    assert.equal(inspection.prepare(
+      "SELECT 1 FROM house_instance_lease WHERE id = 'primary'"
+    ).get(), undefined);
+  } finally {
+    inspection.close();
+  }
+
+  await rm(join(spacesPath, 'outside-link'));
+  await second.initialize();
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.67.0'"
+  ).get());
+  await second.close();
 });
 
