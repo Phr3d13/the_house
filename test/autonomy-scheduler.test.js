@@ -4838,6 +4838,14 @@ test('canonical Steward verifications queue low-priority immutable retrospective
   });
   scheduler.start();
   await scheduler.tick();
+  // start() performs a startup reconciliation and then schedules an initial
+  // lifecycle tick. Drain that coalesced startup work before changing the
+  // grant so the second explicit tick observes the new authorization state.
+  for (let attempt = 0; attempt < 20 && scheduler.tickPromise; attempt += 1) {
+    const pending = scheduler.tickPromise;
+    await pending;
+    await new Promise(resolve => setImmediate(resolve));
+  }
   assert.equal(stack.list(resident.id).items.filter(item =>
     item.type === 'steward_retrospective'
   ).length, 0, 'the work item is not delivered without an explicit Steward grant');
