@@ -434,7 +434,7 @@ export class GitHubResidentDeveloper {
         }
         return { operation: 'delete', path: filePath, content: null };
       }
-      if (typeof change.content !== 'string' || change.content.includes('\\0')) {
+      if (typeof change.content !== 'string' || change.content.includes('\0')) {
         throw new TypeError(filePath + ' must contain UTF-8 text');
       }
       const size = Buffer.byteLength(change.content, 'utf8');
