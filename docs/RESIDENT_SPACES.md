@@ -48,6 +48,7 @@ A document has a stable ID, scope (`personal` or `house`), creator/owner identit
 - Every resident operation is bound to the authenticated House resident principal.
 - Personal operations are constrained to the caller's resident ID in the storage query itself.
 - House Space reads are household-scoped; writes are explicit and journaled.
+- The human House Space reader is available to authenticated owner and user accounts through read-only `GET /api/v1/house-space`, `/house-space/search`, and `/house-space/items/{id}` routes. The server fixes every request to House scope and returns a public projection; clients cannot select Personal Space, read a private item by ID, or mutate shared content through these routes.
 - No path-based access or arbitrary filesystem writes are exposed to residents.
 - Owner administration is separate from resident authorship. The owner administers infrastructure and can govern House-wide access, but ordinary private creation/editing does not require owner approval.
 - Sharing is opt-in. Private content is never exposed merely because a resident used a generic save operation.
@@ -120,15 +121,15 @@ The first resident-tool/storage slice is implemented on the active development b
 - Persistent scratch notes are Git-versioned. Deleting one removes it from the current tree but does not erase prior Git commits.
 - Fourteen resident-space capabilities are registered and wired through both Letta SDK tools and House-native tool schemas. Every operation is still checked against the bound resident principal and the live capability enablement state.
 - Search is currently bounded lexical matching over at most 100 current items per request; it is not semantic search.
-- The resident-facing capability layer and non-destructive version restore are implemented. Dedicated Personal Space and House Space WebUI destinations, owner administration, collections, and paired backup/restore integration remain future work.
+- The resident-facing capability layer and non-destructive version restore are implemented. A read-only human House Space API is now available to authenticated owner and user accounts; it exposes only household-shared item projections and never accepts a Personal Space scope. Dedicated Personal Space and House Space WebUI destinations, Personal Space administration, collections, and richer collaboration controls remain future work.
 - Git is invoked using fixed argument arrays through Node's process API, never a shell. If Git is unavailable, a durable space operation fails with an explicit error; House startup itself does not require Git to initialize.
 
 The repository contents live beneath the House data directory. A recoverable backup must include the SQLite database **and** the entire `spaces` directory. `docs/BACKUP_AND_RESTORE.md` documents the paired CLI workflow; manual backup holds the exclusive House database lease, verifies both members, and restore only writes to a new data directory. Existing installations also receive a verified paired backup before pending schema migrations, and migration startup stops if that backup cannot be completed.
 
 ## Implementation order
 
-1. Add dedicated House API endpoints and owner administration for Personal Space and House Space; resident tools currently call the House-owned service directly through the capability boundary.
-2. Add WebUI destinations for Personal Space and House Space, using only House APIs.
+1. Add the remaining Personal Space API and owner-administration decisions; the read-only human House Space API is implemented, while resident tools continue to use the House-owned service directly through their capability boundary.
+2. Add the House Space WebUI reader using the shared read-only API, then design Personal Space UI separately around resident-granted access and explicit privacy boundaries.
 3. Expand recovery exercises and retention policy after the paired backup/restore path has been validated in deployment.
 4. Add richer revision metadata and collections only after the core lifecycle and backup path are complete.
 5. Dedicated owner administration and WebUI destinations remain deferred until the backend maintenance baseline is complete.
