@@ -94,6 +94,7 @@ async function getUiClientVersion() {
     resolve(SERVER_SOURCE_DIR, 'ui/date-time.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/navigation-model.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/owner-admin-pages.js'),
+    resolve(SERVER_SOURCE_DIR, 'ui/resident-access-pagination.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/directory-access-manager.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/dialog-focus.js'),
     resolve(SERVER_SOURCE_DIR, 'ui/product-navigation.js'),
@@ -3697,6 +3698,20 @@ export class HouseServer {
       }
     }
 
+    if (method === 'GET' && pathname === '/src/ui/resident-access-pagination.js') {
+      try {
+        const paginationModule = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/resident-access-pagination.js'), 'utf-8');
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          body: paginationModule,
+        };
+      } catch (error) {
+        console.error('Failed to serve resident access pagination module:', error);
+        return { statusCode: 500, body: { error: 'Failed to load resident access pagination module' } };
+      }
+    }
+
     if (method === 'GET' && pathname === '/src/ui/owner-admin-pages.js') {
       try {
         const ownerAdminModule = await readFile(resolve(SERVER_SOURCE_DIR, 'ui/owner-admin-pages.js'), 'utf-8');
@@ -3731,6 +3746,7 @@ export class HouseServer {
           .replace('from "./date-time.js"', 'from "./date-time.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./navigation-model.js"', `from "./navigation-model.js?v=${await getUiClientVersion()}"`)
           .replace('from "./owner-admin-pages.js"', 'from "./owner-admin-pages.js?v=' + await getUiClientVersion() + '"')
+          .replace('from "./resident-access-pagination.js"', 'from "./resident-access-pagination.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./directory-access-manager.js"', 'from "./directory-access-manager.js?v=' + await getUiClientVersion() + '"')
           .replace('from "./product-navigation.js"', `from "./product-navigation.js?v=${await getUiClientVersion()}"`);
         return {
