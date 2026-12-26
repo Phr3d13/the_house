@@ -275,13 +275,15 @@ A shared product taxonomy must not become a single route manifest that forces th
 
 Shared navigation helpers may implement generic mechanics such as roving focus and accessible selection. Each application owns its own destination registry, menu behavior, and authorization-aware route definitions.
 
-### Migrate behavior, not the old shell
+### Preserve the legacy application; build the new shell separately
 
-Preserve proven interaction behavior—live updates, message history, attachments, safe Markdown, approvals, stop/cancel, recovery, and cross-client synchronization—behind clearer feature modules and service boundaries.
+The existing Chat & Work experience is an explicit legacy application boundary. Preserve its current DOM, sidebar, interaction code, route/deep-link behavior, conversation history, attachments, streaming, cancellation, recovery, and cross-client behavior. Do not move its pieces into the new shell, restyle it, extract its components, or change its internal behavior as part of the new navigation work.
 
-Do not rebuild all of the existing large client controller in one pass. Extract and migrate behavior in bounded pieces. Do not carry forward the assumption that one selected resident owns the entire main view. Do not keep a legacy sidebar merely because existing code is organized around it.
+The new Space Rail and its destinations are a separate experience with independent navigation and route state. Its Legacy → Chat & Work entry opens the old application as a full-page surface. Shared design tokens or low-risk infrastructure may be reused only when doing so does not alter the legacy experience.
 
-The current skip link and shared focus-management foundations remain useful. The target and focus order must be re-evaluated as the new shell's landmarks and responsive navigation are introduced.
+Do not rebuild the large existing client controller in one pass. New destinations should use bounded feature modules and House APIs. The new Community experience must not inherit the assumption that one selected resident owns the entire main view.
+
+The current skip link and shared focus-management foundations remain useful. The new shell's landmarks and focus order must be evaluated independently; the legacy application's existing focus behavior remains unchanged unless a separate, explicitly scoped legacy bug fix is needed.
 
 ## 10. Existing implementation and migration notes
 
