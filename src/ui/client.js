@@ -197,13 +197,15 @@ const houseSpaceAdminButton = document.getElementById("houseSpaceAdminButton");
 if (sidebarMenu && document.querySelector(".app")?.contains(sidebarMenu)) {
     document.body.append(sidebarMenu);
 }
+let spaceRail = null;
 const commonRoomWorkspace = mountCommonRoomWorkspace({
     root: document.getElementById("houseSpaceShell"),
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
+    onLeaveRoom: () => spaceRail?.navigate("common-room"),
 });
-const spaceRail = mountSpaceRail({
+spaceRail = mountSpaceRail({
     root: document.getElementById("houseSpaceShell"),
     getAccessRole: () => currentAccessRole,
     onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden), { restoreFocus: !sidebarMenu?.hidden }),

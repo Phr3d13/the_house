@@ -22,6 +22,7 @@ export function mountCommonRoomWorkspace({
   request = (url, init) => fetch(url, init),
   apiBaseUrl = window.location.origin + "/api/v1",
   getAccessRole = () => null,
+  onLeaveRoom = () => {},
 } = {}) {
   if (!root) return { setRoute() {}, refresh() {} };
 
@@ -31,6 +32,9 @@ export function mountCommonRoomWorkspace({
   const mainContent = $("houseSpaceMainContent");
   const peopleList = $("houseSpacePeopleList");
   const peopleDescription = $("houseSpacePeopleDescription");
+  const leaveRoomButton = $("houseSpaceLeaveRoomButton");
+  const leaveRoomStatus = $("houseSpaceLeaveRoomStatus");
+  let currentUserId = null;
   let currentRoute = null;
   let currentRoomId = null;
   let visible = false;
@@ -311,7 +315,7 @@ export function mountCommonRoomWorkspace({
     const textarea = el("textarea", "house-room-composer-input");
     textarea.rows = 2;
     textarea.maxLength = 20000;
-    textarea.placeholder = "Message the Common Room conversation…";
+    textarea.placeholder = currentRoute === "room" ? "Message this space…" : "Message the Common Room conversation…";
     textarea.setAttribute("aria-label", "Write a message");
     const send = el("button", "house-room-action-button", "Send");
     send.type = "submit";
@@ -431,6 +435,14 @@ export function mountCommonRoomWorkspace({
         if (!currentRoomId) throw new Error("An accepted invite-only room is required.");
         room = await api("/rooms/" + encodeURIComponent(currentRoomId));
         if (room.canonical_purpose === "common") throw new Error("Open the Common Room from the main rail.");
+        const profile = await api("/users/me");
+        currentUserId = profile?.user?.id || null;
+        const isRoomOwner = room.owner_kind === "user" && room.owner_id === currentUserId;
+        if (leaveRoomButton) leaveRoomButton.hidden = isRoomOwner || !currentUserId;
+        if (leaveRoomStatus) {
+          leaveRoomStatus.hidden = true;
+          leaveRoomStatus.textContent = "";
+        }
         const roomTitle = room.name || "Invite-only space";
         const eyebrow = root.querySelector("#houseSpaceContextEyebrow");
         if (eyebrow) eyebrow.textContent = "INVITE ONLY";
@@ -439,6 +451,8 @@ export function mountCommonRoomWorkspace({
         if (mainSummary) mainSummary.textContent = "An invite-only space · " + (room.type || "private");
         if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / INVITE ONLY";
       } else {
+        currentUserId = null;
+        if (leaveRoomButton) leaveRoomButton.hidden = true;
         const rooms = await api("/rooms?type=commons");
         room = Array.isArray(rooms) ? rooms.find(item => item.canonical_purpose === "common") || null : null;
         if (!room) throw new Error("The canonical Common Room is not available to this account.");
@@ -462,7 +476,12 @@ export function mountCommonRoomWorkspace({
       if (!conversations.length) {
         activeConversationId = null;
         setSelectedConversationQuery(null);
-        renderEmptyMain("A shared place to talk.", "There are no conversations yet. Start one to open the first Common Room discussion.", "New conversation", renderCreateForm);
+        renderEmptyMain(
+          currentRoute === "room" ? "A private place to talk." : "A shared place to talk.",
+          "There are no conversations yet. Start one to open the first discussion.",
+          "New conversation",
+          renderCreateForm,
+        );
         return;
       }
       const params = new URLSearchParams(window.location.search);
@@ -480,6 +499,32 @@ export function mountCommonRoomWorkspace({
     if (visible && ["common-room", "room"].includes(currentRoute)) await loadRoom();
   }
 
+  async function leaveCurrentRoom() {
+    if (!room || currentRoute !== "room" || !currentRoomId || busy || !currentUserId) return;
+    busy = true;
+    if (leaveRoomButton) leaveRoomButton.disabled = true;
+    if (leaveRoomStatus) {
+      leaveRoomStatus.hidden = false;
+      leaveRoomStatus.textContent = "Leaving space…";
+    }
+    try {
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/membership", {
+        method: "DELETE",
+      });
+      onLeaveRoom(currentRoomId);
+    } catch (error) {
+      if (leaveRoomStatus) {
+        leaveRoomStatus.textContent = error.message || "Could not leave this space.";
+        leaveRoomStatus.dataset.state = "error";
+      }
+    } finally {
+      busy = false;
+      if (leaveRoomButton) leaveRoomButton.disabled = false;
+    }
+  }
+
+  leaveRoomButton?.addEventListener("click", () => void leaveCurrentRoom());
+
   function setRoute(route, shellVisible, roomId = null) {
     currentRoute = route;
     currentRoomId = route === "room" ? roomId : null;
@@ -488,9 +533,11 @@ export function mountCommonRoomWorkspace({
       loadGeneration += 1;
       messageGeneration += 1;
       stopPolling();
+      if (leaveRoomButton) leaveRoomButton.hidden = true;
       // Do not leave previously authorized conversation text mounted behind
       // another destination or the Legacy application. Re-fetch on re-entry.
       room = null;
+      currentUserId = null;
       members = [];
       conversations = [];
       activeConversationId = null;
