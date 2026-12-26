@@ -644,10 +644,7 @@ export class AutonomyScheduler {
         const retrospective = (this.storage.listRoleStewardRetrospectives?.(
           item.payload.role_id, { limit: 100, offset: 0 },
         ) || []).find(entry => entry.id === item.payload?.retrospective_id);
-        return Boolean(retrospective?.improvement_needed &&
-          this.storage.getRoleStewardImprovementProposalByRetrospective?.(
-            item.payload.role_id, retrospective.id,
-          ) === null);
+        return Boolean(retrospective?.improvement_needed === true);
       }
       return true;
     }
