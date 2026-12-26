@@ -146,6 +146,87 @@ test("schema 1.67 stores resident-private reading positions and bookmarks", () =
   }
 });
 
+test("schema 1.68 preserves room membership history and permits audited role changes", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.68.0");
+  assert.ok(migration, "room membership role-event migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /member_role_changed/);
+  assert.match(migration.up, /house_room_membership_events_legacy/);
+  assert.match(migration.down, /Keep the expanded event set/);
+
+  const db = new sqlite.DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec("CREATE TABLE rooms (id TEXT PRIMARY KEY)");
+    db.exec("CREATE TABLE house_room_invitations (id TEXT PRIMARY KEY)");
+    db.exec(`
+      CREATE TABLE house_room_membership_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        room_id TEXT NOT NULL,
+        invitation_id TEXT,
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'invitation_created','invitation_accepted','invitation_declined',
+          'invitation_withdrawn','invitation_expired','invitation_cancelled',
+          'member_left','member_removed'
+        )),
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('user','resident','owner','system')),
+        actor_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind IN ('user','resident')),
+        subject_id TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(details)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (invitation_id) REFERENCES house_room_invitations(id) ON DELETE SET NULL
+      );
+      CREATE INDEX idx_house_room_membership_events_room
+        ON house_room_membership_events(room_id, created_at, id);
+      CREATE INDEX idx_house_room_membership_events_subject
+        ON house_room_membership_events(subject_kind, subject_id, created_at);
+      INSERT INTO rooms (id) VALUES ('room-one');
+      INSERT INTO house_room_membership_events (
+        id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id, details
+      ) VALUES (
+        'event-before', 'room-one', 'member_removed', 'user', 'owner-one',
+        'user', 'member-one', '{"reason":"test"}'
+      );
+    `);
+
+    db.exec(migration.up);
+    const preserved = db.prepare("SELECT * FROM house_room_membership_events WHERE id = 'event-before'").get();
+    assert.equal(preserved.event_type, "member_removed");
+    assert.equal(preserved.details, '{"reason":"test"}');
+
+    db.prepare(`
+      INSERT INTO house_room_membership_events (
+        id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id, details
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run("event-role", "room-one", "member_role_changed", "user", "owner-one",
+      "user", "member-one", '{"previous_role":"member","role":"admin"}');
+    assert.equal(
+      db.prepare("SELECT event_type FROM house_room_membership_events WHERE id = 'event-role'").get().event_type,
+      "member_role_changed",
+    );
+    assert.throws(() => db.prepare(`
+      INSERT INTO house_room_membership_events (
+        id, room_id, event_type, actor_kind, actor_id, subject_kind, subject_id
+      ) VALUES ('event-invalid', 'room-one', 'unrecognized_event', 'user', 'owner-one', 'user', 'member-one')
+    `).run(), /CHECK constraint failed/i);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    const indexes = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map(row => row.name));
+    assert.ok(indexes.has("idx_house_room_membership_events_room"));
+    assert.ok(indexes.has("idx_house_room_membership_events_subject"));
+
+    db.exec(migration.down);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM house_room_membership_events").get().count,
+      2,
+      "downgrade keeps role-change audit receipts",
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test("migration registry contains no sparse entries", () => {
   assert.equal(
     Object.keys(DATABASE_MIGRATIONS).length,

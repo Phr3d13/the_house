@@ -4990,6 +4990,54 @@ export class DatabaseStorage {
     }
   }
 
+  setRoomMemberRoleByOwner(roomId, memberKind, memberId, ownerKind, ownerId, role) {
+    if (memberKind !== 'user' || ownerKind !== 'user' ||
+        !['member', 'admin'].includes(role) ||
+        typeof ownerId !== 'string' || !ownerId ||
+        typeof memberId !== 'string' || !memberId) {
+      throw new TypeError('A human room owner, human member, and valid room role are required');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const room = this.getRoom(roomId);
+      const owner = this.getHouseUser(ownerId);
+      if (!room || !owner || owner.status !== 'active' ||
+          room.owner_kind !== ownerKind || room.owner_id !== ownerId) {
+        this.db.exec('COMMIT');
+        return { outcome: 'owner_required' };
+      }
+      if (room.owner_kind === memberKind && room.owner_id === memberId) {
+        this.db.exec('COMMIT');
+        return { outcome: 'owner_protected' };
+      }
+      const previous = this.getRoomMemberForActor(roomId, memberKind, memberId);
+      if (!previous) {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+      if (previous.role === role) {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', membership: previous };
+      }
+      this.db.prepare(`UPDATE house_room_members SET role = :role
+        WHERE room_id = :room_id AND member_kind = :member_kind AND member_id = :member_id`)
+        .run({
+          ':role': role, ':room_id': roomId, ':member_kind': memberKind, ':member_id': memberId,
+        });
+      this.#recordRoomMembershipEvent({
+        roomId, eventType: 'member_role_changed',
+        actorKind: ownerKind, actorId: ownerId, subjectKind: memberKind, subjectId: memberId,
+        details: { previous_role: previous.role, role },
+      });
+      const membership = this.getRoomMemberForActor(roomId, memberKind, memberId);
+      this.db.exec('COMMIT');
+      return { outcome: 'updated', membership };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   removeRoomMemberByActor(roomId, subjectKind, subjectId, actorKind, actorId) {
     if (!['user', 'resident'].includes(subjectKind) ||
         !['user', 'resident'].includes(actorKind) || typeof actorId !== 'string' || !actorId) {

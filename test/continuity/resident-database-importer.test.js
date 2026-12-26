@@ -167,6 +167,11 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  const roomRoleEventMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.68.0'
+  );
+  versionDb.exec(roomRoleEventMigration.down);
+  versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.68.0');
   const libraryReadingStateMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.67.0'
   );
@@ -480,7 +485,7 @@ test('transactional import preserves selected resident history, remaps collision
   const response = await importFile(baseUrl, source, plan);
   assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
-  assert.equal(result.success, true);
+  assert.equal(result.success, true, JSON.stringify(result));
   assert.equal(result.data.imported.length, 2);
   assert.equal(result.data.already_imported.length, 0);
   assert.equal(result.data.source_house_id, source.sourceHouseId);
@@ -600,7 +605,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.67.0',
+    'house-schema-1.15.0-to-1.68.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
