@@ -325,7 +325,7 @@ test("the shell has responsive layouts and a separate People drawer", () => {
 });
 
 test("House serves and fingerprints both Space Rail assets", async t => {
-  const baseUrl = await startIsolatedSpaceRailServer(t);
+  const { baseUrl } = await startIsolatedSpaceRailServer(t);
   const pageResponse = await fetch(baseUrl + "/");
   const page = await pageResponse.text();
   assert.equal(pageResponse.status, 200);
@@ -339,6 +339,12 @@ test("House serves and fingerprints both Space Rail assets", async t => {
   assert.match(clientSource, /from "\.\/invite-only-spaces\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/house-space\.js\?v=[a-f0-9]{64}"/);
   assert.match(clientSource, /from "\.\/library-reader\.js\?v=[a-f0-9]{64}"/);
+  assert.match(clientSource, /from "\.\/work-workspace\.js\?v=[a-f0-9]{64}"/);
+
+  const workResponse = await fetch(baseUrl + "/src/ui/work-workspace.js");
+  const workModule = await workResponse.text();
+  assert.equal(workResponse.status, 200);
+  assert.match(workModule, /export function mountHouseWorkWorkspace/);
 
   const libraryResponse = await fetch(baseUrl + "/src/ui/library-reader.js");
   const libraryModule = await libraryResponse.text();
