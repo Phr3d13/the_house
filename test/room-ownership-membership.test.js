@@ -567,7 +567,7 @@ test('authenticated humans can read shared House Space without receiving Persona
   const invalidSearch = await fetch(baseUrl + '/api/v1/house-space/search?q=x', { headers: aliceHeaders });
   assert.equal(invalidSearch.status, 400);
   const missing = await fetch(baseUrl + '/api/v1/house-space/items/not-a-real-item', { headers: aliceHeaders });
-  assert.equal(missing.status, 400);
+  assert.equal(missing.status, 404, 'unknown but well-formed item IDs are not found');
 
   const write = await fetch(baseUrl + '/api/v1/house-space', {
     method: 'POST',
