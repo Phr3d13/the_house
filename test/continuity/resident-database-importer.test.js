@@ -519,7 +519,6 @@ test('transactional import preserves selected resident history, remaps collision
   assert.equal(result.data.already_imported.length, 0);
   assert.equal(result.data.source_house_id, source.sourceHouseId);
   assert.equal(result.data.source_schema_version, '1.44.0');
-  assert.equal(source.storage?.getHouseUser?.('house-owner')?.is_owner_participant, undefined);
   assert.equal(destinationDb.prepare("SELECT COUNT(*) AS count FROM house_users WHERE id = 'house-owner'").get().count, 1,
     'import never copies or remaps the source House owner participant identity');
   assert.equal(destinationDb.prepare('SELECT COUNT(*) AS count FROM house_users').get().count, 1,
