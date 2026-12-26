@@ -111,6 +111,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
 
     let stewardshipData = null;
     let summons = [];
+    let summonsTotal = 0;
+    let summonsLoadingMore = false;
     let activeStewardshipView = "overview";
     let requestFilter = "open";
     let stewardshipLoading = false;
@@ -384,6 +386,44 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         note.focus();
     }
 
+    function appendOlderRequestsControl(content) {
+        if (summons.length >= summonsTotal && !summonsLoadingMore) return;
+        const footer = node("div", "owner-admin-header-actions");
+        footer.append(node("p", "owner-admin-muted",
+            "Showing " + summons.length + " of " + summonsTotal + " owner requests."));
+        const loadMore = button(
+            summonsLoadingMore ? "Loading…" : "Load older requests",
+            "btn btn-secondary",
+            () => void loadMoreSummons(),
+        );
+        loadMore.disabled = summonsLoadingMore;
+        footer.append(loadMore);
+        content.append(footer);
+    }
+
+    async function loadMoreSummons() {
+        if (!isOwner() || summonsLoadingMore || summons.length >= summonsTotal) return;
+        const offset = summons.length;
+        summonsLoadingMore = true;
+        renderStewardship();
+        setStewardshipStatus("Loading older owner requests…");
+        try {
+            const result = await api("/owner/summons?status=all&limit=100&offset=" + offset);
+            const page = Array.isArray(result?.summons) ? result.summons : [];
+            const known = new Set(summons.map(item => item.id));
+            summons.push(...page.filter(item => item?.id && !known.has(item.id)));
+            summonsTotal = Math.max(summons.length, Number(result?.total) || 0);
+            if (!page.length) summonsTotal = summons.length;
+            updateSummonsBadge();
+            setStewardshipStatus("Loaded " + page.length + " older owner request" + (page.length === 1 ? "" : "s") + ".");
+        } catch (error) {
+            setStewardshipStatus("Could not load older owner requests: " + error.message, "error");
+        } finally {
+            summonsLoadingMore = false;
+            renderStewardship();
+        }
+    }
+
     function renderRequests() {
         const content = node("div", "owner-admin-page-body");
         const toolbar = node("div", "owner-admin-filter-toolbar");
@@ -418,9 +458,11 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 all: "No owner requests have been recorded.",
             };
             content.append(emptyState("No requests in this view", messages[requestFilter]));
+            appendOlderRequestsControl(content);
             return content;
         }
         for (const item of filtered) content.append(renderRequestCard(item));
+        appendOlderRequestsControl(content);
         return content;
     }
 
@@ -518,6 +560,8 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             if (revision !== stewardshipLoadRevision || !isOwner()) return;
             stewardshipData = results[0];
             summons = Array.isArray(results[1]?.summons) ? results[1].summons : [];
+            summonsTotal = Math.max(summons.length, Number(results[1]?.total) || 0);
+            summonsLoadingMore = false;
             updateSummonsBadge();
             renderStewardship();
             setStewardshipStatus("Updated " + formatDate(stewardshipData.generated_at) + ".");
