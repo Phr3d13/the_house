@@ -365,3 +365,10 @@
 .house-room-settings-history-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
 .house-room-settings-history-item{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--house-border,#303947);color:var(--house-text,#dfe6ef);font-size:.66rem;line-height:1.4}
 .house-room-settings-history-item small{color:var(--house-muted,#9ba6b5);font-size:.59rem}
+
+.house-room-activity-history{display:grid;gap:7px}
+.house-room-activity-history-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.house-room-activity-history-item{display:grid;gap:3px;min-width:0;padding:7px 0;border-top:1px solid var(--house-border,#303947);color:var(--house-text,#dfe6ef);font-size:.66rem;line-height:1.45}
+.house-room-activity-copy{overflow-wrap:anywhere}
+.house-room-activity-copy strong{color:var(--house-text,#edf2f7);font-weight:750}
+.house-room-activity-history-item small{color:var(--house-muted,#9ba6b5);font-size:.59rem}
