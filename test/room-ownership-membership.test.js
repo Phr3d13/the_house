@@ -508,3 +508,78 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
   });
   assert.equal(ownerMissingInvitee.status, 400);
 });
+
+test('authenticated humans can read shared House Space without receiving Personal Space data', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'house-space-reader-alice');
+  const aliceHeaders = { 'X-API-Key': alice.key };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const authorId = 'house-space-test-author';
+
+  const shared = await server.residentSpaces.create({
+    scope: 'house',
+    residentId: authorId,
+    kind: 'document',
+    title: 'Shared operating notes',
+    description: 'House-wide reference material.',
+    content: 'A shared resource about resident coordination.',
+    tags: ['house', 'coordination'],
+  });
+  const privateItem = await server.residentSpaces.create({
+    scope: 'personal',
+    residentId: authorId,
+    kind: 'document',
+    title: 'Private draft',
+    content: 'This must never appear in House Space.',
+  });
+
+  assert.equal((await fetch(baseUrl + '/api/v1/house-space')).status, 401,
+    'House Space still requires an authenticated House account');
+
+  for (const headers of [ownerHeaders, aliceHeaders]) {
+    const listingResponse = await fetch(baseUrl + '/api/v1/house-space', { headers });
+    assert.equal(listingResponse.status, 200);
+    const listing = (await listingResponse.json()).data;
+    assert.ok(listing.some(item => item.id === shared.id));
+    assert.equal(listing.some(item => item.id === privateItem.id), false,
+      'the fixed House scope never lists Personal Space records');
+
+    const publicItem = listing.find(item => item.id === shared.id);
+    assert.equal(publicItem.author_kind, 'resident');
+    assert.equal(Object.hasOwn(publicItem, 'created_by_resident_id'), false,
+      'the public House Space projection does not expose internal creator IDs');
+    assert.equal(Object.hasOwn(publicItem, 'git_commit'), false,
+      'internal repository commit metadata is not part of the reader contract');
+
+    const readResponse = await fetch(baseUrl + '/api/v1/house-space/items/' + shared.id, { headers });
+    assert.equal(readResponse.status, 200);
+    assert.equal((await readResponse.json()).data.content, shared.content);
+
+    const searchResponse = await fetch(baseUrl + '/api/v1/house-space/search?q=shared%20resource', { headers });
+    assert.equal(searchResponse.status, 200);
+    assert.ok((await searchResponse.json()).data.some(item => item.id === shared.id));
+    
+    const privateRead = await fetch(baseUrl + '/api/v1/house-space/items/' + privateItem.id, { headers });
+    assert.equal(privateRead.status, 404,
+      'even a known Personal Space item ID cannot be read through the shared House Space API');
+  }
+
+  const invalidSearch = await fetch(baseUrl + '/api/v1/house-space/search?q=x', { headers: aliceHeaders });
+  assert.equal(invalidSearch.status, 400);
+  const missing = await fetch(baseUrl + '/api/v1/house-space/items/not-a-real-item', { headers: aliceHeaders });
+  assert.equal(missing.status, 400);
+
+  const write = await fetch(baseUrl + '/api/v1/house-space', {
+    method: 'POST',
+    headers: { ...aliceHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope: 'personal' }),
+  });
+  assert.equal(write.status, 403, 'human House Space endpoints are read-only');
+
+  const unsupportedMethod = await fetch(baseUrl + '/api/v1/house-space/items/' + shared.id, {
+    method: 'DELETE', headers: ownerHeaders,
+  });
+  assert.equal(unsupportedMethod.status, 405,
+    'owner access to shared content does not introduce an HTTP mutation surface');
+});
+
