@@ -271,7 +271,7 @@ test('Space version restore rejects commits from another item and malformed comm
     spaces.restoreVersion({
       residentId: 'resident-alpha', item_id: first.id, commit_sha: second.git_commit,
     }),
-    /not part of this item’s own version history/,
+    /not part of this item’s recent version history/,
   );
   await assert.rejects(
     spaces.restoreVersion({
