@@ -4106,7 +4106,7 @@ export class HouseAPI {
                   'Use house_tool_catalog with the exact query "house_steward", then call house_steward action=overview. Inspect the exact retrospective, its canonical verification, and same-subsystem precedent. If the alleged improvement is not supported by the history, do not invent a broader problem.',
                   'Use action=propose_improvement with the exact retrospective_id. State the operational problem, bounded proposed change, expected benefit, risks, and an explicit implementation_boundary. The boundary must say what the proposal must not change or bypass, including permissions, safety holds, owner approval, privacy, and existing verifiers where relevant.',
                   'A proposal is an immutable suggestion only. You cannot approve it, edit House policy, modify runbooks, grant capabilities, change owner settings, write code, deploy, or execute the proposal. The owner decides whether it is accepted for planning, deferred, or declined; even acceptance for planning does not authorize implementation.',
-                ].join('\\n')
+                ].join('\n')
             : workItem.type === 'steward_doctor_response'
               ? [
                 'HOUSE STEWARD: A Doctor has submitted an independent response to one of your pending role-owned consultation requests.',
