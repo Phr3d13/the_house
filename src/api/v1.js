@@ -4096,7 +4096,7 @@ export class HouseAPI {
                 'Use house_tool_catalog with the exact query "house_steward". First call house_steward action=overview and inspect the exact prior decision and its immutable verification history. Then call action=precedents with the exact decision_id and verification_id to retrieve prior retrospectives from this role for the same issue source and subsystem. Compare prior outcomes and lessons, but do not assume a precedent applies when the evidence or conditions differ.',
                 'Record one retrospective with action=record_retrospective, citing the exact decision_id and verification_id. Choose assessment=effective, partially_effective, ineffective, or inconclusive. Explain the observed outcome, what worked, what failed, and one carefully bounded reusable lesson. A verified issue outcome does not prove the Steward’s planned action caused it; a failed verification means the issue regressed or did not resolve; an inconclusive verification is not evidence of success.',
                 'Set improvement_needed=true only when the lesson identifies a recurring or systemic House-level gap that merits a permanent improvement proposal. If so, provide a concise improvement_theme; otherwise set it false. Do not create generic proposals for one-off incidents. Do not include resident-private conversations, memories, files, patient data, raw logs, or stack traces.',
-              ].join('\\n')
+              ].join('\n')
             : workItem.type === 'steward_improvement_proposal'
               ? [
                   'HOUSE STEWARD IMPROVEMENT PROPOSAL: A prior retrospective identified a possible systemic House-level improvement. Your task is to draft a recommendation for owner review, not to implement it.',
