@@ -478,13 +478,6 @@ export function mountHouseLibraryWorkspace({
     const section = make("section", "house-library-bookmarks");
     const heading = make("div", "house-library-section-heading");
     heading.append(make("h3", "", "Bookmarks"));
-    if (inReader) {
-      const add = make("button", "house-library-quiet-button", "Bookmark my place");
-      add.type = "button";
-      add.disabled = !currentChunk || busy;
-      add.addEventListener("click", () => void addBookmark());
-      heading.append(add);
-    }
     section.append(heading);
     if (!selectedBookmarks.length) {
       section.append(make("p", "house-library-muted", inReader
@@ -648,8 +641,6 @@ export function mountHouseLibraryWorkspace({
       }
       if (readerControls?.save) readerControls.save.disabled = false;
       if (readerControls?.bookmark) readerControls.bookmark.disabled = false;
-      const bookmarkAction = mainContent.querySelector(".house-library-bookmarks .house-library-quiet-button");
-      if (bookmarkAction) bookmarkAction.disabled = false;
     } catch (error) {
       if (!active || current !== itemGeneration) return;
       if (readerControls?.status) {
