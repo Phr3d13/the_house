@@ -2444,7 +2444,7 @@ test('owner-linked human participates in rooms without gaining resident-home or 
   );
   assert.equal(acceptedInvitation.status, 200, await acceptedInvitation.clone().text());
   const rosterResponse = await fetch(
-    baseUrl + '/api/v1/rooms/' + createdRoom.id + '/members',
+    baseUrl + '/api/v1/participant/rooms/' + createdRoom.id + '/members',
     { headers: ownerHeaders },
   );
   assert.equal(rosterResponse.status, 200);
@@ -2537,13 +2537,18 @@ test('owner-linked human participates in rooms without gaining resident-home or 
     owner_id: otherOwner.id,
   });
   const unrelatedRoom = await fetch(
-    baseUrl + '/api/v1/rooms/' + otherRoom.id,
+    baseUrl + '/api/v1/participant/rooms/' + otherRoom.id,
     { headers: ownerHeaders },
   );
   assert.equal(unrelatedRoom.status, 404);
-  const rooms = await fetch(baseUrl + '/api/v1/rooms', { headers: ownerHeaders });
+  const rooms = await fetch(baseUrl + '/api/v1/participant/rooms', { headers: ownerHeaders });
   assert.equal(rooms.status, 200);
   assert.equal((await rooms.json()).data.some(room => room.id === otherRoom.id), false);
+
+  // The existing owner-only metadata directory remains distinct and unchanged.
+  const adminRoomDirectory = await fetch(baseUrl + '/api/v1/rooms', { headers: ownerHeaders });
+  assert.equal(adminRoomDirectory.status, 200);
+  assert.ok((await adminRoomDirectory.json()).data.some(room => room.id === otherRoom.id));
 
   // The same browser/API credential remains the administrator for Admin APIs.
   const adminResidents = await fetch(baseUrl + '/api/v1/residents', { headers: ownerHeaders });
