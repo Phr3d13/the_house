@@ -12,6 +12,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable, resolveNextNavigationEntryId } from "./navigation-model.js";
 import { createDialogFocusManager } from "./dialog-focus.js";
 import { mountProductNavigation } from "./product-navigation.js";
+import { mountSpaceRail } from "./space-rail.js";
 
 /**
  * The House Client
@@ -155,6 +156,7 @@ function setAccessRole(role) {
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     ownerAdminPages.setAccessRole(currentAccessRole);
+    spaceRail.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     setSocialMenuOpen(false);
@@ -185,6 +187,14 @@ function setAccessRole(role) {
 const sidebarMenu = document.getElementById("sidebarMenu");
 const houseAdminRail = document.getElementById("houseAdminRail");
 const houseAdminMenuButton = document.getElementById("houseAdminMenuButton");
+
+// The new Space Rail is layered over the preserved legacy application.
+// Its Admin control delegates to the existing owner-authorized Admin menu.
+const spaceRail = mountSpaceRail({
+    root: document.getElementById("houseSpaceShell"),
+    getAccessRole: () => currentAccessRole,
+    onOpenAdmin: () => houseAdminMenuButton?.click(),
+});const houseAdminMenuButton = document.getElementById("houseAdminMenuButton");
 
 // User / Client / Resident navigation is shared product navigation. The
 // bottom hamburger remains the separate built-in House Admin entry point.

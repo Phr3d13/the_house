@@ -1614,6 +1614,7 @@
 
     </style>
 <link rel="stylesheet" href="/src/ui/design-system.css">
+<link rel="stylesheet" href="/src/ui/space-rail.css"><link rel="stylesheet" href="/src/ui/design-system.css">
 <style id="house-admin-shell-overrides">
 /* Keep the administration shell inside the viewport; only the message history scrolls. */
 /* The compact admin category row scrolls horizontally instead of wrapping on narrow screens. */
@@ -2155,7 +2156,45 @@ html, body { height: 100%; min-height: 0; }
     </div>
 
 
-    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
+
+    <!-- Separate Space Rail surface. The legacy .app above remains mounted and unchanged. -->
+    <div class="house-space-shell" id="houseSpaceShell" data-house-space-shell hidden>
+        <nav class="house-space-rail" aria-label="House spaces">
+            <div class="house-space-brand" aria-label="The House">H</div>
+            <div class="house-space-rail-group" aria-label="House-wide destinations">
+                <button class="house-space-rail-button is-active" type="button" data-space-route="common-room" aria-current="page" title="Common Room"><span class="house-space-rail-icon" aria-hidden="true">⌂</span><span>Common<br>Room</span></button>
+                <button class="house-space-rail-button" type="button" data-space-route="library" aria-current="false" title="Library"><span class="house-space-rail-icon" aria-hidden="true">▤</span><span>Library</span></button>
+                <button class="house-space-rail-button" type="button" data-space-route="house-space" aria-current="false" title="House Space"><span class="house-space-rail-icon" aria-hidden="true">⌂</span><span>House<br>Space</span></button>
+            </div>
+            <div class="house-space-rail-divider" role="separator" aria-orientation="horizontal"></div>
+            <section class="house-space-invites" aria-label="Invite-only spaces"><h2>INVITE ONLY</h2><p>Invited spaces will appear here.</p></section>
+            <div class="house-space-rail-spacer"></div>
+            <div class="house-space-rail-utility">
+                <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="legacy" title="Open legacy Chat &amp; Work"><span class="house-space-rail-icon" aria-hidden="true">↗</span><span>Legacy<br>Chat &amp; Work</span></button>
+                <button class="house-space-rail-button house-space-rail-utility-button" type="button" data-space-route="direct-messages" aria-current="false" title="Direct Messages"><span class="house-space-rail-icon" aria-hidden="true">✉</span><span>Direct<br>Messages</span></button>
+                <button class="house-space-rail-button house-space-admin-button" id="houseSpaceAdminButton" type="button" title="Administration" aria-label="Open administration menu" hidden><span class="house-space-rail-icon" aria-hidden="true">☰</span><span>Admin</span></button>
+            </div>
+        </nav>
+        <aside class="house-space-context" aria-label="Space navigation">
+            <header class="house-space-context-header"><p id="houseSpaceContextEyebrow">HOUSE SPACE</p><h2 id="houseSpaceContextTitle">Common Room</h2></header>
+            <div class="house-space-context-content"><p class="house-space-context-label" id="houseSpaceContextLabel">CONVERSATIONS</p><div class="house-space-context-empty" id="houseSpaceContextEmpty">Conversation navigation will appear here when the Common Room is connected.</div></div>
+        </aside>
+        <main class="house-space-main" id="houseSpaceMain" tabindex="-1">
+            <header class="house-space-main-header">
+                <div><p class="house-space-main-eyebrow" id="houseSpaceMainEyebrow">THE HOUSE / SHARED SPACE</p><h1 id="houseSpaceMainTitle">Common Room</h1><p id="houseSpaceMainSummary">The shared starting point for everyone in the House.</p></div>
+                <button class="house-space-people-toggle" id="houseSpacePeopleToggle" type="button" aria-expanded="false" aria-controls="houseSpacePeoplePanel">People</button>
+            </header>
+            <section class="house-space-main-content" aria-live="polite">
+                <div class="house-space-welcome"><span class="house-space-welcome-mark" aria-hidden="true">⌂</span><p class="house-space-state-label" id="houseSpaceStateLabel">SHELL FOUNDATION</p><h2 id="houseSpaceStateTitle">A shared place to talk.</h2><p id="houseSpaceStateDescription">The new navigation shell is in place. Live room conversations and membership will be connected in the next slices. The existing Chat &amp; Work experience remains available from Legacy.</p></div>
+            </section>
+            <aside class="house-space-people-panel" id="houseSpacePeoplePanel" aria-label="People in this space" hidden>
+                <header><div><p>SPACE MEMBERS</p><h2>People</h2></div><button type="button" id="houseSpacePeopleClose" aria-label="Close People panel">×</button></header>
+                <p>The Common Room member roster will appear here when live room membership is connected.</p>
+            </aside>
+        </main>
+    </div>
+
+    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->    <!-- Owner authentication uses a real password form so browser password managers can recognize it. -->
     <div class="modal hidden" id="ownerLoginModal" role="dialog" aria-modal="true" aria-labelledby="ownerLoginTitle">
         <div class="modal-content">
             <div class="modal-header">
