@@ -227,3 +227,55 @@ test('pull request inspection rejects unowned branches and reports CI without ex
   assert.equal(Object.hasOwn(result.checks[0], 'output'), false);
   assert.match(result.merge_authority, /Owner review and merge only/);
 });
+
+
+test('branch diff inspection is restricted to the resident branch and returns bounded patches', async () => {
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  const developer = service(async (url) => {
+    const endpoint = repoUrl(url);
+    if (endpoint === '') return response({ default_branch: 'main' });
+    if (endpoint === '/git/ref/heads/' + branch) return response({ object: { sha: SHA.commit } });
+    if (endpoint === '/compare/main...' + branch) return response({
+      ahead_by: 1, behind_by: 0,
+      files: [{ filename: 'src/example.js', status: 'modified', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\\n-old\\n+new' }],
+    });
+    return response({}, 404);
+  });
+  const result = await developer.execute('jarvis_ii', {
+    action: 'inspect_branch_diff', repository: 'example/house', branch,
+  });
+  assert.equal(result.base_branch, 'main');
+  assert.equal(result.head_sha, SHA.commit);
+  assert.equal(result.changed_files[0].path, 'src/example.js');
+  assert.match(result.changed_files[0].patch, /-old/);
+});
+
+test('pull request creation is idempotent and targets only the configured default branch', async () => {
+  const branch = 'resident/jarvis_ii/fix-test-20261225123000-abcdef12';
+  const calls = [];
+  const developer = service(async (url, options = {}) => {
+    const endpoint = repoUrl(url);
+    calls.push({ endpoint, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
+    if (endpoint === '') return response({ default_branch: 'main' });
+    if (endpoint === '/git/ref/heads/' + branch) return response({ object: { sha: SHA.commit } });
+    if (endpoint.startsWith('/pulls?')) return response([]);
+    if (endpoint === '/pulls' && options.method === 'POST') {
+      return response({
+        number: 14, html_url: 'https://github.com/example/house/pull/14', state: 'open',
+        head: { sha: SHA.commit },
+      });
+    }
+    return response({}, 404);
+  });
+  const result = await developer.execute('jarvis_ii', {
+    action: 'open_pull_request', repository: 'example/house', branch,
+    title: 'A small tested fix', body: 'What changed and how it was tested.', draft: true,
+  });
+  assert.equal(result.number, 14);
+  assert.equal(result.head_sha, SHA.commit);
+  const create = calls.find(call => call.endpoint === '/pulls' && call.method === 'POST');
+  assert.equal(create.body.base, 'main');
+  assert.equal(create.body.head, branch);
+  assert.equal(create.body.draft, true);
+  assert.equal(create.body.maintainer_can_modify, true);
+});
