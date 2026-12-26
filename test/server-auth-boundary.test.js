@@ -240,6 +240,11 @@ test('browser owner sessions reject cross-origin login, mutations, and logout', 
     body: JSON.stringify({ api_key: TEST_OWNER_API_KEY }),
   });
   assert.equal(login.status, 200);
+  const loginData = (await login.clone().json()).data;
+  assert.equal(loginData.authenticated, true);
+  assert.equal(loginData.role, 'owner');
+  assert.deepEqual(loginData.participant, { kind: 'human', available: true },
+    'the same login immediately reports the linked participant capability');
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie);
   const cookieHeader = { Cookie: cookie };
