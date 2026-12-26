@@ -6904,7 +6904,7 @@ export class DatabaseStorage {
         precedents: precedentRecords.map(precedent => ({
           match_basis: precedent.match_basis,
           issue_id: precedent.issue_id,
-          issue_title: boundedText(precedent.issue_title, 240),
+          issue_title: boundedText(precedent.issue_title || 'Untitled prior issue', 240),
           issue_revision: precedent.issue_revision,
           decision: precedent.decision,
           rationale: boundedText(precedent.rationale, 1200),
