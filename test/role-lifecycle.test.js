@@ -490,6 +490,32 @@ test('Steward retrospectives require reviewed canonical verification and provide
   assert.equal(proposal.review_status, 'proposed');
   assert.equal(proposal.issue_source, 'host_health');
   assert.equal(proposal.issue_subsystem, 'storage');
+  const stewardAutonomy = server.storage.createConversation({
+    resident_id: steward.id,
+    kind: 'autonomy',
+    summary: 'Private Steward improvement proposal turn.',
+  });
+  const invokedProposal = await server.toolExecutor.executeResidentCapability(
+    steward.id,
+    'house_steward',
+    {
+      action: 'propose_improvement',
+      role_id: stewardRole.id,
+      ...proposalInput,
+    },
+    createResidentPrincipal(steward.id),
+    null,
+    {
+      agency_cycle: true,
+      house_native_runtime: true,
+      conversation_id: stewardAutonomy.id,
+      turn_id: 'steward-improvement-executor-turn',
+      call_id: 'steward-improvement-executor-call',
+    },
+  );
+  assert.equal(invokedProposal.success, true, invokedProposal.error);
+  assert.equal(invokedProposal.data.id, proposal.id);
+  assert.equal(invokedProposal.data.duplicate, true);
   assert.equal(
     server.storage.recordRoleStewardImprovementProposal(stewardRole.id, steward.id, proposalInput).duplicate,
     true,
