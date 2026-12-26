@@ -4805,6 +4805,10 @@ test('canonical Steward verifications queue low-priority immutable retrospective
     current_assignment: { resident_id: resident.id },
   };
   let capabilityEnabled = false;
+  let autonomySettings = {
+    enabled: false,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
   const candidate = {
     role_id: role.id,
     decision_id: 'decision-storage-previous',
@@ -4822,11 +4826,11 @@ test('canonical Steward verifications queue low-priority immutable retrospective
       capability === 'house_steward' && capabilityEnabled,
     listRoleStewardRetrospectiveCandidates: id =>
       id === role.id && capabilityEnabled ? [candidate] : [],
-    getResidentAutonomySettings: () => ({
-      enabled: false,
-      lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
-    }),
-    updateResidentAutonomySettings: (_id, value) => value,
+    getResidentAutonomySettings: () => autonomySettings,
+    updateResidentAutonomySettings: (_id, value) => {
+      autonomySettings = value;
+      return autonomySettings;
+    },
   };
   const stack = new ResidentWorkStack({ storage });
   const scheduler = new AutonomyScheduler({
