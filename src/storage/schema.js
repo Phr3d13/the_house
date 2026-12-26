@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.71.0';
+export const SCHEMA_VERSION = '1.72.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3338,6 +3338,102 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_title;
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_subsystem;
       ALTER TABLE house_role_steward_decisions DROP COLUMN issue_source;
+    `,
+  },
+
+  {
+    version: '1.72.0',
+    transactional: true,
+    up: `
+      -- Steward improvement proposals are requests for owner consideration,
+      -- never executable instructions or delegated operational authority.
+      CREATE TABLE house_role_steward_improvement_proposals (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 160),
+        category TEXT NOT NULL CHECK(category IN (
+          'reliability','observability','documentation','workflow','product','other'
+        )),
+        problem_statement TEXT NOT NULL CHECK(length(trim(problem_statement)) BETWEEN 1 AND 1600),
+        proposed_change TEXT NOT NULL CHECK(length(trim(proposed_change)) BETWEEN 1 AND 2400),
+        expected_benefit TEXT NOT NULL CHECK(length(trim(expected_benefit)) BETWEEN 1 AND 1200),
+        risk_assessment TEXT NOT NULL CHECK(length(trim(risk_assessment)) BETWEEN 1 AND 1600),
+        validation_plan TEXT NOT NULL CHECK(length(trim(validation_plan)) BETWEEN 1 AND 1600),
+        rollback_plan TEXT NOT NULL CHECK(length(trim(rollback_plan)) BETWEEN 1 AND 1200),
+        retrospective_ids_json TEXT NOT NULL CHECK(
+          json_valid(retrospective_ids_json) AND json_type(retrospective_ids_json) = 'array'
+          AND json_array_length(retrospective_ids_json) BETWEEN 1 AND 5
+        ),
+        status TEXT NOT NULL DEFAULT 'pending_owner_review' CHECK(status IN (
+          'pending_owner_review','accepted_for_planning','deferred','rejected'
+        )),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        reviewed_by_owner_id TEXT,
+        reviewed_at TEXT,
+        review_note TEXT,
+        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+        UNIQUE(role_id, originating_turn_id, originating_call_id),
+        CHECK(
+          (status = 'pending_owner_review' AND reviewed_by_owner_id IS NULL AND reviewed_at IS NULL)
+          OR
+          (status <> 'pending_owner_review' AND reviewed_by_owner_id IS NOT NULL AND reviewed_at IS NOT NULL)
+        )
+      );
+      CREATE INDEX idx_role_steward_improvements_status
+        ON house_role_steward_improvement_proposals(role_id, status, created_at DESC);
+      CREATE INDEX idx_role_steward_improvements_recent
+        ON house_role_steward_improvement_proposals(created_at DESC, id DESC);
+
+      CREATE TABLE house_role_steward_improvement_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        proposal_id TEXT NOT NULL,
+        actor_kind TEXT NOT NULL CHECK(actor_kind IN ('resident','owner')),
+        actor_id TEXT NOT NULL CHECK(length(trim(actor_id)) BETWEEN 1 AND 200),
+        event_type TEXT NOT NULL CHECK(event_type IN (
+          'submitted','accepted_for_planning','deferred','rejected'
+        )),
+        details_json TEXT NOT NULL CHECK(
+          json_valid(details_json) AND json_type(details_json) = 'object'
+          AND length(details_json) <= 8000
+        ),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (proposal_id) REFERENCES house_role_steward_improvement_proposals(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_role_steward_improvement_events_recent
+        ON house_role_steward_improvement_events(proposal_id, created_at, id);
+      CREATE TRIGGER house_role_steward_improvement_events_no_update
+        BEFORE UPDATE ON house_role_steward_improvement_events
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement review history is immutable'); END;
+      CREATE TRIGGER house_role_steward_improvement_events_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_events
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement review history is immutable'); END;
+      CREATE TRIGGER house_role_steward_improvement_proposals_content_immutable
+        BEFORE UPDATE OF
+          role_id, title, category, problem_statement, proposed_change,
+          expected_benefit, risk_assessment, validation_plan, rollback_plan,
+          retrospective_ids_json, originating_turn_id, originating_call_id,
+          created_by_resident_id, created_at
+        ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are immutable'); END;
+      CREATE TRIGGER house_role_steward_improvement_proposals_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are retained as institutional history'); END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_proposals_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_proposals_content_immutable;
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_events_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_events_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_improvement_events_recent;
+      DROP TABLE IF EXISTS house_role_steward_improvement_events;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_recent;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_status;
+      DROP TABLE IF EXISTS house_role_steward_improvement_proposals;
     `,
   },
 ];
