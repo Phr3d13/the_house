@@ -3039,6 +3039,7 @@ const capabilityDisplayNames = {
     house_doctor: "Doctor (confidential role)",
     house_steward: "Steward (operational role)",
     house_librarian: "Librarian (catalogue curation)",
+    house_developer: "Developer (allowlisted source maintenance)",
     house_library_reader: "Reading Room access",
 };
 const capabilityDescriptions = {
@@ -3060,6 +3061,7 @@ const capabilityDescriptions = {
     house_steward: "Allows the active holder of a House Steward role to review filtered House operational issues, acknowledge bounded review batches, record evidence-linked decisions, and request only House's narrowly allowlisted maintenance follow-through. The appointment and this explicit capability grant are both required. This is not general system-administration access and does not expose residents' private records.",
     house_librarian: "Allows an appointed House Librarian to curate the Library catalogue and improve discovery. It does not grant Reading Room access, permission to change original source files, access to private reading progress or bookmarks, or access to resident-private records. The Reading Room permission is separate.",
     house_library_reader: "Enables this resident's Reading Room permission. A House user must also have a separate owner-granted access grant for this resident under People & Memory → Manage Users. This does not grant catalogue-curation powers or access to another resident's reading progress or bookmarks.",
+    house_developer: "Allows this resident to inspect owner-allowlisted source repositories, create resident-scoped branches, submit bounded changes, open pull requests, and inspect CI results. Requires the owner-configured private GitHub token and repository allowlist. It does not grant shell access, direct default-branch writes, GitHub Actions/workflow changes, token visibility, or PR merge authority. The owner must review and merge every pull request.",
     house_propose_tool: "Submit a tool proposal for owner review. This does not install or execute code.",
     house_list_capabilities: "Inspect the current House capability inventory and your enabled permissions. This does not prove a capability has successfully executed."
 };
