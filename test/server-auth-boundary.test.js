@@ -867,7 +867,9 @@ test('owner delegation overview is summary-only by default and full details requ
 
   const endpoint = baseUrl + '/api/v1/residents/' + requester.id + '/delegations';
   const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+  assert.equal(server.api.delegationService, null, 'HouseAPI is constructed before SQLite initialization');
   const summaryResponse = await fetch(endpoint, { headers: ownerHeaders });
+  assert.ok(server.api.delegationService, 'The owner request initializes delegation service lazily after SQLite starts');
   assert.equal(summaryResponse.status, 200);
   const summaryBody = await summaryResponse.json();
   assert.equal(summaryBody.success, true);
