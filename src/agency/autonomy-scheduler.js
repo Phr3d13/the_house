@@ -25,6 +25,54 @@ function isWorkRunWorkItem(item) {
   return Boolean(workRunIdFor(item));
 }
 
+const STEWARD_ROLE_SLUGS = new Set(['steward', 'house-steward']);
+const STEWARD_ISSUE_EVENT_TYPES = new Set([
+  'house.issue.opened', 'house.issue.updated', 'house.issue.resolved',
+]);
+
+function stewardIssueTrigger(event) {
+  const issue = event?.data?.issue;
+  if (!issue || typeof issue.issue_id !== 'string' || !issue.issue_id) return null;
+  if (event.type === 'house.issue.opened') return 'opened';
+  if (event.type === 'house.issue.resolved') return 'resolved';
+  if (event.type === 'house.issue.updated' && issue.owner_action_required === true) {
+    return 'owner_action_required';
+  }
+  if (event.type === 'house.issue.updated' && issue.severity === 'critical') return 'critical';
+  return null;
+}
+
+function stewardIssueReviewVerified(storage, item) {
+  const roleId = item?.payload?.role_id;
+  const cursor = item?.payload?.through_cursor;
+  const eventId = item?.payload?.through_event_id;
+  if (typeof roleId !== 'string' || !Number.isSafeInteger(cursor) || cursor < 1 ||
+      typeof eventId !== 'string' || !eventId) return false;
+  const checkpoint = storage?.getRoleReviewCheckpoint?.(roleId);
+  if (!checkpoint || checkpoint.reviewed_through_cursor < cursor) return false;
+  return checkpoint.reviewed_through_cursor > cursor ||
+    checkpoint.reviewed_through_event_id === eventId;
+}
+
+function stewardIssueDecisionVerified(storage, item) {
+  const roleId = item?.payload?.role_id;
+  const issueId = item?.payload?.issue_id;
+  const revision = item?.payload?.issue_revision;
+  if (typeof roleId !== 'string' || typeof issueId !== 'string' ||
+      !Number.isSafeInteger(revision) || revision < 1 ||
+      typeof storage?.listRoleStewardDecisions !== 'function') return false;
+  try {
+    const decisions = storage.listRoleStewardDecisions(roleId, {
+      limit: 100, offset: 0, issueId,
+    });
+    return Array.isArray(decisions) && decisions.some(decision =>
+      decision.issue_id === issueId && Number(decision.issue_revision) === revision
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isCheckpointOwnedByIntention(checkpoint, intentionId) {
   const workItemId = checkpoint?.work_item_id;
   if (typeof workItemId !== 'string') return false;
@@ -576,6 +624,11 @@ export class AutonomyScheduler {
       return autonomyEnabled &&
         this.#inspectRoomConversationAttentionWorkItem(residentId, item) !== null &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
+    }
+    if (item?.type === 'steward_issue_review' || item?.type === 'steward_issue_decision') {
+      return autonomyEnabled &&
+        typeof item.payload?.role_id === 'string' &&
+        this.#currentStewardRole(item.payload.role_id, residentId) !== null;
     }
     if (item?.type === 'doctor_page' || item?.type === 'doctor_action') {
       // Doctor work is sensitive operational authority. Re-check the explicit
@@ -1207,6 +1260,176 @@ export class AutonomyScheduler {
     return queuedCount;
   }
 
+  #currentStewardRole(roleId, residentId) {
+    const role = typeof roleId === 'string' && typeof this.storage.getRole === 'function'
+      ? this.storage.getRole(roleId)
+      : null;
+    const resident = typeof this.storage.getResident === 'function'
+      ? this.storage.getResident(residentId) : null;
+    if (!role || role.status !== 'active' || !STEWARD_ROLE_SLUGS.has(role.slug) ||
+        role.current_assignment?.resident_id !== residentId ||
+        resident?.status !== 'active' ||
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_steward') !== true) {
+      return null;
+    }
+    return role;
+  }
+
+  #listCurrentStewardRoles() {
+    if (typeof this.storage.listRoles !== 'function') return [];
+    let roles;
+    try { roles = this.storage.listRoles({ includeRetired: false }); }
+    catch { return []; }
+    if (!Array.isArray(roles)) return [];
+    return roles.filter(role => {
+      const residentId = role?.current_assignment?.resident_id;
+      return role?.status === 'active' && STEWARD_ROLE_SLUGS.has(role.slug) &&
+        typeof residentId === 'string' && this.#currentStewardRole(role.id, residentId);
+    }).map(role => ({
+      role,
+      residentId: role.current_assignment.resident_id,
+    }));
+  }
+
+  async #queueStewardIssueReviewForRole(role, residentId, event, trigger = null) {
+    if (!this.#currentStewardRole(role?.id, residentId)) return null;
+    const issue = event?.data?.issue;
+    const cursor = event?.stream_cursor;
+    const eventId = event?.event_id;
+    const category = trigger || stewardIssueTrigger(event);
+    if (!issue || typeof issue.issue_id !== 'string' || !issue.issue_id ||
+        !Number.isSafeInteger(cursor) || cursor < 1 ||
+        typeof eventId !== 'string' || !eventId || !category) return null;
+    const firstSeen = typeof issue.first_seen_at === 'string' && issue.first_seen_at
+      ? issue.first_seen_at : String(cursor);
+    const identity = [role.id, issue.issue_id, firstSeen, category].join('\0');
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 16);
+    // Event IDs make retries idempotent; the issue/episode/category tuple is
+    // retained in the payload so repeated health observations coalesce.
+    const workItemId = 'steward-issue-review:' + randomUUID();
+    const enqueued = await this.workStack.enqueue(residentId, {
+      id: workItemId,
+      type: 'steward_issue_review',
+      source_id: 'steward-issue-review:' + role.id,
+      payload: {
+        role_id: role.id,
+        trigger: category,
+        episode_key: identity,
+        through_cursor: cursor,
+        through_event_id: eventId,
+        issue_refs: [{
+          issue_id: issue.issue_id,
+          issue_revision: Number(issue.revision) || 0,
+          first_seen_at: firstSeen,
+          event_id: eventId,
+          event_cursor: cursor,
+          trigger: category,
+        }],
+      },
+    });
+    if (enqueued.item?.status === 'pending') this.#scheduleAdmissionTick(residentId);
+    return enqueued;
+  }
+
+  async #queueStewardIssueReviewEvent(event) {
+    if (!STEWARD_ISSUE_EVENT_TYPES.has(event?.type) ||
+        event?.scope !== 'owner' ||
+        event?.source?.kind !== 'house' ||
+        event?.source?.component !== 'issue_manager') return 0;
+    const trigger = stewardIssueTrigger(event);
+    if (!trigger) return 0;
+    const targets = this.#listCurrentStewardRoles();
+    let queued = 0;
+    for (const { role, residentId } of targets) {
+      const result = await this.#queueStewardIssueReviewForRole(role, residentId, event, trigger);
+      if (result?.item) queued += 1;
+    }
+    return queued;
+  }
+
+  async #queueStewardIssueDecisionFollowUps(residentId, roleId, issueRefs) {
+    const role = this.#currentStewardRole(roleId, residentId);
+    if (!role || !Array.isArray(issueRefs) || !issueRefs.length) return 0;
+    const snapshot = this.api.issueManager?.getSnapshot?.();
+    if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true) return 0;
+    const checkpoint = this.storage.getRoleReviewCheckpoint?.(roleId);
+    if (!checkpoint) return 0;
+    let queued = 0;
+    for (const ref of issueRefs.slice(0, 50)) {
+      const issue = (Array.isArray(snapshot.issues) ? snapshot.issues : [])
+        .find(candidate => candidate?.issue_id === ref?.issue_id);
+      if (!issue || !Number.isSafeInteger(Number(issue.revision)) || Number(issue.revision) < 1) continue;
+      const latest = this.storage.getLatestHouseIssueTransition?.(issue.issue_id);
+      if (!latest || latest.cursor > checkpoint.reviewed_through_cursor ||
+          Number(latest.issue_revision) !== Number(issue.revision)) continue;
+      const decisions = this.storage.listRoleStewardDecisions?.(roleId, {
+        limit: 100, offset: 0, issueId: issue.issue_id,
+      });
+      if (!Array.isArray(decisions) || decisions.some(decision =>
+        Number(decision.issue_revision) === Number(issue.revision)
+      )) continue;
+      const id = `steward-issue-decision:${roleId}:${issue.issue_id}:${issue.revision}`;
+      const result = await this.workStack.enqueue(residentId, {
+        id,
+        type: 'steward_issue_decision',
+        source_id: id,
+        payload: {
+          role_id: roleId,
+          issue_id: issue.issue_id,
+          issue_revision: Number(issue.revision),
+        },
+      });
+      if (result.item?.status === 'pending') {
+        queued += 1;
+        this.#scheduleAdmissionTick(residentId);
+      }
+    }
+    return queued;
+  }
+
+  async #reconcilePendingStewardIssueReviews() {
+    const snapshot = this.api.issueManager?.getSnapshot?.();
+    if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
+        typeof this.storage.getRoleReviewCheckpoint !== 'function' ||
+        typeof this.storage.getLatestHouseIssueTransition !== 'function' ||
+        typeof this.storage.listRoleStewardDecisions !== 'function') return 0;
+    const candidates = [
+      ...(Array.isArray(snapshot.issues) ? snapshot.issues : []),
+      ...(Array.isArray(snapshot.recently_resolved) ? snapshot.recently_resolved : []),
+    ];
+    let queued = 0;
+    for (const { role, residentId } of this.#listCurrentStewardRoles()) {
+      const checkpoint = this.storage.getRoleReviewCheckpoint(role.id);
+      if (!checkpoint) continue;
+      for (const issue of candidates) {
+        const latest = this.storage.getLatestHouseIssueTransition(issue.issue_id);
+        if (!latest || latest.cursor <= checkpoint.reviewed_through_cursor) continue;
+        const decisions = this.storage.listRoleStewardDecisions(role.id, {
+          limit: 100, offset: 0, issueId: issue.issue_id,
+        });
+        const hasPriorDecision = Array.isArray(decisions) && decisions.length > 0;
+        if (issue.status === 'resolved' && hasPriorDecision) continue;
+        if (issue.status !== 'resolved' && hasPriorDecision &&
+            issue.owner_action_required !== true && issue.severity !== 'critical') continue;
+        const trigger = issue.status === 'resolved' ? 'catchup_resolved'
+          : hasPriorDecision ? 'catchup_escalation' : 'catchup';
+        const syntheticEvent = {
+          event_id: latest.event_id,
+          stream_cursor: latest.cursor,
+          type: latest.event_type,
+          scope: 'owner',
+          source: { kind: 'house', component: 'issue_manager' },
+          data: { issue },
+        };
+        const result = await this.#queueStewardIssueReviewForRole(
+          role, residentId, syntheticEvent, trigger,
+        );
+        if (result?.item) queued += 1;
+      }
+    }
+    return queued;
+  }
+
   start() {
     if (this.isRunning) return;
     this.isStopping = false;
@@ -1219,6 +1442,14 @@ export class AutonomyScheduler {
             houseDebug.log('room_conversations', 'resident_invitation_event_admission_failed', {
               resident_id: event.resident_id,
               invitation_id: event.data?.invitation_id,
+              error: error.message,
+            });
+          });
+        }
+        if (STEWARD_ISSUE_EVENT_TYPES.has(event?.type)) {
+          return this.#queueStewardIssueReviewEvent(event).catch(error => {
+            houseDebug.log('steward', 'issue_review_admission_failed', {
+              event_id: event.event_id,
               error: error.message,
             });
           });
@@ -1251,6 +1482,9 @@ export class AutonomyScheduler {
         }),
         this.#reconcilePendingRoomConversationAttention().catch(error => {
           houseDebug.log('room_conversations', 'resident_attention_startup_reconciliation_failed', { error: error.message });
+        }),
+        this.#reconcilePendingStewardIssueReviews().catch(error => {
+          houseDebug.log('steward', 'issue_review_startup_reconciliation_failed', { error: error.message });
         }),
       ];
       void Promise.all(reconciliations).finally(() => {
@@ -1425,6 +1659,9 @@ export class AutonomyScheduler {
     this.pendingWakeResidents.clear();
     await this.#reconcilePendingRoomConversationAttention().catch(error => {
       houseDebug.log('room_conversations', 'resident_attention_tick_reconciliation_failed', { error: error.message });
+    });
+    await this.#reconcilePendingStewardIssueReviews().catch(error => {
+      houseDebug.log('steward', 'issue_review_tick_reconciliation_failed', { error: error.message });
     });
     const now = this.now();
     const nowMs = now.getTime();
@@ -1946,6 +2183,24 @@ export class AutonomyScheduler {
         });
         continue;
       }
+      if (['steward_issue_review', 'steward_issue_decision'].includes(workItem.type) &&
+          (!autonomyEnabled || !this.#currentStewardRole(workItem.payload?.role_id, resident.id))) {
+        await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+          reason: 'steward_role_or_capability_revoked_before_dispatch',
+        });
+        continue;
+      }
+      if (workItem.type === 'steward_issue_decision') {
+        const currentIssue = this.api.issueManager?.getSnapshot?.()?.issues?.find(
+          issue => issue.issue_id === workItem.payload?.issue_id,
+        ) || null;
+        if (!currentIssue || Number(currentIssue.revision) !== Number(workItem.payload?.issue_revision)) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: 'steward_issue_revision_advanced_before_decision',
+          });
+          continue;
+        }
+      }
       if (workItem.type === 'room_conversation_invitation') {
         const roomInvitation = this.#inspectRoomConversationInvitationWorkItem(resident.id, workItem);
         const stillGranted = roomInvitation &&
@@ -2213,11 +2468,24 @@ export class AutonomyScheduler {
           : null;
         const doctorActionNeedsReview = workItem.type === 'doctor_action' && !doctorActionOutcome;
         const doctorWorkItemNeedsReview = doctorPageNeedsReview || doctorActionNeedsReview;
-        if (doctorPageReportVerified || doctorActionOutcome) {
+        const latestLifecycleItem = this.workStack.list(resident.id).items.find(
+          item => item.id === workItem.id,
+        ) || workItem;
+        const stewardIssueReviewVerified = workItem.type === 'steward_issue_review' &&
+          stewardIssueReviewVerified(this.storage, latestLifecycleItem);
+        const stewardIssueDecisionIsRecorded = workItem.type === 'steward_issue_decision' &&
+          stewardIssueDecisionVerified(this.storage, latestLifecycleItem);
+        const stewardWorkItemNeedsReview =
+          (workItem.type === 'steward_issue_review' && !stewardIssueReviewVerified) ||
+          (workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded);
+        const verifiedWorkItem = doctorPageReportVerified || doctorActionOutcome ||
+          stewardIssueReviewVerified || stewardIssueDecisionIsRecorded;
+        const workItemNeedsReview = doctorWorkItemNeedsReview || stewardWorkItemNeedsReview;
+        if (verifiedWorkItem) {
           // Durable, provenance-checked House records are the completion proof
           // even if the conversational turn was interrupted after the commit.
           cycleStatus = 'completed';
-        } else if (doctorWorkItemNeedsReview &&
+        } else if (workItemNeedsReview &&
                    !['yielded', 'paused', 'deferred_busy', 'deferred_provider_lane'].includes(cycleStatus)) {
           // Narrative-only, cancelled, or failed turns must not consume a
           // mandatory review or an owner-authorized follow-up page.
@@ -2231,13 +2499,17 @@ export class AutonomyScheduler {
               ? 'Doctor review remains open because no durable, evidence-verified report exists for this exact page and patient.'
               : doctorActionNeedsReview && !['yielded', 'paused'].includes(cycleStatus)
                 ? 'Doctor follow-up remains open because no durable, evidence-verified action outcome exists for this exact report, patient, and work item.'
-                : result?.data?.error || result?.error ||
+                : stewardIssueReviewNeedsReview
+                  ? 'Steward incident review remains open because its exact canonical review checkpoint has not advanced through the queued issue event.'
+                  : workItem.type === 'steward_issue_decision' && stewardWorkItemNeedsReview
+                    ? 'Steward incident follow-through remains open because no durable decision exists for the exact current issue revision.'
+                    : result?.data?.error || result?.error ||
                   (cycleStatus === 'failed' ? 'Resident work cycle did not complete' : null);
         // Doctor pages stay pending until a matching House receipt exists.
         // Follow-up pages stay pending until an exact action result or an
         // explicit owner denial/approval expiry is durably recorded.
         // Unknown provider outcomes never receive an automatic retry deadline.
-        const retryScheduled = doctorWorkItemNeedsReview
+        const retryScheduled = workItemNeedsReview
           ? !outcomeUncertain && !['yielded', 'paused'].includes(cycleStatus)
           : cycleStatus === 'deferred_busy' || cycleStatus === 'deferred_provider_lane' ||
             (cycleStatus === 'failed' &&
@@ -2248,14 +2520,14 @@ export class AutonomyScheduler {
         // a low cadence without failing the resident's wake item or generating
         // a new interrupted checkpoint for every pre-dispatch refusal.
         const retryDelayMs = providerLaneAdmissionDeferred ? 5 * 60_000
-          : doctorWorkItemNeedsReview
+          : workItemNeedsReview
             ? Math.min(15 * 60_000, 30_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 5)))
             : Math.min(60_000, 5_000 * (2 ** Math.min(Math.max(0, workItem.attempts - 1), 4)));
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
-          doctorWorkItemNeedsReview ? 'pending' :
+          workItemNeedsReview ? 'pending' :
             cycleStatus === 'completed' ? 'completed' :
               cycleStatus === 'cancelled' ? 'cancelled' :
                 ['yielded', 'paused'].includes(cycleStatus) || retryScheduled ? 'pending' : 'failed',
@@ -2274,6 +2546,17 @@ export class AutonomyScheduler {
             ...(retryAt ? { retry_after_at: retryAt } : {}),
           },
         );
+        if (workItem.type === 'steward_issue_review' && stewardIssueReviewVerified &&
+            settlement?.success === true) {
+          await this.#queueStewardIssueDecisionFollowUps(
+            resident.id, latestLifecycleItem.payload?.role_id,
+            latestLifecycleItem.payload?.issue_refs || [],
+          ).catch(error => {
+            houseDebug.log('steward', 'issue_decision_followup_queue_failed', {
+              resident_id: resident.id, work_item_id: workItem.id, error: error.message,
+            });
+          });
+        }
         if (isWorkRunSlice && workRun) {
           const checkpoint = settlement?.item?.checkpoint_id
             ? this.storage.getWorkCheckpoint?.(settlement.item.checkpoint_id)

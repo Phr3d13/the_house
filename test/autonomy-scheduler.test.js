@@ -4794,3 +4794,103 @@ test('followed conversation attention is queued only at awake autonomy opportuni
   assert.equal(stack.list('attention-resting').mode, 'asleep');
   assert.equal(stack.list('attention-resting').rest_kind, 'resident_choice');
 });
+
+
+test('House issue transitions queue one coalesced, role-bound Steward review item', async () => {
+  const resident = { id: 'steward-resident', status: 'active' };
+  const role = {
+    id: 'role-steward',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let capabilityEnabled = true;
+  let settings = {
+    enabled: false,
+    lifecycle: { mode: 'asleep', phase: 'asleep', reason: 'no_pending_work', items: [] },
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward' && capabilityEnabled,
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => { settings = structuredClone(value); return settings; },
+  };
+  const listeners = new Set();
+  const eventBus = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async publish(event) {
+      await Promise.all([...listeners].map(listener => listener(event)));
+    },
+  };
+  const stack = new ResidentWorkStack({ storage });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { return { success: true, data: { status: 'completed' } }; } },
+    workStack: stack,
+    eventBus,
+    setIntervalFn: () => null,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  const opened = {
+    schema_version: 1,
+    event_id: 'house-issue:health:storage:1',
+    type: 'house.issue.opened',
+    turn_id: 'health:storage',
+    resident_id: 'house',
+    timestamp: '2026-12-25T12:00:00.000Z',
+    scope: 'owner',
+    source: { kind: 'house', component: 'issue_manager' },
+    stream_cursor: 12,
+    data: {
+      issue: {
+        issue_id: 'health:storage',
+        revision: 1,
+        first_seen_at: '2026-12-25T12:00:00.000Z',
+        status: 'open',
+        severity: 'warning',
+        owner_action_required: false,
+      },
+    },
+  };
+  await eventBus.publish(opened);
+  let items = stack.list(resident.id).items.filter(item => item.type === 'steward_issue_review');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].status, 'pending',
+    'issue work is persisted even when autonomy is currently disabled; it does not bypass the setting');
+  assert.equal(items[0].payload.issue_refs[0].issue_id, 'health:storage');
+  await eventBus.publish({
+    ...opened,
+    event_id: 'house-issue:health:gpu:1',
+    turn_id: 'health:gpu',
+    stream_cursor: 18,
+    data: { issue: { ...opened.data.issue, issue_id: 'health:gpu' } },
+  });
+  items = stack.list(resident.id).items.filter(item => item.type === 'steward_issue_review');
+  assert.equal(items.length, 1, 'one active Steward item coalesces multiple House incidents');
+  assert.equal(items[0].payload.through_cursor, 18);
+  assert.deepEqual(items[0].payload.issue_refs.map(ref => ref.issue_id).sort(),
+    ['health:gpu', 'health:storage']);
+
+  capabilityEnabled = false;
+  await eventBus.publish({
+    ...opened,
+    event_id: 'house-issue:health:memory:1',
+    turn_id: 'health:memory',
+    stream_cursor: 22,
+    data: { issue: { ...opened.data.issue, issue_id: 'health:memory' } },
+  });
+  assert.equal(
+    stack.list(resident.id).items.find(item => item.type === 'steward_issue_review').payload.issue_refs
+      .some(ref => ref.issue_id === 'health:memory'),
+    false,
+    'House does not dispatch incident content to a resident without the explicit Steward capability',
+  );
+  await scheduler.stop();
+});
