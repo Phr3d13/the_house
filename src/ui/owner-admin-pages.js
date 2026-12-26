@@ -716,7 +716,10 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
             developerStatusMessage = "Could not load developer configuration: " + error.message;
             renderDeveloperAccess();
         } finally {
-            if (revision === developerStatusRevision) developerStatusLoading = false;
+            if (revision === developerStatusRevision) {
+                developerStatusLoading = false;
+                if (!developerRoot.classList.contains("hidden")) renderDeveloperAccess();
+            }
         }
     }
 
