@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.70.0';
+export const SCHEMA_VERSION = '1.71.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3242,6 +3242,141 @@ export const DATABASE_MIGRATIONS = [
       DROP INDEX IF EXISTS idx_house_resident_delegations_recipient_recent;
       DROP INDEX IF EXISTS idx_house_resident_delegations_requester_recent;
       DROP TABLE IF EXISTS house_resident_delegations;
+    `,
+  },
+
+  {
+    version: '1.71.0',
+    transactional: true,
+    up: `
+      -- Steward learning is derived from role-owned decisions and canonical
+      -- verification receipts. It does not duplicate the House issue journal
+      -- or grant authority to change policy or execute proposed improvements.
+      CREATE TABLE house_role_steward_retrospectives (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        decision_id TEXT NOT NULL,
+        verification_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_revision INTEGER NOT NULL CHECK(issue_revision >= 1),
+        issue_source TEXT NOT NULL CHECK(length(trim(issue_source)) BETWEEN 1 AND 80),
+        issue_subsystem TEXT NOT NULL CHECK(length(trim(issue_subsystem)) BETWEEN 1 AND 80),
+        issue_title TEXT NOT NULL CHECK(length(trim(issue_title)) BETWEEN 1 AND 240),
+        issue_severity TEXT NOT NULL CHECK(length(trim(issue_severity)) BETWEEN 1 AND 40),
+        verification_event_id TEXT NOT NULL CHECK(length(trim(verification_event_id)) BETWEEN 1 AND 200),
+        verification_event_cursor INTEGER NOT NULL CHECK(verification_event_cursor >= 1),
+        verification_status TEXT NOT NULL CHECK(verification_status IN ('verified','failed','inconclusive')),
+        verification_summary TEXT NOT NULL CHECK(length(trim(verification_summary)) BETWEEN 1 AND 1000),
+        canonical_event_ids_json TEXT NOT NULL CHECK(
+          json_valid(canonical_event_ids_json) AND json_type(canonical_event_ids_json) = 'array'
+          AND json_array_length(canonical_event_ids_json) BETWEEN 1 AND 9
+        ),
+        assessment TEXT NOT NULL CHECK(assessment IN (
+          'effective','partially_effective','ineffective','inconclusive'
+        )),
+        summary TEXT NOT NULL CHECK(length(trim(summary)) BETWEEN 1 AND 1200),
+        what_worked TEXT NOT NULL DEFAULT '' CHECK(length(what_worked) <= 1500),
+        what_failed TEXT NOT NULL DEFAULT '' CHECK(length(what_failed) <= 1500),
+        reusable_lesson TEXT NOT NULL CHECK(length(trim(reusable_lesson)) BETWEEN 1 AND 2000),
+        recurrence_signal TEXT NOT NULL DEFAULT '' CHECK(length(recurrence_signal) <= 1000),
+        improvement_needed INTEGER NOT NULL DEFAULT 0 CHECK(improvement_needed IN (0,1)),
+        improvement_theme TEXT CHECK(improvement_theme IS NULL OR length(improvement_theme) <= 800),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (decision_id) REFERENCES house_role_steward_decisions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (verification_id) REFERENCES house_role_steward_decision_verifications(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(role_id, decision_id, verification_id),
+        UNIQUE(role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_retrospectives_precedent
+        ON house_role_steward_retrospectives(role_id, issue_source, issue_subsystem, created_at DESC);
+      CREATE INDEX idx_role_steward_retrospectives_decision
+        ON house_role_steward_retrospectives(role_id, decision_id, created_at DESC);
+      CREATE TRIGGER house_role_steward_retrospectives_no_update
+        BEFORE UPDATE ON house_role_steward_retrospectives
+        BEGIN SELECT RAISE(ABORT, 'Steward retrospective records are immutable'); END;
+      CREATE TRIGGER house_role_steward_retrospectives_no_delete
+        BEFORE DELETE ON house_role_steward_retrospectives
+        BEGIN SELECT RAISE(ABORT, 'Steward retrospective records are immutable'); END;
+
+      CREATE TABLE house_role_steward_improvement_proposals (
+        id TEXT PRIMARY KEY NOT NULL,
+        role_id TEXT NOT NULL,
+        retrospective_id TEXT NOT NULL UNIQUE,
+        issue_id TEXT NOT NULL CHECK(length(trim(issue_id)) BETWEEN 1 AND 240),
+        issue_source TEXT NOT NULL CHECK(length(trim(issue_source)) BETWEEN 1 AND 80),
+        issue_subsystem TEXT NOT NULL CHECK(length(trim(issue_subsystem)) BETWEEN 1 AND 80),
+        category TEXT NOT NULL CHECK(category IN (
+          'monitoring','runbook','reliability','policy_review','documentation','other'
+        )),
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        problem TEXT NOT NULL CHECK(length(trim(problem)) BETWEEN 1 AND 1500),
+        proposed_change TEXT NOT NULL CHECK(length(trim(proposed_change)) BETWEEN 1 AND 2500),
+        expected_benefit TEXT NOT NULL CHECK(length(trim(expected_benefit)) BETWEEN 1 AND 1200),
+        risk_notes TEXT NOT NULL DEFAULT '' CHECK(length(risk_notes) <= 1200),
+        implementation_boundary TEXT NOT NULL CHECK(length(trim(implementation_boundary)) BETWEEN 1 AND 1200),
+        originating_turn_id TEXT NOT NULL,
+        originating_call_id TEXT NOT NULL,
+        created_by_resident_id TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES house_roles(id) ON DELETE RESTRICT,
+        FOREIGN KEY (retrospective_id) REFERENCES house_role_steward_retrospectives(id) ON DELETE RESTRICT,
+        FOREIGN KEY (created_by_resident_id) REFERENCES residents(id) ON DELETE SET NULL,
+        UNIQUE(role_id, originating_turn_id, originating_call_id)
+      );
+      CREATE INDEX idx_role_steward_improvements_recent
+        ON house_role_steward_improvement_proposals(role_id, created_at DESC, id DESC);
+      CREATE INDEX idx_role_steward_improvements_subsystem
+        ON house_role_steward_improvement_proposals(issue_source, issue_subsystem, created_at DESC);
+      CREATE TRIGGER house_role_steward_improvements_no_update
+        BEFORE UPDATE ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are immutable'); END;
+      CREATE TRIGGER house_role_steward_improvements_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_proposals
+        BEGIN SELECT RAISE(ABORT, 'Steward improvement proposals are immutable'); END;
+
+      -- Owner disposition is append-only. Accepting a proposal means planning
+      -- consideration only; implementation still follows normal owner-governed
+      -- engineering, testing, and deployment workflows.
+      CREATE TABLE house_role_steward_improvement_reviews (
+        id TEXT PRIMARY KEY NOT NULL,
+        proposal_id TEXT NOT NULL,
+        reviewed_by TEXT NOT NULL CHECK(length(trim(reviewed_by)) BETWEEN 1 AND 200),
+        decision TEXT NOT NULL CHECK(decision IN (
+          'accepted_for_planning','deferred','declined'
+        )),
+        note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 1500),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (proposal_id) REFERENCES house_role_steward_improvement_proposals(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX idx_role_steward_improvement_reviews_recent
+        ON house_role_steward_improvement_reviews(proposal_id, created_at DESC, id DESC);
+      CREATE TRIGGER house_role_steward_improvement_reviews_no_update
+        BEFORE UPDATE ON house_role_steward_improvement_reviews
+        BEGIN SELECT RAISE(ABORT, 'Owner improvement review history is append-only'); END;
+      CREATE TRIGGER house_role_steward_improvement_reviews_no_delete
+        BEFORE DELETE ON house_role_steward_improvement_reviews
+        BEGIN SELECT RAISE(ABORT, 'Owner improvement review history is append-only'); END;
+    `,
+    down: `
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_reviews_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvement_reviews_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_improvement_reviews_recent;
+      DROP TABLE IF EXISTS house_role_steward_improvement_reviews;
+      DROP TRIGGER IF EXISTS house_role_steward_improvements_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_improvements_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_subsystem;
+      DROP INDEX IF EXISTS idx_role_steward_improvements_recent;
+      DROP TABLE IF EXISTS house_role_steward_improvement_proposals;
+      DROP TRIGGER IF EXISTS house_role_steward_retrospectives_no_delete;
+      DROP TRIGGER IF EXISTS house_role_steward_retrospectives_no_update;
+      DROP INDEX IF EXISTS idx_role_steward_retrospectives_decision;
+      DROP INDEX IF EXISTS idx_role_steward_retrospectives_precedent;
+      DROP TABLE IF EXISTS house_role_steward_retrospectives;
     `,
   },
 ];
