@@ -5219,16 +5219,20 @@ export class HouseAPI {
       const status = typeof query.status === 'string' ? query.status : 'pending_owner_review';
       const limit = query.limit === undefined ? 50 : Number.parseInt(query.limit, 10);
       const offset = query.offset === undefined ? 0 : Number.parseInt(query.offset, 10);
-      const stewardRole = (this.storage.listRoles?.({ includeRetired: false }) || []).find(role =>
-        role.status === 'active' && ['steward', 'house-steward'].includes(role.slug),
-      );
-      if (!stewardRole) return { success: true, data: { proposals: [], total: 0 }, timestamp };
-      const proposals = this.storage.listRoleStewardImprovementProposals(stewardRole.id, {
+      const proposals = this.storage.listHouseStewardImprovementProposals({
         status, limit, offset,
       }) || [];
+      const total = this.storage.countHouseStewardImprovementProposals({ status });
       return {
         success: true,
-        data: { proposals, total: proposals.length, status },
+        data: {
+          proposals,
+          total,
+          status,
+          limit,
+          offset,
+          has_more: offset + proposals.length < total,
+        },
         timestamp,
       };
     } catch (error) {
