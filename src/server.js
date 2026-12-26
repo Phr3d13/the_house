@@ -1396,6 +1396,9 @@ export class HouseServer {
             const path = requestPath.replace(/^\/api\/v1\//, '');
             const allowed =
               (path === 'residents' && req.method === 'GET') ||
+              (path === 'house-space' && req.method === 'GET') ||
+              (path === 'house-space/search' && req.method === 'GET') ||
+              /^house-space\/items\/[^/]+$/.test(path) && req.method === 'GET' ||
               (path === 'conversations' && req.method === 'POST') ||
               (path === 'rooms' && ['GET', 'POST'].includes(req.method)) ||
               /^rooms\/[^/]+$/.test(path) && req.method === 'GET' ||
@@ -3702,6 +3705,77 @@ export class HouseServer {
     // API v1 routes
     if (pathname.startsWith('/api/v1/')) {
       const path = pathname.substring(8); // Remove '/api/v1/'
+
+      // House Space is household-shared content. Both human account types may
+      // read it, but the route deliberately fixes scope to "house": a caller
+      // cannot select a resident's private Personal Space through this API.
+      if (path === 'house-space' || path.startsWith('house-space/')) {
+        if (!['owner', 'user'].includes(principal?.kind)) {
+          return { statusCode: 403, body: { success: false, error: 'Human House account access is required' } };
+        }
+        if (method !== 'GET') {
+          return { statusCode: 405, headers: { Allow: 'GET' }, body: { success: false, error: 'House Space is read-only in the human interface' } };
+        }
+
+        const publicItem = item => item ? ({
+          id: item.id,
+          scope: 'house',
+          kind: item.kind,
+          title: item.title,
+          description: item.description || '',
+          content: item.content,
+          tags: Array.isArray(item.tags) ? item.tags : [],
+          author_kind: item.created_by_resident_id ? 'resident' : 'unknown',
+          created_at: item.created_at,
+          updated_at: item.updated_at,
+          revision: item.revision,
+          git_versioned: item.git_versioned === true,
+        }) : null;
+
+        const readerId = 'house-space-reader';
+        const listLimit = Number.parseInt(query.limit, 10);
+        try {
+          if (path === 'house-space') {
+            const items = await this.residentSpaces.list({
+              scope: 'house', residentId: readerId,
+              limit: Number.isInteger(listLimit) ? listLimit : 30,
+            });
+            return { statusCode: 200, headers: { 'Cache-Control': 'no-store' },
+              body: { success: true, data: items.map(publicItem) } };
+          }
+
+          if (path === 'house-space/search') {
+            const items = await this.residentSpaces.search({
+              scope: 'house', residentId: readerId,
+              query: typeof query.q === 'string' ? query.q : '',
+              limit: Number.isInteger(listLimit) ? listLimit : 20,
+            });
+            return { statusCode: 200, headers: { 'Cache-Control': 'no-store' },
+              body: { success: true, data: items.map(publicItem) } };
+          }
+
+          const itemMatch = path.match(/^house-space\/items\/([^/]+)$/);
+          if (itemMatch) {
+            let itemId;
+            try { itemId = decodeURIComponent(itemMatch[1]); }
+            catch { return { statusCode: 400, body: { success: false, error: 'Invalid House Space item ID' } }; }
+            const item = await this.residentSpaces.read({
+              scope: 'house', residentId: readerId, item_id: itemId,
+            });
+            if (!item) return { statusCode: 404, body: { success: false, error: 'House Space item not found' } };
+            return { statusCode: 200, headers: { 'Cache-Control': 'no-store' },
+              body: { success: true, data: publicItem(item) } };
+          }
+          return { statusCode: 404, body: { success: false, error: 'House Space route not found' } };
+        } catch (error) {
+          const message = String(error?.message || '');
+          const isInputError = /Invalid (?:item ID)|Space search query must/.test(message);
+          return {
+            statusCode: isInputError ? 400 : 500,
+            body: { success: false, error: isInputError ? message : 'House Space is unavailable' },
+          };
+        }
+      }
 
       // This owner-only view reports local configuration presence without
       // exposing the GitHub credential or the configured repository names.
