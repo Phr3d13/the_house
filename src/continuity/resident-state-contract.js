@@ -23,6 +23,9 @@ function freezeCollections(collections) {
 /**
  * Portable resident-owned data. The serializer must project fields rather than
  * blindly copying rows: see docs/architecture/resident-state-portability.md.
+ * Cross-resident delegation records are intentionally excluded: their bounded
+ * task context, decisions, and results belong to both participants and cannot
+ * be safely exported as one resident's private history.
  */
 export const RESIDENT_STATE_EXPORT_COLLECTIONS = freezeCollections({
   identity: [
