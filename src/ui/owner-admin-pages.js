@@ -404,23 +404,36 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     async function loadMoreSummons() {
         if (!isOwner() || summonsLoadingMore || summons.length >= summonsTotal) return;
         const offset = summons.length;
+        const revision = stewardshipLoadRevision;
+        let statusMessage = "";
+        let statusState = "info";
         summonsLoadingMore = true;
         renderStewardship();
         setStewardshipStatus("Loading older owner requests…");
         try {
             const result = await api("/owner/summons?status=all&limit=100&offset=" + offset);
+            if (revision !== stewardshipLoadRevision || !isOwner()) return;
             const page = Array.isArray(result?.summons) ? result.summons : [];
             const known = new Set(summons.map(item => item.id));
-            summons.push(...page.filter(item => item?.id && !known.has(item.id)));
+            for (const item of page) {
+                if (!item?.id || known.has(item.id)) continue;
+                summons.push(item);
+                known.add(item.id);
+            }
             summonsTotal = Math.max(summons.length, Number(result?.total) || 0);
             if (!page.length) summonsTotal = summons.length;
             updateSummonsBadge();
-            setStewardshipStatus("Loaded " + page.length + " older owner request" + (page.length === 1 ? "" : "s") + ".");
+            statusMessage = "Loaded " + page.length + " older owner request" + (page.length === 1 ? "" : "s") + ".";
         } catch (error) {
-            setStewardshipStatus("Could not load older owner requests: " + error.message, "error");
+            if (revision !== stewardshipLoadRevision || !isOwner()) return;
+            statusMessage = "Could not load older owner requests: " + error.message;
+            statusState = "error";
         } finally {
-            summonsLoadingMore = false;
-            renderStewardship();
+            if (revision === stewardshipLoadRevision) {
+                summonsLoadingMore = false;
+                renderStewardship();
+                if (statusMessage) setStewardshipStatus(statusMessage, statusState);
+            }
         }
     }
 
@@ -1538,6 +1551,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
     function setAccessRole(role) {
         if (role !== "owner") {
             stewardshipLoadRevision += 1;
+            summonsLoadingMore = false;
             roleLoadRevision += 1;
             libraryLoadRevision += 1;
             spacesLoadRevision += 1;
