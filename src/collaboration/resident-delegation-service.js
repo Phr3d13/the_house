@@ -267,8 +267,8 @@ export class ResidentDelegationService {
       const row = this.#getRow(delegationId);
       if (!row) return false;
       if (row.recipient_resident_id === residentId) {
-        return ['request', 'clarification', 'continue'].includes(phase) &&
-          ['requested', 'accepted', 'in_progress'].includes(row.status);
+        return (phase === 'request' && row.status === 'requested') ||
+          (['clarification', 'continue'].includes(phase) && ['accepted', 'in_progress'].includes(row.status));
       }
       if (row.requester_resident_id === residentId) {
         return phase === 'update' &&
