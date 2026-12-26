@@ -466,6 +466,17 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
     owner_id: alice.user.id,
   });
   server.storage.addRoomMemberForActor(privateRoom.id, 'resident', resident.id, 'member');
+  const ownerPrivateMembers = await fetch(baseUrl + '/api/v1/rooms/' + privateRoom.id + '/members', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerPrivateMembers.status, 200,
+    'the owner directory may read the server-authorized public-identity membership projection');
+  const ownerPrivateConversations = await fetch(baseUrl + '/api/v1/rooms/' + privateRoom.id + '/conversations', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerPrivateConversations.status, 404,
+    'room metadata and membership visibility do not grant owner access to private conversation contents');
+
   const ownerPrivateCreate = await fetch(baseUrl + '/api/v1/rooms/' + privateRoom.id + '/conversations', {
     method: 'POST',
     headers: ownerHeaders,

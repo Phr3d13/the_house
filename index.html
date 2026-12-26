@@ -2037,6 +2037,7 @@ html, body { height: 100%; min-height: 0; }
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="modelManagerBtn" type="button" hidden data-sidebar-menu-entry="modelManagerBtn">Model Manager</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="modelSpaceBtn" type="button" hidden data-sidebar-menu-entry="modelSpaceBtn">Model Space</button>
                                 <button class="btn btn-secondary sidebar-menu-subtab" id="directoryAccessManagerBtn" type="button" data-sidebar-menu-entry="directoryAccessManagerBtn">Directory Access Manager</button>
+                                <button class="btn btn-secondary sidebar-menu-subtab" id="spacesMembershipBtn" type="button" data-sidebar-menu-entry="spacesMembershipBtn">Spaces &amp; Membership</button>
                             </div>
                             <div class="sidebar-menu-view-host" data-sidebar-menu-view-host="house"></div>
                         </section>
@@ -2806,6 +2807,11 @@ html, body { height: 100%; min-height: 0; }
         </div>
     </div>
     <div class="modal hidden" id="rolesOfficesModal" aria-label="Roles and offices">
+        <div class="modal-content owner-admin-modal-content">
+            <div data-owner-admin-content></div>
+        </div>
+    </div>
+    <div class="modal hidden" id="spacesMembershipModal" aria-label="Spaces and membership administration">
         <div class="modal-content owner-admin-modal-content">
             <div data-owner-admin-content></div>
         </div>

@@ -324,6 +324,7 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
         ["ownerStewardshipBtn", "ownerStewardshipModal"],
         ["rolesOfficesBtn", "rolesOfficesModal"],
         ["houseLibraryBtn", "houseLibraryModal"],
+        ["spacesMembershipBtn", "spacesMembershipModal"],
     ]) {
         assert.ok(html.includes('id="' + buttonId + '"'), "missing owner admin destination " + buttonId);
         assert.ok(html.includes('id="' + modalId + '"'), "missing owner admin view " + modalId);
@@ -353,6 +354,12 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("read TXT or EPUB books"));
     assert.ok(ownerAdminPages.includes("MOBI content is not supported by the Reading Room"));
     assert.ok(ownerAdminPages.includes("house_library_reader"));
+    assert.ok(ownerAdminPages.includes('api("/rooms")'));
+    assert.ok(ownerAdminPages.includes('api("/rooms/" + encodeURIComponent(room.id) + "/members")'));
+    assert.ok(ownerAdminPages.includes("does not read conversations"));
+    assert.ok(ownerAdminPages.includes("private memories, Personal Space"));
+    assert.ok(ownerAdminPages.includes("accountable room hosts"));
+    assert.ok(ownerAdminPages.includes("Spaces & Membership"));
     assert.ok(ownerAdminPages.includes('api("/residents?page=1&perPage=200")'));
     assert.ok(ownerAdminPages.includes('"/capabilities/house_library_reader"'));
     assert.ok(ownerAdminPages.includes("independent of role appointments"));
