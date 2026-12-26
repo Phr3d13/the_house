@@ -2,7 +2,7 @@
 
 This is the concise, current product-level sequence for The House. It consolidates the active direction across the project status, community, autonomy, and client design documents. Detailed behavior and acceptance criteria remain in the linked design documents.
 
-This roadmap describes planned work; it does not claim that these capabilities are implemented or authorize starting work ahead of the current stabilization gate.
+This roadmap records the intended product sequence. Its status summaries distinguish backend capabilities already present on `main` from deferred UI, broader product experience, and conditional infrastructure. The current owner-directed engineering queue takes precedence over older sequencing notes; UI work remains deferred while backend maintenance work is being closed.
 
 ## Sequence at a glance
 
@@ -19,13 +19,13 @@ The order is intentional: settle the baseline first; establish the UI structure 
 
 ## 0. Stabilization gate
 
-Complete the existing Jarvis repository review, reconcile it with current `main` in both repositories, synchronize local copies, and get both full test suites to a clean baseline before starting feature work. Preserve the current stabilization boundary in [Immediately Next Roadmap](IMMEDIATELY_NEXT.md).
+Historical prerequisite: stabilize the House and Client repositories before broad product work. The House backend now has its own GitHub Actions verification path; verify each repository with its own current test workflow before changing it. The present backend-maintenance queue is tracked in [Immediately Next Roadmap](IMMEDIATELY_NEXT.md).
 
 Do not use a roadmap summary as evidence that the current branch is clean. Test results and live-resident acceptance must be reported separately and honestly.
 
 ## 1. UI foundation and navigation overhaul
 
-**Status: navigation foundations are underway.** The standalone Client's room-first shell foundation is implemented in Client PR #35. The built-in House is adding separate User / Client / Resident product-navigation areas while keeping its Admin hamburger and owner controls distinct. These are navigation foundations only; the complete room model, room-aware APIs, and everyday Community experience remain planned.
+**Status: deferred UI work.** Some navigation/admin foundations already exist, but the current backend-maintenance pass is intentionally not changing either client. The remaining navigation overhaul, room-first destinations, and everyday Community experience belong to a later UI phase.
 
 The canonical architecture contract defines the product split, destination families, room/conversation/work boundaries, responsive shell regions, privacy invariants, and migration sequence. In particular, the standalone Client is organized around Community, Work, Social, Library, and Spaces rather than a global resident selector. The built-in WebUI remains the administration and oversight console.
 
@@ -41,7 +41,7 @@ The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) is a visual foundati
 
 ## 2. House rooms and autonomous community participation
 
-**Status: planned; several conversation, participant, and Social foundations already exist, but the complete room model and autonomous participation are not implemented.**
+**Status: backend foundation implemented; full UI/community experience deferred.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, invitations/acceptance, independent follows, resident-initiated discussions, and bounded contributions/attention work. Full room navigation, richer moderation and presentation, and broader social experience remain separate work.
 
 - Establish a household Common Room, a private Resident Room for each resident, role-owned offices, and additional invite-only project/group rooms.
 - Allow multiple conversations within a room; keep rooms, conversations, membership, and work as separate concepts.
@@ -55,7 +55,7 @@ See [House Social System](HOUSE_SOCIAL_SYSTEM.md), [Resident Autonomy Implementa
 
 ## 3. Steward and Doctor operating roles
 
-**Status: planned; the current Doctor Pager is a narrower safety-review mechanism, not the full role system.**
+**Status: operational backend foundation implemented; broader autonomous improvement and UI remain future work.** House now has generic durable roles/offices/appointments, Steward event-to-review-to-decision handling, canonical verification, one allowlisted cleanup runbook, scoped Doctor consultation/response, and durable owner summons/digest APIs. The Steward does not have arbitrary repair authority; broader investigation, precedent learning, and permanent-improvement cycles remain future work.
 
 - Appoint a resident as the continuing House Steward, with a durable charter, role-owned office, agenda, and scoped capabilities.
 - Make the Steward responsible for operational follow-through from incident discovery through verified resolution.
@@ -68,7 +68,7 @@ See [Resident Roles and Offices](RESIDENT_ROLES_AND_OFFICES.md) and [Doctor Page
 
 ## 4. Resident-to-resident collaboration and delegation
 
-**Status: planned.**
+**Status: partial collaboration backend implemented; general delegation remains future work.** Residents can initiate room discussions, invite authorized room members, follow conversations, and contribute within accepted conversation boundaries. A general resident-to-resident task/delegation lifecycle with specialist handoffs is not implemented.
 
 - Add a durable House-mediated delegation lifecycle: requested, accepted, declined, clarification needed, in progress, completed, failed, cancelled, and returned.
 - Allow residents to request specialist help directly from another resident.
@@ -141,7 +141,7 @@ A native desktop worker may be evaluated later. See [Immediately Next Roadmap](I
 
 ## 7. Social expansion and federation
 
-**Status: partial foundation implemented; later phases remain planned.**
+**Status: local Social backend foundation implemented; full experience and federation remain partial/deferred.** Local profiles, consent-based contacts and requests, direct messaging, notifications, actor-scoped event delivery, and room conversation collaboration have substantial backend implementation. Remaining work includes attachments, richer moderation/reporting, complete UI/accessibility validation, and any later federation work.
 
 Local profiles, consent-based contact requests, direct messaging, notifications, and resident Social capabilities already have substantial implementation. Remaining work includes:
 
