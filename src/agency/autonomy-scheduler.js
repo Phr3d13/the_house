@@ -634,7 +634,7 @@ export class AutonomyScheduler {
         this.#inspectRoomConversationAttentionWorkItem(residentId, item) !== null &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
     }
-    if (item?.type === 'steward_issue_review' || item?.type === 'steward_issue_decision') {
+    if (item?.type === 'steward_issue_review' || item?.type === 'steward_issue_decision' || item?.type === 'steward_retrospective') {
       return autonomyEnabled &&
         typeof item.payload?.role_id === 'string' &&
         this.#currentStewardRole(item.payload.role_id, residentId) !== null;
@@ -1444,6 +1444,55 @@ export class AutonomyScheduler {
     return reconciled;
   }
 
+  async #reconcilePendingStewardRetrospectives() {
+    if (typeof this.storage.listRoleStewardRetrospectiveCandidates !== 'function' ||
+        typeof this.workStack?.enqueue !== 'function') return 0;
+    let queued = 0;
+    for (const { role, residentId } of this.#listCurrentStewardRoles()) {
+      let candidates = [];
+      try {
+        candidates = this.storage.listRoleStewardRetrospectiveCandidates(role.id, { limit: 100 }) || [];
+      } catch (error) {
+        houseDebug.log('steward', 'retrospective_candidates_unavailable', {
+          role_id: role.id,
+          error: error?.message || String(error),
+        });
+        continue;
+      }
+      for (const candidate of candidates) {
+        if (candidate.role_id !== role.id ||
+            typeof candidate.decision_id !== 'string' ||
+            typeof candidate.verification_id !== 'string' ||
+            !['verified', 'failed', 'inconclusive'].includes(candidate.outcome)) continue;
+        const id = `steward-retrospective:${role.id}:${candidate.verification_id}`;
+        try {
+          const enqueued = await this.workStack.enqueue(residentId, {
+            id,
+            type: 'steward_retrospective',
+            source_id: id,
+            payload: {
+              role_id: role.id,
+              decision_id: candidate.decision_id,
+              verification_id: candidate.verification_id,
+            },
+          });
+          if (!enqueued.duplicate && enqueued.item?.status === 'pending') {
+            queued += 1;
+            this.#scheduleAdmissionTick(residentId);
+          }
+        } catch (error) {
+          houseDebug.log('steward', 'retrospective_work_enqueue_failed', {
+            role_id: role.id,
+            decision_id: candidate.decision_id,
+            verification_id: candidate.verification_id,
+            error: error?.message || String(error),
+          });
+        }
+      }
+    }
+    return queued;
+  }
+
   async #reconcilePendingStewardIssueReviews() {
     const snapshot = this.api.issueManager?.getSnapshot?.();
     if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
@@ -1573,6 +1622,9 @@ export class AutonomyScheduler {
         }),
         this.#reconcilePendingStewardIssueReviews().catch(error => {
           houseDebug.log('steward', 'issue_review_startup_reconciliation_failed', { error: error.message });
+        }),
+        this.#reconcilePendingStewardRetrospectives().catch(error => {
+          houseDebug.log('steward', 'retrospective_startup_reconciliation_failed', { error: error.message });
         }),
       ];
       void Promise.all(reconciliations).finally(() => {
@@ -1750,6 +1802,9 @@ export class AutonomyScheduler {
     });
     await this.#reconcilePendingStewardIssueReviews().catch(error => {
       houseDebug.log('steward', 'issue_review_tick_reconciliation_failed', { error: error.message });
+    });
+    await this.#reconcilePendingStewardRetrospectives().catch(error => {
+      houseDebug.log('steward', 'retrospective_tick_reconciliation_failed', { error: error.message });
     });
     if (typeof this.delegationService?.listDispatchCandidates === 'function') {
       await this.#reconcilePendingResidentDelegations().catch(error => {
@@ -2296,12 +2351,27 @@ export class AutonomyScheduler {
         });
         continue;
       }
-      if (['steward_issue_review', 'steward_issue_decision'].includes(workItem.type) &&
+      if (['steward_issue_review', 'steward_issue_decision', 'steward_retrospective'].includes(workItem.type) &&
           (!autonomyEnabled || !this.#currentStewardRole(workItem.payload?.role_id, resident.id))) {
         await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
           reason: 'steward_role_or_capability_revoked_before_dispatch',
         });
         continue;
+      }
+      if (workItem.type === 'steward_retrospective') {
+        const candidates = this.storage.listRoleStewardRetrospectiveCandidates?.(
+          workItem.payload?.role_id, { limit: 100 },
+        ) || [];
+        const stillCurrent = candidates.some(candidate =>
+          candidate.decision_id === workItem.payload?.decision_id &&
+          candidate.verification_id === workItem.payload?.verification_id
+        );
+        if (!stillCurrent) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'cancelled', {
+            reason: 'steward_retrospective_already_recorded_or_verification_advanced',
+          });
+          continue;
+        }
       }
       if (workItem.type === 'steward_issue_decision') {
         const currentIssue = this.api.issueManager?.getSnapshot?.()?.issues?.find(
@@ -2592,8 +2662,15 @@ export class AutonomyScheduler {
           workItem.type === 'steward_issue_review' && !stewardIssueReviewComplete;
         const stewardIssueDecisionNeedsReview =
           workItem.type === 'steward_issue_decision' && !stewardIssueDecisionIsRecorded;
+        const stewardRetrospectiveIsRecorded = workItem.type === 'steward_retrospective' &&
+          Boolean(this.storage.getRoleStewardRetrospectiveByVerification?.(
+            workItem.payload?.role_id, workItem.payload?.verification_id,
+          ));
+        const stewardRetrospectiveNeedsReview =
+          workItem.type === 'steward_retrospective' && !stewardRetrospectiveIsRecorded;
         const stewardWorkItemNeedsReview =
-          stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview;
+          stewardIssueReviewNeedsReview || stewardIssueDecisionNeedsReview ||
+          stewardRetrospectiveNeedsReview;
         let delegationRecord = null;
         if (workItem.type === 'resident_delegation') {
           try {
@@ -2624,7 +2701,8 @@ export class AutonomyScheduler {
         const delegationWorkVerified = workItem.type === 'resident_delegation' &&
           delegationPhase !== 'update' && !delegationWorkNeedsReview;
         const verifiedWorkItem = doctorPageReportVerified || doctorActionOutcome ||
-          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded || delegationWorkVerified;
+          stewardIssueReviewComplete || stewardIssueDecisionIsRecorded ||
+          stewardRetrospectiveIsRecorded || delegationWorkVerified;
         const workItemNeedsReview = doctorWorkItemNeedsReview ||
           stewardWorkItemNeedsReview || delegationWorkNeedsReview;
         if (verifiedWorkItem) {
@@ -2649,8 +2727,10 @@ export class AutonomyScheduler {
                   ? 'Steward incident review remains open because its exact canonical review checkpoint has not advanced through the queued issue event.'
                   : workItem.type === 'steward_issue_decision' && stewardWorkItemNeedsReview
                     ? 'Steward incident follow-through remains open because no durable decision exists for the exact current issue revision.'
-                    : delegationRequestNeedsReview
-                      ? 'Resident delegation remains awaiting an explicit accept, decline, or clarification decision.'
+                    : workItem.type === 'steward_retrospective' && stewardRetrospectiveNeedsReview
+                      ? 'Steward retrospective remains open until House records the immutable lesson for the exact latest canonical verification.'
+                      : delegationRequestNeedsReview
+                        ? 'Resident delegation remains awaiting an explicit accept, decline, or clarification decision.'
                       : delegationRecipientNeedsReview
                         ? 'Accepted resident delegation remains open because no progress continuation, clarification request, or returned result was recorded.'
                         : result?.data?.error || result?.error ||
