@@ -7,6 +7,7 @@ import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { ToolRegistry } from '../src/tool/registry.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
 import { proposeResidentPalette, reviewResidentPalette } from '../src/identity/resident-visual-identity.js';
+import { ResidentDelegationService } from '../src/collaboration/resident-delegation-service.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-http-auth-'));
@@ -781,6 +782,8 @@ test('every sensitive HTTP API namespace requires owner authentication', async (
     ['GET', '/api/v1/residents/resident-a/conversations'],
     ['GET', '/api/v1/residents/resident-a/goals'],
     ['GET', '/api/v1/residents/resident-a/capabilities'],
+    ['GET', '/api/v1/residents/resident-a/delegations'],
+    ['GET', '/api/v1/residents/resident-a/delegations/delegation-a'],
     ['PATCH', '/api/v1/residents/resident-a/capabilities/house_create_goal'],
     ['POST', '/api/v1/residents/resident-a/agency/cycle'],
     ['POST', '/api/v1/residents/resident-a/agency/cycle/cancel'],
@@ -832,6 +835,73 @@ test('HTTP listener bounds ordinary request bodies and headers without timing ou
   assert.equal(server.server.maxHeadersCount, 100);
 });
 
+
+test('owner delegation overview is summary-only by default and full details require an explicit owner read', async (t) => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const requester = server.storage.createResident({
+    id: 'http-delegation-requester', name: 'Delegation Requester',
+    system_prompt: 'Test resident', state: {},
+  });
+  const recipient = server.storage.createResident({
+    id: 'http-delegation-recipient', name: 'Delegation Recipient',
+    system_prompt: 'Test resident', state: {},
+  });
+  for (const resident of [requester, recipient]) {
+    server.storage.setResidentCapabilityEnabled(resident.id, 'house_resident_collaboration', true);
+  }
+  const conversation = server.storage.createConversation({
+    id: 'http-delegation-private-autonomy', resident_id: requester.id, kind: 'autonomy',
+  });
+  const service = new ResidentDelegationService(server.storage);
+  const delegation = service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'Review this one bounded change.',
+    expected_deliverable: 'A concise review with risks.',
+    request_context: 'Only inspect the stated change; do not read unrelated private data.',
+  }, {
+    agency_cycle: true,
+    conversation_id: conversation.id,
+    turn_id: 'http-delegation-turn',
+    call_id: 'http-delegation-call',
+  });
+
+  const endpoint = baseUrl + '/api/v1/residents/' + requester.id + '/delegations';
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY };
+  const summaryResponse = await fetch(endpoint, { headers: ownerHeaders });
+  assert.equal(summaryResponse.status, 200);
+  const summaryBody = await summaryResponse.json();
+  assert.equal(summaryBody.success, true);
+  assert.equal(summaryBody.data.delegations[0].id, delegation.id);
+  assert.equal(summaryBody.data.delegations[0].status, 'requested');
+  assert.equal(Object.hasOwn(summaryBody.data.delegations[0], 'request_context'), false);
+  assert.equal(Object.hasOwn(summaryBody.data.delegations[0], 'events'), false);
+
+  const detailResponse = await fetch(endpoint + '/' + delegation.id, { headers: ownerHeaders });
+  assert.equal(detailResponse.status, 200);
+  const detailBody = await detailResponse.json();
+  assert.equal(detailBody.success, true);
+  assert.equal(detailBody.data.request_context, 'Only inspect the stated change; do not read unrelated private data.');
+  assert.equal(detailBody.data.events.length, 1);
+
+  const user = server.storage.createHouseUser({
+    login_name: 'delegation-viewer', display_name: 'Delegation Viewer',
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+    label: 'Delegation overview boundary test',
+  });
+  const userResponse = await fetch(endpoint, {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(userResponse.status, 403);
+  const userDetailResponse = await fetch(endpoint + '/' + delegation.id, {
+    headers: { 'X-API-Key': credential.key },
+  });
+  assert.equal(userDetailResponse.status, 403);
+});
 
 test('owner can inspect and revoke a resident capability through the HTTP API', async (t) => {
   const { server, baseUrl } = await startIsolatedServer(t);
