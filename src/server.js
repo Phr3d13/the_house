@@ -5093,6 +5093,19 @@ export class HouseServer {
           const result = this.api.getOwnerStewardshipDigest(principal);
           return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 500, body: result };
         }
+        if (path === 'owner/stewardship/improvements' && method === 'GET') {
+          const result = this.api.listOwnerStewardImprovementProposals(principal, query);
+          return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 400, body: result };
+        }
+        match = path.match(/^owner\/stewardship\/improvements\/([^/]+)\/review$/);
+        if (match && method === 'POST') {
+          const result = this.api.reviewOwnerStewardImprovementProposal(
+            decodeURIComponent(match[1]), body || {}, principal,
+          );
+          const statusCode = result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403
+            : result.code === 'STEWARD_IMPROVEMENT_NOT_FOUND' ? 404 : 400;
+          return { statusCode, body: result };
+        }
         if (path === 'owner/summons' && method === 'GET') {
           const result = this.api.listOwnerSummons(principal, query);
           return { statusCode: result.success ? 200 : result.code === 'OWNER_REQUIRED' ? 403 : 400, body: result };
