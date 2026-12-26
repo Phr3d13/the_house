@@ -773,9 +773,9 @@ export class ResidentSpaces {
         git_versioned: true,
         deleted: !current,
         latest_revision: latest.item.revision,
-        history: stdout.trim() ? stdout.trim().split('\\n').map(line => {
-          const [commit, committed_at, author, ...message] = line.split('\\t');
-          return { commit, committed_at, author, message: message.join('\\t') };
+        history: stdout.trim() ? stdout.trim().split('\n').map(line => {
+          const [commit, committed_at, author, ...message] = line.split('\t');
+          return { commit, committed_at, author, message: message.join('\t') };
         }) : [],
       };
     });
@@ -819,7 +819,7 @@ export class ResidentSpaces {
       const { stdout: historyOutput } = await this.#git(repo, [
         'log', '-100', '--format=%H', '--', relativePath,
       ]);
-      const itemCommits = historyOutput.trim().split('\\n').filter(Boolean);
+      const itemCommits = historyOutput.trim().split('\n').filter(Boolean);
       if (!itemCommits.includes(requestedCommit)) {
         throw markNotExecuted(new Error('The selected commit is not part of this item’s recent version history'));
       }
