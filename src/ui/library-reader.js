@@ -172,6 +172,9 @@ export function mountHouseLibraryWorkspace({
       if (searchInput) searchInput.value = "";
       searchQuery = "";
       catalogOffset = 0;
+      clearReaderState();
+      readerActive = false;
+      selectedItem = null;
       void loadCatalog({ replace: true });
       searchInput?.focus();
     });
@@ -184,6 +187,9 @@ export function mountHouseLibraryWorkspace({
       }
       searchQuery = query;
       catalogOffset = 0;
+      clearReaderState();
+      readerActive = false;
+      selectedItem = null;
       void loadCatalog({ replace: true });
     });
     searchForm.append(searchInput, searchButton, clearSearchButton);
@@ -532,6 +538,7 @@ export function mountHouseLibraryWorkspace({
       selectedChapters = Array.isArray(chaptersResult?.chapters) ? chaptersResult.chapters : [];
       renderBookDetails(item);
       if (resume && selectedItemProgress?.position > 0) {
+        busy = false;
         await startReading(selectedItemProgress.position);
       }
     } catch (error) {
@@ -737,7 +744,7 @@ export function mountHouseLibraryWorkspace({
   }
 
   async function loadResidentLibrary() {
-    if (!active || accessRole !== "user" || !activeResidentId || busy) return;
+    if (!active || accessRole !== "user" || !activeResidentId) return;
     const current = ++generation;
     const residentId = activeResidentId;
     busy = true;
@@ -796,6 +803,7 @@ export function mountHouseLibraryWorkspace({
         ));
         return;
       }
+      busy = false;
       await loadResidentLibrary();
     } catch (error) {
       if (!active || current !== generation) return;
