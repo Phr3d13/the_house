@@ -273,8 +273,8 @@ export class GitHubResidentDeveloper {
     let prefix = '';
     if (args.path !== undefined && args.path !== '') {
       prefix = validateRelativePath(args.path);
-      if (!entries.some(entry => entry.path === prefix || entry.path.startsWith(prefix + '/'))) {
-        throw new Error('Repository directory was not found');
+      if (!entries.some(entry => entry.path === prefix && entry.type === 'tree')) {
+        throw new Error('Repository directory was not found or the selected path is a file');
       }
       prefix += '/';
     }
