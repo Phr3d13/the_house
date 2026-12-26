@@ -742,6 +742,85 @@ export class ResidentSpaces {
     };
   }
 
+  async restoreVersion({ scope = 'personal', residentId, item_id, commit_sha }) {
+    const id = validateId(item_id, 'item ID');
+    if (typeof commit_sha !== 'string' || !/^[a-f0-9]{40}$/i.test(commit_sha)) {
+      throw markNotExecuted(new Error('A 40-character historical Git commit SHA is required'));
+    }
+    const requestedCommit = commit_sha.toLowerCase();
+    const safeResidentId = validateId(residentId, 'resident ID');
+    const repo = this.#repoPath(scope, safeResidentId);
+    const relativePath = this.#itemPath(id);
+
+    return this.#withRepoLock(repo, async () => {
+      const current = await this.#readDurable(scope, safeResidentId, id);
+      if (!current) {
+        throw markNotExecuted(new Error('Only an existing durable Space item can be restored; the item is missing or disposable'));
+      }
+      const item = current.item;
+      if (item.id !== id || item.scope !== scope ||
+          (scope === 'personal' && item.resident_id !== safeResidentId)) {
+        throw markNotExecuted(new Error('Space item identity does not match its repository scope'));
+      }
+      if (scope === 'house' && item.created_by_resident_id !== safeResidentId) {
+        throw markNotExecuted(new Error('Only the House Space item creator may restore its versions'));
+      }
+      if (!Number.isSafeInteger(item.revision) || item.revision < 1) {
+        throw markNotExecuted(new Error('Current Space item revision metadata is invalid'));
+      }
+
+      const { stdout: historyOutput } = await this.#git(repo, [
+        'log', '--format=%H', '--', relativePath,
+      ]);
+      const itemCommits = historyOutput.trim().split('\n').filter(Boolean);
+      if (!itemCommits.includes(requestedCommit)) {
+        throw markNotExecuted(new Error('The selected commit is not part of this item’s own version history'));
+      }
+
+      const { stdout: historicalRaw } = await this.#git(repo, [
+        'show', requestedCommit + ':' + relativePath,
+      ]);
+      let historical;
+      try { historical = JSON.parse(historicalRaw); }
+      catch { throw markNotExecuted(new Error('The selected historical Space version is not valid JSON')); }
+      if (!historical || historical.id !== id || historical.scope !== scope ||
+          historical.created_by_resident_id !== item.created_by_resident_id ||
+          (scope === 'personal' && historical.resident_id !== safeResidentId) ||
+          historical.kind !== item.kind) {
+        throw markNotExecuted(new Error('The selected historical version does not match this Space item’s identity'));
+      }
+      const normalized = validateItem({
+        title: historical.title,
+        content: historical.content,
+        tags: historical.tags,
+      });
+      const now = new Date(this.#nowMs()).toISOString();
+      const restored = {
+        ...item,
+        title: normalized.title,
+        content: normalized.content,
+        description: String(historical.description ?? item.description ?? '').slice(0, 2000),
+        tags: normalized.tags,
+        updated_at: now,
+        revision: item.revision + 1,
+        updated_by_resident_id: safeResidentId,
+      };
+      await fs.writeFile(path.join(repo, relativePath), JSON.stringify(restored, null, 2), { mode: 0o600 });
+      const commit = await this.#commit(
+        repo,
+        relativePath,
+        `Restore ${restored.kind}: ${restored.title} [item:${id}] [resident:${safeResidentId}] [from:${requestedCommit}]`,
+        safeResidentId,
+      );
+      return {
+        ...restored,
+        git_versioned: true,
+        git_commit: commit,
+        restored_from_commit: requestedCommit,
+      };
+    });
+  }
+
   async publish({ residentId, item_id }) {
     let source;
     try { source = await this.read({ scope: 'personal', residentId, item_id }); }
