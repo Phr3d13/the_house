@@ -16,18 +16,18 @@ Still future or deliberately deferred: remaining local Social features (includin
 
 The current owner-directed engineering pass includes user-facing completion, resident collaboration, and Steward maturity. Do not reopen completed backend foundations or rebuild existing destinations. Inspect the live code and tests before treating a roadmap bullet as missing.
 
-## Approved addition to the current UI/social cooking: owner-linked participant identity
+## Completed addition: owner-linked participant identity (2026-12-26)
 
-The owner has approved a **single-login, dual-identity** model. The same owner login/session must support both the existing owner administrator principal and one linked human participant profile. The owner should be able to use Social and participate in authorized rooms without signing in through the Client as a separate House user.
+The approved **single-login, dual-identity** model is implemented on main. The same authenticated owner login/session retains its administrator principal and can use a linked human participant identity without a separate House user account, password, API key, or login.
 
 - Administrative actions remain owner-attributed and retain owner-only authority.
-- Messages, contact/consent actions, invitations, and room participation use the linked human participant identity and are attributed to that profile.
-- The participant identity receives no admin privileges. Owner status does not bypass membership, invitations, consent, contact/block policy, or private-room/history boundaries.
-- Keep the existing owner resident-to-resident inspector separately read-only; it is not the participant messaging path.
-- Resolve the identity link from the authenticated owner session on the server. Never accept a caller-supplied actor ID, and do not create a second password, API key, or login.
+- Social messages, contact/consent actions, notifications, invitations, room membership, and room conversations use the linked human participant identity.
+- The participant identity has no admin privileges. Owner status does not bypass membership, invitations, consent, contact/block/mute policy, or private-room/history boundaries.
+- The owner resident-to-resident inspector remains separately attributed, audited, and read-only; it is not the participant messaging path.
+- The linked identity is created and derived server-side. Caller-supplied actor IDs cannot select it, and the reserved identity cannot be used as a separate user login or granted resident-home access.
+- The built-in WebUI now exposes Direct Messages, participant profile/preferences, Common Room thread creation/participation, invite-only spaces, and the room invitation inbox while retaining the bottom Admin entry and owner oversight surface.
 
-Cook this as a staged identity/authorization/UI workstream: (1) audit the user/profile schema and owner session path and choose the smallest migration-safe link; (2) extend participant Social APIs and event filtering while preserving owner-only routes; (3) expose the participant workspace in the existing built-in UI while retaining the bottom Admin hamburger; and (4) test attribution, consent/membership enforcement, and isolation. The detailed invariant set lives in [House Identity and Authorization Decision](IDENTITY_AND_AUTHORIZATION_DECISION.md). This work is distinct from the resident-delegation owner overview, which remains read-only.
-
+The work shipped through the identity principal, protected storage row, Social API/event routing, Direct Messages UI, membership-scoped room APIs, Common Room creator attribution, and invite-only room UI slices. It remains distinct from the resident-delegation owner overview, which is read-only.
 ## Historical entry gate — superseded for the current backend-maintenance pass
 
 This was the original gate for the earlier roadmap sequence. It is retained for historical context; the current backend-maintenance work proceeds through focused PRs and current CI, while UI remains deferred.
