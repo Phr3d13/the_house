@@ -193,15 +193,41 @@ export class HouseIssueManager {
     this.lastJournalError = null;
     this.unsubscribe = null;
     this.isStarted = false;
+    this.isReplaying = false;
+    this.bufferedEvents = [];
+    this.replayedThroughCursor = 0;
   }
 
   async start() {
     if (this.isStarted) return this.getSnapshot();
-    await this.#replay();
+    this.isReplaying = true;
+    this.bufferedEvents = [];
     this.unsubscribe = this.eventBus?.subscribe?.(event => {
-      if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
-      else this.#observeRuntimeEvent(event);
+      if (this.isReplaying) {
+        this.bufferedEvents.push(event);
+        return;
+      }
+      this.#applyEvent(event);
     }) || null;
+    await this.#replay();
+
+    // Subscribe before replay so no journal event can fall between the replay
+    // snapshot and live observation. Ignore buffered events already contained
+    // in the replay cursor, then apply only the newer tail in stream order.
+    const replayedThroughCursor = this.replayedThroughCursor;
+    const buffered = this.bufferedEvents;
+    this.bufferedEvents = [];
+    this.isReplaying = false;
+    buffered.sort((left, right) =>
+      (finite(left?.stream_cursor) ?? Number.MAX_SAFE_INTEGER) -
+      (finite(right?.stream_cursor) ?? Number.MAX_SAFE_INTEGER)
+    );
+    for (const event of buffered) {
+      const cursor = finite(event?.stream_cursor);
+      if (cursor !== null && cursor <= replayedThroughCursor) continue;
+      this.#applyEvent(event);
+    }
+
     this.isStarted = true;
     return this.getSnapshot();
   }
@@ -219,6 +245,8 @@ export class HouseIssueManager {
     this.recentRuntimeFailures.clear();
     this.latestAssessmentAt = null;
     this.historyComplete = true;
+    this.lastJournalError = null;
+    this.replayedThroughCursor = 0;
     if (!this.eventBus?.replayAfter) {
       this.historyComplete = false;
       this.journalAvailable = false;
@@ -240,11 +268,15 @@ export class HouseIssueManager {
         return;
       }
       const events = Array.isArray(page?.events) ? page.events : [];
-      for (const event of events) {
-        if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
-        else this.#observeRuntimeEvent(event);
+      for (const event of events) this.#applyEvent(event);
+      if (!events.length) {
+        const latestCursor = finite(page?.bounds?.latest_cursor);
+        if (latestCursor !== null && latestCursor > cursor) {
+          this.historyComplete = false;
+          this.lastJournalError = 'The canonical event journal returned an empty replay page before its latest cursor.';
+        }
+        return;
       }
-      if (!events.length) return;
       const nextCursor = finite(events.at(-1)?.stream_cursor);
       if (nextCursor === null || nextCursor <= cursor) {
         this.historyComplete = false;
@@ -252,6 +284,7 @@ export class HouseIssueManager {
         return;
       }
       cursor = nextCursor;
+      this.replayedThroughCursor = cursor;
       const latestCursor = finite(page?.bounds?.latest_cursor);
       if (latestCursor !== null && cursor >= latestCursor) return;
       if (events.length < 5000) {
@@ -267,6 +300,11 @@ export class HouseIssueManager {
         return;
       }
     }
+  }
+
+  #applyEvent(event) {
+    if (ISSUE_EVENT_TYPES.has(event?.type)) this.#applyIssueEvent(event);
+    else this.#observeRuntimeEvent(event);
   }
 
   #applyIssueEvent(event) {
