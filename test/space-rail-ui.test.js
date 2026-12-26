@@ -359,6 +359,11 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
   assert.ok(client.includes('const directMessagesActive = Boolean(visible && route === "direct-messages" && currentParticipantAvailable)'));
   assert.ok(client.includes("socialWorkspace?.setRole(currentAccessRole)"),
     "the separate owner oversight workspace must retain the administrator role");
+  assert.ok(client.includes('includeAccountSettings: currentAccessRole === "user"'));
+  assert.ok(client.includes('{ includeAccountSettings: currentAccessRole === "user" }'));
+  assert.ok(socialWorkspaceSource.includes("includeAccountSettings = true"));
+  assert.ok(socialWorkspaceSource.includes('this.role === "user" && this.includeAccountSettings ? this.api("users/me") : Promise.resolve(null)'),
+    "the linked owner participant does not attempt to load or edit a separate managed-user account");
   assert.ok(railSource.includes('navigate("common-room", { replace: true, focus: false })'));
   assert.ok(css.includes('.house-space-shell.is-social-route .house-space-context{display:none}'));
   assert.ok(css.includes('.house-space-main-content[hidden]{display:none!important}'));
