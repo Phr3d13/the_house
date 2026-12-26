@@ -123,6 +123,20 @@ test('delegations keep requester and recipient scope, provenance, and lifecycle 
   ).run(request.id), /immutable/i);
 });
 
+test('maximum bounded task context fits its immutable request event', async t => {
+  const { service, requester, recipient, provenance } = await fixture(t);
+  const created = service.createRequest(requester.id, {
+    recipient_resident_id: recipient.id,
+    objective: 'O'.repeat(4000),
+    expected_deliverable: 'D'.repeat(1500),
+    request_context: 'C'.repeat(8000),
+  }, provenance);
+  assert.equal(created.status, 'requested');
+  assert.equal(created.objective.length, 4000);
+  assert.equal(created.expected_deliverable.length, 1500);
+  assert.equal(created.request_context.length, 8000);
+});
+
 test('delegation creation rejects missing grants, self-delegation, and non-private work provenance', async t => {
   const { storage, service, requester, recipient, provenance } = await fixture(t);
   storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', false);
