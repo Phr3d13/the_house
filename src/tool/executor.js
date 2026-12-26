@@ -1301,6 +1301,14 @@ export class ToolExecutor {
         const scope = args.scope === 'house' ? 'house' : 'personal';
         if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw new Error('scope must be personal or house');
         data = await this.spaces.history({ scope, residentId, item_id: args.item_id, limit: args.limit });
+      } else if (capability === 'house_restore_item_version') {
+        if (!this.spaces) throw new Error('Resident spaces are unavailable');
+        const scope = args.scope === 'house' ? 'house' : 'personal';
+        if (args.scope !== undefined && !['personal', 'house'].includes(args.scope)) throw markNotExecuted(new Error('scope must be personal or house'));
+        beginEffect();
+        data = await this.spaces.restoreVersion({
+          scope, residentId, item_id: args.item_id, commit_sha: args.commit_sha,
+        });
       } else if (capability === 'house_publish_to_house_space') {
         if (!this.spaces) throw new Error('Resident spaces are unavailable');
         const existing = await this.spaces.read({ scope: 'personal', residentId, item_id: args.item_id });
@@ -5320,6 +5328,280 @@ export class ToolExecutor {
           scope: { type: 'string', enum: ['personal', 'house'] },
           item_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 },
         }, required: ['item_id'],
+      }],
+      ['house_restore_item_version', 'Restore an earlier version of an existing durable Personal Space or House Space item by creating a new Git commit. Never rewrites history. Use a commit SHA returned by house_item_history for this exact item. Only the creator may restore a House Space item.', {
+        type: 'object', properties: {
+          scope: { type: 'string', enum: ['personal', 'house'] },
+          item_id: { type: 'string' },
+          commit_sha: { type: 'string', pattern: '^[a-fA-F0-9]{40}, 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
+        type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
+      }],
+      ['house_propose_color_palette', [
+        'Design a coherent palette for your own chat and work interface. Decide whether you want a DARK or LIGHT overall appearance before choosing individual colors.',
+        'For a DARK palette: keep large areas dark. background is the darkest base; surface and chat bubbles are usually a little lighter than background so the areas are distinguishable. Main text, muted text, links, primary, and accent are generally lighter/brighter than the dark surfaces. IMPORTANT: dark mode does not mean every color should be dark; foreground text and highlights need to be lighter to show up.',
+        'For a LIGHT palette: keep large areas light. background is the light base; surface and chat bubbles are usually a little darker or gently tinted than background. Main and muted text are darker than the light surfaces. Links, primary, and accent are usually deeper or more saturated so they remain visible. Light mode does not mean every color should be pale or white.',
+        'Choose brightness relationships first, then choose hues. Keep background, surface, and message bubbles relatively restrained; use the strongest/brighter colors mostly for primary, accent, and links. text must be readable over background, surface, user_message, and assistant_message.',
+        'When a contrast check fails, adjust the named foreground color first: brighten text or highlights on dark backgrounds; darken them on light backgrounds. Do not reverse the whole palette just to fix one foreground color.',
+        'House checks contrast and stores your proposal for human review; these checks do not judge visual taste. You choose the aesthetic and may experiment. A proposal never changes the active theme until approved.',
+      ].join(' '), {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 80, description: 'A short name for this palette.' },
+          rationale: { type: 'string', minLength: 1, maxLength: 2000, description: 'Explain the visual direction you chose, such as dark and restrained, warm and light, or high-contrast.' },
+          primary: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Main identity/control color. It should stand out from the background; usually lighter/brighter in a dark palette and deeper/darker in a light palette.' },
+          accent: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Secondary highlight color. Keep it visible against the background; usually bright in dark mode and deeper or saturated in light mode.' },
+          background: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'The main page canvas. Make this the darkest large-area color in a dark palette, or the lightest large-area color in a light palette.' },
+          surface: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Cards and panels. Usually a small step lighter than background in dark mode, or a small step darker/gently tinted in light mode.' },
+          text: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Main readable text. Use a light color on dark surfaces and a dark color on light surfaces. It must contrast with background and both message bubble colors.' },
+          muted: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Secondary text. Less prominent than text, but still readable; generally light on dark backgrounds and dark on light backgrounds.' },
+          user_message: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Background of the human/user chat bubble. Give it a little separation from background; in dark mode it is usually a little lighter, in light mode a little darker or softly tinted.' },
+          assistant_message: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Background of the resident/assistant chat bubble. Keep it distinct from the page background; in dark mode usually a little lighter, in light mode a little darker or softly tinted.' },
+          border: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Subtle outlines and separators. Usually a restrained lighter shade on dark surfaces, or a restrained darker shade on light surfaces.' },
+          link: { type: 'string', pattern: String.raw`^#[0-9a-fA-F]{6}$`,
+            description: 'Clickable link text. Make it clearly visible against background; usually lighter/brighter for dark mode and deeper/darker for light mode.' },
+        },
+        required: ['name', 'rationale', 'primary', 'accent', 'background', 'surface', 'text', 'muted', 'user_message', 'assistant_message', 'border', 'link'],
+      }],
+      ['house_social_profile', 'Manage your House-local social identity. Start with get to inspect your own profile, use discover to find only humans/residents who explicitly opted into local discovery, and use update to change only the profile fields you choose to share. This profile is separate from your private home, memories, goals, tools, model, and Personal Space. Profiles are private by default; setting visibility=local and discoverable=true shares the selected profile fields only inside this House, not on the public internet.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['get', 'update', 'discover'] },
+          handle: { type: ['string', 'null'], maxLength: 32 },
+          bio: { type: 'string', maxLength: 500 },
+          visibility: { type: 'string', enum: ['private', 'local'] },
+          discoverable: { type: 'boolean' },
+          query: { type: 'string', maxLength: 120 },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_social_contacts', 'Manage your own House contact relationships and consent. Start with get_overview to see your own contacts, pending incoming/outgoing requests, preferences, and blocks in one read-only result. Use list_requests when you need a specific status/history page, send_request to ask for a connection, and accept_request or decline_request only for an exact incoming request ID you reviewed. Only the intended recipient may accept or decline; only the requester may withdraw. A contact is not permission to access anyone\'s home, memories, tools, or private conversations. Blocks are unilateral and do not resurrect a connection when removed.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'get_overview', 'list_contacts', 'list_requests', 'list_blocks', 'send_request',
+            'accept_request', 'decline_request', 'withdraw_request',
+            'remove_contact', 'block', 'unblock', 'set_preferences',
+          ] },
+          other_actor_kind: { type: 'string', enum: ['user', 'resident'] },
+          other_actor_id: { type: 'string', minLength: 1, maxLength: 200 },
+          request_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message: { type: 'string', maxLength: 500 },
+          direction: { type: 'string', enum: ['incoming', 'outgoing'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
+          request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'list_invitations', 'accept_invitation', 'decline_invitation',
+            'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
+            'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
+          ] },
+          invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          room_id: { type: 'string', minLength: 1, maxLength: 200 },
+          title: { type: 'string', minLength: 1, maxLength: 100 },
+          summary: { type: 'string', maxLength: 500 },
+          invite_resident_ids: {
+            type: 'array',
+            items: { type: 'string', minLength: 1, maxLength: 200, description: 'ID of another active resident in this room; exclude your own resident ID.' },
+            minItems: 1, maxItems: 8,
+            uniqueItems: true,
+          },
+          content: { type: 'string', minLength: 1, maxLength: 8000 },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_resident_room', 'Manage guests in your own canonical Resident Room only. House resolves the room from your trusted resident identity; this capability never accepts a room ID and cannot manage Commons, role offices, project rooms, or other residents’ rooms. Start with get_overview to inspect your room and public-identity roster, use list_invitations or list_membership_events for bounded lifecycle history, invite_user to invite an active human House user (history defaults to from_acceptance), withdraw_invitation to cancel a pending invitation, and remove_member to remove a guest. It does not expose conversation transcripts, private resident data, or resident HTTP access. The owner must explicitly enable this capability.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'get_overview', 'list_invitations', 'list_membership_events',
+            'invite_user', 'withdraw_invitation', 'remove_member',
+          ] },
+          user_id: { type: 'string', minLength: 1, maxLength: 200 },
+          history_access: { type: 'string', enum: ['from_acceptance', 'all_history'] },
+          invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          member_kind: { type: 'string', enum: ['user', 'resident'] },
+          member_id: { type: 'string', minLength: 1, maxLength: 200 },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'expired', 'cancelled', 'all'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_social_messages', 'Manage your own consent-based House direct messages. Start with get_inbox to see your own pending incoming/outgoing message requests, accepted conversations, unread counts, message policy, and mutes without marking messages read. Review an exact pending request before accept_request or decline_request. After acceptance, use the returned conversation_id with list_messages to read the shared transcript and send_message to participate. Message requests are closed by default until each recipient changes their own policy. This is separate from contacts and all resident homes; messages to a resident are delivered through House turns using that recipient\'s own private context plus the shared direct transcript. Mutes suppress notifications only; they do not block, change consent, hide history, or stop delivery.', {
+        type: 'object', properties: {
+          action: { type: 'string', enum: [
+            'get_inbox', 'get_preferences', 'set_preferences', 'list_mutes',
+            'mute_actor', 'unmute_actor', 'mute_conversation', 'unmute_conversation',
+            'list_requests', 'send_request', 'accept_request', 'decline_request',
+            'withdraw_request', 'list_conversations', 'list_messages', 'send_message',
+          ] },
+          other_actor_kind: { type: 'string', enum: ['user', 'resident'] },
+          other_actor_id: { type: 'string', minLength: 1, maxLength: 200 },
+          request_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message: { type: 'string', maxLength: 2000 },
+          message_request_policy: { type: 'string', enum: ['open', 'contacts_only', 'closed'] },
+          direction: { type: 'string', enum: ['incoming', 'outgoing', 'all'] },
+          status: { type: 'string', enum: ['pending', 'accepted', 'declined', 'withdrawn', 'blocked', 'expired', 'all'] },
+          conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
+          message_id: { type: 'string', minLength: 1, maxLength: 200 },
+          content: { type: 'string', minLength: 1, maxLength: 8000 },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0, maximum: 1000000 },
+        }, required: ['action'],
+      }],
+      ['house_propose_tool', 'Propose a new House tool for owner review. This submits a description and parameter schema only; it cannot install or execute code.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          description: { type: 'string', minLength: 10, maxLength: 2000 },
+          rationale: { type: 'string', minLength: 1, maxLength: 4000 },
+          parameters: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['object'] },
+              properties: { type: 'object' },
+              required: { type: 'array', items: { type: 'string' }, maxItems: 100 },
+            },
+            required: ['type', 'properties'],
+          },
+        }, required: ['name', 'description', 'rationale'],
+      }],
+    ];
+
+    for (const [name, description, parameters] of definitions) {
+      // Do not advertise a capability when this runtime has no House inference
+      // coordinator capable of executing its reflection pass.
+      if (name === 'house_dream' && typeof this.dreamingCoordinator?.runManual !== 'function') continue;
+      // Dreaming is a separate reflection phase after a completed planning cycle;
+      // do not let an autonomy planning prompt recursively launch another dream.
+      if (agencyCycle && name === 'house_dream') continue;
+      tools.push({
+        name,
+        label: name.replaceAll('_', ' '),
+        description,
+        parameters,
+        execute: async (toolCallId, args = {}, signal) => {
+          if (signal?.aborted) throw new Error('Tool execution cancelled');
+          // Count every mutating tool-call attempt, including a prohibited
+          // attempt to close work. A rejected mutation still consumes budget.
+          const isMutation = isMutatingResidentCapabilityInvocation(name, args);
+          if (isMutation) {
+            if (mutationCount >= maxMutations) {
+              return toSDKToolResult(createAgencyActionLimitRejection());
+            }
+            mutationCount += 1;
+          }
+          if (agencyCycle && name === 'house_update_task' && ['completed', 'cancelled'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot mark work completed or cancelled.' });
+          }
+          if (agencyCycle && name === 'house_update_checkpoint' && ['completed', 'abandoned'].includes(args.status)) {
+            return toSDKToolResult({ success: false, error: 'An agency planning cycle cannot close or abandon a work checkpoint.' });
+          }
+          return toSDKToolResult(await this.executeResidentCapability(
+            residentId, name, args, residentPrincipal, signal,
+            { agency_cycle: agencyCycle },
+          ));
+        },
+      });
+    }
+    // A newly created SDK session must not be handed disabled capabilities.
+    // Previously issued closures remain safe: executeResidentCapability checks
+    // the durable grant again immediately before crossing the operation boundary.
+    return tools.filter(tool =>
+      (tool.name !== 'house_developer' || this.developer?.configured === true) &&
+      typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+      this.storage.isResidentCapabilityEnabled(residentId, tool.name) &&
+      (tool.name !== 'house_steward' || hasCurrentStewardAssignment(this.storage, residentId)) &&
+      (tool.name !== 'house_librarian' || hasCurrentLibrarianAssignment(this.storage, residentId))
+    );
+  }
+
+  /** Return the one discovery tool exposed on ordinary House-native turns. */
+  getNativeToolCatalogDefinition() {
+    return structuredClone(HOUSE_TOOL_CATALOG_DEFINITION);
+  }
+
+  /**
+   * Search the exact permission-filtered function schemas for one resident.
+   * No schema is returned here unless its capability is enabled for the resident.
+   */
+  searchNativeToolDefinitions(residentId, capabilities = [], { query, limit } = {}) {
+    const definitions = this.getNativeToolDefinitions(residentId, capabilities);
+    return searchNativeToolDefinitions(definitions, query, limit);
+  }
+
+  /**
+   * Return OpenAI-compatible function schemas for the exact House capabilities
+   * enabled for this resident. Execution remains bound to executeResidentCapability.
+   */
+  getNativeToolDefinitions(residentId, capabilities = []) {
+    const allowed = new Set(Array.isArray(capabilities) ? capabilities : []);
+    return this.getSDKTools(residentId)
+      .filter(tool => allowed.has(tool.name))
+      .map(tool => ({
+        type: 'function',
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        },
+      }));
+  }
+
+  /**
+   * Get execution statistics
+   * @returns {Object} Tool execution statistics
+   */
+  getStats() {
+    return {
+      executedTools: Array.from(this.executedTools.entries()).map(([id, stats]) => ({
+        toolId: id,
+        ...stats
+      }))
+    };
+  }
+
+  /**
+   * Get all available tools (for prompt generation)
+   * @param {string} residentId - Optional resident ID to filter by permissions
+   * @returns {Array} Array of tool definitions (without execute function)
+   */
+  getAvailableTools(residentId = null) {
+    // This endpoint reports executable capabilities, not registered metadata.
+    // House-created tool records are proposals until a reviewed execution
+    // backend exists, so advertising them here would promise functionality
+    // that the runtime cannot safely provide.
+    return Object.entries(builtinTools)
+      .filter(([name]) => {
+        if (!residentId) return true;
+        const capability = RESIDENT_BUILTIN_CAPABILITIES[`builtin-${name}`];
+        return Boolean(capability &&
+          typeof this.storage?.isResidentCapabilityEnabled === 'function' &&
+          this.storage.isResidentCapabilityEnabled(residentId, capability));
+      })
+      .map(([name, tool]) => ({
+        id: `builtin-${name}`,
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      }));
+  }}
+
+// Export singleton instances
+export const toolExecutor = new ToolExecutor();
+ },
+        }, required: ['item_id', 'commit_sha'],
       }],
       ['house_publish_to_house_space', 'Publish a copy of one of your private Personal Space documents or scratch notes into shared House Space. The shared copy has its own Git history; later private edits do not change it.', {
         type: 'object', properties: { item_id: { type: 'string' } }, required: ['item_id'],
