@@ -4896,13 +4896,18 @@ async function refreshResidentWorkRuns(residentId) {
     residentWorkRunStates.set(residentId, result.data);
 }
 
+function residentDelegationDetailKey(residentId, delegationId) {
+    return residentId + "::" + delegationId;
+}
+
 function residentCollaborationSignature(residentId) {
     const state = residentCollaborationStates.get(residentId) || null;
     const ids = new Set((state?.delegations || []).map(item => item.id));
+    const prefix = residentId + "::";
     return JSON.stringify({
         state,
         busy: collaborationControlInFlight.has(residentId),
-        open: [...residentDelegationDetailsOpen].filter(id => ids.has(id)).sort(),
+        open: [...residentDelegationDetailsOpen].filter(key => key.startsWith(prefix)).sort(),
         loading: [...residentDelegationDetailsLoading].filter(id => ids.has(id)).sort(),
         errors: [...residentDelegationDetailErrors.entries()]
             .filter(([id]) => ids.has(id))
@@ -5161,16 +5166,17 @@ function appendResidentCollaborationControls(residentItem, resident) {
             const detailButton = document.createElement("button");
             detailButton.type = "button";
             detailButton.className = "resident-delegation-detail-button";
-            const open = residentDelegationDetailsOpen.has(record.id);
+            const detailKey = residentDelegationDetailKey(resident.id, record.id);
+            const open = residentDelegationDetailsOpen.has(detailKey);
             detailButton.textContent = open ? "Hide full details" : "View full details";
             detailButton.setAttribute("aria-expanded", String(open));
             detailButton.addEventListener("click", () => {
-                if (residentDelegationDetailsOpen.has(record.id)) {
-                    residentDelegationDetailsOpen.delete(record.id);
+                if (residentDelegationDetailsOpen.has(detailKey)) {
+                    residentDelegationDetailsOpen.delete(detailKey);
                     renderResidentList();
                     return;
                 }
-                residentDelegationDetailsOpen.add(record.id);
+                residentDelegationDetailsOpen.add(detailKey);
                 renderResidentList();
                 if (!residentDelegationDetails.has(record.id)) {
                     void loadResidentDelegationDetails(resident.id, record.id);
