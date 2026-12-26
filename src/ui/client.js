@@ -12,6 +12,7 @@ import { getStandaloneCapabilityOutcomes, getStandaloneProviderOutcomes } from "
 import { SERVER_ADMIN_DESTINATIONS, SERVER_NAVIGATION_CATEGORIES, SERVER_OWNER_ONLY_ELEMENT_IDS, getVisibleNavigationEntries, isNavigationEntryAvailable, resolveNextNavigationEntryId } from "./navigation-model.js";
 import { createDialogFocusManager } from "./dialog-focus.js";
 import { mountProductNavigation } from "./product-navigation.js";
+import { mountSpaceRail } from "./space-rail.js";
 
 /**
  * The House Client
@@ -155,6 +156,7 @@ function setAccessRole(role) {
     setHouseUiTimeZone(currentAccessRole === "user" ? getBrowserTimeZone() : null);
     document.body.dataset.accessRole = currentAccessRole;
     ownerAdminPages.setAccessRole(currentAccessRole);
+    spaceRail.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
     setSocialMenuOpen(false);
@@ -185,6 +187,17 @@ function setAccessRole(role) {
 const sidebarMenu = document.getElementById("sidebarMenu");
 const houseAdminRail = document.getElementById("houseAdminRail");
 const houseAdminMenuButton = document.getElementById("houseAdminMenuButton");
+const houseSpaceAdminButton = document.getElementById("houseSpaceAdminButton");
+// The existing Admin dialog is moved out of the legacy app so that app can be
+// inert while the new shell is active. The dialog node and its handlers stay intact.
+if (sidebarMenu && document.querySelector(".app")?.contains(sidebarMenu)) {
+    document.body.append(sidebarMenu);
+}
+const spaceRail = mountSpaceRail({
+    root: document.getElementById("houseSpaceShell"),
+    getAccessRole: () => currentAccessRole,
+    onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden), { restoreFocus: !sidebarMenu?.hidden }),
+});
 
 // User / Client / Resident navigation is shared product navigation. The
 // bottom hamburger remains the separate built-in House Admin entry point.
@@ -192,7 +205,9 @@ mountProductNavigation();
 
 function updateHouseAdminMenuButtonState() {
     if (!houseAdminMenuButton) return;
-    houseAdminMenuButton.setAttribute("aria-expanded", String(Boolean(sidebarMenu && !sidebarMenu.hidden)));
+    const expanded = Boolean(sidebarMenu && !sidebarMenu.hidden);
+    houseAdminMenuButton.setAttribute("aria-expanded", String(expanded));
+    houseSpaceAdminButton?.setAttribute("aria-expanded", String(expanded));
 }
 
 function setSidebarMenuOpen(open, { restoreFocus = false } = {}) {
@@ -344,7 +359,8 @@ sidebarMenu?.addEventListener("click", event => {
 
 document.addEventListener("pointerdown", event => {
     if (sidebarMenu?.hidden || sidebarMenu?.contains(event.target) ||
-        houseAdminRail?.contains(event.target) || editModal?.contains(event.target)) return;
+        houseAdminRail?.contains(event.target) || houseSpaceAdminButton?.contains(event.target) ||
+        editModal?.contains(event.target)) return;
     closeSidebarMenu();
 });
 

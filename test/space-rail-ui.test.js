@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readSpaceRailRoute, buildSpaceRailRouteUrl } from "../src/ui/space-rail.js";
+import { HouseServer } from "./helpers/server.js";
+
+const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const client = await readFile(new URL("../src/ui/client.js", import.meta.url), "utf8");
+const serverSource = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+const mountSource = await readFile(new URL("../src/ui/space-rail.js", import.meta.url), "utf8");
+const css = await readFile(new URL("../src/ui/space-rail.css", import.meta.url), "utf8");
+
+async function startIsolatedSpaceRailServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), "house-space-rail-"));
+  const server = new HouseServer({ dataDir: directory });
+  server.port = 0;
+  server.initialize = async function initializeSpaceRailTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return baseUrl;
+}
+
+test("Space Rail defaults to Common Room but preserves legacy query and fragment links", () => {
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/")), "common-room");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?model=qwen3")), "legacy");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/#existing-anchor")), "legacy");
+  assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_space=legacy")), "legacy");
+});
+
+test("space routes preserve unrelated query parameters and fragments", () => {
+  const url = new URL("https://house.test/?model=qwen3&house_space=common-room#details");
+  assert.equal(readSpaceRailRoute(url), "common-room");
+  assert.equal(buildSpaceRailRouteUrl(url, "direct-messages"), "/?model=qwen3&house_space=direct-messages#details");
+  assert.throws(() => buildSpaceRailRouteUrl(url, "private-memory"), /Unknown House space route/);
+});
+
+test("the Space Rail is a separate layer and leaves the legacy app mounted", () => {
+  const app = html.indexOf('<div class="app">');
+  const oldMain = html.indexOf('<main class="main" id="mainContent"');
+  const shell = html.indexOf('<div class="house-space-shell" id="houseSpaceShell"');
+  assert.ok(app >= 0 && oldMain > app && shell > oldMain);
+  assert.ok(html.includes('id="chatWorkspacePanel"'));
+  assert.ok(html.includes('id="productNavigationMenu"'));
+  assert.ok(html.includes('data-house-space-shell hidden'));
+  assert.ok(client.includes('mountProductNavigation()'));
+  assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole)"));
+});
+
+test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
+  for (const route of ["common-room", "library", "house-space", "legacy", "direct-messages"]) {
+    assert.ok(html.includes('data-space-route="' + route + '"'));
+  }
+  assert.ok(html.includes('aria-label="Invite-only spaces"'));
+  assert.ok(html.includes('id="houseSpacePeoplePanel"'));
+  assert.ok(html.includes('id="houseSpaceContextToggle"'));
+  assert.ok(mountSource.includes('root.classList.toggle("is-context-open", open)'));
+  assert.ok(html.includes('id="houseSpaceAdminButton"'));
+  assert.ok(client.includes("onOpenAdmin: () => setSidebarMenuOpen(Boolean(sidebarMenu?.hidden)"));
+  assert.ok(client.includes("houseSpaceAdminButton?.contains(event.target)"));
+  assert.ok(client.includes("document.body.append(sidebarMenu)"));
+  assert.ok(client.includes("houseSpaceAdminButton?.setAttribute(\"aria-expanded\""));
+  assert.ok(mountSource.includes("legacyApp.inert = shellVisible"));
+  assert.ok(mountSource.includes('skipLink.href = shellVisible ? "#houseSpaceMain" : "#mainContent"'));
+  assert.equal((client.match(/const houseAdminMenuButton =/g) || []).length, 1);
+});
+
+test("the shell has responsive layouts and a separate People drawer", () => {
+  assert.match(css, /@media\s*\(max-width:\s*760px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*480px\)/);
+  assert.match(css, /\.house-space-people-panel\s*\{[^}]*position:\s*absolute/);
+  assert.match(css, /\.house-space-shell\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+});
+
+test("House serves and fingerprints both Space Rail assets", async t => {
+  const baseUrl = await startIsolatedSpaceRailServer(t);
+  const pageResponse = await fetch(baseUrl + "/");
+  const page = await pageResponse.text();
+  assert.equal(pageResponse.status, 200);
+  assert.match(page, /space-rail\.css\?v=[a-f0-9]{64}/);
+
+  const clientResponse = await fetch(baseUrl + "/src/ui/client.js?v=space-rail-test");
+  const clientSource = await clientResponse.text();
+  assert.equal(clientResponse.status, 200);
+  assert.match(clientSource, /from "\.\/space-rail\.js\?v=[a-f0-9]{64}"/);
+
+  const moduleResponse = await fetch(baseUrl + "/src/ui/space-rail.js");
+  const moduleSource = await moduleResponse.text();
+  assert.equal(moduleResponse.status, 200);
+  assert.match(moduleResponse.headers.get("Content-Type"), /javascript/);
+  assert.match(moduleSource, /export function mountSpaceRail/);
+
+  const cssResponse = await fetch(baseUrl + "/src/ui/space-rail.css");
+  const cssSource = await cssResponse.text();
+  assert.equal(cssResponse.status, 200);
+  assert.match(cssResponse.headers.get("Content-Type"), /text\/css/);
+  assert.match(cssSource, /\.house-space-shell/);
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.js'\)/);
+  assert.match(serverSource, /resolve\(SERVER_SOURCE_DIR, 'ui\/space-rail\.css'\)/);
+});
