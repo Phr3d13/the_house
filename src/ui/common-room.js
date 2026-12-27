@@ -567,8 +567,7 @@ export function mountCommonRoomWorkspace({
   function renderCreateForm() {
     if (!mainContent || !room) return;
     const role = getAccessRole();
-    const ownerManagedCommonRoomCreation = role === "owner" &&
-      (currentRoute === "common-room" || !getParticipantAvailable());
+    const ownerManagedCommonRoomCreation = role === "owner" && !getParticipantAvailable();
     mainContent.replaceChildren();
     const card = el("section", "house-room-create-card");
     card.append(el("p", "house-space-state-label", currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"));
