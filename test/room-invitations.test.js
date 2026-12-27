@@ -1053,6 +1053,93 @@ test('a room contains independent conversations and each actor discovers only ac
 });
 
 
+test('human conversation invitation acceptance starts a fresh history boundary inside an existing room', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'conversation-history-manager');
+  const bob = createUser(server, 'conversation-history-invitee');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, aliceHeaders, 'Conversation history boundary');
+
+  const roomInvitationResponse = await invite(baseUrl, aliceHeaders, room.id, bob.user.id);
+  assert.equal(roomInvitationResponse.status, 201);
+  const roomInvitation = (await roomInvitationResponse.json()).data;
+  const roomAccepted = await fetch(
+    baseUrl + '/api/v1/room-invitations/' + roomInvitation.id + '/accept',
+    { method: 'POST', headers: bobHeaders },
+  );
+  assert.equal(roomAccepted.status, 200);
+
+  const resident = server.storage.createResident({
+    id: 'conversation-history-boundary-resident',
+    name: 'History Resident',
+    system_prompt: 'Private resident prompt.',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      resident_id: resident.id,
+      title: 'History boundary test',
+      user_ids: [bob.user.id],
+    }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'This message predates the human invitation acceptance.',
+  });
+  assert.equal(
+    (await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100', {
+      headers: bobHeaders,
+    })).status,
+    404,
+    'a pending invitation cannot read the thread',
+  );
+
+  const accepted = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations/accept',
+    { method: 'POST', headers: bobHeaders },
+  );
+  assert.equal(accepted.status, 200);
+
+  const afterAcceptance = await (await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100',
+    { headers: bobHeaders },
+  )).json();
+  assert.equal(afterAcceptance.success, true);
+  assert.deepEqual(afterAcceptance.data.messages, [],
+    'acceptance does not reveal messages that predate the accepted conversation membership');
+
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'This message was posted after acceptance.',
+  });
+  const afterNewMessage = await (await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100',
+    { headers: bobHeaders },
+  )).json();
+  assert.deepEqual(
+    afterNewMessage.data.messages.map(message => message.content),
+    ['This message was posted after acceptance.'],
+    'messages posted after acceptance remain visible',
+  );
+  const humanMembership = server.storage.db.prepare(`
+    SELECT joined_after_sequence
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(conversation.id, bob.user.id);
+  assert.ok(humanMembership.joined_after_sequence > 0,
+    'the exact accepted sequence is persisted on the human participant');
+});
+
 test('room conversation lifecycle supports rename, archive, safe restore, and primary promotion', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-lifecycle-alice');
