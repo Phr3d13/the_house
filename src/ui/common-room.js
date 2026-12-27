@@ -501,7 +501,7 @@ export function mountCommonRoomWorkspace({
             roleButton.addEventListener("click", () => void changeRoomMemberRole(member, nextRole));
             actions.append(roleButton);
           }
-          if (member.member_kind === "resident" || member.role !== "admin" || isCurrentUserRoomOwner()) {
+          if (member.role !== "admin" || isCurrentUserRoomOwner()) {
             const remove = el("button", "house-room-management-quiet house-room-member-remove",
               managementAction === "remove:" + member.member_kind + ":" + member.member_id ? "Removing…" : "Remove");
             remove.type = "button";
