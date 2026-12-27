@@ -1192,8 +1192,19 @@ export function mountCommonRoomWorkspace({
       const role = message.role || "system";
       const article = el("article", "house-room-message house-room-message-" + role);
       const streamResidentId = conversations.find(item => item.id === activeConversationId)?.resident_id;
+      const residentSender = message.metadata?.source === "house_room_conversation_contribution" &&
+        message.metadata?.sender?.kind === "resident" &&
+        typeof message.metadata.sender.id === "string" &&
+        message.metadata.sender.id.trim()
+        ? message.metadata.sender : null;
+      const attributedResidentId = residentSender?.id || streamResidentId;
+      const attributedResident = members.find(member =>
+        member.member_kind === "resident" && member.member_id === attributedResidentId);
+      const residentAuthor = attributedResident?.resident?.name ||
+        (typeof residentSender?.display_name === "string" && residentSender.display_name.trim()) ||
+        "Resident";
       const author = role === "assistant"
-        ? (members.find(member => member.member_kind === "resident" && member.member_id === streamResidentId)?.resident?.name || "Resident")
+        ? residentAuthor
         : role === "user" ? "House member" : role === "tool" ? "Tool activity" : "House";
       const meta = el("div", "house-room-message-meta");
       meta.append(el("strong", "", author));
