@@ -308,6 +308,7 @@ houseLibraryWorkspace = mountHouseLibraryWorkspace({
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
+    getParticipantAvailable: () => currentParticipantAvailable,
 });
 houseWorkWorkspace = mountHouseWorkWorkspace({
     root: document.getElementById("houseSpaceWorkRoot"),
