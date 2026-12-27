@@ -401,7 +401,7 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
   );
   assert.equal(Boolean(invitationDialog), true);
   const pendingTranscriptRequests = await browser.cdp.evaluate(sessionId, `window.__houseBrowserRequests.filter(request =>
-    request.url.includes("/conversations/${conversation.id}/state")
+    request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
   ).length`);
   assert.equal(
     pendingTranscriptRequests,
@@ -424,7 +424,7 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     sessionId,
     `window.__houseBrowserRequests.some(request =>
       request.method === "POST" &&
-      request.url.includes("/conversations/${conversation.id}/invitations/accept")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations/accept")
     )`,
     "the real browser's conversation-invitation acceptance request",
   );
@@ -432,17 +432,17 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     browser.cdp,
     sessionId,
     `window.__houseBrowserRequests.some(request =>
-      request.url.includes("/conversations/${conversation.id}/state")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
     )`,
     "the transcript request after invitation acceptance",
   );
   const requestOrder = await browser.cdp.evaluate(sessionId, `(() => {
     const acceptIndex = window.__houseBrowserRequests.findIndex(request =>
       request.method === "POST" &&
-      request.url.includes("/conversations/${conversation.id}/invitations/accept")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations/accept")
     );
     const transcriptIndex = window.__houseBrowserRequests.findIndex(request =>
-      request.url.includes("/conversations/${conversation.id}/state")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
     );
     return { acceptIndex, transcriptIndex };
   })()`);
@@ -763,7 +763,7 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
   const pendingTranscriptRequests = await browser.cdp.evaluate(
     sessionId,
     `window.__houseBrowserRequests.filter(request =>
-      request.url.includes("/conversations/${conversation.id}/state")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
     ).length`,
   );
   assert.equal(
@@ -786,7 +786,7 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
       sessionId,
       `window.__houseBrowserRequests.some(request =>
         request.method === "POST" &&
-        request.url.includes("/conversations/${conversation.id}/invitations/accept")
+        request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations/accept")
       )`,
       "the resident invitation acceptance request",
     );
@@ -805,17 +805,17 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     browser.cdp,
     sessionId,
     `window.__houseBrowserRequests.some(request =>
-      request.url.includes("/conversations/${conversation.id}/state")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
     )`,
     "the transcript request after accepting the resident invitation",
   );
   const requestOrder = await browser.cdp.evaluate(sessionId, `(() => {
     const acceptedAt = window.__houseBrowserRequests.findIndex(request =>
       request.method === "POST" &&
-      request.url.includes("/conversations/${conversation.id}/invitations/accept")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations/accept")
     );
     const transcriptAt = window.__houseBrowserRequests.findIndex(request =>
-      request.url.includes("/conversations/${conversation.id}/state")
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
     );
     return { acceptedAt, transcriptAt };
   })()`);
