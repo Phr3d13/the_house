@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { OllamaInferenceAdapter, mapOllamaInferenceOptions } from '../src/inference/ollama-adapter.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
+import { ModelResidencyManager } from '../src/inference/model-residency-manager.js';
 
 const request = (overrides = {}) => ({
   request_id: 'ollama-1',
@@ -218,7 +219,7 @@ test('Ollama CUDA OOM is normalized, not retried, and discards warm model reside
       throw new Error('Unexpected Ollama request: ' + url);
     },
   });
-  const residencyManager = new (await import('../src/inference/model-residency-manager.js')).ModelResidencyManager();
+  const residencyManager = new ModelResidencyManager();
   residencyManager.setResidentAwake('resident-1', 'ollama/qwen3:4b');
   const broker = new HouseInferenceBroker({
     scheduler: new InferenceScheduler(),
