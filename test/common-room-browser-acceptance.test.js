@@ -1705,11 +1705,11 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     const input = document.querySelector("#ownerApiKey");
     const submit = document.querySelector("#ownerLoginSubmit");
     if (!input || !submit) return false;
-    input.value = ${JSON.stringify("HOUSE_TEST_OWNER_API_KEY_PLACEHOLDER")};
+    input.value = ${JSON.stringify(TEST_OWNER_API_KEY)};
     input.dispatchEvent(new Event("input", { bubbles: true }));
     submit.click();
     return true;
-  })()`.replace("HOUSE_TEST_OWNER_API_KEY_PLACEHOLDER", TEST_OWNER_API_KEY));
+  })()`);
   assert.equal(submitted, true, "the real login form accepts the owner API key");
 
   await waitForBrowser(
