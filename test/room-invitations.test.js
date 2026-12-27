@@ -1131,8 +1131,11 @@ test('human conversation invitation acceptance starts a fresh history boundary i
     ['This message was posted after acceptance.'],
     'messages posted after acceptance remain visible',
   );
-  const humanMembership = server.storage.getConversationParticipants(conversation.id)
-    .find(participant => participant.participant_kind === 'user' && participant.participant_id === bob.user.id);
+  const humanMembership = server.storage.db.prepare(`
+    SELECT joined_after_sequence
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(conversation.id, bob.user.id);
   assert.ok(humanMembership.joined_after_sequence > 0,
     'the exact accepted sequence is persisted on the human participant');
 });
