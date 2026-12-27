@@ -927,18 +927,25 @@ export function mountHouseLibraryWorkspace({
     accessRole = nextRole;
     participantReaderMode = nextParticipantMode;
     if (!active) return;
-    if (accessRole === "owner" && participantReaderMode) {
+    if (accessRole === "owner" && participantReaderMode || accessRole === "user") {
+      generation += 1;
+      busy = false;
+      readerActive = false;
+      removeControls();
       residents = [];
       activeResidentId = "";
+      overview = null;
+      catalogItems = [];
+      progressRecords = [];
+      searchQuery = "";
+      selectedShelf = "";
+      catalogOffset = 0;
+      catalogHasMore = false;
+      clearReaderState();
       buildControls();
       void loadResidents();
     } else if (accessRole === "owner") ownerNotice();
-    else if (accessRole === "user") {
-      residents = [];
-      activeResidentId = "";
-      buildControls();
-      void loadResidents();
-    } else resetForExit();
+    else resetForExit();
   }
 
   function setRoute(route, shellVisible, role = getAccessRole()) {
