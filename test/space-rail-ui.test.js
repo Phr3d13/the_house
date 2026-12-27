@@ -469,3 +469,20 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
     "Common Room's owner-managed thread creation keeps its explicit invite requirement");
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
 });
+
+
+test("People drawer labels its region and manages keyboard focus on open and dismissal", () => {
+  assert.ok(html.includes('aria-controls="houseSpacePeoplePanel"'),
+    "the People control identifies the drawer it opens");
+  assert.ok(html.includes('aria-labelledby="houseSpacePeopleTitle"'));
+  assert.ok(html.includes('aria-describedby="houseSpacePeopleDescription"'));
+  assert.ok(html.includes('id="houseSpacePeopleTitle">People</h2>'));
+  assert.ok(railSource.includes("peopleClose?.focus();"),
+    "opening the drawer moves focus to its close control");
+  assert.ok(railSource.includes("event.key !== \"Escape\" || !peopleOpen"),
+    "Escape dismisses the drawer while it is open");
+  assert.ok(railSource.includes("closePeople({ restoreFocus: true })"),
+    "explicit dismissal restores focus to the People control");
+  assert.ok(railSource.includes("if (peopleWasOpen)"),
+    "browser back/forward does not leave focus inside a hidden drawer");
+});
