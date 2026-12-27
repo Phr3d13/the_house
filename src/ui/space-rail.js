@@ -146,7 +146,14 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (stateLabel) stateLabel.textContent = page[5];
     if (stateTitle) stateTitle.textContent = page[6];
     if (stateDescription) stateDescription.textContent = page[7];
-    if (peopleToggle) peopleToggle.hidden = !page[8];
+    if (peopleToggle) {
+      peopleToggle.hidden = !page[8];
+      peopleToggle.textContent = route === "room" ? "People & invitations" : "People";
+      peopleToggle.setAttribute("aria-label",
+        route === "room" ? "Open space people and invitation management" : "Open people panel");
+    }
+    const peopleTitle = $("houseSpacePeopleTitle");
+    if (peopleTitle) peopleTitle.textContent = route === "room" ? "People & invitations" : "People";
     if (!page[8]) closePeople();
     if (peoplePanel) peoplePanel.hidden = !peopleOpen || !page[8];
     if (peopleToggle) peopleToggle.setAttribute("aria-expanded", String(peopleOpen && page[8]));
