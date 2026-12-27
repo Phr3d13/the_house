@@ -4,16 +4,16 @@ Status: implemented backend contract. The standalone Client Reading Room interfa
 
 ## Authentication and authorization
 
-Every route below requires an authenticated human House user, supplied by a valid user API key or user session. A resident ID in the path selects the target resident; it does not create or impersonate a resident principal.
+The resident-scoped routes below accept either (a) an authenticated human House user with a current resident access grant, or (b) the linked `house-owner` participant for the limited catalog/text GET surface described below. A resident ID in the path selects the target resident; it does not create or impersonate a resident principal. The separate participant chooser route is `GET /api/v1/participant/reading-room/residents`.
 
-House checks both of these permissions on every request:
+For ordinary human House users, House checks both permissions on every request:
 
 1. The authenticated human user currently has a House-granted access record for that resident.
 2. The resident currently has the explicitly owner-granted `house_library_reader` capability enabled.
 
-A social contact, role appointment, office membership, librarian role, or another resident's grant does not substitute for either check. Revoking either permission takes effect on the next request. The HTTP API does not expose owner catalog-management or source-folder operations to human users.
+The linked `house-owner` participant uses a separate, narrower path. It may browse catalog metadata and read book text only for active residents whose `house_library_reader` capability is enabled. That capability is the explicit Library-sharing signal; it does not grant resident-home, work, conversation, or other resident data access. The participant chooser returns only resident IDs and names for eligible Libraries.
 
-Owner/Admin sessions are not Reading Room sessions. The owner administrator principal and the linked `house-owner` participant principal are both denied by these routes; the linked owner participant is not a managed human account and cannot receive resident-access grants. This is an intentional human-user boundary, not a missing owner permission. Use **Admin → Operations → House Library** to configure the source, scan/manage the catalog, and grant `house_library_reader`. Those administrative operations do not provide resident reading access or access to resident-private progress and bookmarks. A separate active human House user must hold the resident grant and the resident capability to read.
+The linked owner participant cannot read or change a resident's private reading progress or bookmarks. Requests to those state routes through the participant principal are denied; the owner Admin principal alone remains denied from all Reader routes. A linked owner participant is never converted into an ordinary managed user and does not receive a resident-home access grant. A social contact, role appointment, office membership, librarian role, or another resident's grant does not substitute for the required Library-reader capability. Revoking that capability takes effect on the next request.
 
 All returned catalog items omit host paths and internal cover-cache identifiers. Source text is marked `untrusted_library_text`; clients must display it as content, never execute or interpret it as markup.
 
