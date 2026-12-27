@@ -9383,7 +9383,7 @@ export class HouseAPI {
 
   leaveRoomMembership(roomId, principal = null) {
     const timestamp = new Date().toISOString();
-    const actorKind = principal?.kind;
+    const actorKind = isHousePrincipal(principal) ? principal.kind : null;
     const isHuman = actorKind === 'user';
     const isResidentParticipant = actorKind === 'resident' &&
       this.storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_room_conversations') === true;
