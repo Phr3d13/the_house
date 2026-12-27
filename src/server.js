@@ -1849,13 +1849,9 @@ export class HouseServer {
           bodyRead = true;
         }
 
-        // Keep administrator operations on the owner principal. Only normal
-        // Social participant endpoints deliberately use the linked human
-        // persona; the owner oversight inspector and audit are excluded.
-        // Keep administrator operations on the owner principal. Ordinary
-        // Social and room participation use the linked human persona; explicit
-        // owner oversight, Admin room metadata, and resident-home operations
-        // remain separate.
+        // Administrator and legacy operations remain on the owner principal.
+        // Social and room participation use the linked human persona only
+        // through explicit participant-scoped routes; owner oversight stays separate.
         const participantPath = pathname.replace(/^\/api\/v1\//, '');
         const isOwnerSession = req.housePrincipal?.kind === 'owner';
         const useOwnerSocialParticipant = isOwnerSession &&
@@ -1884,10 +1880,9 @@ export class HouseServer {
           // /participant/rooms discovery endpoints.
           participantPath === 'participant/rooms' && method === 'GET' ||
           /^participant\/rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
-          // The human participant's resident-scoped conversation list is
-          // filtered by accepted membership and room access, unlike Admin's
-          // oversight list, which intentionally excludes private room threads.
-          /^residents\/[^/]+\/conversations$/.test(participantPath) && method === 'GET' ||
+          // Participant resident conversation discovery is explicit so the
+          // legacy Admin conversation list remains on the owner principal.
+          /^participant\/residents\/[^/]+\/conversations$/.test(participantPath) && method === 'GET' ||
           /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
           (participantPath === 'rooms' && method === 'POST' &&
             (!body?.owner_kind || body.owner_kind === 'user')) ||
@@ -5793,37 +5788,38 @@ export class HouseServer {
         }
       }
 
-      // Conversation discovery is scoped to the authenticated participant.
-      if (path.startsWith('residents/') && path.includes('/conversations')) {
-        const match = path.match(/^residents\/([^/]+)\/conversations$/);
-        if (match && method === 'GET' && principal?.kind === 'user') {
-          const residentId = match[1];
-          if (!this.storage.getResident(residentId)) {
-            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
-          }
-          const result = this.api.listUserConversations(principal.subjectId, residentId, {
-            limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 200),
-            offset: Math.max(parseInt(query.offset) || 0, 0),
-          });
-          // Without a private resident grant, the user may discover only room
-          // conversations that independently pass room + conversation access.
-          if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId) &&
-              !result?.data?.length) {
-            return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
-          }
-          return { statusCode: 200, body: result };
+      // Generic resident conversation discovery preserves the legacy Admin
+      // list. Participant discovery has its own explicit route and is always
+      // filtered by accepted membership, room access, and resident grants.
+      const residentConversationMatch = path.match(/^(participant\/)?residents\/([^/]+)\/conversations$/);
+      if (residentConversationMatch && method === 'GET' && principal?.kind === 'user') {
+        const residentId = residentConversationMatch[2];
+        if (!this.storage.getResident(residentId)) {
+          return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
         }
-        if (match && method === 'GET' && principal?.kind === 'owner') {
-          const result = this.api.listConversations(match[1]);
-          if (result?.success && Array.isArray(result.data)) {
-            result.data = result.data.filter(conversation =>
-              canAccessConversationForPrincipal(this.storage, principal, conversation.id));
-          }
-          return { statusCode: result.success ? 200 : 404, body: result };
+        const result = this.api.listUserConversations(principal.subjectId, residentId, {
+          limit: Math.min(Math.max(parseInt(query.limit) || 100, 1), 200),
+          offset: Math.max(parseInt(query.offset) || 0, 0),
+        });
+        // Without a private resident grant, the user may discover only room
+        // conversations that independently pass room + conversation access.
+        if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId) &&
+            !result?.data?.length) {
+          return { statusCode: 404, body: { success: false, error: 'Resident not found' } };
         }
-        if (match && method === 'GET') {
-          return { statusCode: 404, body: { success: false, error: 'Resident conversations not found' } };
+        return { statusCode: 200, body: result };
+      }
+      if (residentConversationMatch && !residentConversationMatch[1] &&
+          method === 'GET' && principal?.kind === 'owner') {
+        const result = this.api.listConversations(residentConversationMatch[2]);
+        if (result?.success && Array.isArray(result.data)) {
+          result.data = result.data.filter(conversation =>
+            canAccessConversationForPrincipal(this.storage, principal, conversation.id));
         }
+        return { statusCode: result.success ? 200 : 404, body: result };
+      }
+      if (residentConversationMatch && method === 'GET') {
+        return { statusCode: 404, body: { success: false, error: 'Resident conversations not found' } };
       }
 
       // Legacy response projection inherits the same room/conversation access
