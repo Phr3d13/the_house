@@ -1595,6 +1595,21 @@ test("real Chromium lets a human invite a room resident into one conversation wi
   await waitForBrowser(
     browser.cdp,
     sessionId,
+    "Boolean(document.querySelector('.house-room-thread-participants summary'))",
+    "the refreshed conversation's Participants control",
+  );
+  const reopenedParticipants = await browser.cdp.evaluate(sessionId, `(() => {
+    const details = document.querySelector(".house-room-thread-participants");
+    const summary = details?.querySelector("summary");
+    if (!details || !summary) return false;
+    if (!details.open) summary.click();
+    return details.open;
+  })()`);
+  assert.equal(reopenedParticipants, true,
+    "the human can reopen the conversation participants panel after refresh");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
     `document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Resident · Resident Invitee") &&
       document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Joined")`,
     "the resident's accepted status in the human's refreshed participant roster",
