@@ -15,6 +15,17 @@ test('resident editor keeps its title and save controls outside the scrolling fo
   assert.match(html, /\.resident-editor-footer\s*\{[^}]*border-top:/s);
 });
 
+test('resident editor stacks above the body-level Admin overlay', () => {
+  const adminLayer = html.match(/\.sidebar-menu\s*\{[\\s\\S]*?z-index:\\s*(\\d+)/);
+  const residentEditorLayer = html.match(/#editResidentModal\\s*\\{[^}]*z-index:\\s*(\\d+)/);
+  assert.ok(adminLayer, 'the Admin overlay declares its stacking level');
+  assert.ok(residentEditorLayer, 'the Resident Editor declares a dedicated stacking level');
+  assert.ok(
+    Number(residentEditorLayer[1]) > Number(adminLayer[1]),
+    'the Resident Editor must paint above the Admin overlay that launched it',
+  );
+});
+
 test('resident editor starts at the top whenever it opens', () => {
   assert.match(client, /editModal\.classList\.remove\("hidden"\);\s*editResidentBody\.scrollTop = 0;/);
   assert.match(client, /requestAnimationFrame\(\(\) => \{ editResidentBody\.scrollTop = 0; \}\)/);
