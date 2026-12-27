@@ -1076,6 +1076,46 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
     method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
   });
   assert.equal(pendingConversationInvite.status, 201);
+
+  const firstHumanInvitation = (await pendingConversationInvite.json()).data;
+  assert.equal(firstHumanInvitation.invited, true);
+  assert.equal(firstHumanInvitation.status, 'pending');
+  assert.ok(firstHumanInvitation.invitation_id, 'human conversation invitations receive stable invitation IDs');
+  const carolInbox = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  const inboxItem = carolInbox.data.find(item => item.conversation_id === main.id);
+  assert.equal(inboxItem.invitation_id, firstHumanInvitation.invitation_id);
+
+  const duplicateHumanInvitation = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations', {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
+  });
+  assert.equal(duplicateHumanInvitation.status, 201);
+  const duplicateHumanInvitationData = (await duplicateHumanInvitation.json()).data;
+  assert.equal(duplicateHumanInvitationData.invited, false);
+  assert.equal(duplicateHumanInvitationData.reason, 'invitation_pending');
+  assert.equal(duplicateHumanInvitationData.invitation_id, firstHumanInvitation.invitation_id,
+    'a duplicate pending invite is idempotent and reuses the current invitation ID');
+
+  const declinedHumanInvitation = await fetch(
+    baseUrl + '/api/v1/conversations/' + main.id + '/invitations/decline',
+    { method: 'POST', headers: carolHeaders },
+  );
+  assert.equal(declinedHumanInvitation.status, 200);
+  const declinedHumanInvitationData = (await declinedHumanInvitation.json()).data;
+  assert.ok(Array.isArray(declinedHumanInvitationData.participants),
+    'accept and decline return the same participant-list shape');
+  assert.equal(declinedHumanInvitationData.participants.find(participant =>
+    participant.participant_kind === 'user' && participant.participant_id === carol.user.id).status, 'declined');
+
+  const reissuedHumanInvitation = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations', {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
+  });
+  assert.equal(reissuedHumanInvitation.status, 201);
+  const reissuedHumanInvitationData = (await reissuedHumanInvitation.json()).data;
+  assert.equal(reissuedHumanInvitationData.invited, true);
+  assert.notEqual(reissuedHumanInvitationData.invitation_id, firstHumanInvitation.invitation_id,
+    'a declined human invitation can be reissued with a fresh ID');
   const renamed = await fetch(conversationUrl, {
     method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'House announcements' }),
   });
@@ -1127,6 +1167,16 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   })).json();
   assert.deepEqual(bobArchivedStreams.data, [],
     'the archive filter does not bypass accepted conversation membership');
+  const carolInboxAfterArchive = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  assert.equal(carolInboxAfterArchive.data.some(item => item.conversation_id === main.id), false,
+    'archived conversations no longer leave stale pending invitations in the human inbox');
+  const carolDeclineArchived = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/decline', {
+    method: 'POST', headers: carolHeaders,
+  });
+  assert.equal(carolDeclineArchived.status, 404,
+    'declining, like accepting, is unavailable after the conversation is archived');
   const carolAcceptance = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/accept', {
     method: 'POST', headers: carolHeaders,
   });
