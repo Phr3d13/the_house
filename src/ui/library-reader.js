@@ -839,7 +839,7 @@ export function mountHouseLibraryWorkspace({
     mainContent.replaceChildren(emptyState(
       participantReaderMode ? "Loading shared Libraries…" : "Loading your Reading Rooms…",
       participantReaderMode
-        ? "House is listing only active residents whose owner-granted Library-reader capability is enabled."
+        ? "House is listing residents whose owner-granted Library-reader capability is enabled."
         : "House is listing only residents explicitly shared with your human House account."));
     try {
       const data = participantReaderMode
@@ -858,7 +858,7 @@ export function mountHouseLibraryWorkspace({
         mainContent.replaceChildren(emptyState(
           participantReaderMode ? "No Libraries are available for human reading yet" : "No Reading Rooms are available yet",
           participantReaderMode
-            ? "No active resident currently has the owner-granted house_library_reader capability. This mode does not open resident homes or resident-private reading progress."
+            ? "No resident currently has the owner-granted house_library_reader capability. This mode does not open resident homes or resident-private reading progress."
             : "This House user account has not been granted access to any residents. Ask the owner to share a resident with your House account; Library access also requires the resident's owner-granted Reading Room capability.",
         ));
         return;
