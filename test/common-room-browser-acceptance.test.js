@@ -911,6 +911,12 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     "document.readyState === 'complete' && document.querySelector('#houseSpaceShell') && !document.querySelector('#ownerLoginModal')?.classList.contains('visible')",
     "the authenticated Invite Only space after refresh",
   );
+  const refreshedRoute = await browser.cdp.evaluate(sessionId, "window.location.href");
+  assert.ok(
+    refreshedRoute.includes("house_space=room") &&
+    refreshedRoute.includes("house_room=" + encodeURIComponent(room.id)),
+    "the browser stays on the same Invite Only space after refresh",
+  );
   try {
     await waitForBrowser(
       browser.cdp,
