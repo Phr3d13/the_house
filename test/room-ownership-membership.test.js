@@ -395,6 +395,7 @@ test('room directory, metadata, and roster reads are scoped to the authenticated
 test('Common Room roster is House-wide, exposes public identities only, and linked owner can create participant threads', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'common-roster-alice');
+  const bob = createUser(server, 'common-roster-bob');
   const disabled = createUser(server, 'common-roster-disabled');
   server.storage.setHouseUserStatus(disabled.user.id, 'disabled');
 
@@ -436,7 +437,7 @@ test('Common Room roster is House-wide, exposes public identities only, and link
       resident_id: resident.id,
       title: 'House welcome',
       summary: 'Welcome to the Common Room',
-      participant_user_ids: [alice.user.id],
+      user_ids: [alice.user.id, bob.user.id],
       // A forged body field must not choose the creator identity.
       created_by_user_id: alice.user.id,
     }),
@@ -451,6 +452,26 @@ test('Common Room roster is House-wide, exposes public identities only, and link
     p.participant_kind === 'user' && p.participant_id === 'house-owner').status, 'accepted',
   'the linked human identity participates as the creator of its Common Room thread');
   assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === alice.user.id).status, 'pending');
+  assert.equal(conversation.participants.find(p => p.participant_kind === 'user' && p.participant_id === bob.user.id).status, 'pending');
+
+  const residentInvitee = server.storage.createResident({
+    id: 'common-roster-resident-invitee',
+    name: 'Additional Common Room Resident',
+    system_prompt: 'PRIVATE_INVITEE_PROMPT',
+    state: { private_marker: 'PRIVATE_INVITEE_STATE' },
+  });
+  const residentInvitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({ resident_id: residentInvitee.id }),
+  });
+  assert.equal(residentInvitationResponse.status, 201,
+    'the linked owner participant can invite a second resident through the same consent flow');
+  const residentInvitation = (await residentInvitationResponse.json()).data;
+  assert.equal(residentInvitation.status, 'pending');
+  assert.equal(server.storage.getConversationParticipants(conversation.id).find(participant =>
+    participant.participant_kind === 'resident' && participant.participant_id === residentInvitee.id).status, 'pending',
+  'additional residents are invited, not silently enrolled');
 
   const ownerMessage = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
     method: 'POST',
@@ -489,6 +510,20 @@ test('Common Room roster is House-wide, exposes public identities only, and link
     headers: aliceHeaders,
   })).json();
   assert.ok(userAfterAcceptance.data.some(item => item.id === conversation.id));
+
+  const bobBeforeAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    headers: { 'X-API-Key': bob.key, 'Content-Type': 'application/json' },
+  })).json();
+  assert.deepEqual(bobBeforeAcceptance.data, [], 'the second human invite remains private until accepted');
+  const bobAcceptance = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations/accept', {
+    method: 'POST',
+    headers: { 'X-API-Key': bob.key, 'Content-Type': 'application/json' },
+  });
+  assert.equal(bobAcceptance.status, 200);
+  const bobAfterAcceptance = await (await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+    headers: { 'X-API-Key': bob.key, 'Content-Type': 'application/json' },
+  })).json();
+  assert.ok(bobAfterAcceptance.data.some(item => item.id === conversation.id));
 
   const privateRoom = server.storage.createRoom({
     id: 'common-roster-private-room',
