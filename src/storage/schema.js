@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.73.0';
+export const SCHEMA_VERSION = '1.74.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3483,6 +3483,28 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- The reserved participant row and its database guards are retained.
       -- A rollback must not leave durable room/Social history without its actor.
+    `,
+  },
+  {
+    version: '1.74.0',
+    transactional: true,
+    up: `
+      -- Older human conversation invitations did not receive invitation IDs.
+      -- Backfill them so every outstanding invitation has the same stable
+      -- identity and reissue behavior as resident conversation invitations.
+      UPDATE house_conversation_participants
+      SET invitation_id = lower(hex(randomblob(16)))
+      WHERE participant_kind = 'user' AND status = 'pending'
+        AND invitation_id IS NULL
+        AND EXISTS (
+          SELECT 1 FROM conversations
+          WHERE conversations.id = house_conversation_participants.conversation_id
+            AND conversations.kind = 'chat'
+        );
+    `,
+    down: `
+      -- Stable invitation IDs are durable identity receipts and are retained
+      -- when rolling back code that no longer reads them.
     `,
   },
 ];
