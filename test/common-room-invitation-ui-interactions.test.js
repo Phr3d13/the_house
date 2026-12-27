@@ -204,7 +204,7 @@ async function drainUiTasks() {
   }
 }
 
-function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
+function makeWorkspace({ decision = "accept", showConversation = false, messages = [], route = "room" } = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -275,7 +275,16 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     const path = parsed.pathname.replace("/api/v1", "") + parsed.search;
     calls.push({ method, path });
     let data = {};
-    if (method === "GET" && path === "/participant/rooms/room-1") {
+    if (method === "GET" && path === "/participant/rooms?type=commons") {
+      data = [{
+        id: "room-1",
+        name: "Common Room",
+        type: "commons",
+        canonical_purpose: "common",
+        owner_kind: "house",
+        owner_id: "house-owner",
+      }];
+    } else if (method === "GET" && path === "/participant/rooms/room-1") {
       data = { id: "room-1", name: "Private room", type: "private", owner_kind: "user", owner_id: "house-owner" };
     } else if (method === "GET" && path === "/participant/rooms/room-1/members") {
       data = memberRows;
@@ -322,10 +331,10 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
   };
 }
 
-test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
+test("linked owner participant accepts a room-conversation invitation from an Invite Only space", async t => {
   const fixture = makeWorkspace();
   t.after(fixture.restore);
-  fixture.workspace.setRoute("room", true, "room-1");
+  fixture.workspace.setRoute(route, true, route === "room" ? "room-1" : null);
   await drainUiTasks();
 
   const invitationButton = findByText(
@@ -364,6 +373,49 @@ test("linked owner participant accepts a room-conversation invitation from the C
   assert.ok(
     findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
     "acceptance opens the invited conversation in the current space",
+  );
+});
+
+test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
+  const fixture = makeWorkspace({ route: "common-room" });
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("common-room", true);
+  await drainUiTasks();
+
+  const invitationButton = findByText(
+    fixture.root.querySelector("#houseSpaceConversationList"),
+    "BUTTON",
+    "Conversation invitations",
+  );
+  assert.ok(invitationButton, "the linked human participant gets the Common Room invitation inbox control");
+
+  invitationButton.click();
+  await drainUiTasks();
+
+  const dialog = fixture.documentRef.body.children.find(node => node.tagName === "DIALOG");
+  assert.ok(dialog?.open, "the Common Room invitation inbox opens as a modal dialog");
+  assert.equal(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    false,
+    "a pending Common Room invitation does not trigger transcript loading",
+  );
+
+  findByText(dialog, "BUTTON", "Accept")?.click();
+  await drainUiTasks();
+
+  assert.ok(
+    fixture.calls.some(call => call.method === "POST" &&
+      call.path === "/conversations/conversation-1/invitations/accept"),
+    "acceptance is submitted through the conversation invitation endpoint",
+  );
+  assert.ok(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    "the Common Room UI loads the transcript only after acceptance",
+  );
+  assert.equal(dialog.open, false, "accepting the invitation closes the Common Room inbox");
+  assert.ok(
+    findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
+    "acceptance opens the invited conversation in the Common Room",
   );
 });
 
