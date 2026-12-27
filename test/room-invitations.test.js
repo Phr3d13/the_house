@@ -2113,3 +2113,142 @@ test('resident room discovery is read-only while starting a discussion consumes 
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'create_conversation' }), false);
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'create_conversation' }), true);
 });
+
+
+test('human room managers can invite residents who decide room membership through their own capability', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'resident-membership-inviter');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, aliceHeaders, 'Mixed membership room');
+  const host = server.storage.createResident({
+    id: 'room-membership-host',
+    name: 'Room Host',
+    system_prompt: 'PRIVATE_ROOM_HOST_PROMPT',
+    state: { private_marker: 'PRIVATE_ROOM_HOST_STATE' },
+  });
+  const invited = server.storage.createResident({
+    id: 'room-membership-invitee',
+    name: 'Invited Resident',
+    system_prompt: 'PRIVATE_ROOM_INVITEE_PROMPT',
+    state: { private_marker: 'PRIVATE_ROOM_INVITEE_STATE' },
+  });
+  const declining = server.storage.createResident({
+    id: 'room-membership-declining',
+    name: 'Declining Resident',
+    system_prompt: 'PRIVATE_ROOM_DECLINING_PROMPT',
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
+
+  const conversationResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ resident_id: host.id, title: 'Existing room discussion' }),
+  });
+  assert.equal(conversationResponse.status, 201);
+  const conversation = (await conversationResponse.json()).data;
+
+  const managerUrl = baseUrl + '/api/v1/rooms/' + room.id + '/management';
+  const initialManagement = await (await fetch(managerUrl, { headers: aliceHeaders })).json();
+  assert.ok(initialManagement.data.resident_invitees.some(item =>
+    item.id === invited.id && item.name === invited.name));
+  assert.ok(initialManagement.data.resident_invitees.some(item => item.id === declining.id));
+
+  const inviteResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/invitations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ invitee_kind: 'resident', invitee_id: invited.id }),
+  });
+  assert.equal(inviteResponse.status, 201);
+  const invitation = (await inviteResponse.json()).data;
+  assert.equal(invitation.invitee_kind, 'resident');
+  assert.equal(invitation.invitee_id, invited.id);
+  assert.equal(invitation.inviter_kind, 'user');
+  assert.equal(invitation.status, 'pending');
+  assert.equal(invitation.history_access, 'from_acceptance');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', invited.id), false);
+  assert.equal(server.storage.isHouseUserGrantedResident(alice.user.id, invited.id), false);
+
+  const event = server.storage.db.prepare(
+    'SELECT payload FROM house_runtime_events WHERE event_id = ?',
+  ).get('room-membership-invitation:' + invitation.id);
+  assert.ok(event, 'the membership invitation has a durable runtime event');
+  const eventPayload = JSON.parse(event.payload);
+  assert.equal(eventPayload.type, 'room.membership_invitation.created');
+  assert.equal(eventPayload.data.actor.kind, 'user');
+  assert.equal(eventPayload.data.actor.id, alice.user.id);
+  assert.equal(eventPayload.data.target.kind, 'resident');
+  assert.equal(eventPayload.data.target.id, invited.id);
+  assert.doesNotMatch(JSON.stringify(eventPayload), /PRIVATE_ROOM_INVITEE_PROMPT|PRIVATE_ROOM_INVITEE_STATE/);
+
+  const principal = createResidentPrincipal(invited.id);
+  const capability = 'house_room_conversations';
+  assert.ok(RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT.includes(capability));
+  const disabled = await server.toolExecutor.executeResidentCapability(
+    invited.id, capability, { action: 'list_room_invitations' }, principal,
+  );
+  assert.equal(disabled.success, false);
+  assert.equal(disabled.not_executed, true);
+
+  server.storage.setResidentCapabilityEnabled(invited.id, capability, true);
+  const inbox = await server.toolExecutor.executeResidentCapability(
+    invited.id, capability, { action: 'list_room_invitations' }, principal,
+  );
+  assert.equal(inbox.success, true);
+  assert.equal(inbox.data.length, 1);
+  assert.equal(inbox.data[0].id, invitation.id);
+  assert.equal(inbox.data[0].room_name, room.name);
+  assert.doesNotMatch(JSON.stringify(inbox.data), /PRIVATE_ROOM_INVITEE_PROMPT|PRIVATE_ROOM_INVITEE_STATE/);
+
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    invited.id, capability,
+    { action: 'accept_room_invitation', invitation_id: invitation.id },
+    principal,
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', invited.id), true);
+  assert.equal(server.storage.getRoomMemberForActor(room.id, 'resident', invited.id).history_access, 'from_acceptance');
+  assert.equal(server.api.getRoom(room.id, principal).success, true);
+  const visibleConversations = server.api.listRoomConversations(room.id, principal);
+  assert.equal(visibleConversations.success, true);
+  assert.deepEqual(visibleConversations.data, [],
+    'room membership does not automatically join existing conversations');
+  assert.equal(server.storage.isResidentAuthorizedForConversation(invited.id, conversation.id), false);
+
+  const afterAcceptance = await (await fetch(managerUrl, { headers: aliceHeaders })).json();
+  assert.equal(afterAcceptance.data.resident_invitees.some(item => item.id === invited.id), false);
+  assert.ok(afterAcceptance.data.members.some(item =>
+    item.member_kind === 'resident' && item.member_id === invited.id));
+
+  const declinedInviteResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/invitations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ invitee_kind: 'resident', invitee_id: declining.id }),
+  });
+  assert.equal(declinedInviteResponse.status, 201);
+  const declinedInvitation = (await declinedInviteResponse.json()).data;
+  server.storage.setResidentCapabilityEnabled(declining.id, capability, true);
+  const declined = await server.toolExecutor.executeResidentCapability(
+    declining.id, capability,
+    { action: 'decline_room_invitation', invitation_id: declinedInvitation.id },
+    createResidentPrincipal(declining.id),
+  );
+  assert.equal(declined.success, true);
+  assert.equal(declined.data.status, 'declined');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', declining.id), false);
+
+  const left = await server.toolExecutor.executeResidentCapability(
+    invited.id, capability, { action: 'leave_room', room_id: room.id }, principal,
+  );
+  assert.equal(left.success, true);
+  assert.equal(left.data.left, true);
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', invited.id), false);
+
+  const residentHome = server.storage.getCanonicalRoom('resident_home', 'resident', invited.id);
+  const cannotLeaveHome = await server.toolExecutor.executeResidentCapability(
+    invited.id, capability, { action: 'leave_room', room_id: residentHome.id }, principal,
+  );
+  assert.equal(cannotLeaveHome.success, false);
+  assert.equal(cannotLeaveHome.not_executed, true);
+});
