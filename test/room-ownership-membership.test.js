@@ -274,6 +274,25 @@ test('linked owner participant can manage and invite into its own invite-only ro
   assert.equal(room.owner_kind, 'user');
   assert.equal(room.owner_id, 'house-owner');
 
+  const participantRoomResponse = await fetch(
+    baseUrl + '/api/v1/participant/rooms/' + room.id, { headers: ownerHeaders },
+  );
+  assert.equal(participantRoomResponse.status, 200,
+    'the invite-only rail can reopen the room through the linked human participant route');
+  const participantRoom = (await participantRoomResponse.json()).data;
+  assert.equal(participantRoom.owner_kind, 'user');
+  assert.equal(participantRoom.owner_id, 'house-owner');
+
+  const participantMembersResponse = await fetch(
+    baseUrl + '/api/v1/participant/rooms/' + room.id + '/members', { headers: ownerHeaders },
+  );
+  assert.equal(participantMembersResponse.status, 200,
+    'the room People drawer can load the participant-scoped member roster');
+  assert.deepEqual(
+    (await participantMembersResponse.json()).data.map(member => [member.member_kind, member.member_id]),
+    [['user', 'house-owner']],
+  );
+
   const managementResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/management', {
     headers: ownerHeaders,
   });
