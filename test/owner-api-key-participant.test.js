@@ -670,3 +670,110 @@ test('owner API key uses the linked human identity for consent-based Social cont
     item => item.actor_id === 'house-owner',
   ), false, 'the human owner participant can remove its own contact relationship');
 });
+
+test('owner API key blocks and unblocks through its linked human Social identity', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const alice = createUser(server, 'owner-participant-block-target');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+
+  const ownerPolicy = await fetch(baseUrl + '/api/v1/social/preferences', {
+    method: 'PATCH',
+    headers: ownerHeaders,
+    body: JSON.stringify({ request_policy: 'open' }),
+  });
+  assert.equal(ownerPolicy.status, 200);
+
+  const alicePolicy = await fetch(baseUrl + '/api/v1/social/preferences', {
+    method: 'PATCH',
+    headers: aliceHeaders,
+    body: JSON.stringify({ request_policy: 'open' }),
+  });
+  assert.equal(alicePolicy.status, 200);
+
+  const contactRequest = await fetch(baseUrl + '/api/v1/social/requests', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: 'house-owner',
+      message: 'A contact request before the block.',
+    }),
+  });
+  assert.equal(contactRequest.status, 201);
+  const request = (await contactRequest.json()).data.request;
+  assert.equal(request.requester_id, alice.user.id);
+  assert.equal(request.recipient_id, 'house-owner');
+
+  const accepted = await fetch(
+    baseUrl + '/api/v1/social/requests/' + request.id + '/accept',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).data.decision, 'accept');
+
+  const ownerBlock = await fetch(
+    baseUrl + '/api/v1/social/blocks/user/' + alice.user.id,
+    { method: 'PUT', headers: ownerHeaders },
+  );
+  assert.equal(ownerBlock.status, 200);
+  assert.equal((await ownerBlock.json()).data.blocked, true);
+
+  const blockList = await fetch(baseUrl + '/api/v1/social/blocks', {
+    headers: ownerHeaders,
+  });
+  assert.equal(blockList.status, 200);
+  assert.ok((await blockList.json()).data.some(item =>
+    item.actor_kind === 'user' && item.actor_id === alice.user.id));
+
+  for (const [label, headers] of [
+    ['owner participant', ownerHeaders],
+    ['other human', aliceHeaders],
+  ]) {
+    const contacts = await fetch(baseUrl + '/api/v1/social/contacts', { headers });
+    assert.equal(contacts.status, 200);
+    assert.equal((await contacts.json()).data.some(
+      item => item.actor_id === (label === 'owner participant' ? alice.user.id : 'house-owner'),
+    ), false, label + ' no longer sees the ended contact relationship');
+  }
+
+  const blockedRequest = await fetch(baseUrl + '/api/v1/social/requests', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: 'house-owner',
+      message: 'This request must be blocked.',
+    }),
+  });
+  assert.equal(blockedRequest.status, 200);
+  assert.equal((await blockedRequest.json()).success, false,
+    'a block prevents the other participant from opening a new contact request');
+
+  const ownerUnblock = await fetch(
+    baseUrl + '/api/v1/social/blocks/user/' + alice.user.id,
+    { method: 'DELETE', headers: ownerHeaders },
+  );
+  assert.equal(ownerUnblock.status, 200);
+  assert.equal((await ownerUnblock.json()).data.unblocked, true);
+
+  const contactsAfterUnblock = await fetch(baseUrl + '/api/v1/social/contacts', {
+    headers: ownerHeaders,
+  });
+  assert.equal(contactsAfterUnblock.status, 200);
+  assert.equal((await contactsAfterUnblock.json()).data.some(
+    item => item.actor_id === alice.user.id,
+  ), false, 'unblocking never silently restores the prior contact relationship');
+
+  const newRequest = await fetch(baseUrl + '/api/v1/social/requests', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: 'house-owner',
+      message: 'A fresh request after the block was removed.',
+    }),
+  });
+  assert.equal(newRequest.status, 201,
+    'removing the block permits a new request under the recipient open policy');
+  assert.equal((await newRequest.json()).data.request.status, 'pending');
+});
