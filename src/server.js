@@ -1864,8 +1864,8 @@ export class HouseServer {
         const ownerParticipantConversationId = conversationPathMatch?.[1] || null;
         const roomConversationPathMatch = participantPath.match(/^rooms\/([^/]+)\/conversations$/);
         const ownerManagedCommonRoomCreation = Boolean(
-          isOwnerSession && method === 'POST' && roomConversationPathMatch &&
-          this.storage.isCanonicalHouseRoom(roomConversationPathMatch[1])
+          isOwnerSession && !req.houseParticipantPrincipal && method === 'POST' &&
+          roomConversationPathMatch && this.storage.isCanonicalHouseRoom(roomConversationPathMatch[1])
         );
         const ownerParticipantRoomConversation = Boolean(
           isOwnerSession && req.houseParticipantPrincipal && ownerParticipantConversationId &&
