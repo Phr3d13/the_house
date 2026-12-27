@@ -777,3 +777,176 @@ test('owner API key blocks and unblocks through its linked human Social identity
     'removing the block permits a new request under the recipient open policy');
   assert.equal((await newRequest.json()).data.request.status, 'pending');
 });
+
+
+test('owner API key manages Social actor and conversation mutes as the linked human', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const alice = createUser(server, 'owner-participant-mute-target');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+
+  const alicePreferences = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    method: 'PATCH',
+    headers: aliceHeaders,
+    body: JSON.stringify({ message_request_policy: 'open' }),
+  });
+  assert.equal(alicePreferences.status, 200);
+
+  const requestResponse = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: alice.user.id,
+      message: 'Open a conversation for owner participant mute coverage.',
+    }),
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = (await requestResponse.json()).data.request;
+  assert.equal(request.requester_id, 'house-owner');
+
+  const acceptedResponse = await fetch(
+    baseUrl + '/api/v1/social/message-requests/' + request.id + '/accept',
+    { method: 'POST', headers: aliceHeaders },
+  );
+  assert.equal(acceptedResponse.status, 200);
+  const conversationId = (await acceptedResponse.json()).data.conversation_id;
+
+  const notificationsBefore = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal(notificationsBefore.status, 200);
+  const startingNotificationCount = (await notificationsBefore.json()).data.total;
+
+  const actorMute = await fetch(
+    baseUrl + '/api/v1/social/mutes/actors/user/' + alice.user.id,
+    { method: 'PUT', headers: ownerHeaders },
+  );
+  assert.equal(actorMute.status, 200);
+  assert.equal((await actorMute.json()).data.muted, true);
+
+  const actorMuteList = await fetch(baseUrl + '/api/v1/social/mutes', {
+    headers: ownerHeaders,
+  });
+  assert.equal(actorMuteList.status, 200);
+  assert.ok((await actorMuteList.json()).data.some(item =>
+    item.target_type === 'actor' &&
+    item.target_kind === 'user' &&
+    item.target_id === alice.user.id));
+
+  const storedActorMute = server.storage.getDatabase().prepare(
+    "SELECT actor_kind, actor_id FROM house_social_mutes WHERE target_type = 'actor' AND target_id = ?",
+  ).get(alice.user.id);
+  assert.deepEqual({ ...storedActorMute }, { actor_kind: 'user', actor_id: 'house-owner' },
+    'the owner credential stores this mute under its linked human participant');
+
+  const sendAliceMessage = async (id, content) => fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    {
+      method: 'POST',
+      headers: aliceHeaders,
+      body: JSON.stringify({ id, content }),
+    },
+  );
+
+  const actorMutedMessage = await sendAliceMessage(
+    'owner-participant-muted-actor-message',
+    'Visible while the sender is muted.',
+  );
+  assert.equal(actorMutedMessage.status, 201);
+  const afterActorMutedMessage = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal((await afterActorMutedMessage.json()).data.total, startingNotificationCount,
+    'muting an actor suppresses its incoming notifications');
+
+  const ownerTranscriptWhileActorMuted = await fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(ownerTranscriptWhileActorMuted.status, 200);
+  assert.ok((await ownerTranscriptWhileActorMuted.json()).data.some(item =>
+    item.id === 'owner-participant-muted-actor-message'),
+  'muting suppresses notifications without hiding the direct message');
+
+  const actorUnmute = await fetch(
+    baseUrl + '/api/v1/social/mutes/actors/user/' + alice.user.id,
+    { method: 'DELETE', headers: ownerHeaders },
+  );
+  assert.equal(actorUnmute.status, 200);
+  assert.equal((await actorUnmute.json()).data.unmuted, true);
+
+  const unmutedMessage = await sendAliceMessage(
+    'owner-participant-unmuted-actor-message',
+    'Notifications resume after actor unmute.',
+  );
+  assert.equal(unmutedMessage.status, 201);
+  const afterActorUnmute = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal((await afterActorUnmute.json()).data.total, startingNotificationCount + 1);
+
+  const conversationMute = await fetch(
+    baseUrl + '/api/v1/social/mutes/conversations/' + conversationId,
+    { method: 'PUT', headers: ownerHeaders },
+  );
+  assert.equal(conversationMute.status, 200);
+  assert.equal((await conversationMute.json()).data.muted, true);
+
+  const conversationMuteList = await fetch(baseUrl + '/api/v1/social/mutes', {
+    headers: ownerHeaders,
+  });
+  assert.equal(conversationMuteList.status, 200);
+  assert.ok((await conversationMuteList.json()).data.some(item =>
+    item.target_type === 'conversation' &&
+    item.target_id === conversationId));
+
+  const storedConversationMute = server.storage.getDatabase().prepare(
+    "SELECT actor_kind, actor_id FROM house_social_mutes WHERE target_type = 'conversation' AND target_id = ?",
+  ).get(conversationId);
+  assert.deepEqual({ ...storedConversationMute }, { actor_kind: 'user', actor_id: 'house-owner' },
+    'the owner credential stores conversation mutes under its linked human participant');
+
+  const conversationMutedMessage = await sendAliceMessage(
+    'owner-participant-muted-conversation-message',
+    'Visible while the conversation is muted.',
+  );
+  assert.equal(conversationMutedMessage.status, 201);
+  const afterConversationMutedMessage = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal((await afterConversationMutedMessage.json()).data.total, startingNotificationCount + 1,
+    'muting a conversation suppresses its incoming notifications');
+
+  const transcriptWhileConversationMuted = await fetch(
+    baseUrl + '/api/v1/social/direct/' + conversationId + '/messages',
+    { headers: ownerHeaders },
+  );
+  assert.equal(transcriptWhileConversationMuted.status, 200);
+  const visibleMessages = (await transcriptWhileConversationMuted.json()).data;
+  assert.ok(visibleMessages.some(item => item.id === 'owner-participant-muted-conversation-message'),
+    'conversation mute does not hide messages from the transcript');
+
+  const conversationUnmute = await fetch(
+    baseUrl + '/api/v1/social/mutes/conversations/' + conversationId,
+    { method: 'DELETE', headers: ownerHeaders },
+  );
+  assert.equal(conversationUnmute.status, 200);
+  assert.equal((await conversationUnmute.json()).data.unmuted, true);
+
+  const unmutedConversationMessage = await sendAliceMessage(
+    'owner-participant-unmuted-conversation-message',
+    'Notifications resume after conversation unmute.',
+  );
+  assert.equal(unmutedConversationMessage.status, 201);
+  const afterConversationUnmute = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal((await afterConversationUnmute.json()).data.total, startingNotificationCount + 2);
+
+  const finalMuteList = await fetch(baseUrl + '/api/v1/social/mutes', {
+    headers: ownerHeaders,
+  });
+  assert.equal(finalMuteList.status, 200);
+  assert.deepEqual((await finalMuteList.json()).data, [],
+    'both mute controls are removed from the linked human participant account');
+});
