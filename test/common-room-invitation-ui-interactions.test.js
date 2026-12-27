@@ -397,12 +397,18 @@ test("resident room contributions are attributed to their actual author, not the
   await drainUiTasks();
 
   const thread = fixture.root.querySelector("#houseSpaceMainContent");
-  assert.ok(findByText(thread, "STRONG", "Resident One"),
-    "ordinary assistant replies retain the primary resident attribution");
-  assert.ok(findByText(thread, "STRONG", "Resident Two"),
-    "a resident-authored contribution uses the sender identity recorded by House");
+  const primaryAuthor = findByText(thread, "STRONG", "Resident One");
+  const secondaryAuthor = findByText(thread, "STRONG", "Resident Two");
+  assert.ok(primaryAuthor, "ordinary assistant replies retain the primary resident attribution");
+  assert.ok(secondaryAuthor, "a resident-authored contribution uses the sender identity recorded by House");
+  assert.ok(primaryAuthor.parentNode?.parentNode?.textContent.includes(
+    "A response from the conversation's primary resident.",
+  ));
+  assert.ok(secondaryAuthor.parentNode?.parentNode?.textContent.includes(
+    "A contribution from a different resident.",
+  ), "the secondary resident's contribution appears in that resident's message card");
   assert.equal(
-    findByText(thread, "STRONG", "Resident One")?.parentNode?.textContent.includes("A contribution from a different resident."),
+    primaryAuthor.parentNode?.parentNode?.textContent.includes("A contribution from a different resident."),
     false,
     "the secondary resident's contribution is not credited to the primary resident",
   );
