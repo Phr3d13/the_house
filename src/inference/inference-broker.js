@@ -80,6 +80,9 @@ export class HouseInferenceBroker {
     this.adapters = new Map();
     this.residencyUpdateQueues = new Map();
     this.pendingResidencyReleases = new Set();
+    // A GPU OOM invalidates the provider allocation even when resident holds
+    // remain. Defer the discard until every same-model inference is idle.
+    this.pendingOomResidencyReleases = new Set();
     // Briefly cache cold-model results so startup rest reconciliation can be
     // shared by residents assigned to the same model without suppressing later
     // checks if a provider loads that model outside House.
@@ -201,6 +204,14 @@ export class HouseInferenceBroker {
 
       this.residencyManager.endInference(attempt.request_id);
       const laneKey = `${attempt.provider_id}/${attempt.model_id}`;
+      if (this.pendingOomResidencyReleases.has(laneKey)) {
+        const adapter = this.adapters.get(attempt.provider_id);
+        if (adapter) {
+          await this.#discardModelAfterGpuOutOfMemory(
+            adapter, attempt.model_id, laneKey, attempt.resident_id,
+          );
+        }
+      }
       const localHold = this.uncertainProviderModelLanes.get(laneKey);
       if (localHold) {
         localHold.requestIds.delete(attempt.request_id);
@@ -295,6 +306,46 @@ export class HouseInferenceBroker {
       if (!pending) return;
       try { await pending; } catch { /* the failed retention attempt is recorded by its caller */ }
       if (this.residencyUpdateQueues.get(modelKey) === pending) return;
+    }
+  }
+
+  async #discardModelAfterGpuOutOfMemory(adapter, modelId, modelKey, residentId) {
+    if (this.residencyManager.isModelActive?.(modelKey)) {
+      this.pendingOomResidencyReleases.add(modelKey);
+      houseDebug.log('residency', 'gpu_oom_model_discard_deferred', {
+        resident_id: residentId,
+        model: modelKey,
+        reason: 'same_model_inference_still_active',
+      });
+      return { discarded: false, deferred: true };
+    }
+
+    try {
+      const result = await this.#retainModel(adapter, modelId, 0);
+      if (result?.retained === false && result?.reason !== 'model_not_loaded') {
+        this.pendingOomResidencyReleases.add(modelKey);
+        houseDebug.log('residency', 'gpu_oom_model_discard_deferred', {
+          resident_id: residentId,
+          model: modelKey,
+          reason: result?.reason || 'provider_release_not_confirmed',
+        });
+        return { discarded: false, deferred: true, reason: result?.reason || null };
+      }
+      this.pendingOomResidencyReleases.delete(modelKey);
+      houseDebug.log('residency', 'gpu_oom_model_discarded', {
+        resident_id: residentId,
+        model: modelKey,
+        retained: result?.retained === true,
+        reason: result?.reason || null,
+      });
+      return { discarded: true, reason: result?.reason || null };
+    } catch (error) {
+      this.pendingOomResidencyReleases.add(modelKey);
+      houseDebug.error('residency', 'gpu_oom_model_discard_failed', error, {
+        resident_id: residentId,
+        model: modelKey,
+      });
+      return { discarded: false, deferred: true, reason: 'provider_release_failed' };
     }
   }
 
@@ -1197,6 +1248,19 @@ export class HouseInferenceBroker {
       const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
       if (invocationStatus === 'uncertain') {
         // Deliberately leave provider/model state untouched.
+      } else if (invocationStatus === 'failed' && errorCode === 'inference_gpu_out_of_memory') {
+        // A CUDA OOM means this runner is not a useful warm resident. Drop its
+        // provider allocation even when an awake resident or temporary lease
+        // would normally pin it. The House model assignment stays intact; a
+        // later deliberate inference can load it afresh.
+        await this.#discardModelAfterGpuOutOfMemory(
+          adapter, normalized.model.model_id, modelKey, normalized.resident_id,
+        );
+        this.pendingResidencyReleases.delete(modelKey);
+      } else if (this.pendingOomResidencyReleases.has(modelKey)) {
+        await this.#discardModelAfterGpuOutOfMemory(
+          adapter, normalized.model.model_id, modelKey, normalized.resident_id,
+        );
       } else if (awakeHolds.length) {
         // Re-evaluate the resource policy after generation ends. Under pressure
         // a resident keeps its assigned model preference, but not an indefinite

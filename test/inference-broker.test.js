@@ -961,6 +961,68 @@ test('cold-model observation expires and permits a fresh provider release check'
   assert.equal(releaseCalls, 1);
 });
 
+test('GPU OOM defers model discard until other same-model inferences are idle', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 2 });
+  const residencyManager = new ModelResidencyManager();
+  residencyManager.setResidentAwake('resident-1', 'fake/fake-model');
+  let markLiveStarted;
+  const liveStarted = new Promise(resolve => { markLiveStarted = resolve; });
+  let finishLive;
+  const liveGate = new Promise(resolve => { finishLive = resolve; });
+  const retentionCalls = [];
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      if (req.request_id === 'req-oom') {
+        return {
+          events: (async function* () {
+            yield event(req.request_id, 1, 'failed', {
+              code: 'inference_gpu_out_of_memory',
+              message: 'GPU memory exhausted',
+              retryable: false,
+            });
+          })(),
+          async cancel() { return true; },
+          async close() { return true; },
+        };
+      }
+      markLiveStarted();
+      return {
+        events: (async function* () {
+          await liveGate;
+          yield event(req.request_id, 1, 'content.delta', { text: 'Still running.' });
+          yield event(req.request_id, 2, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return true; },
+        async close() { return true; },
+      };
+    },
+    async retainModel(_modelId, keepAlive) {
+      retentionCalls.push(keepAlive);
+      return { retained: true, keep_alive: keepAlive };
+    },
+  };
+  const broker = new HouseInferenceBroker({ scheduler, adapters: [adapter], residencyManager });
+
+  const liveRequest = broker.execute(request({ request_id: 'req-live' }));
+  await liveStarted;
+  await assert.rejects(
+    broker.execute(request({ request_id: 'req-oom' })),
+    error => error.code === 'inference_gpu_out_of_memory',
+  );
+  assert.deepEqual(retentionCalls, [],
+    'the OOM cannot unload a model while another inference is actively using it');
+
+  finishLive();
+  const liveResult = await liveRequest;
+  assert.equal(liveResult.status, 'completed');
+  assert.deepEqual(retentionCalls, [0],
+    'the pending OOM discard runs before ordinary awake-resident retention');
+  assert.equal(residencyManager.getResidentHolds().length, 1,
+    'the resident assignment remains intact after the provider allocation is discarded');
+});
+
 test('inference dispatch invalidates a cached cold-model observation', async () => {
   const residencyManager = {
     beginInference() {}, endInference() {}, requestLease() { return { granted: false }; },
