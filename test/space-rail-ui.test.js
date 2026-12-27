@@ -317,12 +317,17 @@ test("Connected Common Room and Direct Messages destinations do not advertise pl
   assert.ok(client.includes("new HouseSocialWorkspace"));
 });
 
-test("Library Space mounts a resident-scoped Reading Room without owner impersonation", () => {
+test("Library Space supports the linked human participant without exposing resident reading state", () => {
   assert.ok(client.includes('import { mountHouseLibraryWorkspace } from "./library-reader.js"'));
   assert.ok(client.includes("houseLibraryWorkspace = mountHouseLibraryWorkspace({"));
   assert.ok(client.includes("houseLibraryWorkspace?.setRoute(route, visible, currentAccessRole)"));
-  assert.ok(client.includes("houseLibraryWorkspace?.setAccessRole(currentAccessRole)"));
+  assert.ok(client.includes("houseLibraryWorkspace?.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
+  assert.ok(client.includes("getParticipantAvailable: () => currentParticipantAvailable"));
   assert.ok(libraryReaderSource.includes('api("/residents")'));
+  assert.ok(libraryReaderSource.includes('api("/participant/reading-room/residents")'));
+  assert.ok(libraryReaderSource.includes("participantReaderMode"));
+  assert.ok(libraryReaderSource.includes("Resident reading progress and bookmarks remain private"));
+  assert.ok(libraryReaderSource.includes("if (participantReaderMode) return null;"));
   assert.ok(libraryReaderSource.includes('"/reading-room?limit=100&offset=0"'));
   assert.ok(libraryReaderSource.includes('"/reading-room/search?q="'));
   assert.ok(libraryReaderSource.includes('"/reading-room/items/"'));

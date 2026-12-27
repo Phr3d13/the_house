@@ -1874,6 +1874,11 @@ export class HouseServer {
           this.storage.listPendingConversationInvitations('house-owner')
             .some(invitation => invitation.conversation_id === ownerParticipantConversationId)
         );
+        const useOwnerReadingRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
+          participantPath === 'participant/reading-room/residents' && method === 'GET' ||
+          /^residents\/[^/]+\/reading-room(?:\/search|\/items\/[^/]+\/(?:chapters|content|cover))?$/.test(participantPath) &&
+            method === 'GET'
+        );
         const useOwnerRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           // Admin GET /rooms, /rooms/:id, and /rooms/:id/members remain on the
           // owner principal. The linked persona uses the explicit scoped
@@ -1915,7 +1920,7 @@ export class HouseServer {
             /^conversations\/[^/]+\/invitations$/.test(participantPath) && method === 'POST') ||
           participantPath === 'conversations/invitations' && method === 'GET'
         );
-        const routePrincipal = useOwnerSocialParticipant
+        const routePrincipal = useOwnerSocialParticipant || useOwnerReadingRoomParticipant
           ? req.houseParticipantPrincipal
           : useOwnerRoomParticipant
             ? createUserPrincipal('house-owner')
@@ -5333,9 +5338,17 @@ export class HouseServer {
       }
 
 
-      // Human Reading Room routes. The API layer rechecks the human's current
-      // resident grant and the resident's explicit Library-reader capability
-      // for every request; URL IDs are selectors, never resident identities.
+      // The linked owner participant receives a small eligible-Library
+      // selector only. It does not return resident-home data or reading state.
+      if (path === 'participant/reading-room/residents' && method === 'GET') {
+        const result = this.api.listOwnerParticipantReadingRoomResidents(principal);
+        return { statusCode: result.success ? 200 : 403, body: result };
+      }
+
+      // Reading Room routes recheck actor permissions and the resident's
+      // explicit Library-reader capability for every request. URL IDs are
+      // selectors, never resident identities; owner participant routing is
+      // limited to safe catalog and book-text GETs.
       {
         const readingRoomMatch = path.match(/^residents\/([^/]+)\/reading-room(?:\/(.*))?$/);
         if (readingRoomMatch) {
@@ -5349,7 +5362,8 @@ export class HouseServer {
           const libraryReaderStatus = result => {
             if (result.success) return 200;
             if ([
-              'LIBRARY_READER_USER_REQUIRED', 'RESIDENT_ACCESS_REQUIRED',
+              'LIBRARY_READER_USER_REQUIRED', 'LIBRARY_READER_PARTICIPANT_REQUIRED',
+              'LIBRARY_READER_STATE_PRIVATE', 'RESIDENT_ACCESS_REQUIRED',
               'LIBRARY_READER_CAPABILITY_REQUIRED',
             ].includes(result.code)) return 403;
             if (['RESIDENT_NOT_FOUND', 'LIBRARY_ITEM_NOT_FOUND', 'LIBRARY_COVER_NOT_FOUND'].includes(result.code)) return 404;

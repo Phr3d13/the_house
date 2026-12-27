@@ -38,6 +38,7 @@ const ownerAdminPages = mountOwnerAdminPages({
     apiBaseUrl: API_BASE_URL,
     request: (url, init) => apiFetch(url, init),
     getAccessRole: () => currentAccessRole,
+    getParticipantAvailable: () => currentParticipantAvailable,
 });
 
 let ownerLoginInProgress = null;
@@ -172,7 +173,7 @@ function setAccessRole(role, participant = null) {
     ownerAdminPages.setAccessRole(currentAccessRole);
     inviteOnlySpaces?.setAccessRole(currentAccessRole, currentParticipantAvailable);
     spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable);
-    houseLibraryWorkspace?.setAccessRole(currentAccessRole);
+    houseLibraryWorkspace?.setAccessRole(currentAccessRole, currentParticipantAvailable);
     houseWorkWorkspace?.setAccessRole(currentAccessRole);
     if (socialWorkspaceTab) socialWorkspaceTab.hidden = false;
     socialWorkspace?.setRole(currentAccessRole);
@@ -307,6 +308,7 @@ houseLibraryWorkspace = mountHouseLibraryWorkspace({
     request: apiFetch,
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
+    getParticipantAvailable: () => currentParticipantAvailable,
 });
 houseWorkWorkspace = mountHouseWorkWorkspace({
     root: document.getElementById("houseSpaceWorkRoot"),
