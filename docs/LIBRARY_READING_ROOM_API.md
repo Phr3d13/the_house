@@ -13,6 +13,8 @@ House checks both of these permissions on every request:
 
 A social contact, role appointment, office membership, librarian role, or another resident's grant does not substitute for either check. Revoking either permission takes effect on the next request. The HTTP API does not expose owner catalog-management or source-folder operations to human users.
 
+Owner/Admin sessions are not Reading Room sessions. The owner administrator principal and the linked `house-owner` participant principal are both denied by these routes; the linked owner participant is not a managed human account and cannot receive resident-access grants. This is an intentional human-user boundary, not a missing owner permission. Use **Admin → Operations → House Library** to configure the source, scan/manage the catalog, and grant `house_library_reader`. Those administrative operations do not provide resident reading access or access to resident-private progress and bookmarks. A separate active human House user must hold the resident grant and the resident capability to read.
+
 All returned catalog items omit host paths and internal cover-cache identifiers. Source text is marked `untrusted_library_text`; clients must display it as content, never execute or interpret it as markup.
 
 ## Routes
@@ -37,8 +39,8 @@ Positions and content offsets use Unicode code points, not UTF-16 code units. Re
 
 ## Expected authorization and failure responses
 
-- `401`: no valid owner/user authentication was supplied.
-- `403`: caller is not a human user, lacks the target resident grant, or the resident reader capability is disabled.
+- `401`: no valid human-user authentication was supplied.
+- `403`: caller is an owner/admin or other non-human principal, lacks the target resident grant, or the resident reader capability is disabled.
 - `404`: catalog item, chapter/cover resource, or bookmark target is unavailable.
 - `409`: Library is not configured, the source changed, or a conflicting scan/source operation is in progress.
 - `413`: text or EPUB exceeds supported reader limits.
