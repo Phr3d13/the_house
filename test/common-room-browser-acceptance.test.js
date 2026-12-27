@@ -852,9 +852,35 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
   await waitForBrowser(
     browser.cdp,
     sessionId,
-    `document.body.innerText.includes(${JSON.stringify(afterAcceptance)})`,
-    "the new message in the accepted Invite Only conversation",
+    "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Resident-created Invite Only discussion'))",
+    "the accepted resident-created thread in the refreshed Invite Only list",
   );
+  const reselected = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .find(item => item.textContent.includes("Resident-created Invite Only discussion"));
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(reselected, true, "the accepted resident-created conversation can be reopened from the Invite Only list");
+  try {
+    await waitForBrowser(
+      browser.cdp,
+      sessionId,
+      `document.body.innerText.includes(${JSON.stringify(afterAcceptance)})`,
+      "the new message in the accepted Invite Only conversation",
+    );
+  } catch (error) {
+    const diagnostic = await browser.cdp.evaluate(sessionId, `(() => ({
+      location: window.location.href,
+      selectedConversation: new URLSearchParams(window.location.search).get("conversation"),
+      roomTitle: document.querySelector("#houseSpaceMainTitle")?.textContent || null,
+      conversationButtons: Array.from(document.querySelectorAll("#houseSpaceConversationList button"))
+        .map(button => button.textContent.trim()),
+      mainText: document.querySelector("#houseSpaceMainContent")?.innerText || null,
+      bodyText: document.body.innerText.slice(-2500),
+    }))()`);
+    throw new Error(error.message + " / refreshed Invite Only diagnostics: " + JSON.stringify(diagnostic));
+  }
   const finalState = await browser.cdp.evaluate(sessionId, `(() => ({
     oldMessageVisible: document.body.innerText.includes(${JSON.stringify(beforeAcceptance)}),
     newMessageVisible: document.body.innerText.includes(${JSON.stringify(afterAcceptance)}),
