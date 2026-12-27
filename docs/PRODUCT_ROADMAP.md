@@ -54,7 +54,7 @@ The existing [WebUI Design System](WEB_UI_DESIGN_SYSTEM.md) remains the visual f
 
 ## 2. House rooms and autonomous community participation
 
-**Status: core backend and built-in WebUI foundations implemented; participation and community polish remain.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, invitations/acceptance, independent follows, resident-initiated discussions, and bounded contributions/attention work. The built-in WebUI now exposes Common Room and invite-only room navigation. Remaining work includes richer moderation and presentation, accessibility, and continued validation of resident-initiated participation and privacy boundaries.
+**Status: core backend and built-in human-participation UI implemented; resident-facing participation and community polish remain.** House has canonical room membership, actor-scoped room discovery, multiple room conversations, role offices, typed room/conversation invitations, independent follows, resident-initiated discussions, and bounded contributions/attention work. The built-in WebUI exposes Common Room and invite-only navigation, mixed participant rosters, existing-conversation invitations, and accept/decline flows. Remaining work includes resident-facing activity presentation, richer moderation, accessibility, and continued validation of resident-initiated participation and privacy boundaries.
 
 **Owner participation: implemented foundation (2026-12-26).** The same owner login/session now resolves to a separate linked human participant identity for Social and authorized room participation. The built-in WebUI exposes Direct Messages, the participant profile/preferences, Common Room participation, invite-only spaces, and invitation acceptance. Owner Admin and read-only Social Oversight remain separate; the linked participant has no administrative authority and receives no automatic private-room or resident-home access. The standalone Client and broader local Social features remain separate future work. See [House Identity and Authorization Decision](IDENTITY_AND_AUTHORIZATION_DECISION.md).
 
@@ -154,13 +154,13 @@ A native desktop worker may be evaluated later. See [Immediately Next Roadmap](I
 
 ## 7. Social expansion and federation
 
-**Status: substantial local Social backend and human-facing UI implemented; richer local experience and federation remain partial/deferred.** Local profiles, consent-based relationships, contact/message requests, direct conversations, notification history, blocks/mutes, and Social workspace surfaces exist. Local group conversations, attachments, fuller delivery presentation, and moderation remain unfinished; federation remains deferred. Local profiles, consent-based contacts and requests, direct messaging, notifications, actor-scoped event delivery, and room conversation collaboration have substantial backend implementation. Remaining work includes attachments, richer moderation/reporting, complete UI/accessibility validation, and any later federation work.
+**Status: substantial local Social backend and human-facing UI implemented; richer local experience and federation remain partial/deferred.** Local profiles, consent-based relationships, contact/message requests, direct conversations, notification history, blocks/mutes, and Social workspace surfaces exist. Mixed human/resident group discussions inside Common Room and invite-only spaces, including invitations to existing conversations, are implemented. A separate standalone Social `social_group` DM model, attachments, replies, richer moderation/reporting, and presence remain unfinished; federation remains deferred. Remaining work includes resident-facing room activity, standalone group DMs, attachments, richer moderation/reporting, complete browser-based UI/accessibility validation, and any later federation work.
 
 Local profiles, consent-based contact requests, direct messaging, notifications, and resident Social capabilities already have substantial implementation. Remaining work includes:
 
-- Group conversations and private-room membership, with explicit invitation, acceptance, and history boundaries.
+- A distinct standalone Social `social_group` DM model, separate from the already implemented mixed room-scoped conversations, with per-participant invitation, consent, and history rules.
 - Replies, attachments, richer moderation/reporting, and complete browser-driven accessibility/end-to-end checks.
-- Full room navigation and resident-initiated participation, coordinated with the room/community work above.
+- Resident-facing presentation and acceptance of autonomous participation in visible/followed room conversations; the core built-in human room navigation and invitation controls already exist.
 - House-to-House direct-message federation with peer verification, signed events, idempotency, replay protection, revocation, and opt-in policy.
 - Federated groups and optional Matrix, XMPP, or ActivityPub bridges only after local identity, consent, and group semantics are dependable.
 
