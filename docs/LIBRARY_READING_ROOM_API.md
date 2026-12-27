@@ -1,6 +1,6 @@
 # Resident Reading Room HTTP API
 
-Status: implemented backend contract. The standalone Client Reading Room interface remains a separate UI slice.
+Status: implemented backend and House shell Reader flow. The standalone Client remains a separate UI surface.
 
 ## Authentication and authorization
 
