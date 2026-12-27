@@ -1884,6 +1884,10 @@ export class HouseServer {
           // /participant/rooms discovery endpoints.
           participantPath === 'participant/rooms' && method === 'GET' ||
           /^participant\/rooms\/[^/]+$/.test(participantPath) && method === 'GET' ||
+          // The human participant's resident-scoped conversation list is
+          // filtered by accepted membership and room access, unlike Admin's
+          // oversight list, which intentionally excludes private room threads.
+          /^residents\/[^/]+\/conversations$/.test(participantPath) && method === 'GET' ||
           /^participant\/rooms\/[^/]+\/members$/.test(participantPath) && method === 'GET' ||
           (participantPath === 'rooms' && method === 'POST' &&
             (!body?.owner_kind || body.owner_kind === 'user')) ||

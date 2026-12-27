@@ -1100,7 +1100,7 @@ function renderConversationToolbar() {
         if (conversationTargetSelect.value !== targetValue) conversationTargetSelect.value = targetValue;
         groupTargetResidentId = targetValue;
     }
-    conversationInvitationsButton.hidden = currentAccessRole !== "user";
+    conversationInvitationsButton.hidden = !currentParticipantAvailable;
     addConversationParticipantButton.hidden = !["owner", "user"].includes(currentAccessRole);
     const hasInviteableResident = Boolean(activeConversationId) &&
         conversationParticipants.some(item => item.participant_kind === "resident" && item.status === "accepted");
@@ -1226,7 +1226,7 @@ async function openAddConversationParticipant() {
 }
 
 async function openConversationInvitations() {
-    if (currentAccessRole !== "user") return;
+    if (!currentParticipantAvailable) return;
     const dialog = document.createElement("dialog");
     dialog.style.cssText = "width:min(560px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
     const heading = document.createElement("h2");
