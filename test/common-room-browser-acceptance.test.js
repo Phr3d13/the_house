@@ -1,0 +1,482 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, access } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
+import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
+import { createUserApiKey } from "../src/security/user-api-key.js";
+
+function findChromium() {
+  const candidates = [
+    process.env.CHROME_BIN,
+    "google-chrome-stable",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (candidate.includes("/")) {
+      try {
+        spawnSync("test", ["-x", candidate]);
+        return candidate;
+      } catch {
+        continue;
+      }
+    }
+    const result = spawnSync("which", [candidate], { encoding: "utf8" });
+    const executable = result.status === 0 ? result.stdout.trim() : "";
+    if (executable) return executable;
+  }
+  throw new Error(
+    "A headless Chromium/Google Chrome executable is required for the real-browser acceptance test",
+  );
+}
+
+class ChromiumCdpClient {
+  constructor(socket) {
+    this.socket = socket;
+    this.nextId = 0;
+    this.pending = new Map();
+    socket.addEventListener("message", event => {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (!message.id || !this.pending.has(message.id)) return;
+      const pending = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      clearTimeout(pending.timer);
+      if (message.error) pending.reject(new Error(message.error.message || "Chrome DevTools command failed"));
+      else pending.resolve(message.result || {});
+    });
+  }
+
+  static async connect(url) {
+    const socket = new WebSocket(url);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out connecting to Chromium DevTools")), 10000);
+      socket.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+      socket.addEventListener("error", event => {
+        clearTimeout(timer);
+        reject(new Error(event.message || "Chromium DevTools WebSocket failed"));
+      }, { once: true });
+    });
+    return new ChromiumCdpClient(socket);
+  }
+
+  send(method, params = {}, sessionId = null) {
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Chromium DevTools command timed out: ${method}`));
+      }, 15000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.socket.send(JSON.stringify({
+        id,
+        method,
+        params,
+        ...(sessionId ? { sessionId } : {}),
+      }));
+    });
+  }
+
+  async evaluate(sessionId, expression) {
+    const response = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    }, sessionId);
+    if (response.exceptionDetails) {
+      throw new Error(response.exceptionDetails.text || "Browser page evaluation failed");
+    }
+    return response.result?.value;
+  }
+
+  close() {
+    this.socket.close();
+  }
+}
+
+async function launchChromium() {
+  const directory = await mkdtemp(join(tmpdir(), "house-chromium-e2e-"));
+  const executable = findChromium();
+  const child = spawn(executable, [
+    "--headless=new",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--no-sandbox",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-extensions",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${directory}`,
+    "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", chunk => {
+    stderr = (stderr + chunk).slice(-5000);
+  });
+
+  let activePort;
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Chromium exited during startup: ${stderr}`);
+    }
+    try {
+      activePort = (await readFile(join(directory, "DevToolsActivePort"), "utf8"))
+        .trim().split("\n");
+      break;
+    } catch {
+      await delay(50);
+    }
+  }
+  if (!activePort?.[0] || !activePort?.[1]) {
+    child.kill("SIGTERM");
+    throw new Error(`Chromium did not publish DevToolsActivePort: ${stderr}`);
+  }
+
+  try {
+    const cdp = await ChromiumCdpClient.connect(
+      `ws://127.0.0.1:${activePort[0]}${activePort[1]}`,
+    );
+    return {
+      directory,
+      child,
+      cdp,
+      async close() {
+        cdp.close();
+        if (child.exitCode === null) child.kill("SIGTERM");
+        await Promise.race([once(child, "exit"), delay(3000)]);
+        if (child.exitCode === null) child.kill("SIGKILL");
+        await rm(directory, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    child.kill("SIGTERM");
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function waitForBrowser(cdp, sessionId, expression, description, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await cdp.evaluate(sessionId, expression);
+    if (value) return value;
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for browser state: ${description}`);
+}
+
+function createUser(server, loginName) {
+  const user = server.storage.createHouseUser({
+    login_name: loginName,
+    display_name: loginName,
+  });
+  const credential = createUserApiKey();
+  server.storage.createHouseUserApiKey({
+    user_id: user.id,
+    key_hash: credential.key_hash,
+    key_prefix: credential.key_prefix,
+  });
+  return { user, key: credential.key };
+}
+
+async function startIsolatedServer(t) {
+  const directory = await mkdtemp(join(tmpdir(), "house-room-browser-e2e-"));
+  const server = new HouseServer({
+    dataDir: directory,
+    ownerApiKey: TEST_OWNER_API_KEY,
+  });
+  server.port = 0;
+  server.initialize = async function initializeForBrowserTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return { server, baseUrl };
+}
+
+test("real Chromium accepts a room-conversation invitation and restores its history correctly on mobile", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const inviter = createUser(server, "Browser inviter");
+  const invitee = createUser(server, "Browser invitee");
+  const commonRoom = server.storage.getCanonicalRoom("common", "house", "house-owner");
+  assert.ok(commonRoom, "the canonical Common Room exists after storage initialization");
+
+  const resident = server.storage.createResident({
+    id: "browser-room-invitation-resident",
+    name: "Browser Resident",
+    system_prompt: "Private test prompt; not visible to room participants.",
+    state: {},
+  });
+  const conversation = server.storage.createConversation({
+    resident_id: resident.id,
+    room_id: commonRoom.id,
+    summary: "Real browser invitation acceptance",
+    title: "Browser invitation conversation",
+    created_by_user_id: inviter.user.id,
+  });
+  const beforeAcceptance = "PRE_ACCEPTANCE_BROWSER_SENTINEL";
+  const afterAcceptance = "POST_ACCEPTANCE_BROWSER_SENTINEL";
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: beforeAcceptance,
+  });
+  const invitation = server.storage.inviteHouseUserToConversation(
+    conversation.id,
+    inviter.user.id,
+    invitee.user.id,
+  );
+  assert.equal(invitation.invited, true);
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Network.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=common-room`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in WebUI login form",
+  );
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the unauthenticated login dialog",
+  );
+
+  const submitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(invitee.key)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(submitted, true, "the real login form accepts the test human API key");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden; })()",
+    "the authenticated House Space shell",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Conversation invitations'))",
+    "the Common Room conversation-invitation entry",
+  );
+
+  await browser.cdp.evaluate(sessionId, `(() => {
+    window.__houseBrowserRequests = [];
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const url = typeof input === "string" ? input : input?.url;
+      window.__houseBrowserRequests.push({
+        url: String(url || ""),
+        method: String(init.method || input?.method || "GET").toUpperCase(),
+      });
+      return originalFetch(input, init);
+    };
+  })()`);
+
+  const openedInbox = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .find(item => item.textContent.includes('Conversation invitations'));
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(openedInbox, true, "the invitation inbox opens through the visible Common Room control");
+
+  const invitationDialog = await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const dialog = document.querySelector('dialog[open]'); return dialog && dialog.innerText.includes('Browser inviter'); })()",
+    "the pending invitation with resident/human inviter attribution",
+  );
+  assert.equal(Boolean(invitationDialog), true);
+  const pendingTranscriptRequests = await browser.cdp.evaluate(sessionId, `window.__houseBrowserRequests.filter(request =>
+    request.url.includes("/conversations/${conversation.id}/state")
+  ).length`);
+  assert.equal(
+    pendingTranscriptRequests,
+    0,
+    "the real UI does not request the protected transcript while the invitation is pending",
+  );
+
+  const accepted = await browser.cdp.evaluate(sessionId, `(() => {
+    const dialog = document.querySelector('dialog[open]');
+    const button = Array.from(dialog?.querySelectorAll('button') || [])
+      .find(item => item.textContent.trim() === "Accept");
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(accepted, true, "the browser presents and submits the explicit Accept action");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseBrowserRequests.some(request =>
+      request.method === "POST" &&
+      request.url.includes("/conversations/${conversation.id}/invitations/accept")
+    )`,
+    "the real browser's conversation-invitation acceptance request",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseBrowserRequests.some(request =>
+      request.url.includes("/conversations/${conversation.id}/state")
+    )`,
+    "the transcript request after invitation acceptance",
+  );
+  const requestOrder = await browser.cdp.evaluate(sessionId, `(() => {
+    const acceptIndex = window.__houseBrowserRequests.findIndex(request =>
+      request.method === "POST" &&
+      request.url.includes("/conversations/${conversation.id}/invitations/accept")
+    );
+    const transcriptIndex = window.__houseBrowserRequests.findIndex(request =>
+      request.url.includes("/conversations/${conversation.id}/state")
+    );
+    return { acceptIndex, transcriptIndex };
+  })()`);
+  assert.ok(requestOrder.acceptIndex >= 0);
+  assert.ok(
+    requestOrder.transcriptIndex > requestOrder.acceptIndex,
+    "the transcript is fetched only after the acceptance action is sent",
+  );
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.body.innerText.includes('Browser invitation conversation')",
+    "the accepted conversation opening in the Common Room",
+  );
+  const oldMessageVisible = await browser.cdp.evaluate(
+    sessionId,
+    `document.body.innerText.includes(${JSON.stringify(beforeAcceptance)})`,
+  );
+  assert.equal(
+    oldMessageVisible,
+    false,
+    "the accepted human participant does not see messages from before the invitation was accepted",
+  );
+
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: afterAcceptance,
+  });
+
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+    screenWidth: 390,
+    screenHeight: 844,
+    mobileOptimized: true,
+  }, sessionId);
+  await browser.cdp.send("Page.reload", { ignoreCache: true }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && document.querySelector('#houseSpaceShell') && !document.querySelector('#ownerLoginModal')?.classList.contains('visible')",
+    "the authenticated mobile House Space after refresh",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Boolean(document.querySelector('#houseSpaceContextToggle')) && Boolean(document.querySelector('#houseSpaceConversationList'))",
+    "the mobile Common Room context controls",
+  );
+
+  const mobileLayout = await browser.cdp.evaluate(sessionId, `(() => ({
+    width: window.innerWidth,
+    toggle: document.querySelector('#houseSpaceContextToggle')?.getAttribute('aria-expanded'),
+    shellWidth: document.querySelector('#houseSpaceShell')?.getBoundingClientRect().width,
+  }))()`);
+  assert.ok(mobileLayout.width <= 420, "the browser is exercising a phone-sized viewport");
+  assert.ok(mobileLayout.shellWidth > 0, "the mobile House Space shell is rendered");
+
+  await browser.cdp.evaluate(sessionId, `document.querySelector('#houseSpaceContextToggle')?.click()`);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#houseSpaceContextToggle')?.getAttribute('aria-expanded') === 'true'",
+    "the mobile Contents drawer opening",
+  );
+  const selectedConversation = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .find(item => item.textContent.includes('Browser invitation conversation'));
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(selectedConversation, true, "the accepted conversation is selectable in the mobile drawer");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.body.innerText.includes(${JSON.stringify(afterAcceptance)})`,
+    "the post-acceptance message in the mobile conversation view",
+  );
+  const finalHistory = await browser.cdp.evaluate(sessionId, `(() => ({
+    oldMessageVisible: document.body.innerText.includes(${JSON.stringify(beforeAcceptance)}),
+    newMessageVisible: document.body.innerText.includes(${JSON.stringify(afterAcceptance)}),
+    horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+  }))()`);
+  assert.equal(finalHistory.oldMessageVisible, false);
+  assert.equal(finalHistory.newMessageVisible, true);
+  assert.equal(finalHistory.horizontalOverflow, false, "the mobile room view does not overflow horizontally");
+});
