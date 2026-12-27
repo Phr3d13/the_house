@@ -16,8 +16,8 @@ test('resident editor keeps its title and save controls outside the scrolling fo
 });
 
 test('resident editor stacks above the body-level Admin overlay', () => {
-  const adminLayer = html.match(/\.sidebar-menu\s*\{[\\s\\S]*?z-index:\\s*(\\d+)/);
-  const residentEditorLayer = html.match(/#editResidentModal\\s*\\{[^}]*z-index:\\s*(\\d+)/);
+  const adminLayer = html.match(/\.sidebar-menu\s*\{[\s\S]*?z-index:\s*(\d+)/);
+  const residentEditorLayer = html.match(/#editResidentModal\s*\{[^}]*z-index:\s*(\d+)/);
   assert.ok(adminLayer, 'the Admin overlay declares its stacking level');
   assert.ok(residentEditorLayer, 'the Resident Editor declares a dedicated stacking level');
   assert.ok(
