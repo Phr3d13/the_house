@@ -836,7 +836,7 @@ test('owner API key manages Social actor and conversation mutes as the linked hu
   const storedActorMute = server.storage.getDatabase().prepare(
     "SELECT actor_kind, actor_id FROM house_social_mutes WHERE target_type = 'actor' AND target_id = ?",
   ).get(alice.user.id);
-  assert.deepEqual(storedActorMute, { actor_kind: 'user', actor_id: 'house-owner' },
+  assert.deepEqual({ ...storedActorMute }, { actor_kind: 'user', actor_id: 'house-owner' },
     'the owner credential stores this mute under its linked human participant');
 
   const sendAliceMessage = async (id, content) => fetch(
@@ -903,7 +903,7 @@ test('owner API key manages Social actor and conversation mutes as the linked hu
   const storedConversationMute = server.storage.getDatabase().prepare(
     "SELECT actor_kind, actor_id FROM house_social_mutes WHERE target_type = 'conversation' AND target_id = ?",
   ).get(conversationId);
-  assert.deepEqual(storedConversationMute, { actor_kind: 'user', actor_id: 'house-owner' },
+  assert.deepEqual({ ...storedConversationMute }, { actor_kind: 'user', actor_id: 'house-owner' },
     'the owner credential stores conversation mutes under its linked human participant');
 
   const conversationMutedMessage = await sendAliceMessage(
