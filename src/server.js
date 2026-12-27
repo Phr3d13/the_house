@@ -1911,6 +1911,8 @@ export class HouseServer {
             /^conversations\/[^/]+\/turns\/[^/]+\/cancel$/.test(participantPath) && method === 'POST') ||
           (ownerParticipantPendingRoomInvitation &&
             /^conversations\/[^/]+\/invitations\/(accept|decline)$/.test(participantPath) && method === 'POST') ||
+          (ownerParticipantRoomConversation &&
+            /^conversations\/[^/]+\/invitations$/.test(participantPath) && method === 'POST') ||
           participantPath === 'conversations/invitations' && method === 'GET'
         );
         const routePrincipal = useOwnerSocialParticipant
