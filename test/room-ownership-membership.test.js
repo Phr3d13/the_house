@@ -392,7 +392,7 @@ test('room directory, metadata, and roster reads are scoped to the authenticated
 });
 
 
-test('Common Room roster is House-wide, exposes public identities only, and owner thread creation is Common-only', async t => {
+test('Common Room roster is House-wide, exposes public identities only, and linked owner can create participant threads', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'common-roster-alice');
   const disabled = createUser(server, 'common-roster-disabled');
@@ -533,12 +533,20 @@ test('Common Room roster is House-wide, exposes public identities only, and owne
   assert.equal(genericOwnerPrivateCreate.status, 404,
     'the generic owner conversation endpoint cannot bypass the room-scoped Common Room policy');
 
-  const ownerMissingInvitee = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
+  const ownerWithoutAdditionalInvitees = await fetch(baseUrl + '/api/v1/rooms/' + common.id + '/conversations', {
     method: 'POST',
     headers: ownerHeaders,
-    body: JSON.stringify({ resident_id: resident.id, title: 'No audience' }),
+    body: JSON.stringify({ resident_id: resident.id, title: 'Owner-started discussion' }),
   });
-  assert.equal(ownerMissingInvitee.status, 400);
+  assert.equal(ownerWithoutAdditionalInvitees.status, 201,
+    'the linked human owner can create a Common Room conversation without inviting another human first');
+  const ownerStartedConversation = (await ownerWithoutAdditionalInvitees.json()).data;
+  assert.equal(server.storage.db.prepare(
+    'SELECT created_by_user_id FROM conversations WHERE id = ?',
+  ).get(ownerStartedConversation.id).created_by_user_id, 'house-owner');
+  assert.equal(ownerStartedConversation.participants.find(participant =>
+    participant.participant_kind === 'user' && participant.participant_id === 'house-owner').status, 'accepted',
+  'the linked human identity is an accepted participant on its own conversation');
 });
 
 test('authenticated humans can read shared House Space without receiving Personal Space data', async t => {
