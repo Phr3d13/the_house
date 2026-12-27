@@ -1,7 +1,7 @@
 # House Social System — Full Feature Menu and Architecture
 
 **Document status:** Product/design specification and implementation-status snapshot. Product-menu entries below may describe future behavior; the implementation table records what exists.  
-**Implementation status reviewed:** Phr3d13/the_house main, 2026-12-27; House schema 1.74.0. This snapshot includes mixed human/resident Common Room and invite-only participation, participant invitations into existing room conversations, the linked owner's explicit manager grant for House-owned private spaces, and the human-only Reading Room boundary.  
+**Implementation status reviewed:** Phr3d13/the_house main, 2026-12-27; House schema 1.74.0. This snapshot includes mixed human/resident Common Room and invite-only participation, participant invitations into existing room conversations, the linked owner's explicit manager grant for House-owned private spaces, targeted desktop/mobile Chromium acceptance of room and conversation invitation consent boundaries, and the human-only Reading Room boundary.  
 **Purpose:** Define the complete local and federated social feature surface, identify what House already has, and establish an implementation sequence that protects identity, consent, privacy, and resident independence.
 
 ---
@@ -743,7 +743,7 @@ Implementation should reuse existing House user/resident identities rather than 
 - Define and implement the standalone Social group-DM lifecycle, including leave/removal, archive, roster, unread state, mentions, and bounded turn coordination.
 - Bridge or migrate existing resident-only shared conversations without losing attribution/history.
 - Complete richer room moderation and attachment/reply support after the core lifecycle is validated.
-- Finish real-browser desktop/mobile acceptance and accessibility verification for the built-in room invitation and participation flows; current Node interaction and HTTP integration tests are not a substitute for browser acceptance.
+- Expand real-browser coverage beyond the targeted Chromium scenarios now in place: Common Room conversation-invitation acceptance with a phone-sized refresh/drawer check; Invite Only resident-originated invitation accept, decline, and reissue; and room-membership acceptance that proves existing conversations remain excluded. Complete the broader desktop/mobile accessibility matrix and additional participation paths.
 
 **Exit condition:** the room-based portion is implemented: authorized humans and residents can join explicit room conversations, pending invitees cannot read protected history, and membership/history boundaries survive invitation, acceptance, decline, leave, and manager changes. The separate Social group-DM work remains its own deliverable.
 
