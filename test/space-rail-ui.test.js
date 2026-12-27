@@ -115,10 +115,12 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.show()'));
   assert.ok(client.includes('if (!directMessagesWorkspace.visible) directMessagesWorkspace.show()'));
-  assert.ok(client.includes('const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace'));
+  assert.ok(client.includes('function getParticipantSocialEventWorkspace() {'));
+  assert.ok(client.includes('return directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;'),
+    "ordinary human sessions preserve the existing Social/Direct Messages event target");
   assert.ok(html.includes('id="houseSpaceDirectMessagesButton" type="button" data-space-route="direct-messages" aria-current="false" hidden'));
-  assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
-  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleSocialEvent(type)'));
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleReplayReset()'));
   assert.ok(socialWorkspaceSource.includes('title = null, description = null'));
   assert.ok(socialWorkspaceSource.includes('hide({ clearContent = false } = {})'));
   assert.ok(html.includes('id="houseSpaceConversationList"'));
@@ -354,8 +356,8 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
   assert.ok(client.includes('title: "Direct Messages"'));
   assert.ok(client.includes('directMessagesWorkspace.hide({ clearContent: true })'));
   assert.ok(client.includes("existingDirectMessagesWorkspace.setRole(\n        currentParticipantAvailable ? \"user\" : null,\n        { includeAccountSettings: currentAccessRole === \"user\" },") );
-  assert.ok(client.includes('activeSocialWorkspace?.handleSocialEvent(type)'));
-  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'));
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleSocialEvent(type)'));
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleReplayReset()'));
   assert.ok(railSource.includes("let participantAvailable = accessRole === \"user\";"));
   assert.ok(railSource.includes("directMessagesButton.hidden = !participantAvailable"));
   assert.ok(railSource.includes("function setAccessRole(role, linkedParticipantAvailable = role === \"user\")"));
