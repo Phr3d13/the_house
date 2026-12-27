@@ -328,11 +328,17 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
     { path: rootPath + '/search?q=Quiet' },
     { path: rootPath + '/items/' + txtItem.id + '/content?offset=0&limit=5' },
     { path: rootPath + '/items/' + epubItem.id + '/chapters' },
-    { path: rootPath + '/items/' + epubItem.id + '/cover' },
   ]) {
     const allowed = await request(baseUrl, route.path, { key: TEST_OWNER_API_KEY });
     assert.equal(allowed.status, 200, route.path);
   }
+  const participantCover = await fetch(
+    baseUrl + '/api/v1/' + rootPath + '/items/' + epubItem.id + '/cover',
+    { headers: { 'X-API-Key': TEST_OWNER_API_KEY } },
+  );
+  assert.equal(participantCover.status, 200);
+  assert.equal(participantCover.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await participantCover.arrayBuffer()), samplePng());
   const ownerOnlyRoutes = [
     { path: rootPath + '/progress' },
     { path: rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id) },
