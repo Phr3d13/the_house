@@ -167,6 +167,9 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  // Pending human conversation invitation IDs are durable receipts, so rewind
+  // the migration marker without deleting those IDs before rewinding 1.73.
+  versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.74.0');
   // The current destination schema includes the reserved owner participant
   // identity. Its rollback intentionally retains the actor row and guards,
   // but old-source fixtures must not retain the newer 1.73 version marker.
@@ -638,7 +641,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.73.0',
+    'house-schema-1.15.0-to-1.74.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
