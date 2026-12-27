@@ -1285,8 +1285,26 @@ async function openConversationInvitations() {
                         status.textContent = decision === "accept" ? "Invitation accepted." : "Invitation declined.";
                         if (decision === "accept") {
                             await selectResident(invitation.resident_id);
-                            const accepted = conversations.find(item => item.id === invitation.conversation_id);
-                            if (accepted) await loadConversationHistory(accepted.id);
+                            try {
+                                const discovery = await apiFetch(
+                                    `${API_BASE_URL}/participant/residents/${encodeURIComponent(invitation.resident_id)}/conversations`,
+                                    { cache: "no-store" }
+                                );
+                                if (!discovery.ok) throw new Error(`Conversation discovery failed: ${discovery.status}`);
+                                const discoveryResult = await discovery.json();
+                                if (!discoveryResult.success || !Array.isArray(discoveryResult.data)) {
+                                    throw new Error(discoveryResult.error || "Conversation discovery returned an invalid response");
+                                }
+                                const accepted = discoveryResult.data.find(item => item.id === invitation.conversation_id);
+                                if (!accepted) throw new Error("The accepted conversation is not available to this participant");
+                                const existingIndex = conversations.findIndex(item => item.id === accepted.id);
+                                if (existingIndex >= 0) conversations[existingIndex] = accepted;
+                                else conversations.push(accepted);
+                                renderConversationToolbar();
+                                await loadConversationHistory(accepted.id);
+                            } catch (discoveryError) {
+                                status.textContent = "Invitation accepted, but its conversation could not be opened: " + discoveryError.message;
+                            }
                         }
                     } catch (error) {
                         status.textContent = error.message;
