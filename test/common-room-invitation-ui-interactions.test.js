@@ -28,8 +28,8 @@ class FakeElement {
   }
 
   set textContent(value) {
-    this._text = String(value ?? "");
     this.replaceChildren();
+    this._text = String(value ?? "");
   }
 
   get classList() {
