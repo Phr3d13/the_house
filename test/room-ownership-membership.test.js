@@ -396,6 +396,7 @@ test('Common Room roster is House-wide, exposes public identities only, and link
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'common-roster-alice');
   const bob = createUser(server, 'common-roster-bob');
+  const charlie = createUser(server, 'common-roster-charlie');
   const disabled = createUser(server, 'common-roster-disabled');
   server.storage.setHouseUserStatus(disabled.user.id, 'disabled');
 
@@ -472,6 +473,17 @@ test('Common Room roster is House-wide, exposes public identities only, and link
   assert.equal(server.storage.getConversationParticipants(conversation.id).find(participant =>
     participant.participant_kind === 'resident' && participant.participant_id === residentInvitee.id).status, 'pending',
   'additional residents are invited, not silently enrolled');
+
+  const humanInvitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({ user_id: charlie.user.id }),
+  });
+  assert.equal(humanInvitationResponse.status, 201,
+    'the linked owner participant can invite a human after the conversation already exists');
+  assert.equal(server.storage.getConversationParticipants(conversation.id).find(participant =>
+    participant.participant_kind === 'user' && participant.participant_id === charlie.user.id).status, 'pending',
+  'the human invite remains pending until the person accepts');
 
   const ownerMessage = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
     method: 'POST',
