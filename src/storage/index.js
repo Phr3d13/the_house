@@ -3898,100 +3898,193 @@ export class DatabaseStorage {
   }
 
   inviteHouseUserToConversation(conversationId, inviterUserId, inviteeUserId, { owner = false } = {}) {
-    // getConversation() intentionally omits "kind" for ordinary chat records
-    // to preserve the historical public response shape. Resolve the persisted
-    // kind directly here so valid chat conversations remain inviteable while
-    // internal autonomy conversations stay excluded.
-    const conversation = this.db.prepare(
-      'SELECT kind, room_id, archived_at FROM conversations WHERE id = :conversation_id'
-    ).get({ ':conversation_id': conversationId });
-    if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
-    if (conversation.archived_at) throw new Error('Archived conversations cannot accept new invitations');
-    if (conversation.room_id &&
-        !this.isRoomAccessibleToActor(conversation.room_id, 'user', inviteeUserId)) {
-      throw new Error('The invitee must first be admitted to the containing room');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Resolve the persisted kind because getConversation() intentionally
+      // omits it for ordinary chat records to preserve the public response shape.
+      const conversation = this.db.prepare(
+        'SELECT kind, room_id, archived_at FROM conversations WHERE id = :conversation_id'
+      ).get({ ':conversation_id': conversationId });
+      if (!conversation || conversation.kind !== 'chat') throw new Error('Conversation not found');
+      if (conversation.archived_at) throw new Error('Archived conversations cannot accept new invitations');
+      if (typeof inviteeUserId !== 'string' || !inviteeUserId.trim()) {
+        throw new TypeError('An invited House user is required');
+      }
+      if (conversation.room_id &&
+          !this.isRoomAccessibleToActor(conversation.room_id, 'user', inviteeUserId)) {
+        throw new Error('The invitee must first be admitted to the containing room');
+      }
+      const invitee = this.getHouseUser(inviteeUserId);
+      if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
+
+      // A validated House owner may invite a user even though the owner is not
+      // represented as a human conversation participant. Normal user invites
+      // still require accepted membership in the conversation.
+      if (!owner && (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId))) {
+        throw new Error('Inviter is not an active member of this conversation');
+      }
+      const residentIds = this.db.prepare(`
+        SELECT participant_id FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'resident' AND status = 'accepted'
+      `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
+      if (!residentIds.length || (!conversation.room_id &&
+          residentIds.some(id => !this.isHouseUserGrantedResident(inviteeUserId, id)))) {
+        throw new Error('Invited user must have grants for every resident in the conversation');
+      }
+
+      const existing = this.db.prepare(`
+        SELECT status, invitation_id FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'user' AND participant_id = :invitee_id
+      `).get({ ':conversation_id': conversationId, ':invitee_id': inviteeUserId });
+      if (existing?.status === 'accepted') {
+        this.db.exec('COMMIT');
+        return { invited: false, reason: 'already_member', conversation_id: conversationId };
+      }
+      if (existing?.status === 'pending') {
+        this.db.exec('COMMIT');
+        return {
+          invited: false, reason: 'invitation_pending',
+          invitation_id: existing.invitation_id || null,
+          conversation_id: conversationId,
+        };
+      }
+
+      const invitationId = createId();
+      this.db.prepare(`
+        INSERT INTO house_conversation_participants
+          (conversation_id, participant_kind, participant_id, role, status,
+            invited_by_user_id, invitation_id)
+        VALUES (:conversation_id, 'user', :invitee_id, 'member', 'pending',
+          :inviter_id, :invitation_id)
+        ON CONFLICT(conversation_id, participant_kind, participant_id)
+        DO UPDATE SET status = 'pending', invited_by_user_id = excluded.invited_by_user_id,
+          invitation_id = excluded.invitation_id
+        WHERE house_conversation_participants.status = 'declined'
+      `).run({
+        ':conversation_id': conversationId, ':invitee_id': inviteeUserId,
+        ':inviter_id': inviterUserId, ':invitation_id': invitationId,
+      });
+      const persisted = this.db.prepare(`
+        SELECT status, invitation_id FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'user' AND participant_id = :invitee_id
+      `).get({ ':conversation_id': conversationId, ':invitee_id': inviteeUserId });
+      if (persisted?.status !== 'pending' || persisted.invitation_id !== invitationId) {
+        throw new Error('Human conversation invitation could not be persisted');
+      }
+      const participants = this.getConversationParticipants(conversationId);
+      this.db.exec('COMMIT');
+      return {
+        invited: true, invitation_id: invitationId,
+        conversation_id: conversationId, status: 'pending', participants,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
-    const invitee = this.getHouseUser(inviteeUserId);
-    if (!invitee || invitee.status !== 'active') throw new Error('Invited user was not found or is disabled');
-    // A validated House owner may invite a user even though the owner is not
-    // represented as a human conversation participant. Normal user invites
-    // still require accepted membership in the conversation.
-    if (!owner && (!inviterUserId || !this.isHouseUserAuthorizedForConversation(inviterUserId, conversationId))) {
-      throw new Error('Inviter is not an active member of this conversation');
-    }
+  }
+
+  #getPendingUserConversationInvitation(conversationId, userId) {
+    if (typeof conversationId !== 'string' || !conversationId ||
+        typeof userId !== 'string' || !userId) return null;
+    const user = this.getHouseUser(userId);
+    if (!user || user.status !== 'active') return null;
+    const invitation = this.db.prepare(`
+      SELECT p.invitation_id, p.status, c.kind, c.room_id, c.archived_at
+      FROM house_conversation_participants p
+      JOIN conversations c ON c.id = p.conversation_id
+      WHERE p.conversation_id = :conversation_id
+        AND p.participant_kind = 'user' AND p.participant_id = :user_id
+        AND p.status = 'pending'
+    `).get({ ':conversation_id': conversationId, ':user_id': userId });
+    if (!invitation || invitation.kind !== 'chat' || invitation.archived_at) return null;
+    if (invitation.room_id &&
+        !this.isRoomAccessibleToActor(invitation.room_id, 'user', userId)) return null;
     const residentIds = this.db.prepare(`
       SELECT participant_id FROM house_conversation_participants
       WHERE conversation_id = :conversation_id
         AND participant_kind = 'resident' AND status = 'accepted'
     `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
-    if (!residentIds.length || (!conversation.room_id &&
-        residentIds.some(id => !this.isHouseUserGrantedResident(inviteeUserId, id)))) {
-      throw new Error('Invited user must have grants for every resident in the conversation');
-    }
-    const existing = this.db.prepare(`
-      SELECT status FROM house_conversation_participants
-      WHERE conversation_id = :conversation_id
-        AND participant_kind = 'user' AND participant_id = :invitee_id
-    `).get({ ':conversation_id': conversationId, ':invitee_id': inviteeUserId });
-    if (existing?.status === 'accepted') return { invited: false, reason: 'already_member' };
-    this.db.prepare(`
-      INSERT INTO house_conversation_participants
-        (conversation_id, participant_kind, participant_id, role, status, invited_by_user_id)
-      VALUES (:conversation_id, 'user', :invitee_id, 'member', 'pending', :inviter_id)
-      ON CONFLICT(conversation_id, participant_kind, participant_id)
-      DO UPDATE SET status = 'pending', invited_by_user_id = excluded.invited_by_user_id
-      WHERE house_conversation_participants.status = 'declined'
-    `).run({
-      ':conversation_id': conversationId, ':invitee_id': inviteeUserId, ':inviter_id': inviterUserId,
-    });
-    return { invited: true, participants: this.getConversationParticipants(conversationId) };
+    if (!residentIds.length || (!invitation.room_id &&
+        residentIds.some(id => !this.isHouseUserGrantedResident(userId, id)))) return null;
+    return invitation;
   }
 
   acceptConversationInvitation(conversationId, userId) {
-    if (!this.isHouseUserAuthorizedForConversation(userId, conversationId) &&
-        !this.db.prepare(`
-          SELECT 1 FROM house_conversation_participants
-          WHERE conversation_id = :conversation_id AND participant_kind = 'user'
-            AND participant_id = :user_id AND status = 'pending'
-        `).get({ ':conversation_id': conversationId, ':user_id': userId })) return null;
-    const conversation = this.getConversation(conversationId);
-    if (conversation?.is_archived) return null;
-    if (conversation?.room_id && !this.isRoomAccessibleToActor(conversation.room_id, 'user', userId)) return null;
-    const residentIds = this.db.prepare(`
-      SELECT participant_id FROM house_conversation_participants
-      WHERE conversation_id = :conversation_id AND participant_kind = 'resident'
-    `).all({ ':conversation_id': conversationId }).map(row => row.participant_id);
-    if (!residentIds.length || (!conversation?.room_id &&
-        residentIds.some(id => !this.isHouseUserGrantedResident(userId, id)))) return null;
-    const result = this.db.prepare(`
-      UPDATE house_conversation_participants
-      SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
-      WHERE conversation_id = :conversation_id
-        AND participant_kind = 'user' AND participant_id = :user_id
-        AND status = 'pending'
-    `).run({ ':conversation_id': conversationId, ':user_id': userId });
-    return Number(result.changes) === 1 ? this.getConversationParticipants(conversationId) : null;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation = this.#getPendingUserConversationInvitation(conversationId, userId);
+      if (!invitation) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const result = this.db.prepare(`
+        UPDATE house_conversation_participants
+        SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'user' AND participant_id = :user_id
+          AND status = 'pending' AND invitation_id IS :invitation_id
+      `).run({
+        ':conversation_id': conversationId, ':user_id': userId,
+        ':invitation_id': invitation.invitation_id || null,
+      });
+      if (Number(result.changes) !== 1) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const participants = this.getConversationParticipants(conversationId);
+      this.db.exec('COMMIT');
+      return participants;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   declineConversationInvitation(conversationId, userId) {
-    const result = this.db.prepare(`
-      UPDATE house_conversation_participants SET status = 'declined'
-      WHERE conversation_id = :conversation_id
-        AND participant_kind = 'user' AND participant_id = :user_id
-        AND status = 'pending'
-    `).run({ ':conversation_id': conversationId, ':user_id': userId });
-    return Number(result.changes) === 1;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation = this.#getPendingUserConversationInvitation(conversationId, userId);
+      if (!invitation) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const result = this.db.prepare(`
+        UPDATE house_conversation_participants SET status = 'declined'
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'user' AND participant_id = :user_id
+          AND status = 'pending' AND invitation_id IS :invitation_id
+      `).run({
+        ':conversation_id': conversationId, ':user_id': userId,
+        ':invitation_id': invitation.invitation_id || null,
+      });
+      if (Number(result.changes) !== 1) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const participants = this.getConversationParticipants(conversationId);
+      this.db.exec('COMMIT');
+      return participants;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   listPendingConversationInvitations(userId) {
+    const user = this.getHouseUser(userId);
+    if (!user || user.status !== 'active') return [];
     return this.db.prepare(`
-      SELECT c.id AS conversation_id, c.resident_id, c.room_id, c.summary,
+      SELECT p.invitation_id, c.id AS conversation_id, c.resident_id, c.room_id, c.summary,
         datetime(c.created_at) AS created_at, COALESCE(inviter.display_name, 'House owner') AS invited_by_name
       FROM house_conversation_participants p
       JOIN conversations c ON c.id = p.conversation_id
+      JOIN house_users invitee ON invitee.id = p.participant_id AND invitee.status = 'active'
       LEFT JOIN house_users inviter ON inviter.id = p.invited_by_user_id
       WHERE p.participant_kind = 'user' AND p.participant_id = :user_id
-        AND p.status = 'pending' AND c.kind = 'chat'
+        AND p.status = 'pending' AND c.kind = 'chat' AND c.archived_at IS NULL
         AND (
           (
             c.room_id IS NOT NULL
@@ -4017,6 +4110,7 @@ export class DatabaseStorage {
             AND NOT EXISTS (
               SELECT 1 FROM house_conversation_participants resident
               WHERE resident.conversation_id = c.id AND resident.participant_kind = 'resident'
+                AND resident.status = 'accepted'
                 AND NOT EXISTS (
                   SELECT 1 FROM house_user_resident_access access
                   WHERE access.user_id = :user_id AND access.resident_id = resident.participant_id

@@ -6768,14 +6768,14 @@ export class HouseAPI {
     if (!['accept', 'decline'].includes(decision)) {
       return ApiResponseSchema.parse({ success: false, error: 'Decision must be accept or decline', timestamp: new Date().toISOString() });
     }
-    const result = decision === 'accept'
+    const participants = decision === 'accept'
       ? this.storage.acceptConversationInvitation(conversationId, userId)
       : this.storage.declineConversationInvitation(conversationId, userId);
-    if (!result) {
+    if (!participants) {
       return ApiResponseSchema.parse({ success: false, error: 'Pending conversation invitation not found', timestamp: new Date().toISOString() });
     }
     return ApiResponseSchema.parse({
-      success: true, data: { conversation_id: conversationId, decision, participants: result },
+      success: true, data: { conversation_id: conversationId, decision, participants },
       timestamp: new Date().toISOString(),
     });
   }

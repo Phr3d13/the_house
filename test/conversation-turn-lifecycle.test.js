@@ -1134,6 +1134,9 @@ test('schema 1.48 migrates legacy partial stream content without losing it', asy
   // Recreate the pre-1.48 layout: the migration has not yet been recorded and
   // the append-only chunk table does not exist. Rewind later migrations first
   // so initialization replays the complete forward chain.
+  // Rewind the latest durable invitation-ID migration before the linked
+  // owner participant marker so the full forward chain is replayed on restart.
+  storage.getDatabase().prepare('DELETE FROM schema_version WHERE version = ?').run('1.74.0');
   // Rewind the linked owner identity marker first. Its down migration retains
   // the reserved row and guards, and its up migration is intentionally replay-safe.
   const ownerParticipantMigration = DATABASE_MIGRATIONS.find(

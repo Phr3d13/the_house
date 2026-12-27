@@ -56,7 +56,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.73.0');
+  assert.equal(SCHEMA_VERSION, '1.74.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -73,6 +73,57 @@ test('schema 1.50 adds explicit room invitations, history policy, and membership
     assert.ok(tables.has('house_room_membership_events'));
     const memberColumns = new Set(db.prepare('PRAGMA table_info(house_room_members)').all().map(row => row.name));
     assert.ok(memberColumns.has('history_access'));
+  } finally {
+    db.close();
+  }
+});
+
+test('schema 1.74 backfills stable IDs for pending human conversation invitations', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === '1.74.0');
+  assert.ok(migration, 'human conversation invitation identity migration exists');
+  assert.equal(migration.transactional, true);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL
+      );
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        invitation_id TEXT,
+        PRIMARY KEY (conversation_id, participant_kind, participant_id)
+      );
+      CREATE UNIQUE INDEX idx_house_conversation_participant_invitation
+        ON house_conversation_participants(invitation_id)
+        WHERE invitation_id IS NOT NULL;
+      INSERT INTO conversations (id, kind) VALUES
+        ('room-chat', 'chat'), ('direct-chat', 'chat'), ('social', 'social_direct');
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, status) VALUES
+        ('room-chat', 'user', 'human-pending', 'pending'),
+        ('direct-chat', 'user', 'human-legacy-pending', 'pending'),
+        ('room-chat', 'user', 'human-accepted', 'accepted'),
+        ('room-chat', 'resident', 'resident-pending', 'pending'),
+        ('social', 'user', 'social-pending', 'pending');
+    `);
+    db.exec(migration.up);
+    const rows = db.prepare(`
+      SELECT participant_kind, participant_id, status, invitation_id
+      FROM house_conversation_participants
+      ORDER BY participant_id
+    `).all();
+    const byId = Object.fromEntries(rows.map(row => [row.participant_id, row]));
+    assert.match(byId['human-pending'].invitation_id, /^[0-9a-f]{32}$/);
+    assert.match(byId['human-legacy-pending'].invitation_id, /^[0-9a-f]{32}$/);
+    assert.notEqual(byId['human-pending'].invitation_id, byId['human-legacy-pending'].invitation_id);
+    assert.equal(byId['human-accepted'].invitation_id, null);
+    assert.equal(byId['resident-pending'].invitation_id, null);
+    assert.equal(byId['social-pending'].invitation_id, null);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally {
     db.close();
   }
@@ -575,7 +626,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.73.0');
+  assert.equal(SCHEMA_VERSION, '1.74.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -1076,6 +1127,46 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
     method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
   });
   assert.equal(pendingConversationInvite.status, 201);
+
+  const firstHumanInvitation = (await pendingConversationInvite.json()).data;
+  assert.equal(firstHumanInvitation.invited, true);
+  assert.equal(firstHumanInvitation.status, 'pending');
+  assert.ok(firstHumanInvitation.invitation_id, 'human conversation invitations receive stable invitation IDs');
+  const carolInbox = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  const inboxItem = carolInbox.data.find(item => item.conversation_id === main.id);
+  assert.equal(inboxItem.invitation_id, firstHumanInvitation.invitation_id);
+
+  const duplicateHumanInvitation = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations', {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
+  });
+  assert.equal(duplicateHumanInvitation.status, 201);
+  const duplicateHumanInvitationData = (await duplicateHumanInvitation.json()).data;
+  assert.equal(duplicateHumanInvitationData.invited, false);
+  assert.equal(duplicateHumanInvitationData.reason, 'invitation_pending');
+  assert.equal(duplicateHumanInvitationData.invitation_id, firstHumanInvitation.invitation_id,
+    'a duplicate pending invite is idempotent and reuses the current invitation ID');
+
+  const declinedHumanInvitation = await fetch(
+    baseUrl + '/api/v1/conversations/' + main.id + '/invitations/decline',
+    { method: 'POST', headers: carolHeaders },
+  );
+  assert.equal(declinedHumanInvitation.status, 200);
+  const declinedHumanInvitationData = (await declinedHumanInvitation.json()).data;
+  assert.ok(Array.isArray(declinedHumanInvitationData.participants),
+    'accept and decline return the same participant-list shape');
+  assert.equal(declinedHumanInvitationData.participants.find(participant =>
+    participant.participant_kind === 'user' && participant.participant_id === carol.user.id).status, 'declined');
+
+  const reissuedHumanInvitation = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations', {
+    method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }),
+  });
+  assert.equal(reissuedHumanInvitation.status, 201);
+  const reissuedHumanInvitationData = (await reissuedHumanInvitation.json()).data;
+  assert.equal(reissuedHumanInvitationData.invited, true);
+  assert.notEqual(reissuedHumanInvitationData.invitation_id, firstHumanInvitation.invitation_id,
+    'a declined human invitation can be reissued with a fresh ID');
   const renamed = await fetch(conversationUrl, {
     method: 'PATCH', headers: aliceHeaders, body: JSON.stringify({ title: 'House announcements' }),
   });
@@ -1127,6 +1218,17 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   })).json();
   assert.deepEqual(bobArchivedStreams.data, [],
     'the archive filter does not bypass accepted conversation membership');
+  const carolInboxAfterArchive = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  assert.equal(carolInboxAfterArchive.data.some(item => item.conversation_id === main.id), false,
+    'archived conversations no longer leave stale pending invitations in the human inbox');
+  const carolDeclineArchived = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/decline', {
+    method: 'POST', headers: carolHeaders,
+  });
+  assert.equal(carolDeclineArchived.status, 404,
+    'declining, like accepting, is unavailable after the conversation is archived');
+
   const carolAcceptance = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/accept', {
     method: 'POST', headers: carolHeaders,
   });
@@ -1203,6 +1305,24 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.ok(events.every(event => event.actor_kind === 'user' && event.actor_id === alice.user.id));
   assert.equal(events[0].previous_title, 'Main discussion');
   assert.equal(events[0].title, 'House announcements');
+
+  const inviteBeforeRoomAccessLoss = await fetch(
+    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations',
+    { method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }) },
+  );
+  assert.equal(inviteBeforeRoomAccessLoss.status, 201);
+  assert.equal(server.storage.removeRoomMemberForActor(room.id, 'user', carol.user.id), true);
+  const carolInboxAfterRoomLeave = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  assert.equal(carolInboxAfterRoomLeave.data.some(item => item.conversation_id === breakout.id), false,
+    'room conversation invitations disappear when the invitee loses room membership');
+  const carolDeclineAfterRoomLeave = await fetch(
+    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations/decline',
+    { method: 'POST', headers: carolHeaders },
+  );
+  assert.equal(carolDeclineAfterRoomLeave.status, 404,
+    'a user who has lost room membership cannot decide an invitation for that room');
 });
 
 test('a restored room conversation becomes primary when its room has no active primary stream', async t => {
