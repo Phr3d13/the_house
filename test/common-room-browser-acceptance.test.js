@@ -869,6 +869,41 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     role: "assistant",
     content: afterAcceptance,
   });
+  const beforeReloadUrl = await browser.cdp.evaluate(sessionId, "window.location.href");
+  assert.ok(
+    beforeReloadUrl.includes("house_space=room") &&
+    beforeReloadUrl.includes("house_room=" + encodeURIComponent(room.id)),
+    "the accepted conversation remains on its Invite Only route before refresh",
+  );
+  await browser.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__houseReloadRequests = [];
+      window.__houseReloadUiErrors = [];
+      window.addEventListener("error", event => window.__houseReloadUiErrors.push(
+        event.message || String(event.error || "browser error"),
+      ));
+      window.addEventListener("unhandledrejection", event => window.__houseReloadUiErrors.push(
+        String(event.reason?.stack || event.reason || "unhandled rejection"),
+      ));
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init = {}) => {
+        const url = typeof input === "string" ? input : input?.url;
+        const entry = {
+          url: String(url || ""),
+          method: String(init.method || input?.method || "GET").toUpperCase(),
+        };
+        window.__houseReloadRequests.push(entry);
+        try {
+          const response = await originalFetch(input, init);
+          entry.status = response.status;
+          return response;
+        } catch (error) {
+          entry.error = String(error);
+          throw error;
+        }
+      };
+    })()`,
+  }, sessionId);
   await browser.cdp.send("Page.reload", { ignoreCache: true }, sessionId);
   await waitForBrowser(
     browser.cdp,
@@ -891,12 +926,15 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
       );
       const payload = await response.json().catch(() => ({}));
       return {
+        beforeReloadUrl: ${JSON.stringify(beforeReloadUrl)},
         location: window.location.href,
         loginModalHidden: document.querySelector("#ownerLoginModal")?.classList.contains("hidden"),
         roomTitle: document.querySelector("#houseSpaceMainTitle")?.textContent || null,
         conversationButtons: Array.from(document.querySelectorAll("#houseSpaceConversationList button"))
           .map(button => button.textContent.trim()),
         mainText: document.querySelector("#houseSpaceMainContent")?.innerText || null,
+        reloadRequests: window.__houseReloadRequests || [],
+        reloadUiErrors: window.__houseReloadUiErrors || [],
         apiStatus: response.status,
         apiConversations: payload?.data?.map(item => ({
           id: item.id,
