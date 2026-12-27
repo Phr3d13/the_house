@@ -5685,7 +5685,7 @@ export class HouseAPI {
       };
     }
     const resident = this.storage.getResident(residentId);
-    if (!resident || (resident.status && resident.status !== 'active')) {
+    if (!resident) {
       return {
         success: false,
         code: 'RESIDENT_NOT_FOUND',
@@ -5723,11 +5723,11 @@ export class HouseAPI {
         timestamp,
       });
     }
-    const firstPage = this.storage.listResidents({ page: 1, perPage: 1000, status: 'active' });
+    const firstPage = this.storage.listResidents({ page: 1, perPage: 1000 });
     const residents = [...(firstPage?.data || [])];
     const totalPages = Math.max(1, Number(firstPage?.pagination?.total_pages) || 1);
     for (let page = 2; page <= totalPages; page += 1) {
-      const nextPage = this.storage.listResidents({ page, perPage: 1000, status: 'active' });
+      const nextPage = this.storage.listResidents({ page, perPage: 1000 });
       if (!nextPage?.data?.length) break;
       residents.push(...nextPage.data);
     }
