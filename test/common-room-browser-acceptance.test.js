@@ -183,10 +183,12 @@ async function waitForBrowser(cdp, sessionId, expression, description, timeoutMs
   throw new Error(`Timed out waiting for browser state: ${description}`);
 }
 
-function createUser(server, loginName) {
+function createUser(server, displayName) {
+  const loginName = displayName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "").slice(0, 40);
   const user = server.storage.createHouseUser({
     login_name: loginName,
-    display_name: loginName,
+    display_name: displayName,
   });
   const credential = createUserApiKey();
   server.storage.createHouseUserApiKey({
