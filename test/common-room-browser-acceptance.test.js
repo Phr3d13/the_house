@@ -1259,6 +1259,13 @@ test("real Chromium accepts an Invite Only room invitation without joining its e
       .some(button => button.dataset.roomId === ${JSON.stringify(room.id)})`,
     "the accepted room appearing in the Space Rail",
   );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .some(button => button.textContent.includes("Conversation invitations"))`,
+    "the accepted participant's conversation invitation inbox appearing",
+  );
   const roomRouteState = await browser.cdp.evaluate(sessionId, `(() => ({
     route: document.querySelector("#houseSpaceShell")?.dataset.route || null,
     inviteOnlyRailEntry: Array.from(document.querySelectorAll('#houseSpaceInviteRooms button'))
