@@ -89,6 +89,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   const stateDescription = $("houseSpaceStateDescription");
   const peopleToggle = $("houseSpacePeopleToggle");
   const peoplePanel = $("houseSpacePeoplePanel");
+  const peopleClose = $("houseSpacePeopleClose");
   const legacyApp = document.querySelector(".app");
   let accessRole = getAccessRole();
   let participantAvailable = accessRole === "user";
@@ -96,10 +97,12 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   let roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
   let peopleOpen = false;
 
-  function closePeople() {
+  function closePeople({ restoreFocus = false } = {}) {
+    const wasOpen = peopleOpen;
     peopleOpen = false;
     if (peoplePanel) peoplePanel.hidden = true;
     peopleToggle?.setAttribute("aria-expanded", "false");
+    if (restoreFocus && wasOpen && peopleToggle && !peopleToggle.hidden) peopleToggle.focus();
   }
   function closeContext() {
     root.classList.remove("is-context-open");
@@ -187,18 +190,33 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   });
   peopleToggle?.addEventListener("click", () => {
     if (!PAGES[route]?.[8]) return;
-    peopleOpen = !peopleOpen;
-    if (peopleOpen) closeContext();
-    if (peoplePanel) peoplePanel.hidden = !peopleOpen;
-    peopleToggle.setAttribute("aria-expanded", String(peopleOpen));
+    if (peopleOpen) {
+      closePeople();
+      return;
+    }
+    peopleOpen = true;
+    closeContext();
+    if (peoplePanel) peoplePanel.hidden = false;
+    peopleToggle.setAttribute("aria-expanded", "true");
+    peopleClose?.focus();
   });
-  $("houseSpacePeopleClose")?.addEventListener("click", closePeople);
+  peopleClose?.addEventListener("click", () => closePeople({ restoreFocus: true }));
+  root.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !peopleOpen) return;
+    event.preventDefault();
+    closePeople({ restoreFocus: true });
+  });
   window.addEventListener("popstate", () => {
+    const peopleWasOpen = peopleOpen;
     route = readSpaceRailRoute();
     roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
     closePeople();
     closeContext();
     render();
+    if (peopleWasOpen) {
+      const focusTarget = route === "legacy" ? document.getElementById("mainContent") : $("houseSpaceMain");
+      focusTarget?.focus();
+    }
   });
   function setAccessRole(role, linkedParticipantAvailable = role === "user") {
     accessRole = role === "owner" || role === "user" ? role : null;
