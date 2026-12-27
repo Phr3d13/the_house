@@ -4483,8 +4483,19 @@ export class ToolExecutor {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
         } else if (args.action === 'list_room_invitations') {
-          data = this.storage.listRoomInvitationsForActor('resident', residentId)
-            .slice(args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 50));
+          const pendingRoomInvitations = this.storage.listRoomInvitationsForActor('resident', residentId)
+            .filter(invitation => {
+              const room = this.storage.getRoom(invitation.room_id);
+              return room?.owner_kind === 'user' &&
+                ['private', 'shared'].includes(room.type) &&
+                !room.canonical_purpose &&
+                !this.storage.isRoleOfficeRoom(invitation.room_id) &&
+                invitation.invitee_kind === 'resident' &&
+                invitation.invitee_id === residentId;
+            });
+          data = pendingRoomInvitations.slice(
+            args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 50),
+          );
         } else if (args.action === 'accept_room_invitation' || args.action === 'decline_room_invitation') {
           if (typeof args.invitation_id !== 'string' || !args.invitation_id.trim()) {
             throw markNotExecuted(new Error('A specific invitation_id from your pending room-invitation list is required'));
