@@ -465,8 +465,8 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
   assert.ok(commonRoomSource.includes('return "/participant/rooms" + query'));
   assert.ok(commonRoomSource.includes("currentUserId = \"house-owner\""));
   assert.ok(commonRoomSource.includes("ownerManagedCommonRoomCreation"));
-  assert.ok(commonRoomSource.includes('currentRoute === "common-room" || !getParticipantAvailable()'),
-    "Common Room's owner-managed thread creation keeps its explicit invite requirement");
+  assert.ok(commonRoomSource.includes('role === "owner" && !getParticipantAvailable()'),
+    "the owner-managed creation fallback is reserved for sessions without a linked participant");
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
 });
 
