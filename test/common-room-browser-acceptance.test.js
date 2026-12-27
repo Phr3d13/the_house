@@ -666,6 +666,16 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     role: "assistant",
     content: beforeAcceptance,
   });
+  const pendingRoomConversations = await (await fetch(
+    baseUrl + "/api/v1/rooms/" + room.id + "/conversations",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(pendingRoomConversations.success, true);
+  assert.equal(
+    pendingRoomConversations.data.some(item => item.id === conversation.id),
+    false,
+    "room membership alone does not list the resident-created discussion before acceptance",
+  );
 
   const browser = await launchChromium();
   t.after(() => browser.close());
@@ -822,6 +832,23 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
   assert.ok(requestOrder.acceptedAt >= 0);
   assert.ok(requestOrder.transcriptAt > requestOrder.acceptedAt);
 
+  const acceptedRoomConversations = await (await fetch(
+    baseUrl + "/api/v1/rooms/" + room.id + "/conversations",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(acceptedRoomConversations.success, true);
+  assert.ok(
+    acceptedRoomConversations.data.some(item => item.id === conversation.id),
+    "an accepted resident-originated thread is listed for its human participant",
+  );
+  const acceptedConversationState = await (await fetch(
+    baseUrl + "/api/v1/conversations/" + encodeURIComponent(conversation.id) + "/state?limit=100",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(acceptedConversationState.success, true);
+  assert.deepEqual(acceptedConversationState.data.messages, [],
+    "the accepted human still does not receive pre-acceptance messages");
+
   await waitForBrowser(
     browser.cdp,
     sessionId,
@@ -849,12 +876,39 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     "document.readyState === 'complete' && document.querySelector('#houseSpaceShell') && !document.querySelector('#ownerLoginModal')?.classList.contains('visible')",
     "the authenticated Invite Only space after refresh",
   );
-  await waitForBrowser(
-    browser.cdp,
-    sessionId,
-    "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Resident-created Invite Only discussion'))",
-    "the accepted resident-created thread in the refreshed Invite Only list",
-  );
+  try {
+    await waitForBrowser(
+      browser.cdp,
+      sessionId,
+      "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Resident-created Invite Only discussion'))",
+      "the accepted resident-created thread in the refreshed Invite Only list",
+    );
+  } catch (error) {
+    const diagnostic = await browser.cdp.evaluate(sessionId, `(async () => {
+      const response = await fetch(
+        "/api/v1/rooms/${room.id}/conversations",
+        { credentials: "same-origin", cache: "no-store" },
+      );
+      const payload = await response.json().catch(() => ({}));
+      return {
+        location: window.location.href,
+        loginModalHidden: document.querySelector("#ownerLoginModal")?.classList.contains("hidden"),
+        roomTitle: document.querySelector("#houseSpaceMainTitle")?.textContent || null,
+        conversationButtons: Array.from(document.querySelectorAll("#houseSpaceConversationList button"))
+          .map(button => button.textContent.trim()),
+        mainText: document.querySelector("#houseSpaceMainContent")?.innerText || null,
+        apiStatus: response.status,
+        apiConversations: payload?.data?.map(item => ({
+          id: item.id,
+          title: item.title,
+          summary: item.summary,
+          archived_at: item.archived_at,
+        })) || [],
+        apiError: payload.error || null,
+      };
+    })()`);
+    throw new Error(error.message + " / refreshed room-list diagnostics: " + JSON.stringify(diagnostic));
+  }
   const reselected = await browser.cdp.evaluate(sessionId, `(() => {
     const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
       .find(item => item.textContent.includes("Resident-created Invite Only discussion"));
