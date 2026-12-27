@@ -70,6 +70,10 @@ export function mountCommonRoomWorkspace({
     return role === "user" || (role === "owner" && getParticipantAvailable());
   }
 
+  function isOwnerAdminSession() {
+    return getAccessRole() === "owner" && getParticipantAvailable();
+  }
+
   function participantScopedPath(path, init = {}) {
     if (getAccessRole() !== "owner" || !getParticipantAvailable() ||
         String(init.method || "GET").toUpperCase() !== "GET") return path;
@@ -194,36 +198,41 @@ export function mountCommonRoomWorkspace({
       return section;
     }
     const data = roomManagement || {};
-    const detailsForm = el("form", "house-room-details-form");
-    const detailsHeading = el("h4", "house-room-management-subtitle", "Space details");
     const currentRoom = data.room || room || {};
-    const nameLabel = el("label", "house-room-management-label", "Space name");
-    const nameInput = el("input", "house-room-management-input");
-    nameInput.type = "text";
-    nameInput.name = "name";
-    nameInput.required = true;
-    nameInput.minLength = 2;
-    nameInput.maxLength = 80;
-    nameInput.value = currentRoom.name || "";
-    nameLabel.append(nameInput);
-    const descriptionLabel = el("label", "house-room-management-label", "Description");
-    const descriptionInput = el("textarea", "house-room-management-input house-room-management-textarea");
-    descriptionInput.name = "description";
-    descriptionInput.rows = 3;
-    descriptionInput.maxLength = 500;
-    descriptionInput.value = currentRoom.description || "";
-    descriptionLabel.append(descriptionInput);
-    const detailsButton = el("button", "house-room-management-button", "Save details");
-    detailsButton.type = "submit";
-    detailsButton.disabled = Boolean(managementAction);
-    detailsForm.append(detailsHeading, nameLabel, descriptionLabel, detailsButton);
-    detailsForm.addEventListener("submit", event => {
-      event.preventDefault();
-      void saveRoomDetails(nameInput.value, descriptionInput.value);
-    });
-    section.append(detailsForm);
-    section.append(el("p", "house-room-management-intro",
-      "Visibility and ownership cannot be changed here. Name and description updates are recorded in the room journal."));
+    if (currentRoom.owner_kind !== "house") {
+      const detailsForm = el("form", "house-room-details-form");
+      const detailsHeading = el("h4", "house-room-management-subtitle", "Space details");
+      const nameLabel = el("label", "house-room-management-label", "Space name");
+      const nameInput = el("input", "house-room-management-input");
+      nameInput.type = "text";
+      nameInput.name = "name";
+      nameInput.required = true;
+      nameInput.minLength = 2;
+      nameInput.maxLength = 80;
+      nameInput.value = currentRoom.name || "";
+      nameLabel.append(nameInput);
+      const descriptionLabel = el("label", "house-room-management-label", "Description");
+      const descriptionInput = el("textarea", "house-room-management-input house-room-management-textarea");
+      descriptionInput.name = "description";
+      descriptionInput.rows = 3;
+      descriptionInput.maxLength = 500;
+      descriptionInput.value = currentRoom.description || "";
+      descriptionLabel.append(descriptionInput);
+      const detailsButton = el("button", "house-room-management-button", "Save details");
+      detailsButton.type = "submit";
+      detailsButton.disabled = Boolean(managementAction);
+      detailsForm.append(detailsHeading, nameLabel, descriptionLabel, detailsButton);
+      detailsForm.addEventListener("submit", event => {
+        event.preventDefault();
+        void saveRoomDetails(nameInput.value, descriptionInput.value);
+      });
+      section.append(detailsForm);
+      section.append(el("p", "house-room-management-intro",
+        "Visibility and ownership cannot be changed here. Name and description updates are recorded in the room journal."));
+    } else {
+      section.append(el("p", "house-room-management-intro",
+        "House Admin remains responsible for this space's name and description. Your linked human participant can manage invitations and members."));
+    }
 
     const inviteForm = el("form", "house-room-management-invite");
     const label = el("label", "house-room-management-label", "Invite a person or resident");
@@ -383,6 +392,44 @@ export function mountCommonRoomWorkspace({
     }
   }
 
+  async function grantLinkedOwnerParticipantRoomManager() {
+    if (!isOwnerAdminSession() || currentRoute !== "room" || !currentRoomId ||
+        room?.owner_kind !== "house" || managementAction) return;
+    const alreadyMember = members.some(member =>
+      member.member_kind === "user" && member.member_id === "house-owner");
+    const action = alreadyMember ? "promote" : "add";
+    if (!window.confirm(
+      "Grant the linked human participant space administrator access? House Admin remains the accountable owner. " +
+      "Existing membership history limits are preserved; this does not grant House Admin access to private conversations."
+    )) return;
+
+    managementAction = "grant-linked-owner-participant";
+    managementNotice = { message: "Granting linked participant access…" };
+    renderPeople();
+    try {
+      await api("/admin/rooms/" + encodeURIComponent(currentRoomId) +
+        "/linked-owner-participant-manager", { method: "POST" });
+      const roster = await api("/rooms/" + encodeURIComponent(currentRoomId) + "/members");
+      members = Array.isArray(roster) ? roster : members;
+      roomManager = canManageCurrentRoom();
+      managementAction = null;
+      managementNotice = {
+        message: action === "promote"
+          ? "Your linked human participant is now a space administrator. House Admin remains the owner."
+          : "Your linked human participant has been added as a space administrator. House Admin remains the owner.",
+      };
+      if (roomManager) await refreshRoomManagement();
+      else renderPeople();
+    } catch (error) {
+      managementAction = null;
+      managementNotice = {
+        message: error.message || "Linked participant access could not be granted.",
+        error: true,
+      };
+      renderPeople();
+    }
+  }
+
   async function withdrawRoomInvitation(invitation) {
     if (!roomManager || !invitation?.id || managementAction) return;
     managementAction = "withdraw:" + invitation.id;
@@ -480,8 +527,25 @@ export function mountCommonRoomWorkspace({
       accessNotice.append(el("h3", "house-room-people-group-title", "Space invitations"));
       accessNotice.append(el("p", "house-room-management-intro",
         room?.owner_kind === "house"
-          ? "This space is owned by House Admin. Your linked human participant does not automatically inherit Admin ownership or invitation rights. A separate participant manager role is required to invite people or residents."
+          ? "This space is owned by House Admin. Your linked human participant does not inherit Admin ownership. House Admin can explicitly grant that participant its own space administrator membership."
           : "Only the space owner or a space administrator can invite people and residents to this space."));
+      if (room?.owner_kind === "house" && isOwnerAdminSession()) {
+        const linkedMember = members.find(member =>
+          member.member_kind === "user" && member.member_id === "house-owner");
+        const grantButton = el("button", "house-room-management-button",
+          linkedMember ? "Make my human participant a space administrator" : "Add my human participant as a space administrator");
+        grantButton.type = "button";
+        grantButton.disabled = Boolean(managementAction);
+        grantButton.addEventListener("click", () => void grantLinkedOwnerParticipantRoomManager());
+        accessNotice.append(grantButton);
+        if (managementNotice?.message) {
+          const status = el("p", "house-room-management-status", managementNotice.message);
+          status.setAttribute("role", "status");
+          status.setAttribute("aria-live", "polite");
+          if (managementNotice.error) status.dataset.state = "error";
+          accessNotice.append(status);
+        }
+      }
       peopleList.append(accessNotice);
     }
 
