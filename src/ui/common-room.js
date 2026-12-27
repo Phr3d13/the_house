@@ -476,11 +476,11 @@ export function mountCommonRoomWorkspace({
     if (roomManager && currentRoute === "room") {
       peopleList.append(renderRoomManagement());
     } else if (currentRoute === "room" && isHumanParticipantSession()) {
-      const accessNotice = el("section", "house-room-management-access-notice");
-      accessNotice.append(el("h3", "", "Space invitations"));
-      accessNotice.append(el("p", "",
+      const accessNotice = el("section", "house-room-management");
+      accessNotice.append(el("h3", "house-room-people-group-title", "Space invitations"));
+      accessNotice.append(el("p", "house-room-management-intro",
         room?.owner_kind === "house"
-          ? "This space is owned by House Admin. Your linked human participant does not automatically inherit Admin ownership or invitation rights. This identity needs an explicit room membership and manager role before it can invite people or residents."
+          ? "This space is owned by House Admin. Your linked human participant does not automatically inherit Admin ownership or invitation rights. A separate participant manager role is required to invite people or residents."
           : "Only the space owner or a space administrator can invite people and residents to this space."));
       peopleList.append(accessNotice);
     }
