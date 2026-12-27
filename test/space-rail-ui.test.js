@@ -469,6 +469,18 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
   assert.ok(commonRoomSource.includes("ownerManagedCommonRoomCreation"));
   assert.ok(commonRoomSource.includes('role === "owner" && !getParticipantAvailable()'),
     "the owner-managed creation fallback is reserved for sessions without a linked participant");
+  assert.ok(commonRoomSource.includes('"Invite people"'),
+    "Common Room conversation creation offers human invitees in the shared composer");
+  assert.ok(commonRoomSource.includes('"Invite additional residents"'),
+    "linked human participants can send separate invitations to additional residents");
+  assert.ok(commonRoomSource.includes('user_ids: selectedUsers'),
+    "human invitees use the participant conversation creation API");
+  assert.ok(commonRoomSource.includes('body: JSON.stringify({ resident_id: inviteeResidentId })'),
+    "additional residents use the existing consent-based invitation API");
+  assert.ok(commonRoomSource.includes('profile?.user?.id || null'),
+    "ordinary human participants resolve their own identity so the composer excludes self-invitations");
+  assert.match(serverSource, /ownerParticipantRoomConversation &&[\\s\\S]{0,140}conversations\\\\\/\\[\^/\]\\+\\\\\/invitations\$[\\s\\S]{0,80}method === 'POST'/,
+    "linked owner conversations route resident invitations through the human participant identity");
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
   assert.ok(commonRoomSource.includes('Invite a person or resident'),
     "human room managers can invite both actor types");
