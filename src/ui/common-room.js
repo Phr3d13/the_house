@@ -55,6 +55,11 @@ export function mountCommonRoomWorkspace({
   let managementNotice = null;
   let managementAction = null;
   let activeConversationId = null;
+  let threadParticipants = [];
+  let threadParticipantNotice = null;
+  let threadParticipantAction = false;
+  let threadParticipantPanel = null;
+  let participantLoadGeneration = 0;
   let loadGeneration = 0;
   let messageGeneration = 0;
   let pollTimer = null;
@@ -756,6 +761,171 @@ export function mountCommonRoomWorkspace({
     mainContent.append(card);
     residentSelect.focus();
   }
+  function renderThreadParticipants(conversation) {
+    if (!threadParticipantPanel || !conversation) return;
+    threadParticipantPanel.replaceChildren();
+
+    if (threadParticipantNotice) {
+      const notice = el("p", "house-room-thread-participant-status", threadParticipantNotice.message);
+      notice.setAttribute("role", "status");
+      notice.setAttribute("aria-live", "polite");
+      if (threadParticipantNotice.error) notice.dataset.state = "error";
+      threadParticipantPanel.append(notice);
+    }
+
+    const visibleParticipants = threadParticipants.filter(participant =>
+      ["accepted", "pending"].includes(participant.status));
+    const roster = el("ul", "house-room-thread-participant-list");
+    for (const participant of visibleParticipants) {
+      const item = el("li", "house-room-thread-participant-item");
+      const kind = participant.participant_kind === "resident" ? "Resident" : "Person";
+      const status = participant.status === "pending" ? "Invitation pending" : "Joined";
+      item.append(
+        el("strong", "", kind + " · " + (participant.display_name || kind)),
+        el("small", "", status),
+      );
+      roster.append(item);
+    }
+    if (visibleParticipants.length) {
+      threadParticipantPanel.append(roster);
+    } else if (!threadParticipantNotice) {
+      threadParticipantPanel.append(el("p", "house-room-thread-participant-empty",
+        "No participants are listed for this conversation."));
+    }
+
+    const currentParticipant = visibleParticipants.find(participant =>
+      participant.participant_kind === "user" &&
+      participant.participant_id === currentUserId &&
+      participant.status === "accepted");
+    if (!isHumanParticipantSession() || !currentParticipant || conversation.is_archived) return;
+
+    const existing = new Set(visibleParticipants.map(participant =>
+      participant.participant_kind + ":" + participant.participant_id));
+    const invitees = humanMembers()
+      .filter(member => member.user?.id && !existing.has("user:" + member.user.id))
+      .map(member => ({
+        kind: "user",
+        id: member.user.id,
+        label: "Person · " + memberName(member),
+      }));
+
+    const canInviteResidents = currentParticipant.role === "owner" ||
+      (currentRoute === "room" && canManageCurrentRoom());
+    if (canInviteResidents) {
+      for (const member of residentMembers()) {
+        if (member.resident?.id && !existing.has("resident:" + member.resident.id)) {
+          invitees.push({
+            kind: "resident",
+            id: member.resident.id,
+            label: "Resident · " + memberName(member),
+          });
+        }
+      }
+    }
+    invitees.sort((a, b) => a.label.localeCompare(b.label));
+
+    if (!invitees.length) {
+      threadParticipantPanel.append(el("p", "house-room-thread-participant-empty",
+        canInviteResidents
+          ? "Everyone in this space is already part of this conversation or has a pending invitation."
+          : "No other people are available to invite. The conversation owner or a space manager can invite additional residents."));
+      return;
+    }
+
+    const form = el("form", "house-room-thread-invite-form");
+    const label = el("label", "house-room-thread-invite-label", "Invite a person or resident");
+    const select = el("select", "house-room-thread-invite-select");
+    select.required = true;
+    select.name = "invitee";
+    const placeholder = el("option", "", "Choose someone from this space");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    select.append(placeholder);
+    for (const invitee of invitees) {
+      const option = el("option", "", invitee.label);
+      option.value = invitee.kind + ":" + invitee.id;
+      select.append(option);
+    }
+    label.append(select);
+    const button = el("button", "house-room-thread-invite-button",
+      threadParticipantAction ? "Sending…" : "Send invitation");
+    button.type = "submit";
+    button.disabled = threadParticipantAction;
+    form.append(label, button);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const separator = select.value.indexOf(":");
+      if (separator < 0) return;
+      void inviteConversationParticipant(
+        conversation,
+        select.value.slice(0, separator),
+        select.value.slice(separator + 1),
+      );
+    });
+    threadParticipantPanel.append(form);
+  }
+
+  async function refreshThreadParticipants(conversation) {
+    const generation = ++participantLoadGeneration;
+    threadParticipants = [];
+    threadParticipantNotice = { message: "Loading participants…" };
+    renderThreadParticipants(conversation);
+    try {
+      const participants = await api("/conversations/" +
+        encodeURIComponent(conversation.id) + "/participants");
+      if (!visible || generation !== participantLoadGeneration ||
+          activeConversationId !== conversation.id) return;
+      threadParticipants = Array.isArray(participants) ? participants : [];
+      threadParticipantNotice = null;
+      renderThreadParticipants(conversation);
+    } catch (error) {
+      if (!visible || generation !== participantLoadGeneration ||
+          activeConversationId !== conversation.id) return;
+      threadParticipantNotice = {
+        message: error.message || "Conversation participants could not be loaded.",
+        error: true,
+      };
+      renderThreadParticipants(conversation);
+    }
+  }
+
+  async function inviteConversationParticipant(conversation, inviteeKind, inviteeId) {
+    if (!conversation || conversation.is_archived || threadParticipantAction ||
+        !["user", "resident"].includes(inviteeKind) || !inviteeId) return;
+    threadParticipantAction = true;
+    threadParticipantNotice = { message: "Sending invitation…" };
+    renderThreadParticipants(conversation);
+    try {
+      const invitation = inviteeKind === "resident"
+        ? { resident_id: inviteeId }
+        : { user_id: inviteeId };
+      await api("/conversations/" + encodeURIComponent(conversation.id) + "/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(invitation),
+      });
+      const participants = await api("/conversations/" +
+        encodeURIComponent(conversation.id) + "/participants");
+      if (activeConversationId !== conversation.id) return;
+      threadParticipants = Array.isArray(participants) ? participants : [];
+      threadParticipantNotice = {
+        message: inviteeKind === "resident"
+          ? "Invitation sent. The resident will decide through its own House autonomy."
+          : "Invitation sent. The person must accept before joining this conversation.",
+      };
+    } catch (error) {
+      if (activeConversationId !== conversation.id) return;
+      threadParticipantNotice = {
+        message: error.message || "The invitation could not be sent.",
+        error: true,
+      };
+    } finally {
+      threadParticipantAction = false;
+      if (activeConversationId === conversation.id) renderThreadParticipants(conversation);
+    }
+  }
+
   function renderThreadShell(conversation) {
     mainContent.replaceChildren();
     const thread = el("section", "house-room-thread");
@@ -766,6 +936,11 @@ export function mountCommonRoomWorkspace({
     header.append(el("p", "", "With " + (resident ? memberName(resident) : "a House resident") +
       (conversation.is_primary ? " · Primary conversation" : "")));
     if (conversation.is_archived) header.append(el("span", "house-room-archived", "Archived · read only"));
+    const participantDetails = el("details", "house-room-thread-participants");
+    participantDetails.append(el("summary", "", "Participants · manage"));
+    threadParticipantPanel = el("div", "house-room-thread-participant-panel");
+    participantDetails.append(threadParticipantPanel);
+    participantDetails.hidden = !isHumanParticipantSession();
     const messageList = el("div", "house-room-messages");
     messageList.id = "houseRoomMessages";
     const composer = el("form", "house-room-composer");
@@ -813,7 +988,7 @@ export function mountCommonRoomWorkspace({
     status.id = "houseRoomLiveStatus";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    thread.append(header, messageList, composer, feedback, status);
+    thread.append(header, participantDetails, messageList, composer, feedback, status);
     mainContent.append(thread);
   }
 
@@ -869,6 +1044,9 @@ export function mountCommonRoomWorkspace({
       renderConversationList();
       if (activeConversationId && !conversations.some(item => item.id === activeConversationId)) {
         activeConversationId = null;
+        threadParticipantPanel = null;
+        threadParticipants = [];
+        participantLoadGeneration += 1;
         messageGeneration += 1;
         setSelectedConversationQuery(null);
         renderEmptyMain("Conversation access changed.", "This conversation is no longer available to your account.");
@@ -900,6 +1078,7 @@ export function mountCommonRoomWorkspace({
     if (updateQuery) setSelectedConversationQuery(conversationId);
     renderConversationList();
     renderThreadShell(conversation);
+    void refreshThreadParticipants(conversation);
     await refreshMessages(conversationId, false);
   }
 
@@ -1063,6 +1242,11 @@ export function mountCommonRoomWorkspace({
       managementNotice = null;
       managementAction = null;
       activeConversationId = null;
+      threadParticipantPanel = null;
+      threadParticipants = [];
+      threadParticipantNotice = null;
+      threadParticipantAction = false;
+      participantLoadGeneration += 1;
       conversationList?.replaceChildren();
       mainContent?.replaceChildren();
       peopleList?.replaceChildren();
