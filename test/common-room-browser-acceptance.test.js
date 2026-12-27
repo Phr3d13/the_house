@@ -581,12 +581,20 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     system_prompt: "Private test prompt; must never be exposed to room members.",
     state: {},
   });
-  server.storage.addRoomMemberForActor(room.id, "resident", resident.id, "member");
-  server.storage.setResidentCapabilityEnabled(
-    resident.id,
-    "house_room_conversations",
-    true,
-  );
+  const residentInvitee = server.storage.createResident({
+    id: "browser-invite-only-discussion-resident-invitee",
+    name: "Second Room Resident",
+    system_prompt: "Private second resident prompt.",
+    state: {},
+  });
+  for (const roomResident of [resident, residentInvitee]) {
+    server.storage.addRoomMemberForActor(room.id, "resident", roomResident.id, "member");
+    server.storage.setResidentCapabilityEnabled(
+      roomResident.id,
+      "house_room_conversations",
+      true,
+    );
+  }
 
   const originConversation = server.storage.createConversation({
     id: "browser-invite-only-origin-autonomy",
@@ -625,7 +633,7 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
       room_id: room.id,
       title: "Resident-created Invite Only discussion",
       summary: "A resident-originated discussion inside a private room.",
-      invite_resident_ids: [],
+      invite_resident_ids: [residentInvitee.id],
     },
     principal,
     null,
