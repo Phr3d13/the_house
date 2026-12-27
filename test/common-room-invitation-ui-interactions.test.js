@@ -204,7 +204,7 @@ async function drainUiTasks() {
   }
 }
 
-function makeWorkspace({ decision = "accept" } = {}) {
+function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -260,6 +260,12 @@ function makeWorkspace({ decision = "accept" } = {}) {
       role: "member",
       resident: { id: "resident-1", name: "Resident One" },
     },
+    {
+      member_kind: "resident",
+      member_id: "resident-2",
+      role: "member",
+      resident: { id: "resident-2", name: "Resident Two" },
+    },
   ];
   const calls = [];
   let roomConversationReads = 0;
@@ -275,7 +281,7 @@ function makeWorkspace({ decision = "accept" } = {}) {
       data = memberRows;
     } else if (method === "GET" && path === "/rooms/room-1/conversations") {
       roomConversationReads += 1;
-      data = roomConversationReads === 1 ? [] : [conversation];
+      data = showConversation || roomConversationReads > 1 ? [conversation] : [];
     } else if (method === "GET" && path === "/rooms/room-1/management") {
       data = { members: memberRows };
     } else if (method === "GET" && path === "/conversations/invitations") {
@@ -285,7 +291,7 @@ function makeWorkspace({ decision = "accept" } = {}) {
     } else if (method === "GET" && path === "/conversations/conversation-1/participants") {
       data = [];
     } else if (method === "GET" && path === "/conversations/conversation-1/state?limit=100") {
-      data = { messages: [] };
+      data = { messages };
     } else {
       throw new Error("Unexpected UI request: " + method + " " + path);
     }
@@ -358,6 +364,47 @@ test("linked owner participant accepts a room-conversation invitation from the C
   assert.ok(
     findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
     "acceptance opens the invited conversation in the current space",
+  );
+});
+
+test("resident room contributions are attributed to their actual author, not the conversation's primary resident", async t => {
+  const fixture = makeWorkspace({
+    showConversation: true,
+    messages: [
+      {
+        id: "primary-resident-message",
+        role: "assistant",
+        content: "A response from the conversation's primary resident.",
+        metadata: null,
+      },
+      {
+        id: "secondary-resident-contribution",
+        role: "assistant",
+        content: "A contribution from a different resident.",
+        metadata: {
+          source: "house_room_conversation_contribution",
+          sender: {
+            kind: "resident",
+            id: "resident-2",
+            display_name: "Resident Two",
+          },
+        },
+      },
+    ],
+  });
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("room", true, "room-1");
+  await drainUiTasks();
+
+  const thread = fixture.root.querySelector("#houseSpaceMainContent");
+  assert.ok(findByText(thread, "STRONG", "Resident One"),
+    "ordinary assistant replies retain the primary resident attribution");
+  assert.ok(findByText(thread, "STRONG", "Resident Two"),
+    "a resident-authored contribution uses the sender identity recorded by House");
+  assert.equal(
+    findByText(thread, "STRONG", "Resident One")?.parentNode?.textContent.includes("A contribution from a different resident."),
+    false,
+    "the secondary resident's contribution is not credited to the primary resident",
   );
 });
 
