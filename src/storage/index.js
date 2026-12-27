@@ -4310,8 +4310,9 @@ export class DatabaseStorage {
 
       const inviter = this.getResident(inviterResidentId);
       if (!inviter || (inviter.status && inviter.status !== 'active') ||
-          this.isResidentCapabilityEnabled(inviterResidentId, 'house_room_conversations') !== true) {
-        throw Object.assign(new Error('The inviting resident is not active or lacks the room-conversations capability'), { code: 'INVITER_NOT_AUTHORIZED' });
+          this.isResidentCapabilityEnabled(inviterResidentId, 'house_room_conversations') !== true ||
+          !this.isRoomAccessibleToActor(conversation.room_id, 'resident', inviterResidentId)) {
+        throw Object.assign(new Error('The inviting resident is not active, no longer belongs to the room, or lacks the room-conversations capability'), { code: 'INVITER_NOT_AUTHORIZED' });
       }
       const invitee = this.getHouseUser(inviteeUserId);
       if (!invitee || invitee.status !== 'active') {
