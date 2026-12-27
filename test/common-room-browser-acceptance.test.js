@@ -1319,3 +1319,299 @@ test("real Chromium accepts an Invite Only room invitation without joining its e
   assert.equal(threadParticipant, undefined,
     "no conversation participant row is created as a side effect of accepting room membership");
 });
+
+
+test("real Chromium lets a human invite a room resident into one conversation with resident consent", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const human = createUser(server, "Human conversation host");
+  const headers = {
+    "X-API-Key": human.key,
+    "Content-Type": "application/json",
+  };
+  const room = await createUserRoom(
+    baseUrl,
+    headers,
+    "Human to resident conversation invitation",
+  );
+  const hostResident = server.storage.createResident({
+    id: "browser-human-invites-resident-host",
+    name: "Human's Conversation Resident",
+    system_prompt: "Private host prompt.",
+    state: {},
+  });
+  const invitedResident = server.storage.createResident({
+    id: "browser-human-invites-resident-invitee",
+    name: "Resident Invitee",
+    system_prompt: "PRIVATE_INVITED_RESIDENT_PROMPT",
+    state: { private_marker: "PRIVATE_INVITED_RESIDENT_STATE" },
+  });
+  for (const resident of [hostResident, invitedResident]) {
+    server.storage.addRoomMemberForActor(room.id, "resident", resident.id, "member");
+  }
+
+  const conversation = server.storage.createConversation({
+    id: "browser-human-to-resident-invitation:conversation",
+    resident_id: hostResident.id,
+    room_id: room.id,
+    summary: "A discussion hosted by a human room manager.",
+    title: "Human invites a resident — explicit consent",
+    created_by_user_id: human.user.id,
+  });
+  const beforeAcceptance = "RESIDENT_INVITATION_PRE_ACCEPTANCE_SENTINEL";
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: beforeAcceptance,
+  });
+
+  const capability = "house_room_conversations";
+  const principal = createResidentPrincipal(invitedResident.id);
+  server.storage.setResidentCapabilityEnabled(invitedResident.id, capability, false);
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Network.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=room&house_room=${encodeURIComponent(room.id)}`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the human manager login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the human manager login dialog",
+  );
+
+  const submitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(human.key)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(submitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden && shell.dataset.route === 'room'; })()",
+    "the authenticated Invite Only room",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Human invites a resident'))",
+    "the human-created conversation in the Invite Only space",
+  );
+
+  await browser.cdp.evaluate(sessionId, `(() => {
+    window.__houseResidentInviteRequests = [];
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const url = typeof input === "string" ? input : input?.url;
+      const entry = {
+        url: String(url || ""),
+        method: String(init.method || input?.method || "GET").toUpperCase(),
+        body: typeof init.body === "string" ? init.body : null,
+      };
+      window.__houseResidentInviteRequests.push(entry);
+      try {
+        const response = await originalFetch(input, init);
+        entry.status = response.status;
+        entry.payload = await response.clone().json().catch(() => null);
+        return response;
+      } catch (error) {
+        entry.error = String(error);
+        throw error;
+      }
+    };
+  })()`);
+
+  const opened = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .find(item => item.textContent.includes("Human invites a resident"));
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(opened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('.house-room-thread')?.innerText.includes('Human invites a resident')",
+    "the human-created conversation thread",
+  );
+  const participantsExpanded = await browser.cdp.evaluate(sessionId, `(() => {
+    const details = document.querySelector(".house-room-thread-participants");
+    const summary = details?.querySelector("summary");
+    summary?.click();
+    return Boolean(summary);
+  })()`);
+  assert.equal(participantsExpanded, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `Array.from(document.querySelectorAll(".house-room-thread-invite-select option"))
+      .some(option => option.value === ${JSON.stringify("resident:" + invitedResident.id)})`,
+    "the resident invitee from the accepted room roster",
+  );
+
+  const sent = await browser.cdp.evaluate(sessionId, `(() => {
+    const select = document.querySelector(".house-room-thread-invite-select");
+    const form = document.querySelector(".house-room-thread-invite-form");
+    const submit = form?.querySelector('button[type="submit"]');
+    if (!select || !form || !submit) return false;
+    select.value = ${JSON.stringify("resident:" + invitedResident.id)};
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(sent, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseResidentInviteRequests.some(request =>
+      request.method === "POST" &&
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations") &&
+      request.status === 201 &&
+      JSON.parse(request.body || "{}").resident_id === ${JSON.stringify(invitedResident.id)}
+    )`,
+    "the human's resident-specific conversation invitation request",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Invitation pending") &&
+      document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Resident Invitee")`,
+    "the resident's pending invitation in the conversation participant roster",
+  );
+
+  const invitationRow = server.storage.db.prepare(`
+    SELECT status, invitation_id, invited_by_user_id, invited_by_resident_id,
+      joined_after_sequence
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'resident' AND participant_id = ?
+  `).get(conversation.id, invitedResident.id);
+  assert.equal(invitationRow.status, "pending");
+  assert.ok(invitationRow.invitation_id);
+  assert.equal(invitationRow.invited_by_user_id, human.user.id);
+  assert.equal(invitationRow.invited_by_resident_id, null);
+  assert.equal(invitationRow.joined_after_sequence, null);
+  assert.equal(server.storage.isResidentAuthorizedForConversation(invitedResident.id, conversation.id), false);
+
+  const beforeConsent = await server.toolExecutor.executeResidentCapability(
+    invitedResident.id,
+    capability,
+    { action: "list_invitations" },
+    principal,
+  );
+  assert.equal(beforeConsent.success, false);
+  assert.equal(beforeConsent.not_executed, true,
+    "the human invitation does not enable the resident's conversation capability or accept on their behalf");
+
+  server.storage.setResidentCapabilityEnabled(invitedResident.id, capability, true);
+  const invitationInbox = await server.toolExecutor.executeResidentCapability(
+    invitedResident.id,
+    capability,
+    { action: "list_invitations" },
+    principal,
+  );
+  assert.equal(invitationInbox.success, true);
+  assert.equal(invitationInbox.data.length, 1);
+  assert.equal(invitationInbox.data[0].invitation_id, invitationRow.invitation_id);
+  assert.equal(invitationInbox.data[0].conversation_id, conversation.id);
+  assert.equal(Object.hasOwn(invitationInbox.data[0], "summary"), false);
+  assert.doesNotMatch(
+    JSON.stringify(invitationInbox.data),
+    /PRIVATE_INVITED_RESIDENT_PROMPT|PRIVATE_INVITED_RESIDENT_STATE/,
+  );
+
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    invitedResident.id,
+    capability,
+    { action: "accept_invitation", invitation_id: invitationRow.invitation_id },
+    principal,
+  );
+  assert.equal(accepted.success, true);
+  assert.equal(accepted.data.status, "accepted");
+  assert.equal(server.storage.isResidentAuthorizedForConversation(invitedResident.id, conversation.id), true);
+  const joined = server.storage.db.prepare(`
+    SELECT status, joined_after_sequence, invited_by_user_id
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'resident' AND participant_id = ?
+  `).get(conversation.id, invitedResident.id);
+  assert.equal(joined.status, "accepted");
+  assert.ok(joined.joined_after_sequence >= 1);
+  assert.equal(joined.invited_by_user_id, human.user.id);
+
+  const afterAcceptance = "RESIDENT_INVITATION_POST_ACCEPTANCE_SENTINEL";
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: afterAcceptance,
+  });
+  const residentTranscript = await server.toolExecutor.executeResidentCapability(
+    invitedResident.id,
+    capability,
+    { action: "read_conversation", conversation_id: conversation.id },
+    principal,
+  );
+  assert.equal(residentTranscript.success, true);
+  assert.deepEqual(
+    residentTranscript.data.messages.map(message => message.content),
+    [afterAcceptance],
+    "resident consent grants only conversation history from the acceptance boundary",
+  );
+
+  await browser.cdp.send("Page.reload", { ignoreCache: true }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && document.querySelector('#houseSpaceShell') && !document.querySelector('#ownerLoginModal')?.classList.contains('visible')",
+    "the human manager's Invite Only room after reload",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Resident · Resident Invitee") &&
+      document.querySelector(".house-room-thread-participant-panel")?.innerText.includes("Joined")`,
+    "the resident's accepted status in the human's refreshed participant roster",
+  );
+  const finalState = await browser.cdp.evaluate(sessionId, `(() => ({
+    roomTitle: document.querySelector("#houseSpaceMainTitle")?.textContent || null,
+    threadTitle: document.querySelector(".house-room-thread-heading h2")?.textContent || null,
+    participantText: document.querySelector(".house-room-thread-participant-panel")?.innerText || null,
+    oldMessageVisible: document.body.innerText.includes(${JSON.stringify(beforeAcceptance)}),
+    newMessageVisible: document.body.innerText.includes(${JSON.stringify(afterAcceptance)}),
+    horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+  }))()`);
+  assert.equal(finalState.roomTitle, "Human to resident conversation invitation");
+  assert.equal(finalState.threadTitle, conversation.title);
+  assert.ok(finalState.participantText.includes("Joined"));
+  assert.equal(finalState.oldMessageVisible, true,
+    "the conversation creator retains their own existing conversation history");
+  assert.equal(finalState.newMessageVisible, true);
+  assert.equal(finalState.horizontalOverflow, false);
+});
