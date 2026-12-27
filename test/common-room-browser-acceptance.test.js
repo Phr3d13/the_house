@@ -104,6 +104,11 @@ class ChromiumCdpClient {
 
   close() {
     this.socket.close();
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("Chromium DevTools connection closed"));
+    }
+    this.pending.clear();
   }
 }
 
@@ -159,11 +164,37 @@ async function launchChromium() {
       child,
       cdp,
       async close() {
+        // Ask Chrome to close every renderer/profile writer cleanly before
+        // removing its temporary user-data directory.
+        try {
+          await Promise.race([cdp.send("Browser.close"), delay(2000)]);
+        } catch {
+          // The browser may close the DevTools socket before replying.
+        }
         cdp.close();
-        if (child.exitCode === null) child.kill("SIGTERM");
-        await Promise.race([once(child, "exit"), delay(3000)]);
-        if (child.exitCode === null) child.kill("SIGKILL");
-        await rm(directory, { recursive: true, force: true });
+
+        const waitForExit = async timeoutMs => {
+          if (child.exitCode !== null || child.signalCode !== null) return true;
+          return Promise.race([
+            once(child, "exit").then(() => true),
+            delay(timeoutMs).then(() => false),
+          ]);
+        };
+
+        if (!(await waitForExit(3000))) {
+          child.kill("SIGTERM");
+          await waitForExit(3000);
+        }
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+          await waitForExit(2000);
+        }
+        await rm(directory, {
+          recursive: true,
+          force: true,
+          maxRetries: 20,
+          retryDelay: 100,
+        });
       },
     };
   } catch (error) {
