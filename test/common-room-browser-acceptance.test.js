@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, access } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,12 +21,11 @@ function findChromium() {
 
   for (const candidate of candidates) {
     if (candidate.includes("/")) {
-      try {
-        spawnSync("test", ["-x", candidate]);
-        return candidate;
-      } catch {
-        continue;
+      if (existsSync(candidate)) {
+        const executable = spawnSync("test", ["-x", candidate]);
+        if (executable.status === 0) return candidate;
       }
+      continue;
     }
     const result = spawnSync("which", [candidate], { encoding: "utf8" });
     const executable = result.status === 0 ? result.stdout.trim() : "";
@@ -425,7 +425,6 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     mobile: true,
     screenWidth: 390,
     screenHeight: 844,
-    mobileOptimized: true,
   }, sessionId);
   await browser.cdp.send("Page.reload", { ignoreCache: true }, sessionId);
   await waitForBrowser(
