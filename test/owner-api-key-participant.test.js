@@ -168,6 +168,11 @@ test('owner API key can accept room and conversation invitations and participate
   server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
   assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false,
     'room membership must not grant private resident access');
+  const legacyConversation = server.api.createConversation({
+    resident_id: resident.id,
+    summary: 'Legacy admin-visible conversation',
+  }).data;
+  assert.ok(legacyConversation?.id, 'the resident has an ordinary legacy conversation visible to Admin');
 
   const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
   const invitedConversationResponse = await fetch(conversationsUrl, {
@@ -234,11 +239,22 @@ test('owner API key can accept room and conversation invitations and participate
     { headers: ownerHeaders },
   );
   assert.equal(residentConversationDiscovery.status, 200,
-    'the linked human identity can discover its accepted private-room conversation through the resident conversation list');
+    'Legacy Chat & Work keeps using the administrator resident-conversation list');
   assert.deepEqual(
     (await residentConversationDiscovery.json()).data.map(item => item.id),
+    [legacyConversation.id],
+    'the administrator list retains ordinary conversations but excludes private room threads');
+
+  const participantResidentConversationDiscovery = await fetch(
+    baseUrl + '/api/v1/participant/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(participantResidentConversationDiscovery.status, 200,
+    'the linked human identity has a separate participant-scoped resident conversation list');
+  assert.deepEqual(
+    (await participantResidentConversationDiscovery.json()).data.map(item => item.id),
     [invitedConversation.id],
-    'resident-scoped participant discovery returns only accepted room conversations, without granting private resident-home access',
+    'participant discovery returns only the accepted conversation, without granting private resident-home access',
   );
 
   const messageResponse = await fetch(
