@@ -2022,6 +2022,17 @@ test('residents can start attributed room discussions and invite room members by
   const alice = createUser(server, 'room-discussion-creator-owner');
   const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
   const room = await createUserRoom(baseUrl, headers, 'Resident-initiated discussion room');
+  const humanInvitee = createUser(server, 'room-discussion-human-member');
+  const humanOutsider = createUser(server, 'room-discussion-human-outsider');
+  const humanHeaders = { 'X-API-Key': humanInvitee.key, 'Content-Type': 'application/json' };
+  const humanRoomInviteResponse = await invite(baseUrl, headers, room.id, humanInvitee.user.id);
+  assert.equal(humanRoomInviteResponse.status, 201);
+  const humanRoomInvitation = (await humanRoomInviteResponse.json()).data;
+  const humanRoomAccepted = await fetch(
+    baseUrl + '/api/v1/room-invitations/' + humanRoomInvitation.id + '/accept',
+    { method: 'POST', headers: humanHeaders },
+  );
+  assert.equal(humanRoomAccepted.status, 200);
   const creator = server.storage.createResident({
     id: 'room-discussion-creator', name: 'Discussion Starter', system_prompt: 'Private creator prompt.', state: {},
   });
@@ -2048,9 +2059,22 @@ test('residents can start attributed room discussions and invite room members by
     creator.id, capability, { action: 'list_room_members', room_id: room.id }, principal,
   );
   assert.equal(roster.success, true);
-  assert.deepEqual(roster.data.members.map(item => item.resident_id).sort(), [creator.id, invitee.id].sort());
-  assert.equal(roster.data.members.some(item => item.resident_id === nonMember.id), false);
-  assert.ok(roster.data.members.some(item => item.resident_id === creator.id && item.name === creator.name));
+  assert.deepEqual(
+    roster.data.members.filter(item => item.member_kind === 'resident')
+      .map(item => item.resident_id).sort(),
+    [creator.id, invitee.id].sort(),
+  );
+  assert.equal(roster.data.members.some(item => item.member_kind === 'resident' && item.resident_id === nonMember.id), false);
+  assert.ok(roster.data.members.some(item =>
+    item.member_kind === 'resident' && item.resident_id === creator.id && item.name === creator.name));
+  const humanRosterEntry = roster.data.members.find(item =>
+    item.member_kind === 'user' && item.user_id === humanInvitee.user.id);
+  assert.equal(humanRosterEntry?.name, humanInvitee.user.display_name);
+  assert.equal(humanRosterEntry?.member_id, humanInvitee.user.id);
+  assert.equal(roster.data.members.some(item =>
+    item.member_kind === 'user' && item.user_id === humanOutsider.user.id), false);
+  assert.doesNotMatch(JSON.stringify(roster.data), /login_name|api_key|PRIVATE_|system_prompt|email/i,
+    'the mixed roster exposes only safe public identity fields');
 
   const originConversation = server.storage.createConversation({
     id: 'room-discussion-origin-autonomy', resident_id: creator.id, kind: 'autonomy',
@@ -2090,6 +2114,75 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(created.success, true);
   assert.equal(created.data.created, true);
   const conversation = created.data.conversation;
+  const humanInviteProvenance = { ...provenance, call_id: 'call-invite-human-room-member' };
+  const humanInvitationResult = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability,
+    { action: 'invite_user', conversation_id: conversation.id, user_id: humanInvitee.user.id },
+    principal, null, humanInviteProvenance,
+  );
+  assert.equal(humanInvitationResult.success, true);
+  assert.equal(humanInvitationResult.data.invited, true);
+  assert.equal(humanInvitationResult.data.invited_by_kind, 'resident');
+  assert.equal(humanInvitationResult.data.invited_by_name, creator.name);
+  const repeatHumanInvitation = server.storage.inviteUserToResidentRoomConversation(
+    conversation.id, creator.id, humanInvitee.user.id,
+  );
+  assert.equal(repeatHumanInvitation.invited, false);
+  assert.equal(repeatHumanInvitation.reason, 'invitation_pending');
+  assert.equal(repeatHumanInvitation.invitation_id, humanInvitationResult.data.invitation_id);
+
+  const humanInbox = server.storage.listPendingConversationInvitations(humanInvitee.user.id);
+  const pendingHumanInvitation = humanInbox.find(item => item.conversation_id === conversation.id);
+  assert.equal(pendingHumanInvitation?.invitation_id, humanInvitationResult.data.invitation_id);
+  assert.equal(pendingHumanInvitation?.invited_by_kind, 'resident');
+  assert.equal(pendingHumanInvitation?.invited_by_name, creator.name);
+  const humanInviterRecord = server.storage.db.prepare(`
+    SELECT invited_by_user_id, invited_by_resident_id, status
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(conversation.id, humanInvitee.user.id);
+  assert.equal(humanInviterRecord.invited_by_user_id, null);
+  assert.equal(humanInviterRecord.invited_by_resident_id, creator.id);
+  assert.equal(humanInviterRecord.status, 'pending');
+
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: 'assistant',
+    content: 'This room discussion message predates the human acceptance.',
+  });
+  assert.equal(
+    (await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100', {
+      headers: humanHeaders,
+    })).status,
+    404,
+    'an existing room member cannot read a resident-created discussion before accepting its invitation',
+  );
+  const humanAccepted = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations/accept',
+    { method: 'POST', headers: humanHeaders },
+  );
+  assert.equal(humanAccepted.status, 200);
+  const humanAfterAcceptance = await (await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100',
+    { headers: humanHeaders },
+  )).json();
+  assert.deepEqual(humanAfterAcceptance.data.messages, [],
+    'acceptance does not reveal messages posted before the resident invitation');
+  assert.equal(
+    server.storage.getRoomMemberForActor(room.id, 'user', humanInvitee.user.id).member_id,
+    humanInvitee.user.id,
+    'conversation acceptance does not add or alter room membership',
+  );
+
+  const outsiderInvite = await server.toolExecutor.executeResidentCapability(
+    creator.id, capability,
+    { action: 'invite_user', conversation_id: conversation.id, user_id: humanOutsider.user.id },
+    principal, null, { ...provenance, call_id: 'call-invite-nonmember-human' },
+  );
+  assert.equal(outsiderInvite.success, false);
+  assert.equal(outsiderInvite.not_executed, true,
+    'a resident cannot invite a human who has not been admitted to the room');
+
   assert.equal(conversation.room_id, room.id);
   assert.equal(conversation.resident_id, creator.id);
   assert.equal(conversation.title, args.title);
@@ -2173,6 +2266,15 @@ test('residents can start attributed room discussions and invite room members by
   assert.equal(accepted.success, true);
   assert.equal(accepted.data.status, 'accepted');
   assert.equal(server.storage.isResidentAuthorizedForConversation(invitee.id, conversation.id), true);
+  const nonOwnerHumanInvite = await server.toolExecutor.executeResidentCapability(
+    invitee.id, capability,
+    { action: 'invite_user', conversation_id: conversation.id, user_id: humanInvitee.user.id },
+    createResidentPrincipal(invitee.id), null,
+    { ...provenance, call_id: 'call-non-owner-invite-human' },
+  );
+  assert.equal(nonOwnerHumanInvite.success, false);
+  assert.equal(nonOwnerHumanInvite.not_executed, true,
+    'an invited resident cannot invite humans to a discussion they did not create');
   assert.equal(server.storage.getRoomMemberForActor(room.id, 'resident', invitee.id).member_id, invitee.id,
     'conversation acceptance does not change room membership');
   assert.equal(server.storage.listResidentRoomConversationFollows(invitee.id).some(
@@ -2201,6 +2303,15 @@ test('residents can start attributed room discussions and invite room members by
   );
   assert.equal(opener.success, true);
   assert.equal(opener.data.created, true);
+  const humanTranscriptResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/state?limit=100',
+    { headers: humanHeaders },
+  );
+  assert.equal(humanTranscriptResponse.status, 200);
+  const humanTranscript = await humanTranscriptResponse.json();
+  assert.deepEqual(humanTranscript.data.messages.map(item => item.content), [
+    'I opened this thread so we can coordinate the research pass in one place.',
+  ], 'the human sees contributions posted after accepting, but not earlier thread history');
   const transcript = await server.toolExecutor.executeResidentCapability(
     invitee.id, capability,
     { action: 'read_conversation', conversation_id: conversation.id },
@@ -2322,6 +2433,8 @@ test('resident room discovery is read-only while starting a discussion consumes 
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_room_members' }), false);
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'create_conversation' }), false);
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'create_conversation' }), true);
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'invite_user' }), false);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'invite_user' }), true);
 });
 
 
