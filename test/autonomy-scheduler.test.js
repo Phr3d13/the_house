@@ -4904,6 +4904,10 @@ test('resident room-membership invitations reconcile into a rest-preserving capa
   const storage = {
     listResidents: () => [resident],
     getResident: id => id === resident.id ? resident : null,
+    getRoom: id => id === invitation.room_id
+      ? { id, owner_kind: 'user', type: 'private', canonical_purpose: null }
+      : null,
+    isRoleOfficeRoom: () => false,
     listRoomInvitationsForActor: (kind, id) =>
       kind === 'resident' && id === resident.id && pending ? [invitation] : [],
     isResidentCapabilityEnabled: (_id, capability) =>
