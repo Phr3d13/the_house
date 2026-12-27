@@ -745,8 +745,8 @@ test('owner API key blocks and unblocks through its linked human Social identity
       message: 'This request must be blocked.',
     }),
   });
-  assert.equal(blockedRequest.status, 200);
-  assert.equal((await blockedRequest.json()).success, false,
+  assert.equal(blockedRequest.status, 400);
+  assert.match((await blockedRequest.json()).error, /not available/i,
     'a block prevents the other participant from opening a new contact request');
 
   const ownerUnblock = await fetch(
