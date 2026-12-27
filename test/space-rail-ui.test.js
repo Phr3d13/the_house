@@ -471,6 +471,13 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
 });
 
 
+test("mobile context drawer closes on Escape and restores focus to its trigger", () => {
+  assert.ok(railSource.includes('event.key !== "Escape" || !root.classList.contains("is-context-open")'),
+    "Escape dismisses an open contextual navigation drawer");
+  assert.ok(railSource.includes("closeContext();\\n    contextToggle?.focus();"),
+    "dismissing the drawer resets its expanded state and returns focus to Contents");
+});
+
 test("People drawer labels its region and manages keyboard focus on open and dismissal", () => {
   assert.ok(html.includes('aria-controls="houseSpacePeoplePanel"'),
     "the People control identifies the drawer it opens");
