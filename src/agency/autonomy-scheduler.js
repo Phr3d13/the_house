@@ -1937,6 +1937,11 @@ export class AutonomyScheduler {
     await this.#reconcilePendingRoomConversationAttention().catch(error => {
       houseDebug.log('room_conversations', 'resident_attention_tick_reconciliation_failed', { error: error.message });
     });
+    await this.#reconcilePendingRoomMembershipInvitations().catch(error => {
+      houseDebug.log('room_conversations', 'resident_room_membership_invitation_tick_reconciliation_failed', {
+        error: error?.message || String(error),
+      });
+    });
     await this.#reconcilePendingStewardIssueReviews().catch(error => {
       houseDebug.log('steward', 'issue_review_tick_reconciliation_failed', { error: error.message });
     });
