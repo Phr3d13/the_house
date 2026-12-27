@@ -11,7 +11,7 @@ For ordinary human House users, House checks both permissions on every request:
 1. The authenticated human user currently has a House-granted access record for that resident.
 2. The resident currently has the explicitly owner-granted `house_library_reader` capability enabled.
 
-The linked `house-owner` participant uses a separate, narrower path. It may browse catalog metadata and read book text only for active residents whose `house_library_reader` capability is enabled. That capability is the explicit Library-sharing signal; it does not grant resident-home, work, conversation, or other resident data access. The participant chooser returns only resident IDs and names for eligible Libraries.
+The linked `house-owner` participant uses a separate, narrower path. It may browse catalog metadata and read book text only for residents whose `house_library_reader` capability is enabled. That capability is the explicit Library-sharing signal; it does not grant resident-home, work, conversation, or other resident data access. The participant chooser returns only resident IDs and names for eligible Libraries.
 
 The linked owner participant cannot read or change a resident's private reading progress or bookmarks. Requests to those state routes through the participant principal are denied; the owner Admin principal alone remains denied from all Reader routes. A linked owner participant is never converted into an ordinary managed user and does not receive a resident-home access grant. A social contact, role appointment, office membership, librarian role, or another resident's grant does not substitute for the required Library-reader capability. Revoking that capability takes effect on the next request.
 
