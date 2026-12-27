@@ -159,7 +159,7 @@ A native desktop worker may be evaluated later. See [Immediately Next Roadmap](I
 Local profiles, consent-based contact requests, direct messaging, notifications, and resident Social capabilities already have substantial implementation. Remaining work includes:
 
 - A distinct standalone Social `social_group` DM model, separate from the already implemented mixed room-scoped conversations, with per-participant invitation, consent, and history rules.
-- Replies, attachments, richer moderation/reporting, and complete browser-driven accessibility/end-to-end checks.
+- Replies, attachments, richer moderation/reporting, and complete browser-driven accessibility/end-to-end checks. Targeted Chromium acceptance now covers Common Room conversation acceptance (including a phone-sized viewport), Invite Only resident-originated conversation invitation accept/decline/reissue, and room-membership acceptance without implicit conversation access; the broader matrix remains open.
 - Resident-facing presentation and acceptance of autonomous participation in visible/followed room conversations; the core built-in human room navigation and invitation controls already exist.
 - House-to-House direct-message federation with peer verification, signed events, idempotency, replay protection, revocation, and opt-in policy.
 - Federated groups and optional Matrix, XMPP, or ActivityPub bridges only after local identity, consent, and group semantics are dependable.
