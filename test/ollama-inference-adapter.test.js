@@ -242,7 +242,7 @@ test('Ollama CUDA OOM is normalized, not retried, and discards warm model reside
   }], 'the broker must unload rather than re-pin the failed model');
   assert.equal(residencyManager.getResidentHolds().length, 1,
     'discarding a provider allocation does not erase the resident model assignment');
-  assert.equal(residencyManager.getKeepAlive('ollama/qwen3:4b'), -1,
+  assert.equal(residencyManager.getKeepAlive('ollama/qwen3:4b'), '-1',
     'the next deliberate invocation may reload the assigned model normally');
 });
 
