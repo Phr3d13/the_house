@@ -168,6 +168,11 @@ test('owner API key can accept room and conversation invitations and participate
   server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
   assert.equal(server.storage.isHouseUserGrantedResident('house-owner', resident.id), false,
     'room membership must not grant private resident access');
+  const legacyConversation = server.api.createConversation({
+    resident_id: resident.id,
+    summary: 'Legacy admin-visible conversation',
+  }).data;
+  assert.ok(legacyConversation?.id, 'the resident has an ordinary legacy conversation visible to Admin');
 
   const conversationsUrl = baseUrl + '/api/v1/rooms/' + room.id + '/conversations';
   const invitedConversationResponse = await fetch(conversationsUrl, {
@@ -217,6 +222,23 @@ test('owner API key can accept room and conversation invitations and participate
   assert.equal(deniedUninvitedTranscript.status, 404,
     'the owner administrator principal does not inherit private conversation access');
 
+  const adminListBeforeAcceptance = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(adminListBeforeAcceptance.status, 200);
+  assert.deepEqual(
+    (await adminListBeforeAcceptance.json()).data.map(item => item.id),
+    [legacyConversation.id],
+    'the administrator list remains available before any participant invitation is accepted',
+  );
+  const participantListBeforeAcceptance = await fetch(
+    baseUrl + '/api/v1/participant/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(participantListBeforeAcceptance.status, 404,
+    'the participant route does not reveal a resident with only a pending room invitation');
+
   const conversationAcceptance = await fetch(
     baseUrl + '/api/v1/conversations/' + invitedConversation.id + '/invitations/accept',
     { method: 'POST', headers: ownerHeaders },
@@ -234,11 +256,22 @@ test('owner API key can accept room and conversation invitations and participate
     { headers: ownerHeaders },
   );
   assert.equal(residentConversationDiscovery.status, 200,
-    'the linked human identity can discover its accepted private-room conversation through the resident conversation list');
+    'Legacy Chat & Work keeps using the administrator resident-conversation list');
   assert.deepEqual(
     (await residentConversationDiscovery.json()).data.map(item => item.id),
+    [legacyConversation.id],
+    'the administrator list retains ordinary conversations but excludes private room threads');
+
+  const participantResidentConversationDiscovery = await fetch(
+    baseUrl + '/api/v1/participant/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(participantResidentConversationDiscovery.status, 200,
+    'the linked human identity has a separate participant-scoped resident conversation list');
+  assert.deepEqual(
+    (await participantResidentConversationDiscovery.json()).data.map(item => item.id),
     [invitedConversation.id],
-    'resident-scoped participant discovery returns only accepted room conversations, without granting private resident-home access',
+    'participant discovery returns only the accepted conversation, without granting private resident-home access',
   );
 
   const messageResponse = await fetch(
