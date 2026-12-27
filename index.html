@@ -997,6 +997,11 @@
             display: none;
         }
 
+        /* The Resident Editor opens from inside the body-level Admin overlay. */
+        #editResidentModal {
+            z-index: 1101;
+        }
+
         .modal-content {
             background: var(--house-surface, #1a1a1a);
             border-radius: 12px;
