@@ -121,6 +121,15 @@ function normalizeWorkerBearer(headers) {
   return /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(authorization)?.[1] || '';
 }
 
+function decodeRouteSegment(value) {
+  if (typeof value !== 'string') return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function workerNodeIdFromPath(pathname, suffix) {
   const marker = '/api/v1/model-space/nodes/';
   const prefix = pathname.indexOf(marker);
@@ -1857,7 +1866,8 @@ export class HouseServer {
         const useOwnerSocialParticipant = isOwnerSession &&
           /^social\/(?!owner(?:\/|$)|audit(?:\/|$))/.test(participantPath);
         const conversationPathMatch = participantPath.match(/^conversations\/([^/]+)(?:\/.*)?$/);
-        const ownerParticipantConversationId = conversationPathMatch?.[1] || null;
+        const ownerParticipantConversationId = conversationPathMatch
+          ? decodeRouteSegment(conversationPathMatch[1]) : null;
         const roomConversationPathMatch = participantPath.match(/^rooms\/([^/]+)\/conversations$/);
         const ownerManagedCommonRoomCreation = Boolean(
           isOwnerSession && !req.houseParticipantPrincipal && method === 'POST' &&
@@ -4497,7 +4507,7 @@ export class HouseServer {
         const invitationMatch = path.match(/^conversations\/([^/]+)\/invitations\/(accept|decline)$/);
         if (invitationMatch && method === 'POST' && principal?.kind === 'user') {
           const result = this.api.respondToUserConversationInvitation(
-            principal.subjectId, invitationMatch[1], invitationMatch[2],
+            principal.subjectId, decodeRouteSegment(invitationMatch[1]), invitationMatch[2],
           );
           return { statusCode: result.success ? 200 : 404, body: result };
         }
@@ -4508,12 +4518,12 @@ export class HouseServer {
           const result = principal.kind === 'user'
             ? residentInvitation
               ? this.api.inviteResidentToConversation(
-                principal.subjectId, createInviteMatch[1], body.resident_id,
+                principal.subjectId, decodeRouteSegment(createInviteMatch[1]), body.resident_id,
               )
               : this.api.inviteUserToConversation(
-                principal.subjectId, createInviteMatch[1], body?.user_id,
+                principal.subjectId, decodeRouteSegment(createInviteMatch[1]), body?.user_id,
               )
-            : this.api.inviteOwnerToConversation(createInviteMatch[1], body?.user_id);
+            : this.api.inviteOwnerToConversation(decodeRouteSegment(createInviteMatch[1]), body?.user_id);
           const statusCode = result.success ? 201
             : !residentInvitation ? 403
               : result.code === 'CONVERSATION_NOT_FOUND' ? 404
@@ -5705,14 +5715,14 @@ export class HouseServer {
         const eventMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)\/events$/);
         if (eventMatch && method === 'GET') {
           const result = this.api.listRoomConversationEvents(
-            eventMatch[1], eventMatch[2], principal, query,
+            eventMatch[1], decodeRouteSegment(eventMatch[2]), principal, query,
           );
           return { statusCode: result.success ? 200 : 404, body: result };
         }
         const updateMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)$/);
         if (updateMatch && method === 'PATCH') {
           const result = this.api.updateRoomConversation(
-            updateMatch[1], updateMatch[2], body || {}, principal,
+            updateMatch[1], decodeRouteSegment(updateMatch[2]), body || {}, principal,
           );
           const statusCode = result.success ? 200
             : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403
@@ -5723,8 +5733,8 @@ export class HouseServer {
         const actionMatch = path.match(/^rooms\/([^/]+)\/conversations\/([^/]+)\/(archive|restore)$/);
         if (actionMatch && method === 'POST') {
           const result = actionMatch[3] === 'archive'
-            ? this.api.archiveRoomConversation(actionMatch[1], actionMatch[2], principal)
-            : this.api.restoreRoomConversation(actionMatch[1], actionMatch[2], principal);
+            ? this.api.archiveRoomConversation(actionMatch[1], decodeRouteSegment(actionMatch[2]), principal)
+            : this.api.restoreRoomConversation(actionMatch[1], decodeRouteSegment(actionMatch[2]), principal);
           const statusCode = result.success ? 200
             : result.code === 'CONVERSATION_MANAGE_REQUIRED' ? 403
               : ['ROOM_NOT_FOUND', 'CONVERSATION_NOT_FOUND'].includes(result.code) ? 404
@@ -5944,7 +5954,7 @@ export class HouseServer {
       if (path.startsWith('conversations/') && path.endsWith('/state') && method === 'GET') {
         const match = path.match(/^conversations\/([^/]+)\/state$/);
         if (match) {
-          const conversationId = match[1];
+          const conversationId = decodeRouteSegment(match[1]);
           if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
@@ -5965,15 +5975,16 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls$/);
         if (match && method === 'GET') {
-          if (!canAccessConversationForPrincipal(this.storage, principal, match[1])) {
+          const conversationId = decodeRouteSegment(match[1]);
+          if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
-          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, match[1]);
+          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, conversationId);
           if (afterSequence !== null &&
               !conversationTurnIsVisibleAfterSequence(this.storage, match[2], afterSequence)) {
             return { statusCode: 404, body: { success: false, error: 'Turn not found' } };
           }
-          const result = this.api.listConversationTurnToolCalls(match[1], match[2]);
+          const result = this.api.listConversationTurnToolCalls(conversationId, match[2]);
           return { statusCode: result.success ? 200 : 404, body: result };
         }
       }
@@ -5982,16 +5993,17 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/tool-calls\/([^/]+)\/reviews$/);
         if (match && method === 'POST') {
-          if (!canAccessConversationForPrincipal(this.storage, principal, match[1])) {
+          const conversationId = decodeRouteSegment(match[1]);
+          if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
-          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, match[1]);
+          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, conversationId);
           if (afterSequence !== null &&
               !conversationTurnIsVisibleAfterSequence(this.storage, match[2], afterSequence)) {
             return { statusCode: 404, body: { success: false, error: 'Turn not found' } };
           }
           const result = await this.api.recordConversationTurnToolCallReview(
-            match[1], match[2], match[3], body,
+            conversationId, match[2], match[3], body,
           );
           return { statusCode: result.success ? 201 : 400, body: result };
         }
@@ -6001,15 +6013,16 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/turns\/([^/]+)\/cancel$/);
         if (match && method === 'POST') {
-          if (!canAccessConversationForPrincipal(this.storage, principal, match[1])) {
+          const conversationId = decodeRouteSegment(match[1]);
+          if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
-          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, match[1]);
+          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, conversationId);
           if (afterSequence !== null &&
               !conversationTurnIsVisibleAfterSequence(this.storage, match[2], afterSequence)) {
             return { statusCode: 404, body: { success: false, error: 'Turn not found' } };
           }
-          const result = await this.api.cancelConversationTurn(match[1], match[2]);
+          const result = await this.api.cancelConversationTurn(conversationId, match[2]);
           return { statusCode: result.success ? 200 : 409, body: result };
         }
       }
@@ -6019,7 +6032,8 @@ export class HouseServer {
       {
         const match = path.match(/^conversations\/([^/]+)\/messages\/([^/]+)\/attachments\/([^/]+)$/);
         if (match && method === 'GET') {
-          const [, conversationId, messageId, attachmentId] = match;
+          const [, encodedConversationId, messageId, attachmentId] = match;
+          const conversationId = decodeRouteSegment(encodedConversationId);
           if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation attachment not found' } };
           }
@@ -6045,7 +6059,7 @@ export class HouseServer {
       if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'POST') {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
-          const conversationId = match[1];
+          const conversationId = decodeRouteSegment(match[1]);
           if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
@@ -6065,7 +6079,7 @@ export class HouseServer {
       if (path.startsWith('conversations/') && path.endsWith('/messages') && method === 'GET') {
         const match = path.match(/^conversations\/([^/]+)\/messages$/);
         if (match) {
-          const conversationId = match[1];
+          const conversationId = decodeRouteSegment(match[1]);
           if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
@@ -6155,7 +6169,7 @@ export class HouseServer {
       {
         const participantMatch = path.match(/^conversations\/([^/]+)\/participants$/);
         if (participantMatch && method === 'GET') {
-          const conversationId = participantMatch[1];
+          const conversationId = decodeRouteSegment(participantMatch[1]);
           if (!canAccessConversationForPrincipal(this.storage, principal, conversationId)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };
           }
@@ -6167,7 +6181,7 @@ export class HouseServer {
       }
 
       if (path.startsWith('conversations/')) {
-        const id = path.substring(14); // Extract ID (length of 'conversations/')
+        const id = decodeRouteSegment(path.substring(14)); // Extract and decode ID (length of 'conversations/')
         if (method === 'GET') {
           if (!canAccessConversationForPrincipal(this.storage, principal, id)) {
             return { statusCode: 404, body: { success: false, error: 'Conversation not found' } };

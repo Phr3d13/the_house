@@ -404,7 +404,7 @@ export function mountInviteOnlySpaces({
       invitations = [];
       renderRoomRail();
       renderInvitationCount();
-      return;
+      return "current";
     }
     loading = true;
     renderRoomRail();
@@ -417,15 +417,16 @@ export function mountInviteOnlySpaces({
           ? api("/admin/rooms/linked-owner-participant-access").catch(() => [])
           : Promise.resolve([]),
       ]);
-      if (current !== generation) return;
+      if (current !== generation) return "superseded";
       rooms = Array.isArray(roomData) ? roomData.filter(room => room?.canonical_purpose !== "common") : [];
       invitations = Array.isArray(invitationData) ? invitationData : [];
       adminRoomAccessCandidates = Array.isArray(adminRoomData) ? adminRoomData : [];
       invitationLoadError = "";
       renderRoomRail();
       renderInvitationCount();
+      return "current";
     } catch (error) {
-      if (current !== generation) return;
+      if (current !== generation) return "superseded";
       rooms = [];
       invitations = [];
       adminRoomAccessCandidates = [];
@@ -433,6 +434,7 @@ export function mountInviteOnlySpaces({
       renderRoomRail();
       renderInvitationCount();
       if (route === "invitations" && visible) renderInbox();
+      return "error";
     } finally {
       if (current === generation) {
         loading = false;
@@ -446,8 +448,17 @@ export function mountInviteOnlySpaces({
       onNavigate("common-room", { replace: true });
       return;
     }
-    await refresh();
-    if (!visible || route !== "room") return;
+
+    // setAccessRole() and the Space Rail's initial route render can both
+    // request the same room directory during bootstrap. A newer refresh
+    // supersedes the earlier one; the older promise must not validate against
+    // an empty/stale rooms array and redirect a valid Invite Only route.
+    let refreshOutcome = "superseded";
+    for (let attempt = 0; attempt < 3 && refreshOutcome === "superseded"; attempt += 1) {
+      if (!visible || route !== "room") return;
+      refreshOutcome = await refresh();
+    }
+    if (!visible || route !== "room" || refreshOutcome !== "current") return;
     if (!rooms.some(room => room.id === roomId)) {
       onNavigate("common-room", { replace: true });
     }
