@@ -52,6 +52,26 @@ function isContextWindowFailure(message) {
   ].some(pattern => pattern.test(value));
 }
 
+function gpuOutOfMemoryFailure(message) {
+  const value = String(message || '');
+  const matches = [
+    /cudaMalloc failed:\\s*out of memory/i,
+    /failed to allocate CUDA\\d* buffer/i,
+    /CUDA.{0,100}(?:out of memory|allocation failed|failed to allocate)/i,
+    /(?:out of memory|allocation failed).{0,100}CUDA/i,
+  ];
+  if (!matches.some(pattern => pattern.test(value))) return null;
+  return {
+    code: 'inference_gpu_out_of_memory',
+    message: 'The local inference worker ran out of GPU memory and was disconnected. House did not retry this turn.',
+    retryable: false,
+    diagnostics: {
+      failure_kind: 'cuda_out_of_memory',
+      backend_process_terminated: /llama-server process has terminated/i.test(value),
+    },
+  };
+}
+
 function isQwenXmlToolCallParseFailure(message) {
   // The vendored Qwen parsers use Go's encoding/xml for structured tool calls.
   // Malformed/truncated XML and a missing Qwen <function> root are recoverable
@@ -565,6 +585,12 @@ export class OllamaInferenceAdapter {
             if (typeof body.error === 'string') detail = body.error;
           } catch { /* keep status-derived detail */ }
           terminal = true;
+          const gpuFailure = gpuOutOfMemoryFailure(detail);
+          if (gpuFailure) {
+            reportLifecycle('gpu_oom_detected', gpuFailure.diagnostics);
+            yield emit('failed', gpuFailure);
+            return;
+          }
           const contextWindowFailure = isContextWindowFailure(detail);
           yield emit('failed', {
             code: contextWindowFailure ? 'inference_context_window_exceeded' : `ollama_http_${response.status}`,
@@ -587,6 +613,12 @@ export class OllamaInferenceAdapter {
         })) {
           if (typeof chunk.error === 'string') {
             terminal = true;
+            const gpuFailure = gpuOutOfMemoryFailure(chunk.error);
+            if (gpuFailure) {
+              reportLifecycle('gpu_oom_detected', gpuFailure.diagnostics);
+              yield emit('failed', gpuFailure);
+              return;
+            }
             yield emit('failed', {
               code: isContextWindowFailure(chunk.error) ? 'inference_context_window_exceeded' : 'ollama_stream_error',
               message: chunk.error,
@@ -727,6 +759,16 @@ export class OllamaInferenceAdapter {
           stream_chunks: chunkCount,
         });
         terminal = true;
+        const transportMessage = [
+          error instanceof Error ? error.message : String(error),
+          typeof cause?.message === 'string' ? cause.message : '',
+        ].filter(Boolean).join(' | ');
+        const gpuFailure = gpuOutOfMemoryFailure(transportMessage);
+        if (gpuFailure) {
+          reportLifecycle('gpu_oom_detected', gpuFailure.diagnostics);
+          yield emit('failed', gpuFailure);
+          return;
+        }
         yield emit('failed', {
           code: 'ollama_transport_error',
           message: error instanceof Error ? error.message : String(error),
