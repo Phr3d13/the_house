@@ -342,6 +342,155 @@ test('linked owner participant can manage and invite into its own invite-only ro
   assert.doesNotMatch(JSON.stringify(refreshedManagement), /PRIVATE_OWNER_ROOM_RESIDENT_PROMPT|PRIVATE_OWNER_ROOM_RESIDENT_STATE/);
 });
 
+test('House Admin can explicitly grant linked owner participant manager access to House-owned invite-only spaces', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const invitee = createUser(server, 'house-owned-room-invitee');
+  const resident = server.storage.createResident({
+    id: 'house-owned-room-resident-invitee',
+    name: 'House-owned Room Resident',
+    system_prompt: 'PRIVATE_HOUSE_OWNED_RESIDENT_PROMPT',
+    state: { private_marker: 'PRIVATE_HOUSE_OWNED_RESIDENT_STATE' },
+  });
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  const inviteeHeaders = { 'X-API-Key': invitee.key, 'Content-Type': 'application/json' };
+  const room = server.storage.createRoom({
+    id: 'house-owned-invite-only-room',
+    name: 'House-owned invite-only space',
+    description: 'Admin-owned space with explicitly granted human management.',
+    type: 'private',
+    owner_kind: 'house',
+    owner_id: 'house-owner',
+  });
+  assert.ok(room);
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', 'house-owner'), false);
+
+  const adminCandidates = await fetch(
+    baseUrl + '/api/v1/admin/rooms/linked-owner-participant-access', { headers: ownerHeaders },
+  );
+  assert.equal(adminCandidates.status, 200);
+  assert.ok((await adminCandidates.json()).data.some(space =>
+    space.id === room.id && space.participant_role === null));
+  const unauthorizedCandidates = await fetch(
+    baseUrl + '/api/v1/admin/rooms/linked-owner-participant-access', { headers: inviteeHeaders },
+  );
+  assert.equal(unauthorizedCandidates.status, 403);
+
+  const participantRoomBefore = await fetch(
+    baseUrl + '/api/v1/participant/rooms/' + room.id, { headers: ownerHeaders },
+  );
+  assert.equal(participantRoomBefore.status, 404,
+    'the linked participant cannot enter the Admin-owned space before explicit membership');
+  const managementBeforeGrant = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/management', { headers: ownerHeaders },
+  );
+  assert.equal(managementBeforeGrant.status, 403,
+    'the linked participant does not inherit House Admin management rights');
+
+  const unauthorizedGrant = await fetch(
+    baseUrl + '/api/v1/admin/rooms/' + room.id + '/linked-owner-participant-manager',
+    { method: 'POST', headers: inviteeHeaders },
+  );
+  assert.equal(unauthorizedGrant.status, 403, 'ordinary users cannot invoke the Admin grant');
+
+  const grant = await fetch(
+    baseUrl + '/api/v1/admin/rooms/' + room.id + '/linked-owner-participant-manager',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(grant.status, 201);
+  const granted = (await grant.json()).data;
+  assert.equal(granted.outcome, 'added');
+  assert.equal(granted.membership.member_kind, 'user');
+  assert.equal(granted.membership.member_id, 'house-owner');
+  assert.equal(granted.membership.role, 'admin');
+  assert.equal(granted.membership.history_access, 'from_acceptance');
+  assert.equal(server.storage.getRoom(room.id).owner_kind, 'house');
+  assert.equal(server.storage.getRoom(room.id).owner_id, 'house-owner');
+
+  const participantRoom = await fetch(
+    baseUrl + '/api/v1/participant/rooms/' + room.id, { headers: ownerHeaders },
+  );
+  assert.equal(participantRoom.status, 200,
+    'the linked human participant gains ordinary room visibility only after the explicit grant');
+  const participantRoster = await fetch(
+    baseUrl + '/api/v1/participant/rooms/' + room.id + '/members', { headers: ownerHeaders },
+  );
+  assert.equal(participantRoster.status, 200);
+  assert.ok((await participantRoster.json()).data.some(member =>
+    member.member_kind === 'user' && member.member_id === 'house-owner' && member.role === 'admin'));
+
+  const managementResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/management', { headers: ownerHeaders },
+  );
+  assert.equal(managementResponse.status, 200,
+    'the linked participant now reaches the normal participant management API');
+  const management = (await managementResponse.json()).data;
+  assert.ok(management.invitees.some(user => user.id === invitee.user.id));
+  assert.ok(management.resident_invitees.some(person => person.id === resident.id));
+  assert.doesNotMatch(JSON.stringify(management),
+    /PRIVATE_HOUSE_OWNED_RESIDENT_PROMPT|PRIVATE_HOUSE_OWNED_RESIDENT_STATE/);
+
+  const humanInvitationResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/invitations',
+    {
+      method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({
+        invitee_kind: 'user', invitee_id: invitee.user.id, history_access: 'from_acceptance',
+      }),
+    },
+  );
+  assert.equal(humanInvitationResponse.status, 201);
+  const humanInvitation = (await humanInvitationResponse.json()).data;
+  assert.equal(humanInvitation.inviter_kind, 'user');
+  assert.equal(humanInvitation.inviter_id, 'house-owner');
+
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_room_conversations', true);
+  const residentInvitationResponse = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/invitations',
+    {
+      method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({
+        invitee_kind: 'resident', invitee_id: resident.id, history_access: 'from_acceptance',
+      }),
+    },
+  );
+  assert.equal(residentInvitationResponse.status, 201,
+    'the linked participant manager can invite a resident into a House-owned private space');
+  const residentInvitation = (await residentInvitationResponse.json()).data;
+  assert.equal(residentInvitation.inviter_kind, 'user');
+  assert.equal(residentInvitation.inviter_id, 'house-owner');
+
+  const residentAcceptance = server.api.respondToRoomInvitation(
+    residentInvitation.id, 'accept', createResidentPrincipal(resident.id),
+  );
+  assert.equal(residentAcceptance.success, true,
+    'a resident with its own room-conversation capability can accept that invitation');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'resident', resident.id), true);
+
+  const refreshedCandidates = await fetch(
+    baseUrl + '/api/v1/admin/rooms/linked-owner-participant-access', { headers: ownerHeaders },
+  );
+  assert.equal(
+    (await refreshedCandidates.json()).data.find(space => space.id === room.id).participant_role,
+    'admin',
+  );
+
+  const events = server.storage.listRoomMembershipEvents(room.id, 'user', 'house-owner');
+  const grantEvent = events.find(event =>
+    event.actor_kind === 'owner' && event.subject_kind === 'user' && event.subject_id === 'house-owner');
+  assert.ok(grantEvent, 'the room journal records the grant as an Admin action on the participant identity');
+  assert.equal(grantEvent.event_type, 'member_role_changed');
+  assert.equal(grantEvent.actor_id, 'house-owner');
+  assert.equal(grantEvent.details.membership_created, true);
+  assert.equal(grantEvent.details.history_access, 'from_acceptance');
+
+  const commonRoom = server.storage.getCanonicalRoom('common', 'house', 'house-owner');
+  const commonGrant = await fetch(
+    baseUrl + '/api/v1/admin/rooms/' + commonRoom.id + '/linked-owner-participant-manager',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(commonGrant.status, 404, 'the Admin grant cannot be used to change canonical room access');
+});
+
 test('House can provision resident-owned rooms and resident join routes write typed members', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const resident = server.storage.createResident({
