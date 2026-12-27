@@ -187,6 +187,79 @@ test('Ollama adapter translates HTTP errors into normalized failures', async () 
   );
 });
 
+test('Ollama CUDA OOM is normalized, not retried, and discards warm model residency', async () => {
+  const providerMessage = [
+    'llama-server process has terminated: exit status 1:',
+    'cudaMalloc failed: out of memory',
+    'ggml_gallocr_reserve_n_impl: failed to allocate CUDA0 buffer',
+    'graph_reserve: failed to allocate compute buffers',
+  ].join(' ');
+  const unloadRequests = [];
+  let inferenceCalls = 0;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/chat')) {
+        inferenceCalls += 1;
+        return new Response(JSON.stringify({ error: providerMessage }), {
+          status: 500, headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/ps')) {
+        return new Response(JSON.stringify({
+          models: [{ name: 'qwen3:4b', model: 'qwen3:4b' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/api/generate')) {
+        unloadRequests.push(JSON.parse(options.body));
+        return new Response(JSON.stringify({ done: true }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error('Unexpected Ollama request: ' + url);
+    },
+  });
+  const residencyManager = new (await import('../src/inference/model-residency-manager.js')).ModelResidencyManager();
+  residencyManager.setResidentAwake('resident-1', 'ollama/qwen3:4b');
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    residencyManager,
+  });
+
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'inference_gpu_out_of_memory' &&
+    error.retryable === false &&
+    /ran out of GPU memory and was disconnected/.test(error.message) &&
+    !error.message.includes('cudaMalloc'),
+  );
+  assert.equal(inferenceCalls, 1, 'a GPU OOM must not replay the failed provider invocation');
+  assert.deepEqual(unloadRequests, [{
+    model: 'qwen3:4b',
+    prompt: '',
+    stream: false,
+    keep_alive: 0,
+  }], 'the broker must unload rather than re-pin the failed model');
+  assert.equal(residencyManager.getResidentHolds().length, 1,
+    'discarding a provider allocation does not erase the resident model assignment');
+  assert.equal(residencyManager.getKeepAlive('ollama/qwen3:4b'), -1,
+    'the next deliberate invocation may reload the assigned model normally');
+});
+
+test('Ollama streamed CUDA OOM uses the same terminal non-retryable classification', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      error: 'cudaMalloc failed: out of memory; failed to allocate CUDA0 buffer',
+    }]),
+  });
+  const broker = new HouseInferenceBroker({ scheduler: new InferenceScheduler(), adapters: [adapter] });
+
+  await assert.rejects(broker.execute(request()), error =>
+    error.code === 'inference_gpu_out_of_memory' &&
+    error.retryable === false &&
+    error.diagnostics?.failure_kind === 'cuda_out_of_memory',
+  );
+});
+
 test('Ollama marks Qwen XML tool-call parser failures retryable for House stream recovery', async () => {
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([
