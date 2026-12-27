@@ -56,7 +56,7 @@ async function invite(baseUrl, headers, roomId, userId, historyAccess = 'from_ac
 }
 
 test('schema 1.50 adds explicit room invitations, history policy, and membership journal', () => {
-  assert.equal(SCHEMA_VERSION, '1.73.0');
+  assert.equal(SCHEMA_VERSION, '1.74.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.50.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
@@ -73,6 +73,57 @@ test('schema 1.50 adds explicit room invitations, history policy, and membership
     assert.ok(tables.has('house_room_membership_events'));
     const memberColumns = new Set(db.prepare('PRAGMA table_info(house_room_members)').all().map(row => row.name));
     assert.ok(memberColumns.has('history_access'));
+  } finally {
+    db.close();
+  }
+});
+
+test('schema 1.74 backfills stable IDs for pending human conversation invitations', () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === '1.74.0');
+  assert.ok(migration, 'human conversation invitation identity migration exists');
+  assert.equal(migration.transactional, true);
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL
+      );
+      CREATE TABLE house_conversation_participants (
+        conversation_id TEXT NOT NULL,
+        participant_kind TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        invitation_id TEXT,
+        PRIMARY KEY (conversation_id, participant_kind, participant_id)
+      );
+      CREATE UNIQUE INDEX idx_house_conversation_participant_invitation
+        ON house_conversation_participants(invitation_id)
+        WHERE invitation_id IS NOT NULL;
+      INSERT INTO conversations (id, kind) VALUES
+        ('room-chat', 'chat'), ('direct-chat', 'chat'), ('social', 'social_direct');
+      INSERT INTO house_conversation_participants
+        (conversation_id, participant_kind, participant_id, status) VALUES
+        ('room-chat', 'user', 'human-pending', 'pending'),
+        ('direct-chat', 'user', 'human-legacy-pending', 'pending'),
+        ('room-chat', 'user', 'human-accepted', 'accepted'),
+        ('room-chat', 'resident', 'resident-pending', 'pending'),
+        ('social', 'user', 'social-pending', 'pending');
+    `);
+    db.exec(migration.up);
+    const rows = db.prepare(`
+      SELECT participant_kind, participant_id, status, invitation_id
+      FROM house_conversation_participants
+      ORDER BY participant_id
+    `).all();
+    const byId = Object.fromEntries(rows.map(row => [row.participant_id, row]));
+    assert.match(byId['human-pending'].invitation_id, /^[0-9a-f]{32}$/);
+    assert.match(byId['human-legacy-pending'].invitation_id, /^[0-9a-f]{32}$/);
+    assert.notEqual(byId['human-pending'].invitation_id, byId['human-legacy-pending'].invitation_id);
+    assert.equal(byId['human-accepted'].invitation_id, null);
+    assert.equal(byId['resident-pending'].invitation_id, null);
+    assert.equal(byId['social-pending'].invitation_id, null);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally {
     db.close();
   }
