@@ -245,6 +245,13 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   const missingCapability = await request(baseUrl, rootPath, { key: noCapabilityUser.key });
   assert.equal(missingCapability.status, 403);
   assert.equal(missingCapability.body.code, 'LIBRARY_READER_CAPABILITY_REQUIRED');
+  const ownerMissingCapability = await request(baseUrl, rootPath, { key: TEST_OWNER_API_KEY });
+  assert.equal(ownerMissingCapability.status, 403);
+  assert.equal(ownerMissingCapability.body.code, 'LIBRARY_READER_CAPABILITY_REQUIRED');
+  const librariesAfterRevocation = await request(
+    baseUrl, 'participant/reading-room/residents', { key: TEST_OWNER_API_KEY },
+  );
+  assert.deepEqual(librariesAfterRevocation.body.data.map(item => item.id), [residentTwo.id]);
   server.storage.setResidentCapabilityEnabled(residentOne.id, 'house_library_reader', true);
 
   const catalogue = await request(baseUrl, rootPath, { key: permittedUser.key });
