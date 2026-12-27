@@ -222,6 +222,23 @@ test('owner API key can accept room and conversation invitations and participate
   assert.equal(deniedUninvitedTranscript.status, 404,
     'the owner administrator principal does not inherit private conversation access');
 
+  const adminListBeforeAcceptance = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(adminListBeforeAcceptance.status, 200);
+  assert.deepEqual(
+    (await adminListBeforeAcceptance.json()).data.map(item => item.id),
+    [legacyConversation.id],
+    'the administrator list remains available before any participant invitation is accepted',
+  );
+  const participantListBeforeAcceptance = await fetch(
+    baseUrl + '/api/v1/participant/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(participantListBeforeAcceptance.status, 404,
+    'the participant route does not reveal a resident with only a pending room invitation');
+
   const conversationAcceptance = await fetch(
     baseUrl + '/api/v1/conversations/' + invitedConversation.id + '/invitations/accept',
     { method: 'POST', headers: ownerHeaders },
