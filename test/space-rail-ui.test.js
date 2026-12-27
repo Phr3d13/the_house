@@ -491,6 +491,14 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
     "existing threads can invite either a person or a resident through typed consent routes");
   assert.ok(commonRoomSource.includes('"Participants · manage"'),
     "participant management is available from the active conversation, not only its creation form");
+  assert.ok(commonRoomSource.includes('"Manage space & invitations"'),
+    "space owners receive a direct invitation-management entry from the room conversation");
+  assert.ok(commonRoomSource.includes('room?.owner_kind === "house"'),
+    "Admin-owned rooms explain why the linked human participant is not automatically a room manager");
+  assert.ok(railSource.includes('route === "room" ? "People & invitations" : "People"'),
+    "the invite-only People drawer is labelled to expose its invitation-management contents");
+  assert.ok(railSource.includes('Open space people and invitation management'),
+    "the room drawer has an accessible invitation-management name");
   assert.ok(css.includes(".house-room-thread-participants{"),
     "the active conversation participant panel has a visible management surface");
   assert.ok(commonRoomSource.includes('profile?.user?.id || null'),
