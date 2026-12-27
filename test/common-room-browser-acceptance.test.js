@@ -726,14 +726,26 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
 
   await browser.cdp.evaluate(sessionId, `(() => {
     window.__houseBrowserRequests = [];
+    window.__houseBrowserUiErrors = [];
+    window.addEventListener("error", event => window.__houseBrowserUiErrors.push(
+      event.message || String(event.error || "browser error"),
+    ));
+    window.addEventListener("unhandledrejection", event => window.__houseBrowserUiErrors.push(
+      String(event.reason?.stack || event.reason || "unhandled rejection"),
+    ));
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input, init = {}) => {
       const url = typeof input === "string" ? input : input?.url;
-      window.__houseBrowserRequests.push({
-        url: String(url || ""),
-        method: String(init.method || input?.method || "GET").toUpperCase(),
-      });
-      return originalFetch(input, init);
+      const method = String(init.method || input?.method || "GET").toUpperCase();
+      window.__houseBrowserRequests.push({ url: String(url || ""), method });
+      try {
+        const response = await originalFetch(input, init);
+        window.__houseBrowserRequests[window.__houseBrowserRequests.length - 1].status = response.status;
+        return response;
+      } catch (error) {
+        window.__houseBrowserRequests[window.__houseBrowserRequests.length - 1].error = String(error);
+        throw error;
+      }
     };
   })()`);
 
@@ -768,15 +780,27 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     return Boolean(button);
   })()`);
   assert.equal(accepted, true);
-  await waitForBrowser(
-    browser.cdp,
-    sessionId,
-    `window.__houseBrowserRequests.some(request =>
-      request.method === "POST" &&
-      request.url.includes("/conversations/${conversation.id}/invitations/accept")
-    )`,
-    "the resident invitation acceptance request",
-  );
+  try {
+    await waitForBrowser(
+      browser.cdp,
+      sessionId,
+      `window.__houseBrowserRequests.some(request =>
+        request.method === "POST" &&
+        request.url.includes("/conversations/${conversation.id}/invitations/accept")
+      )`,
+      "the resident invitation acceptance request",
+    );
+  } catch (error) {
+    const diagnostic = await browser.cdp.evaluate(sessionId, `(() => ({
+      location: window.location.href,
+      dialogText: document.querySelector('dialog[open]')?.innerText || null,
+      buttons: Array.from(document.querySelector('dialog[open]')?.querySelectorAll('button') || [])
+        .map(button => ({ text: button.textContent.trim(), disabled: button.disabled })),
+      requests: window.__houseBrowserRequests,
+      uiErrors: window.__houseBrowserUiErrors,
+    }))()`);
+    throw new Error(error.message + " / browser diagnostics: " + JSON.stringify(diagnostic));
+  }
   await waitForBrowser(
     browser.cdp,
     sessionId,
