@@ -1,0 +1,393 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mountCommonRoomWorkspace } from "../src/ui/common-room.js";
+
+class FakeElement {
+  constructor(tagName, ownerDocument) {
+    this.tagName = String(tagName).toUpperCase();
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.className = "";
+    this.id = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = "";
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this._text = "";
+  }
+
+  get textContent() {
+    return this._text + this.children.map(child => child.textContent).join("");
+  }
+
+  set textContent(value) {
+    this.replaceChildren();
+    this._text = String(value ?? "");
+  }
+
+  get classList() {
+    const element = this;
+    return {
+      add(...names) {
+        const values = new Set(element.className.split(/\s+/).filter(Boolean));
+        for (const name of names) values.add(name);
+        element.className = [...values].join(" ");
+      },
+      remove(...names) {
+        const removed = new Set(names);
+        element.className = element.className.split(/\s+/).filter(name => name && !removed.has(name)).join(" ");
+      },
+      contains(name) {
+        return element.className.split(/\s+/).includes(name);
+      },
+      toggle(name, force) {
+        const shouldAdd = force === undefined ? !this.contains(name) : Boolean(force);
+        if (shouldAdd) this.add(name);
+        else this.remove(name);
+        return shouldAdd;
+      },
+    };
+  }
+
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node === null || node === undefined) continue;
+      if (typeof node === "string" || typeof node === "number") {
+        this._text += String(node);
+        continue;
+      }
+      node.remove?.();
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+
+  appendChild(node) {
+    this.append(node);
+    return node;
+  }
+
+  replaceChildren(...nodes) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = [];
+    this._text = "";
+    this.append(...nodes);
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+    this.parentNode = null;
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+    if (name === "id") this.id = String(value);
+    if (name === "class") this.className = String(value);
+  }
+
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  addEventListener(type, listener, options = {}) {
+    const entries = this.listeners.get(type) || [];
+    entries.push({ listener, once: Boolean(options?.once) });
+    this.listeners.set(type, entries);
+  }
+
+  dispatchEvent(event) {
+    const normalized = {
+      ...event,
+      type: event.type,
+      target: event.target || this,
+      currentTarget: this,
+      defaultPrevented: Boolean(event.defaultPrevented),
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+    };
+    const entries = [...(this.listeners.get(normalized.type) || [])];
+    for (const entry of entries) entry.listener(normalized);
+    this.listeners.set(normalized.type, entries.filter(entry => !entry.once));
+    return !normalized.defaultPrevented;
+  }
+
+  click() {
+    if (this.disabled) return;
+    this.dispatchEvent({ type: "click" });
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+
+  querySelectorAll(selector) {
+    const matches = [];
+    const normalized = selector.toLowerCase();
+    const visit = node => {
+      for (const child of node.children) {
+        const tagMatches = /^[a-z][a-z0-9-]*$/i.test(selector) && child.tagName.toLowerCase() === normalized;
+        const idMatches = selector.startsWith("#") && child.id === selector.slice(1);
+        const attributeMatches = selector.startsWith("[") &&
+          [...child.attributes.keys()].some(name => selector.includes(name));
+        if (tagMatches || idMatches || attributeMatches) matches.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return matches;
+  }
+
+  contains(candidate) {
+    if (candidate === this) return true;
+    return this.children.some(child => child.contains(candidate));
+  }
+
+  focus() {
+    this.ownerDocument.activeElement = this;
+  }
+
+  showModal() {
+    this.open = true;
+    this.ownerDocument.activeElement = this;
+  }
+
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent({ type: "close" });
+  }
+
+  getClientRects() {
+    return this.hidden ? [] : [{}];
+  }
+}
+
+class FakeDocument {
+  constructor() {
+    this.activeElement = null;
+    this.body = new FakeElement("body", this);
+  }
+
+  createElement(tagName) {
+    return new FakeElement(tagName, this);
+  }
+
+  getElementById(id) {
+    return this.body.querySelector("#" + id);
+  }
+}
+
+function findByText(root, tagName, text) {
+  if (root.tagName === tagName && root.textContent.trim() === text) return root;
+  for (const child of root.children) {
+    const match = findByText(child, tagName, text);
+    if (match) return match;
+  }
+  return null;
+}
+
+async function drainUiTasks() {
+  for (let index = 0; index < 8; index += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}
+
+function makeWorkspace({ decision = "accept" } = {}) {
+  const previousDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  const documentRef = new FakeDocument();
+  globalThis.document = documentRef;
+  globalThis.window = {
+    location: {
+      origin: "http://house.test",
+      href: "http://house.test/?space=room-1",
+      search: "?space=room-1",
+    },
+    history: {
+      state: null,
+      replaceState(_state, _title, url) { this.lastUrl = url; },
+    },
+    setInterval() { return 1; },
+    clearInterval() {},
+    confirm() { return true; },
+  };
+
+  const root = new FakeElement("main", documentRef);
+  const rootNodes = new Map();
+  root.querySelector = selector => {
+    if (!selector.startsWith("#")) return null;
+    if (!rootNodes.has(selector)) rootNodes.set(selector, new FakeElement("div", documentRef));
+    return rootNodes.get(selector);
+  };
+
+  const conversation = {
+    id: "conversation-1",
+    title: "The invited discussion",
+    summary: "The invited discussion",
+    resident_id: "resident-1",
+    is_primary: false,
+    is_archived: false,
+  };
+  const invitation = {
+    id: "invitation-1",
+    conversation_id: conversation.id,
+    room_id: "room-1",
+    summary: conversation.title,
+    invited_by_name: "Room host",
+  };
+  const memberRows = [
+    {
+      member_kind: "user",
+      member_id: "house-owner",
+      role: "admin",
+      user: { id: "house-owner", display_name: "Owner participant" },
+    },
+    {
+      member_kind: "resident",
+      member_id: "resident-1",
+      role: "member",
+      resident: { id: "resident-1", name: "Resident One" },
+    },
+  ];
+  const calls = [];
+  let roomConversationReads = 0;
+  const request = async (url, init = {}) => {
+    const parsed = new URL(url);
+    const method = String(init.method || "GET").toUpperCase();
+    const path = parsed.pathname.replace("/api/v1", "") + parsed.search;
+    calls.push({ method, path });
+    let data = {};
+    if (method === "GET" && path === "/participant/rooms/room-1") {
+      data = { id: "room-1", name: "Private room", type: "private", owner_kind: "user", owner_id: "house-owner" };
+    } else if (method === "GET" && path === "/participant/rooms/room-1/members") {
+      data = memberRows;
+    } else if (method === "GET" && path === "/rooms/room-1/conversations") {
+      roomConversationReads += 1;
+      data = roomConversationReads === 1 ? [] : [conversation];
+    } else if (method === "GET" && path === "/rooms/room-1/management") {
+      data = { members: memberRows };
+    } else if (method === "GET" && path === "/conversations/invitations") {
+      data = [invitation];
+    } else if (method === "POST" && path === "/conversations/conversation-1/invitations/" + decision) {
+      data = { id: invitation.id, status: decision === "accept" ? "accepted" : "declined" };
+    } else if (method === "GET" && path === "/conversations/conversation-1/participants") {
+      data = [];
+    } else if (method === "GET" && path === "/conversations/conversation-1/state?limit=100") {
+      data = { messages: [] };
+    } else {
+      throw new Error("Unexpected UI request: " + method + " " + path);
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() { return { success: true, data }; },
+    };
+  };
+
+  const workspace = mountCommonRoomWorkspace({
+    root,
+    request,
+    apiBaseUrl: "http://house.test/api/v1",
+    getAccessRole: () => "owner",
+    getParticipantAvailable: () => true,
+  });
+
+  return {
+    documentRef,
+    root,
+    calls,
+    workspace,
+    restore() {
+      globalThis.document = previousDocument;
+      globalThis.window = previousWindow;
+    },
+  };
+}
+
+test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
+  const fixture = makeWorkspace();
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("room", true, "room-1");
+  await drainUiTasks();
+
+  const invitationButton = findByText(
+    fixture.root.querySelector("#houseSpaceConversationList"),
+    "BUTTON",
+    "Conversation invitations",
+  );
+  assert.ok(invitationButton, "the linked human participant gets the invitation inbox control");
+
+  invitationButton.click();
+  await drainUiTasks();
+
+  const dialog = fixture.documentRef.body.children.find(node => node.tagName === "DIALOG");
+  assert.ok(dialog?.open, "the invitation inbox opens as a modal dialog");
+  assert.equal(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    false,
+    "a pending invitation does not trigger transcript loading",
+  );
+
+  const accept = findByText(dialog, "BUTTON", "Accept");
+  assert.ok(accept, "the pending invitation presents an explicit Accept action");
+  accept.click();
+  await drainUiTasks();
+
+  assert.ok(
+    fixture.calls.some(call => call.method === "POST" &&
+      call.path === "/conversations/conversation-1/invitations/accept"),
+    "acceptance is submitted through the conversation invitation endpoint",
+  );
+  assert.ok(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    "the UI loads the transcript only after the invitation is accepted",
+  );
+  assert.equal(dialog.open, false, "accepting the current-room invitation closes the inbox");
+  assert.ok(
+    findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
+    "acceptance opens the invited conversation in the current space",
+  );
+});
+
+test("linked owner participant can decline a room-conversation invitation without opening its transcript", async t => {
+  const fixture = makeWorkspace({ decision: "decline" });
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("room", true, "room-1");
+  await drainUiTasks();
+
+  findByText(
+    fixture.root.querySelector("#houseSpaceConversationList"),
+    "BUTTON",
+    "Conversation invitations",
+  )?.click();
+  await drainUiTasks();
+
+  const dialog = fixture.documentRef.body.children.find(node => node.tagName === "DIALOG");
+  assert.ok(dialog?.open);
+  findByText(dialog, "BUTTON", "Decline")?.click();
+  await drainUiTasks();
+
+  assert.ok(
+    fixture.calls.some(call => call.method === "POST" &&
+      call.path === "/conversations/conversation-1/invitations/decline"),
+    "decline is submitted through the conversation invitation endpoint",
+  );
+  assert.equal(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    false,
+    "declining never loads the conversation transcript",
+  );
+  assert.equal(dialog.textContent.includes("Invitation declined."), true);
+});
