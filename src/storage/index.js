@@ -4843,6 +4843,73 @@ export class DatabaseStorage {
     return this.getRoomMemberForActor(roomId, memberKind, memberId);
   }
 
+  /**
+   * House Admin can explicitly enroll its linked human participant as a
+   * manager of a House-owned invite-only space. This does not transfer room
+   * ownership. New memberships begin at the grant point; an existing
+   * membership keeps its established history boundary.
+   */
+  grantLinkedOwnerParticipantRoomManager(roomId, actorId) {
+    if (actorId !== 'house-owner') return { outcome: 'not_found' };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const room = this.getRoom(roomId);
+      const linkedUser = this.getHouseUser('house-owner');
+      if (!room || room.owner_kind !== 'house' || room.owner_id !== 'house-owner' ||
+          !['private', 'shared'].includes(room.type) || this.isCanonicalRoom(roomId) ||
+          this.isRoleOfficeRoom(roomId) || !linkedUser || linkedUser.status !== 'active') {
+        this.db.exec('COMMIT');
+        return { outcome: 'not_found' };
+      }
+
+      const previous = this.getRoomMemberForActor(roomId, 'user', 'house-owner');
+      if (previous?.role === 'admin') {
+        this.db.exec('COMMIT');
+        return { outcome: 'unchanged', membership: previous };
+      }
+
+      if (previous) {
+        this.db.prepare(`UPDATE house_room_members
+          SET role = 'admin'
+          WHERE room_id = :room_id AND member_kind = 'user' AND member_id = 'house-owner'`)
+          .run({ ':room_id': roomId });
+      } else {
+        this.db.prepare(`INSERT INTO house_room_members
+          (room_id, member_kind, member_id, role, history_access, history_access_after_sequence, joined_at)
+          VALUES (:room_id, 'user', 'house-owner', 'admin', 'from_acceptance', (
+            SELECT COALESCE(MAX(sequence.sequence), 0)
+            FROM conversations conversation
+            JOIN conversation_messages message ON message.conversation_id = conversation.id
+            JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+            WHERE conversation.room_id = :room_id
+          ), CURRENT_TIMESTAMP)`)
+          .run({ ':room_id': roomId });
+      }
+
+      this.#recordRoomMembershipEvent({
+        roomId,
+        eventType: 'member_role_changed',
+        actorKind: 'owner',
+        actorId,
+        subjectKind: 'user',
+        subjectId: 'house-owner',
+        details: {
+          previous_role: previous?.role || null,
+          role: 'admin',
+          membership_created: !previous,
+          history_access: previous?.history_access || 'from_acceptance',
+          reason: 'linked_owner_participant_manager_access_granted',
+        },
+      });
+      const membership = this.getRoomMemberForActor(roomId, 'user', 'house-owner');
+      this.db.exec('COMMIT');
+      return { outcome: previous ? 'updated' : 'added', membership };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getRoomMemberForActor(roomId, memberKind, memberId) {
     if (!['user', 'resident'].includes(memberKind)) return null;
     return this.db.prepare(`SELECT room_id, member_kind, member_id, role, history_access,

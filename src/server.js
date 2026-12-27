@@ -5564,7 +5564,20 @@ export class HouseServer {
       // Room invitation and membership lifecycle routes. A pending invite is
       // not membership and grants no room visibility until explicit acceptance.
       {
-        let match = path.match(/^rooms\/([^/]+)\/management$/);
+        let match = path.match(/^admin\/rooms\/linked-owner-participant-access$/);
+        if (match && method === 'GET') {
+          const result = this.api.listLinkedOwnerParticipantRoomAccessCandidates(principal);
+          const statusCode = result.success ? 200 : result.code === 'ROOM_OWNER_REQUIRED' ? 403 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^admin\/rooms\/([^/]+)\/linked-owner-participant-manager$/);
+        if (match && method === 'POST') {
+          const result = this.api.grantLinkedOwnerParticipantRoomManager(match[1], principal);
+          const statusCode = result.success ? 201
+            : result.code === 'ROOM_OWNER_REQUIRED' ? 403 : 404;
+          return { statusCode, body: result };
+        }
+        match = path.match(/^rooms\/([^/]+)\/management$/);
         if (match && method === 'GET') {
           const result = this.api.getRoomManagement(match[1], principal);
           return { statusCode: result.success ? 200 : result.code === 'ROOM_MANAGE_REQUIRED' ? 403 : 404, body: result };

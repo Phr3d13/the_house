@@ -44,9 +44,16 @@ export function mountInviteOnlySpaces({
   let invitationFeedback = "";
   let invitationFeedbackState = "";
   let invitationLoadError = "";
+  let adminRoomAccessCandidates = [];
+  let adminRoomGrantFeedback = "";
+  let adminRoomGrantFeedbackState = "";
 
   function isHumanParticipant() {
     return accessRole === "user" || (accessRole === "owner" && participantAvailable);
+  }
+
+  function isOwnerAdminParticipant() {
+    return accessRole === "owner" && participantAvailable;
   }
 
   function participantScopedPath(path, init = {}) {
@@ -86,8 +93,8 @@ export function mountInviteOnlySpaces({
     if (!isHumanParticipant()) return;
     const available = rooms.filter(room => room && room.id && room.canonical_purpose !== "common");
     if (!available.length) {
-      roomList.append(make("p", "house-space-invite-empty", "No invite-only spaces yet."));
-      return;
+      roomList.append(make("p", "house-space-invite-empty",
+        "No invite-only spaces are available to your human participant yet."));
     }
     for (const room of available) {
       const button = make("button", "house-space-room-rail-button");
@@ -105,6 +112,67 @@ export function mountInviteOnlySpaces({
       const label = make("span", "house-space-room-rail-name", room.name || "Private space");
       button.append(icon, label);
       roomList.append(button);
+    }
+    renderHouseOwnedRoomGrantActions();
+  }
+
+  function renderHouseOwnedRoomGrantActions() {
+    if (!roomList || !isOwnerAdminParticipant()) return;
+    const participantRoomIds = new Set(rooms.map(room => room?.id).filter(Boolean));
+    const candidates = adminRoomAccessCandidates.filter(space =>
+      space?.id && !participantRoomIds.has(space.id) && space.participant_role !== "admin");
+    if (!candidates.length && !adminRoomGrantFeedback) return;
+
+    const section = make("section", "house-space-admin-room-grants");
+    section.append(make("p", "house-space-state-label", "HOUSE ADMIN SPACES"));
+    if (candidates.length) {
+      section.append(make("p", "house-space-invite-empty",
+        "These spaces are owned by House Admin. Grant your linked human participant access before opening one."));
+    }
+    for (const space of candidates) {
+      const button = make("button", "house-space-room-rail-button",
+        "Grant participant access · " + (space.name || "Invite-only space"));
+      button.type = "button";
+      button.disabled = Boolean(actionInFlight);
+      button.title = "Add the linked human participant as a space administrator";
+      button.setAttribute("aria-label", "Grant linked human participant administrator access to " +
+        (space.name || "invite-only space"));
+      button.addEventListener("click", () => void grantOwnerParticipantRoomAccess(space));
+      section.append(button);
+    }
+    if (adminRoomGrantFeedback) {
+      const status = make("p", "house-space-invite-empty", adminRoomGrantFeedback);
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      if (adminRoomGrantFeedbackState === "error") status.dataset.state = "error";
+      section.append(status);
+    }
+    roomList.append(section);
+  }
+
+  async function grantOwnerParticipantRoomAccess(space) {
+    if (!isOwnerAdminParticipant() || !space?.id || actionInFlight) return;
+    if (!window.confirm(
+      "Add your linked human participant as a space administrator for “" + (space.name || "this space") + "”? " +
+      "House Admin remains the owner. New membership begins now; earlier room history stays unavailable."
+    )) return;
+
+    actionInFlight = "grant:" + space.id;
+    adminRoomGrantFeedback = "Granting linked participant access…";
+    adminRoomGrantFeedbackState = "";
+    renderRoomRail();
+    try {
+      await api("/admin/rooms/" + encodeURIComponent(space.id) +
+        "/linked-owner-participant-manager", { method: "POST" });
+      adminRoomGrantFeedback = "Access granted. Opening the space…";
+      await refresh();
+      onNavigate("room", { roomId: space.id });
+    } catch (error) {
+      adminRoomGrantFeedback = error.message || "Participant access could not be granted.";
+      adminRoomGrantFeedbackState = "error";
+    } finally {
+      actionInFlight = null;
+      renderRoomRail();
     }
   }
 
@@ -342,13 +410,17 @@ export function mountInviteOnlySpaces({
     renderRoomRail();
     renderInvitationCount();
     try {
-      const [roomData, invitationData] = await Promise.all([
+      const [roomData, invitationData, adminRoomData] = await Promise.all([
         api("/rooms"),
         api("/room-invitations"),
+        isOwnerAdminParticipant()
+          ? api("/admin/rooms/linked-owner-participant-access").catch(() => [])
+          : Promise.resolve([]),
       ]);
       if (current !== generation) return;
       rooms = Array.isArray(roomData) ? roomData.filter(room => room?.canonical_purpose !== "common") : [];
       invitations = Array.isArray(invitationData) ? invitationData : [];
+      adminRoomAccessCandidates = Array.isArray(adminRoomData) ? adminRoomData : [];
       invitationLoadError = "";
       renderRoomRail();
       renderInvitationCount();
@@ -356,6 +428,7 @@ export function mountInviteOnlySpaces({
       if (current !== generation) return;
       rooms = [];
       invitations = [];
+      adminRoomAccessCandidates = [];
       invitationLoadError = error.message || "Room invitations could not be loaded.";
       renderRoomRail();
       renderInvitationCount();
