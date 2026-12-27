@@ -204,7 +204,7 @@ async function drainUiTasks() {
   }
 }
 
-function makeWorkspace({ decision = "accept" } = {}) {
+function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -228,6 +228,12 @@ function makeWorkspace({ decision = "accept" } = {}) {
   const rootNodes = new Map();
   root.querySelector = selector => {
     if (!selector.startsWith("#")) return null;
+    const id = selector.slice(1);
+    for (const node of rootNodes.values()) {
+      if (node.id === id) return node;
+      const descendant = node.querySelector(selector);
+      if (descendant) return descendant;
+    }
     if (!rootNodes.has(selector)) rootNodes.set(selector, new FakeElement("div", documentRef));
     return rootNodes.get(selector);
   };
@@ -255,10 +261,22 @@ function makeWorkspace({ decision = "accept" } = {}) {
       user: { id: "house-owner", display_name: "Owner participant" },
     },
     {
+      member_kind: "user",
+      member_id: "user-2",
+      role: "member",
+      user: { id: "user-2", display_name: "Friend Two" },
+    },
+    {
       member_kind: "resident",
       member_id: "resident-1",
       role: "member",
       resident: { id: "resident-1", name: "Resident One" },
+    },
+    {
+      member_kind: "resident",
+      member_id: "resident-2",
+      role: "member",
+      resident: { id: "resident-2", name: "Resident Two" },
     },
   ];
   const calls = [];
@@ -269,13 +287,22 @@ function makeWorkspace({ decision = "accept" } = {}) {
     const path = parsed.pathname.replace("/api/v1", "") + parsed.search;
     calls.push({ method, path });
     let data = {};
-    if (method === "GET" && path === "/participant/rooms/room-1") {
+    if (method === "GET" && path === "/participant/rooms?type=commons") {
+      data = [{
+        id: "room-1",
+        name: "Common Room",
+        type: "commons",
+        canonical_purpose: "common",
+        owner_kind: "house",
+        owner_id: "house-owner",
+      }];
+    } else if (method === "GET" && path === "/participant/rooms/room-1") {
       data = { id: "room-1", name: "Private room", type: "private", owner_kind: "user", owner_id: "house-owner" };
     } else if (method === "GET" && path === "/participant/rooms/room-1/members") {
       data = memberRows;
     } else if (method === "GET" && path === "/rooms/room-1/conversations") {
       roomConversationReads += 1;
-      data = roomConversationReads === 1 ? [] : [conversation];
+      data = showConversation || roomConversationReads > 1 ? [conversation] : [];
     } else if (method === "GET" && path === "/rooms/room-1/management") {
       data = { members: memberRows };
     } else if (method === "GET" && path === "/conversations/invitations") {
@@ -285,7 +312,7 @@ function makeWorkspace({ decision = "accept" } = {}) {
     } else if (method === "GET" && path === "/conversations/conversation-1/participants") {
       data = [];
     } else if (method === "GET" && path === "/conversations/conversation-1/state?limit=100") {
-      data = { messages: [] };
+      data = { messages };
     } else {
       throw new Error("Unexpected UI request: " + method + " " + path);
     }
@@ -316,7 +343,7 @@ function makeWorkspace({ decision = "accept" } = {}) {
   };
 }
 
-test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
+test("linked owner participant accepts a room-conversation invitation from an Invite Only space", async t => {
   const fixture = makeWorkspace();
   t.after(fixture.restore);
   fixture.workspace.setRoute("room", true, "room-1");
@@ -358,6 +385,113 @@ test("linked owner participant accepts a room-conversation invitation from the C
   assert.ok(
     findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
     "acceptance opens the invited conversation in the current space",
+  );
+});
+
+test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
+  const fixture = makeWorkspace();
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("common-room", true);
+  await drainUiTasks();
+
+  const invitationButton = findByText(
+    fixture.root.querySelector("#houseSpaceConversationList"),
+    "BUTTON",
+    "Conversation invitations",
+  );
+  assert.ok(invitationButton, "the linked human participant gets the Common Room invitation inbox control");
+
+  invitationButton.click();
+  await drainUiTasks();
+
+  const dialog = fixture.documentRef.body.children.find(node => node.tagName === "DIALOG");
+  assert.ok(dialog?.open, "the Common Room invitation inbox opens as a modal dialog");
+  assert.equal(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    false,
+    "a pending Common Room invitation does not trigger transcript loading",
+  );
+
+  findByText(dialog, "BUTTON", "Accept")?.click();
+  await drainUiTasks();
+
+  assert.ok(
+    fixture.calls.some(call => call.method === "POST" &&
+      call.path === "/conversations/conversation-1/invitations/accept"),
+    "acceptance is submitted through the conversation invitation endpoint",
+  );
+  assert.ok(
+    fixture.calls.some(call => call.path === "/conversations/conversation-1/state?limit=100"),
+    "the Common Room UI loads the transcript only after acceptance",
+  );
+  assert.equal(dialog.open, false, "accepting the invitation closes the Common Room inbox");
+  assert.ok(
+    findByText(fixture.root.querySelector("#houseSpaceMainContent"), "H2", "The invited discussion"),
+    "acceptance opens the invited conversation in the Common Room",
+  );
+});
+
+test("mixed room messages are attributed to their actual human and resident authors", async t => {
+  const fixture = makeWorkspace({
+    showConversation: true,
+    messages: [
+      {
+        id: "primary-resident-message",
+        role: "assistant",
+        content: "A response from the conversation's primary resident.",
+        metadata: null,
+      },
+      {
+        id: "human-participant-message",
+        role: "user",
+        content: "A message from another human participant.",
+        metadata: {
+          sender: {
+            kind: "user",
+            id: "user-2",
+            display_name: "Friend Two",
+          },
+        },
+      },
+      {
+        id: "secondary-resident-contribution",
+        role: "assistant",
+        content: "A contribution from a different resident.",
+        metadata: {
+          source: "house_room_conversation_contribution",
+          sender: {
+            kind: "resident",
+            id: "resident-2",
+            display_name: "Resident Two",
+          },
+        },
+      },
+    ],
+  });
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("room", true, "room-1");
+  await drainUiTasks();
+
+  const thread = fixture.root.querySelector("#houseSpaceMainContent");
+  const primaryAuthor = findByText(thread, "STRONG", "Resident One");
+  const secondaryAuthor = findByText(thread, "STRONG", "Resident Two");
+  const humanAuthor = findByText(thread, "STRONG", "Friend Two");
+  assert.ok(primaryAuthor, "ordinary assistant replies retain the primary resident attribution");
+  assert.ok(secondaryAuthor, "a resident-authored contribution uses the sender identity recorded by House");
+  assert.ok(humanAuthor, "a human message uses the sender identity recorded by House");
+  assert.ok(primaryAuthor.parentNode?.parentNode?.textContent.includes(
+    "A response from the conversation's primary resident.",
+  ));
+  assert.ok(humanAuthor.parentNode?.parentNode?.textContent.includes(
+    "A message from another human participant.",
+  ), "the human participant's message appears in that participant's message card");
+  assert.ok(secondaryAuthor.parentNode?.parentNode?.textContent.includes(
+    "A contribution from a different resident.",
+  ), "the secondary resident's contribution appears in that resident's message card");
+  assert.equal(
+    primaryAuthor.parentNode?.parentNode?.textContent.includes("A contribution from a different resident."),
+    false,
+    "the secondary resident's contribution is not credited to the primary resident",
   );
 });
 

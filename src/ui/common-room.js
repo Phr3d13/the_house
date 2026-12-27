@@ -1192,9 +1192,23 @@ export function mountCommonRoomWorkspace({
       const role = message.role || "system";
       const article = el("article", "house-room-message house-room-message-" + role);
       const streamResidentId = conversations.find(item => item.id === activeConversationId)?.resident_id;
+      const sender = message.metadata?.sender &&
+        ["user", "resident", "owner"].includes(message.metadata.sender.kind) &&
+        typeof message.metadata.sender.id === "string" &&
+        message.metadata.sender.id.trim()
+        ? message.metadata.sender : null;
+      const senderMember = sender && members.find(member =>
+        member.member_kind === sender.kind && member.member_id === sender.id);
+      const senderName = senderMember?.user?.display_name || senderMember?.resident?.name ||
+        (typeof sender?.display_name === "string" && sender.display_name.trim()) || null;
+      const isResidentContribution = role === "assistant" &&
+        message.metadata?.source === "house_room_conversation_contribution" &&
+        sender?.kind === "resident";
+      const primaryResident = members.find(member =>
+        member.member_kind === "resident" && member.member_id === streamResidentId);
       const author = role === "assistant"
-        ? (members.find(member => member.member_kind === "resident" && member.member_id === streamResidentId)?.resident?.name || "Resident")
-        : role === "user" ? "House member" : role === "tool" ? "Tool activity" : "House";
+        ? (isResidentContribution ? senderName || "Resident" : primaryResident?.resident?.name || "Resident")
+        : role === "user" ? senderName || "House member" : role === "tool" ? "Tool activity" : "House";
       const meta = el("div", "house-room-message-meta");
       meta.append(el("strong", "", author));
       const time = messageTime(message.created_at);
