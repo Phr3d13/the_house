@@ -493,3 +493,9 @@ test("People drawer labels its region and manages keyboard focus on open and dis
   assert.ok(railSource.includes("if (peopleWasOpen)"),
     "browser back/forward does not leave focus inside a hidden drawer");
 });
+
+test("browser history dismissal moves focus out of the hidden context drawer", () => {
+  assert.match(railSource,
+    /const contextWasOpen = root\\.classList\\.contains\\("is-context-open"\\);[\\s\\S]*?if \\(peopleWasOpen \\|\\| contextWasOpen\\) \\{[\\s\\S]*?focusTarget\\?\\.focus\\(\\);/,
+    "back/forward closes the context drawer and restores focus to the main surface");
+});
