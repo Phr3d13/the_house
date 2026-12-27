@@ -9,6 +9,7 @@ import { runDreaming } from '../src/agency/dreaming.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import {
+  RESIDENT_MEMORY_NOT_FOUND_MESSAGE,
   getMemoryDreamingCursor, startMemoryDreamingRun,
   finishMemoryDreamingRun, listMemoryDreamingRuns,
 } from '../src/memory/lifecycle.js';
@@ -340,7 +341,7 @@ test('resident memory governance verifies evidence and preserves a complete revi
     principal,
   );
   assert.equal(missingUpdate.success, false);
-  assert.equal(missingUpdate.error, 'Memory not found');
+  assert.equal(missingUpdate.error, RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
   assert.equal(missingUpdate.not_executed, true,
     'a missing resident-owned target is a proven no-op, not an uncertain mutation');
 
