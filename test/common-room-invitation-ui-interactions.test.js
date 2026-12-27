@@ -255,6 +255,12 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
       user: { id: "house-owner", display_name: "Owner participant" },
     },
     {
+      member_kind: "user",
+      member_id: "user-2",
+      role: "member",
+      user: { id: "user-2", display_name: "Friend Two" },
+    },
+    {
       member_kind: "resident",
       member_id: "resident-1",
       role: "member",
@@ -419,7 +425,7 @@ test("linked owner participant accepts a room-conversation invitation from the C
   );
 });
 
-test("resident room contributions are attributed to their actual author, not the conversation's primary resident", async t => {
+test("mixed room messages are attributed to their actual human and resident authors", async t => {
   const fixture = makeWorkspace({
     showConversation: true,
     messages: [
@@ -428,6 +434,18 @@ test("resident room contributions are attributed to their actual author, not the
         role: "assistant",
         content: "A response from the conversation's primary resident.",
         metadata: null,
+      },
+      {
+        id: "human-participant-message",
+        role: "user",
+        content: "A message from another human participant.",
+        metadata: {
+          sender: {
+            kind: "user",
+            id: "user-2",
+            display_name: "Friend Two",
+          },
+        },
       },
       {
         id: "secondary-resident-contribution",
@@ -451,11 +469,16 @@ test("resident room contributions are attributed to their actual author, not the
   const thread = fixture.root.querySelector("#houseSpaceMainContent");
   const primaryAuthor = findByText(thread, "STRONG", "Resident One");
   const secondaryAuthor = findByText(thread, "STRONG", "Resident Two");
+  const humanAuthor = findByText(thread, "STRONG", "Friend Two");
   assert.ok(primaryAuthor, "ordinary assistant replies retain the primary resident attribution");
   assert.ok(secondaryAuthor, "a resident-authored contribution uses the sender identity recorded by House");
+  assert.ok(humanAuthor, "a human message uses the sender identity recorded by House");
   assert.ok(primaryAuthor.parentNode?.parentNode?.textContent.includes(
     "A response from the conversation's primary resident.",
   ));
+  assert.ok(humanAuthor.parentNode?.parentNode?.textContent.includes(
+    "A message from another human participant.",
+  ), "the human participant's message appears in that participant's message card");
   assert.ok(secondaryAuthor.parentNode?.parentNode?.textContent.includes(
     "A contribution from a different resident.",
   ), "the secondary resident's contribution appears in that resident's message card");
