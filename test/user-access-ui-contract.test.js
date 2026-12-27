@@ -284,7 +284,7 @@ test('owner and user can add participants from the server chat UI', () => {
 test('linked owner participant can open the group conversation invitation inbox', () => {
   assert.ok(client.includes('conversationInvitationsButton.hidden = !currentParticipantAvailable;'),
     'the invitation inbox is available to the linked human owner when that identity is active');
-  assert.ok(client.includes('async function openConversationInvitations() {\\n    if (!currentParticipantAvailable) return;'),
+  assert.ok(client.includes('async function openConversationInvitations() {\n    if (!currentParticipantAvailable) return;'),
     'the handler requires a human participant identity, not a separately authenticated user account');
   assert.ok(server.includes("participantPath === 'conversations/invitations' && method === 'GET'"),
     'the server routes owner invitation discovery through the linked participant principal');
