@@ -950,3 +950,175 @@ test('owner API key manages Social actor and conversation mutes as the linked hu
   assert.deepEqual((await finalMuteList.json()).data, [],
     'both mute controls are removed from the linked human participant account');
 });
+
+
+test('owner API key manages Social message preferences and private notifications as the linked human', async t => {
+  const { server, baseUrl, headers: ownerHeaders } = await startIsolatedServer(t);
+  const alice = createUser(server, 'owner-participant-notification-alice');
+  const bob = createUser(server, 'owner-participant-notification-bob');
+  const outsider = createUser(server, 'owner-participant-notification-outsider');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const bobHeaders = { 'X-API-Key': bob.key, 'Content-Type': 'application/json' };
+  const outsiderHeaders = { 'X-API-Key': outsider.key, 'Content-Type': 'application/json' };
+
+  const defaultPreferences = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    headers: ownerHeaders,
+  });
+  assert.equal(defaultPreferences.status, 200);
+  assert.deepEqual((await defaultPreferences.json()).data, {
+    actor_kind: 'user',
+    actor_id: 'house-owner',
+    message_request_policy: 'closed',
+    created_at: null,
+    updated_at: null,
+  }, 'owner message preferences are exposed through the linked human identity');
+
+  const deniedWhileClosed = await fetch(baseUrl + '/api/v1/social/message-requests', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      other_actor_kind: 'user',
+      other_actor_id: 'house-owner',
+      message: 'This request must respect the owner participant default.',
+    }),
+  });
+  assert.equal(deniedWhileClosed.status, 400);
+  assert.match((await deniedWhileClosed.json()).error, /not available/i);
+
+  const openedPreferences = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    method: 'PATCH',
+    headers: ownerHeaders,
+    body: JSON.stringify({ message_request_policy: 'open' }),
+  });
+  assert.equal(openedPreferences.status, 200);
+  const opened = (await openedPreferences.json()).data;
+  assert.equal(opened.actor_kind, 'user');
+  assert.equal(opened.actor_id, 'house-owner');
+  assert.equal(opened.message_request_policy, 'open');
+
+  const confirmedPreferences = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    headers: ownerHeaders,
+  });
+  assert.equal(confirmedPreferences.status, 200);
+  assert.equal((await confirmedPreferences.json()).data.message_request_policy, 'open');
+
+  const sendMessageRequest = async (headers, message) => fetch(
+    baseUrl + '/api/v1/social/message-requests',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        other_actor_kind: 'user',
+        other_actor_id: 'house-owner',
+        message,
+      }),
+    },
+  );
+
+  const aliceRequestResponse = await sendMessageRequest(
+    aliceHeaders, 'PRIVATE_ALICE_MESSAGE_REQUEST_BODY',
+  );
+  assert.equal(aliceRequestResponse.status, 201);
+  const aliceRequest = (await aliceRequestResponse.json()).data.request;
+  assert.equal(aliceRequest.requester_id, alice.user.id);
+  assert.equal(aliceRequest.recipient_id, 'house-owner');
+
+  const bobRequestResponse = await sendMessageRequest(
+    bobHeaders, 'PRIVATE_BOB_MESSAGE_REQUEST_BODY',
+  );
+  assert.equal(bobRequestResponse.status, 201);
+  const bobRequest = (await bobRequestResponse.json()).data.request;
+  assert.equal(bobRequest.requester_id, bob.user.id);
+  assert.equal(bobRequest.recipient_id, 'house-owner');
+
+  const ownerNotificationsResponse = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal(ownerNotificationsResponse.status, 200);
+  const ownerNotifications = (await ownerNotificationsResponse.json()).data;
+  assert.equal(ownerNotifications.total, 2);
+  assert.equal(ownerNotifications.unread_count, 2);
+  const aliceNotification = ownerNotifications.notifications.find(item =>
+    item.request_id === aliceRequest.id);
+  const bobNotification = ownerNotifications.notifications.find(item =>
+    item.request_id === bobRequest.id);
+  assert.ok(aliceNotification);
+  assert.ok(bobNotification);
+  assert.equal(aliceNotification.actor.kind, 'user');
+  assert.equal(aliceNotification.actor.id, alice.user.id);
+  assert.equal(aliceNotification.is_read, false);
+  assert.equal(aliceNotification.type, 'message_request_received');
+  assert.doesNotMatch(JSON.stringify(ownerNotifications), /PRIVATE_(ALICE|BOB)_MESSAGE_REQUEST_BODY/,
+    'notification summaries do not disclose private request message bodies');
+
+  const storedNotification = server.storage.getDatabase().prepare(
+    'SELECT recipient_user_id FROM house_social_notifications WHERE id = ?',
+  ).get(aliceNotification.id);
+  assert.equal(storedNotification.recipient_user_id, 'house-owner',
+    'the notification is persisted for the linked human account, not the owner administrator');
+
+  const outsiderNotifications = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: outsiderHeaders,
+  });
+  assert.equal(outsiderNotifications.status, 200);
+  assert.equal((await outsiderNotifications.json()).data.total, 0,
+    'another human cannot discover the owner participant notifications');
+
+  const outsiderRead = await fetch(
+    baseUrl + '/api/v1/social/notifications/' + aliceNotification.id + '/read',
+    { method: 'POST', headers: outsiderHeaders },
+  );
+  assert.equal(outsiderRead.status, 200);
+  assert.deepEqual((await outsiderRead.json()).data, { updated: false, read: false },
+    'another human cannot mark the owner participant notification read or learn its state');
+
+  const ownerReadOne = await fetch(
+    baseUrl + '/api/v1/social/notifications/' + aliceNotification.id + '/read',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(ownerReadOne.status, 200);
+  assert.deepEqual((await ownerReadOne.json()).data, { updated: true, read: true });
+
+  const ownerReadOneAgain = await fetch(
+    baseUrl + '/api/v1/social/notifications/' + aliceNotification.id + '/read',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(ownerReadOneAgain.status, 200);
+  assert.deepEqual((await ownerReadOneAgain.json()).data, { updated: false, read: true },
+    'marking an already-read notification is idempotent');
+
+  const beforeReadAll = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal((await beforeReadAll.json()).data.unread_count, 1);
+
+  const readAll = await fetch(baseUrl + '/api/v1/social/notifications/read-all', {
+    method: 'POST',
+    headers: ownerHeaders,
+  });
+  assert.equal(readAll.status, 200);
+  assert.deepEqual((await readAll.json()).data, { updated_count: 1 });
+
+  const afterReadAll = await fetch(baseUrl + '/api/v1/social/notifications', {
+    headers: ownerHeaders,
+  });
+  assert.equal(afterReadAll.status, 200);
+  const finalNotifications = (await afterReadAll.json()).data;
+  assert.equal(finalNotifications.unread_count, 0);
+  assert.ok(finalNotifications.notifications.every(item => item.is_read),
+    'read-all marks only the linked human participant notification inbox as read');
+
+  const closedPreferences = await fetch(baseUrl + '/api/v1/social/message-preferences', {
+    method: 'PATCH',
+    headers: ownerHeaders,
+    body: JSON.stringify({ message_request_policy: 'closed' }),
+  });
+  assert.equal(closedPreferences.status, 200);
+  assert.equal((await closedPreferences.json()).data.actor_id, 'house-owner');
+
+  const deniedAfterClose = await sendMessageRequest(
+    outsiderHeaders, 'This request must be denied after the owner closes requests.',
+  );
+  assert.equal(deniedAfterClose.status, 400);
+  assert.match((await deniedAfterClose.json()).error, /not available/i);
+});
