@@ -1197,6 +1197,26 @@ export class HouseInferenceBroker {
       const deferredLeases = this.residencyManager.getLeases?.().filter(lease => lease.model === modelKey) || [];
       if (invocationStatus === 'uncertain') {
         // Deliberately leave provider/model state untouched.
+      } else if (invocationStatus === 'failed' && errorCode === 'inference_gpu_out_of_memory') {
+        // A CUDA OOM means this runner is not a useful warm resident. Drop its
+        // provider allocation even when an awake resident or temporary lease
+        // would normally pin it. The House model assignment stays intact; a
+        // later deliberate inference can load it afresh.
+        try {
+          const discarded = await this.#retainModel(adapter, normalized.model.model_id, 0);
+          houseDebug.log('residency', 'gpu_oom_model_discarded', {
+            resident_id: normalized.resident_id,
+            model: modelKey,
+            retained: discarded?.retained === true,
+            reason: discarded?.reason || null,
+          });
+        } catch (discardError) {
+          houseDebug.error('residency', 'gpu_oom_model_discard_failed', discardError, {
+            resident_id: normalized.resident_id,
+            model: modelKey,
+          });
+        }
+        this.pendingResidencyReleases.delete(modelKey);
       } else if (awakeHolds.length) {
         // Re-evaluate the resource policy after generation ends. Under pressure
         // a resident keeps its assigned model preference, but not an indefinite
