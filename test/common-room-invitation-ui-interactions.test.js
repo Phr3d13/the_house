@@ -204,7 +204,7 @@ async function drainUiTasks() {
   }
 }
 
-function makeWorkspace({ decision = "accept", showConversation = false, messages = [], route = "room" } = {}) {
+function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -334,7 +334,7 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
 test("linked owner participant accepts a room-conversation invitation from an Invite Only space", async t => {
   const fixture = makeWorkspace();
   t.after(fixture.restore);
-  fixture.workspace.setRoute(route, true, route === "room" ? "room-1" : null);
+  fixture.workspace.setRoute("room", true, "room-1");
   await drainUiTasks();
 
   const invitationButton = findByText(
@@ -377,7 +377,7 @@ test("linked owner participant accepts a room-conversation invitation from an In
 });
 
 test("linked owner participant accepts a room-conversation invitation from the Common Room UI", async t => {
-  const fixture = makeWorkspace({ route: "common-room" });
+  const fixture = makeWorkspace();
   t.after(fixture.restore);
   fixture.workspace.setRoute("common-room", true);
   await drainUiTasks();
