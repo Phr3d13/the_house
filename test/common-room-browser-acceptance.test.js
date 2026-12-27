@@ -1080,3 +1080,242 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
   assert.equal(finalState.roomTitleVisible, true);
   assert.equal(finalState.horizontalOverflow, false);
 });
+
+
+test("real Chromium accepts an Invite Only room invitation without joining its existing conversations", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const roomOwner = createUser(server, "room-membership-owner");
+  const invitee = createUser(server, "room-membership-invitee");
+  const ownerHeaders = {
+    "X-API-Key": roomOwner.key,
+    "Content-Type": "application/json",
+  };
+  const inviteeHeaders = {
+    "X-API-Key": invitee.key,
+    "Content-Type": "application/json",
+  };
+  const room = await createUserRoom(
+    baseUrl,
+    ownerHeaders,
+    "Room membership consent test",
+  );
+  const resident = server.storage.createResident({
+    id: "browser-room-membership-existing-thread-resident",
+    name: "Existing Thread Resident",
+    system_prompt: "Private resident prompt; not visible to room invitees.",
+    state: {},
+  });
+  server.storage.addRoomMemberForActor(room.id, "resident", resident.id, "member");
+  const existingConversation = server.storage.createConversation({
+    resident_id: resident.id,
+    room_id: room.id,
+    summary: "An existing private conversation in the room.",
+    title: "Existing room conversation — separate consent",
+    created_by_user_id: roomOwner.user.id,
+  });
+  const hiddenMessage = "ROOM_MEMBER_BUT_NOT_THREAD_PARTICIPANT_SENTINEL";
+  server.storage.createConversationMessage({
+    conversation_id: existingConversation.id,
+    role: "assistant",
+    content: hiddenMessage,
+  });
+
+  const invitationResponse = await inviteRoomMember(
+    baseUrl,
+    ownerHeaders,
+    room.id,
+    invitee.user.id,
+  );
+  assert.equal(invitationResponse.status, 201);
+  const roomInvitation = (await invitationResponse.json()).data;
+  const beforeMembershipRooms = await (await fetch(
+    baseUrl + "/api/v1/rooms",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(beforeMembershipRooms.success, true);
+  assert.equal(
+    beforeMembershipRooms.data.some(item => item.id === room.id),
+    false,
+    "a pending room invitation does not grant room discovery",
+  );
+  assert.equal(
+    (await fetch(
+      baseUrl + "/api/v1/conversations/" + encodeURIComponent(existingConversation.id) + "/state?limit=100",
+      { headers: inviteeHeaders },
+    )).status,
+    404,
+    "a pending room invitation cannot reveal a conversation transcript",
+  );
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Network.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=invitations`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the room invitation browser login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the room invitation login dialog",
+  );
+
+  const submitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(invitee.key)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(submitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden && shell.dataset.route === 'invitations'; })()",
+    "the authenticated Room Invitations page",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('.house-room-invitation-card')).some(card => card.innerText.includes('Room membership consent test'))",
+    "the pending invitation to the Invite Only room",
+  );
+
+  await browser.cdp.evaluate(sessionId, `(() => {
+    window.__houseRoomInviteRequests = [];
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const url = typeof input === "string" ? input : input?.url;
+      const entry = {
+        url: String(url || ""),
+        method: String(init.method || input?.method || "GET").toUpperCase(),
+      };
+      window.__houseRoomInviteRequests.push(entry);
+      try {
+        const response = await originalFetch(input, init);
+        entry.status = response.status;
+        return response;
+      } catch (error) {
+        entry.error = String(error);
+        throw error;
+      }
+    };
+  })()`);
+
+  const accepted = await browser.cdp.evaluate(sessionId, `(() => {
+    const card = Array.from(document.querySelectorAll('.house-room-invitation-card'))
+      .find(item => item.innerText.includes("Room membership consent test"));
+    const button = Array.from(card?.querySelectorAll("button") || [])
+      .find(item => item.textContent.trim() === "Accept");
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(accepted, true, "the room invitation card presents an explicit Accept action");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseRoomInviteRequests.some(request =>
+      request.method === "POST" &&
+      request.url.includes("/room-invitations/${encodeURIComponent(roomInvitation.id)}/accept")
+    )`,
+    "the room invitation acceptance request",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.location.search.includes("house_space=room") &&
+      window.location.search.includes("house_room=${encodeURIComponent(room.id)}")`,
+    "navigation into the newly accepted Invite Only room",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `Array.from(document.querySelectorAll('#houseSpaceInviteRooms button'))
+      .some(button => button.dataset.roomId === ${JSON.stringify(room.id)})`,
+    "the accepted room appearing in the Space Rail",
+  );
+  const roomRouteState = await browser.cdp.evaluate(sessionId, `(() => ({
+    route: document.querySelector("#houseSpaceShell")?.dataset.route || null,
+    inviteOnlyRailEntry: Array.from(document.querySelectorAll('#houseSpaceInviteRooms button'))
+      .some(button => button.dataset.roomId === ${JSON.stringify(room.id)}),
+    conversationButtons: Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .map(button => button.textContent.trim()),
+    bodyText: document.body.innerText,
+  }))()`);
+  assert.equal(roomRouteState.route, "room");
+  assert.equal(roomRouteState.inviteOnlyRailEntry, true);
+  assert.ok(
+    roomRouteState.conversationButtons.some(label => label.includes("Conversation invitations")),
+    "the accepted human can now use the room's conversation invitation inbox",
+  );
+  assert.equal(
+    roomRouteState.bodyText.includes(existingConversation.title),
+    false,
+    "room acceptance does not put an existing conversation into the human's list",
+  );
+  assert.equal(
+    roomRouteState.bodyText.includes(hiddenMessage),
+    false,
+    "room acceptance never displays existing conversation history",
+  );
+  assert.equal(
+    await browser.cdp.evaluate(sessionId, `window.__houseRoomInviteRequests.some(request =>
+      request.url.includes("/conversations/${encodeURIComponent(existingConversation.id)}/state")
+    )`),
+    false,
+    "the room UI never requests a transcript the human has not joined",
+  );
+
+  const acceptedRoomList = await (await fetch(
+    baseUrl + "/api/v1/rooms",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(acceptedRoomList.success, true);
+  assert.ok(acceptedRoomList.data.some(item => item.id === room.id));
+  const accessibleConversations = await (await fetch(
+    baseUrl + "/api/v1/rooms/" + room.id + "/conversations",
+    { headers: inviteeHeaders },
+  )).json();
+  assert.equal(accessibleConversations.success, true);
+  assert.equal(
+    accessibleConversations.data.some(item => item.id === existingConversation.id),
+    false,
+    "room membership alone does not add the human to existing conversation participants",
+  );
+  assert.equal(
+    server.storage.getRoomMemberForActor(room.id, "user", invitee.user.id)?.member_id,
+    invitee.user.id,
+  );
+  const threadParticipant = server.storage.db.prepare(`
+    SELECT status
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(existingConversation.id, invitee.user.id);
+  assert.equal(threadParticipant, undefined,
+    "no conversation participant row is created as a side effect of accepting room membership");
+});
