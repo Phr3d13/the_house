@@ -1637,3 +1637,169 @@ test("real Chromium lets a human invite a room resident into one conversation wi
   assert.equal(finalState.newMessageVisible, true);
   assert.equal(finalState.horizontalOverflow, false);
 });
+
+
+test("real Chromium hands off to Legacy Chat & Work without breaking resident chat or history", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: "legacy-browser-workspace-resident",
+    name: "Legacy Workspace Resident",
+    system_prompt: "Private test prompt; never rendered in the chat history.",
+    state: {},
+  });
+  const conversation = server.storage.createConversation({
+    id: "legacy-browser-workspace-conversation",
+    resident_id: resident.id,
+    title: "Legacy workspace conversation",
+    summary: "Preserve the original Chat & Work transcript across Space Rail navigation.",
+  });
+  const userMessage = "LEGACY_CHAT_WORK_USER_HISTORY_SENTINEL";
+  const assistantMessage = "LEGACY_CHAT_WORK_ASSISTANT_HISTORY_SENTINEL";
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "user",
+    content: userMessage,
+  });
+  server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: assistantMessage,
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=common-room`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in WebUI login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the unauthenticated owner login dialog",
+  );
+
+  const submitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(TEST_OWNER_API_KEY)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(submitted, true, "the real login form accepts the owner API key");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden && shell.dataset.route === 'common-room'; })()",
+    "the authenticated Common Room shell",
+  );
+
+  const openedLegacy = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = document.querySelector('#houseSpaceShell [data-space-route="legacy"]');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(openedLegacy, true, "the explicit Legacy Chat & Work entry is available");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const shell = document.querySelector('#houseSpaceShell'); const app = document.querySelector('.app'); return shell?.hidden === true && app && !app.inert && !app.hasAttribute('aria-hidden') && app.getBoundingClientRect().width > 0; })()",
+    "the original legacy application becoming the active full-page surface",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('#residentList .resident-item')).some(item => item.textContent.includes('Legacy Workspace Resident'))",
+    "the legacy resident list loading",
+  );
+
+  const selectedResident = await browser.cdp.evaluate(sessionId, `(() => {
+    const item = Array.from(document.querySelectorAll('#residentList .resident-item'))
+      .find(candidate => candidate.textContent.includes('Legacy Workspace Resident'));
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`);
+  assert.equal(selectedResident, true, "the original resident list remains interactive");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector('#workspaceResidentName')?.textContent.includes('Legacy Workspace Resident') &&
+      document.querySelector('#chatContainer')?.innerText.includes(${JSON.stringify(assistantMessage)})`,
+    "the selected resident's original conversation history",
+  );
+  const legacyWorkspace = await browser.cdp.evaluate(sessionId, `(() => {
+    const app = document.querySelector('.app');
+    const input = document.querySelector('#messageInput');
+    const send = document.querySelector('#sendBtn');
+    const chat = document.querySelector('#chatContainer');
+    return {
+      appVisible: Boolean(app && app.getBoundingClientRect().width > 0 && app.getBoundingClientRect().height > 0),
+      appInert: Boolean(app?.inert),
+      shellHidden: document.querySelector('#houseSpaceShell')?.hidden === true,
+      residentName: document.querySelector('#workspaceResidentName')?.textContent || "",
+      userHistoryVisible: chat?.innerText.includes(${JSON.stringify(userMessage)}) || false,
+      assistantHistoryVisible: chat?.innerText.includes(${JSON.stringify(assistantMessage)}) || false,
+      composerVisible: Boolean(input && input.getClientRects().length && getComputedStyle(input).visibility !== "hidden"),
+      sendButtonVisible: Boolean(send && send.getClientRects().length && getComputedStyle(send).visibility !== "hidden"),
+    };
+  })()`);
+  assert.equal(legacyWorkspace.appVisible, true);
+  assert.equal(legacyWorkspace.appInert, false);
+  assert.equal(legacyWorkspace.shellHidden, true);
+  assert.ok(legacyWorkspace.residentName.includes("Legacy Workspace Resident"));
+  assert.equal(legacyWorkspace.userHistoryVisible, true);
+  assert.equal(legacyWorkspace.assistantHistoryVisible, true);
+  assert.equal(legacyWorkspace.composerVisible, true);
+  assert.equal(legacyWorkspace.sendButtonVisible, true);
+
+  await browser.cdp.evaluate(sessionId, "window.history.back()");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const shell = document.querySelector('#houseSpaceShell'); const app = document.querySelector('.app'); return !shell?.hidden && shell?.dataset.route === 'common-room' && app?.inert === true; })()",
+    "browser Back restoring the Space Rail and inerting the covered legacy app",
+  );
+
+  await browser.cdp.evaluate(sessionId, "window.history.forward()");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `(() => {
+      const shell = document.querySelector('#houseSpaceShell');
+      const app = document.querySelector('.app');
+      const chat = document.querySelector('#chatContainer');
+      return shell?.hidden === true && !app?.inert &&
+        chat?.innerText.includes(${JSON.stringify(assistantMessage)});
+    })()`,
+    "browser Forward restoring the working Legacy Chat & Work transcript",
+  );
+});
