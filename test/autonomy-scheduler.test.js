@@ -4878,6 +4878,99 @@ test('canonical Steward verifications queue low-priority immutable retrospective
   await scheduler.stop();
 });
 
+test('resident room-membership invitations reconcile into a rest-preserving capability-gated work item', async () => {
+  const resident = { id: 'resident-room-membership-invite', status: 'active' };
+  const invitation = {
+    id: 'room-membership-invitation-1',
+    room_id: 'user-private-room-1',
+    inviter_kind: 'user',
+    inviter_id: 'human-room-owner',
+    invitee_kind: 'resident',
+    invitee_id: resident.id,
+    created_at: '2026-12-26T12:00:00.000Z',
+  };
+  let capabilityEnabled = false;
+  let pending = true;
+  const settings = {
+    enabled: false,
+    lifecycle: {
+      mode: 'asleep',
+      phase: 'asleep',
+      reason: 'resident_rest',
+      rest_kind: 'resident_choice',
+      items: [],
+    },
+  };
+  const storage = {
+    listResidents: () => [resident],
+    getResident: id => id === resident.id ? resident : null,
+    listRoomInvitationsForActor: (kind, id) =>
+      kind === 'resident' && id === resident.id && pending ? [invitation] : [],
+    isResidentCapabilityEnabled: (_id, capability) =>
+      capability === 'house_room_conversations' && capabilityEnabled,
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => Object.assign(settings, structuredClone(value)),
+  };
+  const listeners = new Set();
+  const eventBus = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async publish(event) {
+      await Promise.all([...listeners].map(listener => listener(event)));
+    },
+  };
+  let cycles = 0;
+  const stack = new ResidentWorkStack({ storage });
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: { async runAgencyCycle() { cycles += 1; throw new Error('A membership invitation must not force a resident turn'); } },
+    workStack: stack,
+    eventBus,
+    setIntervalFn: () => null,
+    clearIntervalFn: () => {},
+  });
+  scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
+
+  let items = stack.list(resident.id).items.filter(item => item.type === 'room_membership_invitation');
+  assert.equal(items.length, 1,
+    'startup reconciliation recovers the durable pending invitation if its live event was missed');
+  assert.equal(items[0].status, 'pending');
+  assert.deepEqual(items[0].payload, {
+    invitation_id: invitation.id,
+    room_id: invitation.room_id,
+    inviter_id: invitation.inviter_id,
+    event_id: 'room-membership-invitation:' + invitation.id,
+  });
+  assert.equal(stack.list(resident.id).mode, 'asleep',
+    'membership invitations preserve resident-chosen rest');
+  assert.equal(getWorkItemPolicy('room_membership_invitation')?.priority, 65);
+
+  await eventBus.publish({
+    schema_version: 1,
+    scope: 'runtime',
+    event_id: 'room-membership-invitation:' + invitation.id,
+    turn_id: null,
+    resident_id: resident.id,
+    type: 'room.membership_invitation.created',
+    occurred_at: invitation.created_at,
+    source: { kind: 'house', adapter_id: 'room-membership-invitations' },
+    data: {
+      invitation_id: invitation.id,
+      room_id: invitation.room_id,
+      actor: { kind: 'user', id: invitation.inviter_id },
+      target: { kind: 'resident', id: resident.id },
+    },
+  });
+  items = stack.list(resident.id).items.filter(item => item.type === 'room_membership_invitation');
+  assert.equal(items.length, 1, 'live delivery and startup reconciliation share one stable work-item identity');
+  assert.equal(cycles, 0, 'the invitation never wakes a resting resident on its own');
+  await scheduler.stop();
+});
+
+
 test('House issue transitions queue one coalesced, role-bound Steward review item', async () => {
   const resident = { id: 'steward-resident', status: 'active' };
   const role = {
