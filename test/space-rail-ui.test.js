@@ -479,7 +479,7 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
     "additional residents use the existing consent-based invitation API");
   assert.ok(commonRoomSource.includes('profile?.user?.id || null'),
     "ordinary human participants resolve their own identity so the composer excludes self-invitations");
-  assert.match(serverSource, /ownerParticipantRoomConversation &&[\\s\\S]{0,140}conversations\\\\\/\\[\^/\]\\+\\\\\/invitations\$[\\s\\S]{0,80}method === 'POST'/,
+  assert.match(serverSource, /ownerParticipantRoomConversation &&[\s\S]{0,180}invitations\$\.test\(participantPath\) && method === 'POST'/,
     "linked owner conversations route resident invitations through the human participant identity");
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
   assert.ok(commonRoomSource.includes('Invite a person or resident'),
