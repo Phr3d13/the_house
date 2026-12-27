@@ -214,12 +214,13 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   });
   window.addEventListener("popstate", () => {
     const peopleWasOpen = peopleOpen;
+    const contextWasOpen = root.classList.contains("is-context-open");
     route = readSpaceRailRoute();
     roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
     closePeople();
     closeContext();
     render();
-    if (peopleWasOpen) {
+    if (peopleWasOpen || contextWasOpen) {
       const focusTarget = route === "legacy" ? document.getElementById("mainContent") : $("houseSpaceMain");
       focusTarget?.focus();
     }

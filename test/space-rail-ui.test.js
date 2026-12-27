@@ -490,6 +490,13 @@ test("People drawer labels its region and manages keyboard focus on open and dis
     "Escape dismisses the drawer while it is open");
   assert.ok(railSource.includes("closePeople({ restoreFocus: true })"),
     "explicit dismissal restores focus to the People control");
-  assert.ok(railSource.includes("if (peopleWasOpen)"),
-    "browser back/forward does not leave focus inside a hidden drawer");
+  assert.ok(railSource.includes("if (peopleWasOpen || contextWasOpen) {"),
+    "browser back/forward restores focus after closing either responsive drawer");
+});
+
+test("browser history dismissal moves focus out of the hidden context drawer", () => {
+  assert.ok(railSource.includes('const contextWasOpen = root.classList.contains("is-context-open");'),
+    "popstate records whether the contextual drawer was open");
+  assert.ok(railSource.includes("if (peopleWasOpen || contextWasOpen) {"),
+    "back/forward restores focus after closing either responsive drawer");
 });
