@@ -185,22 +185,55 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
 
   const rootPath = `residents/${residentOne.id}/reading-room`;
   assert.equal((await request(baseUrl, rootPath)).status, 401);
-  const ownerCannotImpersonate = await request(baseUrl, rootPath, { key: TEST_OWNER_API_KEY });
-  assert.equal(ownerCannotImpersonate.status, 403);
-  assert.equal(ownerCannotImpersonate.body.code, 'LIBRARY_READER_USER_REQUIRED');
+  const ownerCanBrowseAsParticipant = await request(baseUrl, rootPath, { key: TEST_OWNER_API_KEY });
+  assert.equal(ownerCanBrowseAsParticipant.status, 200);
+  assert.equal(ownerCanBrowseAsParticipant.body.success, true);
+  assert.equal(ownerCanBrowseAsParticipant.body.data.summary.present, 2);
+  assert.ok(ownerCanBrowseAsParticipant.body.data.items.some(item => item.id === txtItem.id));
+  assert.ok(!JSON.stringify(ownerCanBrowseAsParticipant.body).includes(root));
 
-  // The Reading Room is human-user-only, not merely unavailable to the owner
-  // API key. Internal owner-participant and resident principals are also
-  // rejected before any catalog operation can run.
-  for (const [label, principal] of [
-    ['owner', createOwnerPrincipal()],
-    ['linked owner participant', createOwnerParticipantPrincipal()],
-    ['resident', createResidentPrincipal(residentOne.id)],
-  ]) {
-    const denied = await server.api.getLibraryReadingRoom(residentOne.id, principal);
-    assert.equal(denied.success, false, label);
-    assert.equal(denied.code, 'LIBRARY_READER_USER_REQUIRED', label);
-  }
+  const ownerParticipantLibraries = await request(
+    baseUrl, 'participant/reading-room/residents', { key: TEST_OWNER_API_KEY },
+  );
+  assert.equal(ownerParticipantLibraries.status, 200);
+  assert.deepEqual(
+    ownerParticipantLibraries.body.data.map(item => item.id).sort(),
+    [residentOne.id, residentTwo.id].sort(),
+  );
+  assert.ok(!JSON.stringify(ownerParticipantLibraries.body).includes('PRIVATE_'));
+
+  // The Admin principal and residents remain excluded; only the linked human
+  // participant gets the Reader-only catalog/text surface.
+  const ownerDenied = await server.api.getLibraryReadingRoom(residentOne.id, createOwnerPrincipal());
+  assert.equal(ownerDenied.success, false);
+  assert.equal(ownerDenied.code, 'LIBRARY_READER_USER_REQUIRED');
+  const ownerParticipant = createOwnerParticipantPrincipal();
+  const ownerParticipantCatalog = await server.api.getLibraryReadingRoom(residentOne.id, ownerParticipant);
+  assert.equal(ownerParticipantCatalog.success, true);
+  const residentDenied = await server.api.getLibraryReadingRoom(
+    residentOne.id, createResidentPrincipal(residentOne.id),
+  );
+  assert.equal(residentDenied.success, false);
+  assert.equal(residentDenied.code, 'LIBRARY_READER_USER_REQUIRED');
+
+  const ownerParticipantProgress = await server.api.getLibraryReadingRoomProgress(residentOne.id, ownerParticipant);
+  assert.equal(ownerParticipantProgress.success, false);
+  assert.equal(ownerParticipantProgress.code, 'LIBRARY_READER_STATE_PRIVATE');
+  const ownerParticipantBookmarks = await server.api.getLibraryReadingRoomBookmarks(residentOne.id, ownerParticipant);
+  assert.equal(ownerParticipantBookmarks.success, false);
+  assert.equal(ownerParticipantBookmarks.code, 'LIBRARY_READER_STATE_PRIVATE');
+  const ownerParticipantProgressWrite = await server.api.saveLibraryReadingRoomProgress(
+    residentOne.id, { item_id: txtItem.id, position: 99 }, ownerParticipant,
+  );
+  assert.equal(ownerParticipantProgressWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  const ownerParticipantBookmarkWrite = await server.api.saveLibraryReadingRoomBookmark(
+    residentOne.id, txtItem.id, { position: 99 }, ownerParticipant,
+  );
+  assert.equal(ownerParticipantBookmarkWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  const ownerParticipantBookmarkDelete = await server.api.deleteLibraryReadingRoomBookmark(
+    residentOne.id, 'not-a-bookmark', ownerParticipant,
+  );
+  assert.equal(ownerParticipantBookmarkDelete.code, 'LIBRARY_READER_STATE_PRIVATE');
 
   const missingResidentGrant = await request(
     baseUrl, `residents/${residentTwo.id}/reading-room`, { key: capabilityOnlyUser.key },
@@ -282,17 +315,22 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(bookmarkWrite.status, 200);
   const bookmarkId = bookmarkWrite.body.data.id;
 
-  // Every HTTP route, including progress/bookmark writes and binary cover
-  // reads, must apply the same owner boundary as the catalog root.
-  const ownerOnlyRoutes = [
+  // The linked owner participant may read the current catalog and book text,
+  // but all resident reading state remains denied to the owner Admin route.
+  for (const route of [
     { path: rootPath + '/search?q=Quiet' },
+    { path: rootPath + '/items/' + txtItem.id + '/content?offset=0&limit=5' },
+    { path: rootPath + '/items/' + epubItem.id + '/chapters' },
+    { path: rootPath + '/items/' + epubItem.id + '/cover' },
+  ]) {
+    const allowed = await request(baseUrl, route.path, { key: TEST_OWNER_API_KEY });
+    assert.equal(allowed.status, 200, route.path);
+  }
+  const ownerOnlyRoutes = [
     { path: rootPath + '/progress' },
     { path: rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id) },
     { path: rootPath + '/progress', method: 'PUT', body: { item_id: txtItem.id, position: 99 } },
     { path: rootPath + '/bookmarks' },
-    { path: rootPath + '/items/' + txtItem.id + '/content?offset=0&limit=5' },
-    { path: rootPath + '/items/' + epubItem.id + '/chapters' },
-    { path: rootPath + '/items/' + epubItem.id + '/cover' },
     { path: rootPath + '/items/' + txtItem.id + '/bookmarks', method: 'POST', body: { position: 21 } },
     { path: rootPath + '/bookmarks/' + bookmarkId, method: 'DELETE' },
   ];
