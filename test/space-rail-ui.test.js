@@ -317,7 +317,7 @@ test("Connected Common Room and Direct Messages destinations do not advertise pl
   assert.ok(client.includes("new HouseSocialWorkspace"));
 });
 
-test("Library Space mounts a resident-scoped Reading Room without owner impersonation", () => {
+test("Library Space supports the linked human participant without exposing resident reading state", () => {
   assert.ok(client.includes('import { mountHouseLibraryWorkspace } from "./library-reader.js"'));
   assert.ok(client.includes("houseLibraryWorkspace = mountHouseLibraryWorkspace({"));
   assert.ok(client.includes("houseLibraryWorkspace?.setRoute(route, visible, currentAccessRole)"));
