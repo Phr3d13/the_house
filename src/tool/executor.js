@@ -25,7 +25,7 @@ import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/resea
 import { rankHouseRecords } from '../memory/retrieval.js';
 import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearning } from './resident-learning.js';
 import {
-  validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
+  RESIDENT_MEMORY_NOT_FOUND_MESSAGE, validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
   getResidentMemoryHistory, createResidentMemoryLink, listResidentMemoryLinks,
   manageResidentMemoryTags, listResidentMemoryTags, listMemoryDreamingRuns, retractResidentMemoryLink,
 } from '../memory/lifecycle.js';
@@ -3919,7 +3919,7 @@ export class ToolExecutor {
         validateBeforeExecution(() => {
           if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
           if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
-            throw new Error('Memory not found');
+            throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
           }
           optionalText(args, 'reason', 2000);
           if (!args.reason?.trim()) throw new Error('A reason is required when revising a memory');
@@ -3936,7 +3936,7 @@ export class ToolExecutor {
         validateBeforeExecution(() => {
           if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
           if (!this.storage.getMemoryForResident(args.memory_id, residentId)) {
-            throw new Error('Memory not found');
+            throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
           }
           optionalText(args, 'reason', 2000);
           if (!args.reason?.trim()) throw new Error('A reason is required for this memory lifecycle change');
@@ -3949,7 +3949,7 @@ export class ToolExecutor {
       } else if (capability === 'house_read_memory_history') {
         if (typeof args.memory_id !== 'string' || !args.memory_id.trim()) throw new Error('memory_id is required');
         data = getResidentMemoryHistory(this.storage, residentId, args.memory_id);
-        if (data === null) throw new Error('Memory not found');
+        if (data === null) throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
       } else if (capability === 'house_link_memories') {
         const hasNativeReceiptContext = provenance.house_native_runtime === true;
         if (hasNativeReceiptContext &&
@@ -5521,14 +5521,14 @@ export class ToolExecutor {
           },
           required: ['meme'],
         }],
-      ['house_list_memories', 'Browse your saved memories without a search phrase. Use pagination and status to inspect active, disputed, archived, deleted, or superseded records. Results include memory IDs, revision numbers, tags, and provenance metadata. This searches saved memories only, not conversation history.', {
+      ['house_list_memories', 'Browse your saved memories without a search phrase. Use pagination and status to inspect active, disputed, archived, deleted, or superseded records. Results include each exact full memory id, revision numbers, tags, and provenance metadata; use the returned id unchanged with house_update_memory or house_read_memory_history. Set status to all to include archived, deleted, and superseded records. This searches saved memories only, not conversation history.', {
         type: 'object', properties: {
           limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Number of memories to return; defaults to 20.' },
           offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Number of newest memories to skip; use next_offset from the previous result.' },
           status: { type: 'string', enum: ['active', 'disputed', 'archived', 'deleted', 'superseded', 'all'], description: 'Optional lifecycle filter. Omit to browse active and disputed memories.' },
         },
       }],
-      ['house_search_memories', 'Search your active saved House memories using multiple keywords, including structured tags. Exact phrase matches rank higher, but query words need not be adjacent. Results include provenance, revision state, and a bounded one-hop expansion through your typed memory relationships. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not embedding/vector semantic search, and bounded to the 1000 most recent active memories.', {
+      ['house_search_memories', 'Search your active saved House memories using multiple keywords, including structured tags. Exact phrase matches rank higher, but query words need not be adjacent. Results include each exact full memory id; pass the returned id unchanged to house_update_memory or house_read_memory_history. Results also include provenance, revision state, and a bounded one-hop expansion through your typed memory relationships. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not embedding/vector semantic search, and bounded to the 1000 most recent active memories.', {
         type: 'object', properties: {
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'A topic or several meaningful keywords.' },
           limit: { type: 'integer', minimum: 1, maximum: 20 },
@@ -5555,9 +5555,9 @@ export class ToolExecutor {
       ['house_dream', 'Begin a bounded reflection session over your own unprocessed House experiences. This is resident-initiated and does not require scheduled autonomy. House keeps a durable per-resident event cursor and run journal; only a fully completed reflection advances the cursor. Partial, failed, and cancelled runs remain inspectable and are retried without losing their source slice. You may conclude that no durable memory is warranted.', {
         type: 'object', properties: {},
       }],
-      ['house_update_memory', 'Revise one of your existing memories without erasing its prior version. Supply a clear reason. Earlier content, metadata, status, and evidence remain inspectable in memory history.', {
+      ['house_update_memory', 'Revise one of your existing memories without erasing its prior version. Use the exact full id returned as data.id by house_save_memory, or the id field from house_search_memories or house_list_memories. If the id is no longer in the current context, retrieve the record first; never shorten, guess, or reuse another resident’s id. Supply a clear reason. A successful update keeps the same id and creates a new revision; earlier content, metadata, status, and evidence remain inspectable with house_read_memory_history.', {
         type: 'object', properties: {
-          memory_id: { type: 'string', minLength: 1 },
+          memory_id: { type: 'string', minLength: 1, description: 'Exact full memory id from house_save_memory data.id, house_search_memories match.id, or house_list_memories memories[].id. Do not abbreviate or reconstruct it.' },
           content: { type: 'string', minLength: 1, maxLength: 12000 },
           type: { type: 'string', enum: ['fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry'] },
           reason: { type: 'string', minLength: 1, maxLength: 2000 },
@@ -5617,7 +5617,7 @@ export class ToolExecutor {
           tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, minItems: 1, maxItems: 20 },
         }, required: ['memory_id', 'action'],
       }],
-      ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness (such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons). Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript. Include why it will matter later. Never claim success unless this tool succeeds.', {
+      ['house_save_memory', 'Save a durable memory in your own House Memory Palace. Always honor an explicit owner request to remember something. Otherwise save only durable, reliable, novel information with clear future usefulness (such as stable preferences, ongoing project decisions, consequential experiences, or reusable lessons). Do not save routine conversation, temporary details, speculation, duplicates, or sensitive personal information without explicit permission. Store a concise takeaway, not a transcript. Include why it will matter later. A successful result returns the full saved record and its exact id in data.id; retain that id unchanged for any later house_update_memory call. Never claim success unless this tool succeeds.', {
         type: 'object', properties: {
           content: { type: 'string', minLength: 1, maxLength: 12000, description: 'The concise memory to retain.' },
           type: { type: 'string', enum: ['fact', 'preference', 'working_note'], description: 'Memory category; defaults to working_note.' },
