@@ -315,7 +315,7 @@ test('linked owner participant can manage and invite into its own invite-only ro
   const refreshedManagement = await (await fetch(
     baseUrl + '/api/v1/rooms/' + room.id + '/management', { headers: ownerHeaders },
   )).json();
-  assert.equal(refreshedManagement.status, 200);
+  assert.equal(refreshedManagement.success, true);
   assert.deepEqual(
     refreshedManagement.data.pending_invitations.map(invitation => invitation.invitee_kind).sort(),
     ['resident', 'user'],
