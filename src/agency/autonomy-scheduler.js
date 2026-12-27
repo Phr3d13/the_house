@@ -1224,6 +1224,10 @@ export class AutonomyScheduler {
     if (!details) return false;
     const resident = this.storage.getResident?.(details.residentId);
     if (!resident || (resident.status && resident.status !== 'active')) return false;
+    const room = this.storage.getRoom?.(details.roomId);
+    if (!room || room.owner_kind !== 'user' ||
+        !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
+        this.storage.isRoleOfficeRoom?.(details.roomId)) return false;
 
     const invitation = invitationRecord ||
       this.storage.listRoomInvitationsForActor?.('resident', details.residentId)
