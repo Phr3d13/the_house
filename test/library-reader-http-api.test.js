@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createOwnerPrincipal, createOwnerParticipantPrincipal, createResidentPrincipal } from '../src/security/authorization.js';
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -188,6 +189,19 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(ownerCannotImpersonate.status, 403);
   assert.equal(ownerCannotImpersonate.body.code, 'LIBRARY_READER_USER_REQUIRED');
 
+  // The Reading Room is human-user-only, not merely unavailable to the owner
+  // API key. Internal owner-participant and resident principals are also
+  // rejected before any catalog operation can run.
+  for (const [label, principal] of [
+    ['owner', createOwnerPrincipal()],
+    ['linked owner participant', createOwnerParticipantPrincipal()],
+    ['resident', createResidentPrincipal(residentOne.id)],
+  ]) {
+    const denied = await server.api.getLibraryReadingRoom(residentOne.id, principal);
+    assert.equal(denied.success, false, label);
+    assert.equal(denied.code, 'LIBRARY_READER_USER_REQUIRED', label);
+  }
+
   const missingResidentGrant = await request(
     baseUrl, `residents/${residentTwo.id}/reading-room`, { key: capabilityOnlyUser.key },
   );
@@ -267,6 +281,30 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   );
   assert.equal(bookmarkWrite.status, 200);
   const bookmarkId = bookmarkWrite.body.data.id;
+
+  // Every HTTP route, including progress/bookmark writes and binary cover
+  // reads, must apply the same owner boundary as the catalog root.
+  const ownerOnlyRoutes = [
+    { path: rootPath + '/search?q=Quiet' },
+    { path: rootPath + '/progress' },
+    { path: rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id) },
+    { path: rootPath + '/progress', method: 'PUT', body: { item_id: txtItem.id, position: 99 } },
+    { path: rootPath + '/bookmarks' },
+    { path: rootPath + '/items/' + txtItem.id + '/content?offset=0&limit=5' },
+    { path: rootPath + '/items/' + epubItem.id + '/chapters' },
+    { path: rootPath + '/items/' + epubItem.id + '/cover' },
+    { path: rootPath + '/items/' + txtItem.id + '/bookmarks', method: 'POST', body: { position: 21 } },
+    { path: rootPath + '/bookmarks/' + bookmarkId, method: 'DELETE' },
+  ];
+  for (const route of ownerOnlyRoutes) {
+    const denied = await request(baseUrl, route.path, {
+      method: route.method || 'GET',
+      key: TEST_OWNER_API_KEY,
+      body: route.body,
+    });
+    assert.equal(denied.status, 403, route.method + ' ' + route.path);
+    assert.equal(denied.body.code, 'LIBRARY_READER_USER_REQUIRED', route.method + ' ' + route.path);
+  }
   const bookmarkList = await request(baseUrl, rootPath + '/bookmarks', { key: permittedUser.key });
   assert.equal(bookmarkList.status, 200);
   assert.equal(bookmarkList.body.data.length, 1);
