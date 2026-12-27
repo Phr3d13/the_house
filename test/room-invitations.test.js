@@ -12,6 +12,7 @@ import { RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../src/security/
 import { getWorkItemPolicy } from '../src/agency/resident-work-stack.js';
 import { isReadOnlyCapabilityAction } from '../src/tool/idempotency.js';
 import { isMutatingResidentCapabilityInvocation } from '../src/tool/action-limit.js';
+import { HouseEventBus } from '../src/events/house-event-bus.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-room-invitations-'));
@@ -2106,6 +2107,8 @@ test('resident discussion creation requires a current autonomy turn and prior ro
 
 
 test('resident room discovery is read-only while starting a discussion consumes a mutation action', () => {
+  assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_room_invitations' }), true);
+  assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_room_invitations' }), false);
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_rooms' }), true);
   assert.equal(isReadOnlyCapabilityAction('house_room_conversations', { action: 'list_room_members' }), true);
   assert.equal(isMutatingResidentCapabilityInvocation('house_room_conversations', { action: 'list_rooms' }), false);
@@ -2180,6 +2183,9 @@ test('human room managers can invite residents who decide room membership throug
   assert.equal(eventPayload.data.target.kind, 'resident');
   assert.equal(eventPayload.data.target.id, invited.id);
   assert.doesNotMatch(JSON.stringify(eventPayload), /PRIVATE_ROOM_INVITEE_PROMPT|PRIVATE_ROOM_INVITEE_STATE/);
+  const eventBusValidation = await new HouseEventBus().publish(eventPayload);
+  assert.equal(eventBusValidation.failed, 0,
+    'the runtime event bus accepts and durably-shaped resident membership invitation events');
 
   const principal = createResidentPrincipal(invited.id);
   const capability = 'house_room_conversations';
