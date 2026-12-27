@@ -1084,6 +1084,11 @@ export function mountCommonRoomWorkspace({
 
   async function loadRoom() {
     const generation = ++loadGeneration;
+    participantLoadGeneration += 1;
+    threadParticipants = [];
+    threadParticipantNotice = null;
+    threadParticipantAction = false;
+    threadParticipantPanel = null;
     roomManager = false;
     roomManagement = null;
     managementNotice = null;
