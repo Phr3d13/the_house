@@ -1431,7 +1431,6 @@ export class HouseServer {
               (path === 'room-invitations' && req.method === 'GET') ||
               /^room-invitations\/[^/]+\/(accept|decline)$/.test(path) && req.method === 'POST' ||
               /^room-invitations\/[^/]+$/.test(path) && req.method === 'DELETE' ||
-              (path === 'participant/reading-room/residents' && req.method === 'GET') ||
               (path === 'users/me' && ['GET', 'PATCH'].includes(req.method)) ||
               (path === 'users/available' && req.method === 'GET') ||
               (path === 'conversations/invitations' && req.method === 'GET') ||
