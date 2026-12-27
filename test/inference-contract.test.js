@@ -199,9 +199,22 @@ test('inference contract preserves bounded assistant tool calls and linked tool 
   assert.throws(() => normalizeInferenceRequest(makeRequest({
     messages: [{ role: 'tool', content: 'orphan result' }],
   })), /tool_call_id/);
+  const emptyToolCalls = normalizeInferenceRequest(makeRequest({
+    messages: [{ role: 'assistant', content: 'No action was requested.', tool_calls: [] }],
+  }));
+  assert.deepEqual(emptyToolCalls.messages[0], {
+    role: 'assistant',
+    content: 'No action was requested.',
+  }, 'an empty tool-call list normalizes to an ordinary assistant message');
+  assert.equal(Object.hasOwn(emptyToolCalls.messages[0], 'tool_calls'), false);
   assert.throws(() => normalizeInferenceRequest(makeRequest({
-    messages: [{ role: 'assistant', content: '', tool_calls: [] }],
-  })), /1 to 16 calls/);
+    messages: [{ role: 'assistant', content: '', tool_calls: null }],
+  })), /must be an array/);
+  assert.throws(() => normalizeInferenceRequest(makeRequest({
+    messages: [{ role: 'assistant', content: '', tool_calls: Array.from({ length: 17 }, (_, index) => ({
+      id: `call-${index}`, name: 'house_datetime', arguments: {},
+    })) }],
+  })), /at most 16 calls/);
 });
 
 
