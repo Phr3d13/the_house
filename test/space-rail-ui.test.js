@@ -470,6 +470,13 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
   assert.ok(commonRoomSource.includes('role === "owner" && !getParticipantAvailable()'),
     "the owner-managed creation fallback is reserved for sessions without a linked participant");
   assert.ok(commonRoomSource.includes("isCurrentUserRoomOwner() || members.some(member =>"));
+  assert.ok(commonRoomSource.includes('Invite a person or resident'),
+    "human room managers can invite both actor types");
+  assert.ok(commonRoomSource.includes('invitee_kind: inviteeKind'));
+  assert.ok(commonRoomSource.includes('data.resident_invitees'));
+  assert.ok(commonRoomSource.includes('member.member_kind + "/" + encodeURIComponent(member.member_id)'),
+    "room managers can remove either kind of participant through the typed membership route");
+
 });
 
 
