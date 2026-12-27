@@ -221,25 +221,39 @@ export function mountCommonRoomWorkspace({
       "Visibility and ownership cannot be changed here. Name and description updates are recorded in the room journal."));
 
     const inviteForm = el("form", "house-room-management-invite");
-    const label = el("label", "house-room-management-label", "Invite a House user");
+    const label = el("label", "house-room-management-label", "Invite a person or resident");
     const select = el("select", "house-room-management-select");
-    select.name = "invitee_id";
+    select.name = "invitee";
     select.required = true;
-    const placeholder = el("option", "", "Choose an active user");
+    const placeholder = el("option", "", "Choose an active House member or resident");
     placeholder.value = "";
     placeholder.disabled = true;
     placeholder.selected = true;
     select.append(placeholder);
-    for (const user of Array.isArray(data.invitees) ? data.invitees : []) {
+    const people = Array.isArray(data.invitees) ? data.invitees : [];
+    const residents = Array.isArray(data.resident_invitees) ? data.resident_invitees : [];
+    const peopleGroup = el("optgroup");
+    peopleGroup.label = "People";
+    for (const user of people) {
       const option = el("option", "", (user.display_name || user.login_name || "House user") +
         (user.login_name ? " · @" + user.login_name : ""));
-      option.value = user.id;
-      select.append(option);
+      option.value = "user:" + user.id;
+      peopleGroup.append(option);
     }
-    if (!data.invitees?.length) {
+    if (people.length) select.append(peopleGroup);
+    const residentGroup = el("optgroup");
+    residentGroup.label = "Residents";
+    for (const resident of residents) {
+      const option = el("option", "", resident.name || "Resident");
+      option.value = "resident:" + resident.id;
+      residentGroup.append(option);
+    }
+    if (residents.length) select.append(residentGroup);
+    if (!people.length && !residents.length) {
       select.disabled = true;
       label.append(select);
-      inviteForm.append(label, el("p", "house-room-management-empty", "There are no other active users available to invite."));
+      inviteForm.append(label, el("p", "house-room-management-empty",
+        "There are no other active House people or residents available to invite."));
     } else {
       label.append(select);
       const inviteButton = el("button", "house-room-management-button", "Send invitation");
@@ -248,7 +262,9 @@ export function mountCommonRoomWorkspace({
       inviteForm.append(label, inviteButton);
       inviteForm.addEventListener("submit", event => {
         event.preventDefault();
-        if (select.value) void sendRoomInvitation(select.value);
+        const separator = select.value.indexOf(":");
+        if (separator < 0) return;
+        void sendRoomInvitation(select.value.slice(0, separator), select.value.slice(separator + 1));
       });
     }
     section.append(inviteForm);
@@ -263,7 +279,9 @@ export function mountCommonRoomWorkspace({
       for (const invitation of pending) {
         const item = el("li", "house-room-pending-item");
         const copy = el("span", "house-room-pending-copy");
-        copy.append(el("strong", "", invitation.invitee_display_name || invitation.invitee_login_name || "House user"));
+        const inviteeLabel = invitation.invitee_kind === "resident" ? "Resident · " : "Person · ";
+        copy.append(el("strong", "", inviteeLabel +
+          (invitation.invitee_display_name || invitation.invitee_login_name || "House member")));
         const expiry = invitation.expires_at ? messageTime(invitation.expires_at) : "";
         copy.append(el("small", "", expiry ? "Expires " + expiry : "Waiting for acceptance"));
         const withdraw = el("button", "house-room-management-quiet", "Withdraw");
@@ -328,8 +346,9 @@ export function mountCommonRoomWorkspace({
     }
   }
 
-  async function sendRoomInvitation(inviteeId) {
-    if (!roomManager || !currentRoomId || managementAction) return;
+  async function sendRoomInvitation(inviteeKind, inviteeId) {
+    if (!roomManager || !currentRoomId || !["user", "resident"].includes(inviteeKind) ||
+        !inviteeId || managementAction) return;
     managementAction = "invite";
     managementNotice = { message: "Sending invitation…" };
     renderPeople();
@@ -338,12 +357,16 @@ export function mountCommonRoomWorkspace({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          invitee_kind: "user",
+          invitee_kind: inviteeKind,
           invitee_id: inviteeId,
           history_access: "from_acceptance",
         }),
       });
-      managementNotice = { message: "Invitation sent. The person must accept before joining this space." };
+      managementNotice = {
+        message: inviteeKind === "resident"
+          ? "Invitation sent. The resident will decide through its own House autonomy."
+          : "Invitation sent. The person must accept before joining this space.",
+      };
       managementAction = null;
       await refreshRoomManagement();
     } catch (error) {
@@ -371,19 +394,23 @@ export function mountCommonRoomWorkspace({
   }
 
   async function removeRoomMember(member) {
-    if (!roomManager || !currentRoomId || !member || member.member_kind !== "user" ||
-        member.member_id === currentUserId ||
-        (member.role === "admin" && !isCurrentUserRoomOwner()) ||
-        member.member_id === room?.owner_id || managementAction) return;
-    const label = member.user?.display_name || "this member";
+    if (!roomManager || !currentRoomId || !member ||
+        !["user", "resident"].includes(member.member_kind) ||
+        (member.member_kind === "user" && member.member_id === currentUserId) ||
+        (member.member_kind === "user" && member.role === "admin" && !isCurrentUserRoomOwner()) ||
+        (room?.owner_kind === member.member_kind && member.member_id === room.owner_id) ||
+        managementAction) return;
+    const label = member.member_kind === "resident"
+      ? (member.resident?.name || "this resident")
+      : (member.user?.display_name || "this member");
     if (typeof window.confirm === "function" &&
         !window.confirm("Remove " + label + " from " + (room?.name || "this space") + "? They will lose access to its conversations.")) return;
-    managementAction = "remove:" + member.member_id;
+    managementAction = "remove:" + member.member_kind + ":" + member.member_id;
     managementNotice = { message: "Removing member…" };
     renderPeople();
     try {
-      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/members/user/" +
-        encodeURIComponent(member.member_id), { method: "DELETE" });
+      await api("/rooms/" + encodeURIComponent(currentRoomId) + "/members/" +
+        member.member_kind + "/" + encodeURIComponent(member.member_id), { method: "DELETE" });
       managementAction = null;
       managementNotice = { message: label + " was removed from this space." };
       await refreshRoomManagement();
@@ -450,17 +477,18 @@ export function mountCommonRoomWorkspace({
         avatar.setAttribute("aria-hidden", "true");
         const details = el("span", "house-room-person-details");
         details.append(el("strong", "", memberName(member)));
-        const isRoomOwner = member.member_kind === "user" &&
-          room?.owner_kind === "user" && member.member_id === room.owner_id;
-        const roleLabel = member.member_kind !== "user" ? "Resident"
+        const isRoomOwner = room?.owner_kind === member.member_kind && member.member_id === room.owner_id;
+        const roleLabel = member.member_kind === "resident" ? "Resident"
           : isRoomOwner ? "Space owner"
             : member.role === "admin" ? "Space administrator" : "House member";
         details.append(el("small", "", roleLabel));
         item.append(avatar, details);
-        if (roomManager && currentRoute === "room" && member.member_kind === "user" &&
-            member.member_id !== currentUserId && !isRoomOwner) {
+        const isOtherHuman = member.member_kind === "user" && member.member_id !== currentUserId;
+        const isRemovableResident = member.member_kind === "resident";
+        if (roomManager && currentRoute === "room" && !isRoomOwner &&
+            (isOtherHuman || isRemovableResident)) {
           const actions = el("div", "house-room-member-actions");
-          if (isCurrentUserRoomOwner()) {
+          if (isOtherHuman && isCurrentUserRoomOwner()) {
             const nextRole = member.role === "admin" ? "member" : "admin";
             const roleButton = el("button", "house-room-management-quiet house-room-member-role",
               managementAction === "role:" + member.member_id
@@ -475,7 +503,7 @@ export function mountCommonRoomWorkspace({
           }
           if (member.role !== "admin" || isCurrentUserRoomOwner()) {
             const remove = el("button", "house-room-management-quiet house-room-member-remove",
-              managementAction === "remove:" + member.member_id ? "Removing…" : "Remove");
+              managementAction === "remove:" + member.member_kind + ":" + member.member_id ? "Removing…" : "Remove");
             remove.type = "button";
             remove.disabled = Boolean(managementAction);
             remove.setAttribute("aria-label", "Remove " + memberName(member) + " from this space");

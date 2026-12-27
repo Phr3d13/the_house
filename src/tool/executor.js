@@ -4473,6 +4473,7 @@ export class ToolExecutor {
       } else if (capability === 'house_room_conversations') {
         const actions = new Set([
           'list_invitations', 'accept_invitation', 'decline_invitation',
+          'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
           'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
           'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
@@ -4481,6 +4482,58 @@ export class ToolExecutor {
           data = this.storage.listPendingRoomConversationInvitations(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
           });
+        } else if (args.action === 'list_room_invitations') {
+          const pendingRoomInvitations = this.storage.listRoomInvitationsForActor('resident', residentId)
+            .filter(invitation => {
+              const room = this.storage.getRoom(invitation.room_id);
+              return room?.owner_kind === 'user' &&
+                ['private', 'shared'].includes(room.type) &&
+                !room.canonical_purpose &&
+                !this.storage.isRoleOfficeRoom(invitation.room_id) &&
+                invitation.invitee_kind === 'resident' &&
+                invitation.invitee_id === residentId;
+            });
+          data = pendingRoomInvitations.slice(
+            args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 50),
+          );
+        } else if (args.action === 'accept_room_invitation' || args.action === 'decline_room_invitation') {
+          if (typeof args.invitation_id !== 'string' || !args.invitation_id.trim()) {
+            throw markNotExecuted(new Error('A specific invitation_id from your pending room-invitation list is required'));
+          }
+          const houseApi = this.api || this.storage.getServerInstance?.()?.api;
+          if (typeof houseApi?.respondToRoomInvitation !== 'function') {
+            throw markNotExecuted(new Error('House room invitation response is unavailable'));
+          }
+          beginEffect();
+          try {
+            const result = houseApi.respondToRoomInvitation(
+              args.invitation_id,
+              args.action === 'accept_room_invitation' ? 'accept' : 'decline',
+              principal,
+            );
+            if (!result?.success) throw markNotExecuted(new Error(result?.error || 'House could not update this room invitation'));
+            data = result.data;
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true && error?.not_executed !== true) markNotExecuted(error);
+            throw error;
+          }
+        } else if (args.action === 'leave_room') {
+          if (typeof args.room_id !== 'string' || !args.room_id.trim()) {
+            throw markNotExecuted(new Error('A specific room_id from your accessible room list is required'));
+          }
+          const houseApi = this.api || this.storage.getServerInstance?.()?.api;
+          if (typeof houseApi?.leaveRoomMembership !== 'function') {
+            throw markNotExecuted(new Error('House room membership departure is unavailable'));
+          }
+          beginEffect();
+          try {
+            const result = houseApi.leaveRoomMembership(args.room_id, principal);
+            if (!result?.success) throw markNotExecuted(new Error(result?.error || 'House could not update your room membership'));
+            data = result.data;
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true && error?.not_executed !== true) markNotExecuted(error);
+            throw error;
+          }
         } else if (args.action === 'list_rooms') {
           data = this.storage.listResidentAccessibleRooms(residentId, {
             limit: args.limit ?? 50, offset: args.offset ?? 0,
@@ -5681,10 +5734,11 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own room-conversation invitations, discover accepted conversations, and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own pending room-membership invitations with list_room_invitations, and review separate invitations to individual room conversations with list_invitations. Use accept_room_invitation or decline_room_invitation only after reviewing the exact membership invitation. Accepting grants membership in that one room only; it does not add you to any conversation or reveal conversation history outside each conversation’s own accepted-participant and history rules. You may leave a user-owned private or shared room with leave_room, but cannot leave your own Resident Room, Commons, or role offices through this action. Discover accepted conversations and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
+            'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
             'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
             'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },

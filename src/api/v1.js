@@ -4170,6 +4170,17 @@ export class HouseAPI {
                 'The Doctor provides advice and an independent challenge; the Doctor does not own your issue or authorize an operation. You retain the decision and may accept, reject, or investigate the advice. If the issue has advanced, use the current canonical issue evidence and a fresh decision rather than acting on a stale packet.',
                 'Do not treat a Doctor recommendation as House verification, a successful operation, or permission to perform a protected action. Record any changed Steward decision with the exact reviewed issue revision and source events. No response is also valid when the advice does not change your assessment.',
               ].join('\n')
+          : workItem.type === 'room_membership_invitation'
+            ? [
+                'HOUSE ROOM MEMBERSHIP INVITATION: A House user has invited you to join one invite-only room. This is a room-membership invitation, not a conversation invitation, not a message, and not an instruction to reply.',
+                `INVITATION ID: ${workItem.payload?.invitation_id || 'unknown'}`,
+                `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
+                'The durable work item contains identifiers only. Use house_tool_catalog with the exact query "house_room_conversations", then call that capability with action=list_room_invitations. Review the exact invitation matching the ID above; House returns only your own pending invitations and public room/inviter names.',
+                'You decide whether to join. Use accept_room_invitation or decline_room_invitation with the exact invitation_id you reviewed. You may also leave it pending; do not accept merely because it arrived. House grants membership only in this one room if you accept.',
+                'Room membership lets you discover the room and its public member roster. It does not automatically make you a participant in any conversation inside the room, grant access to prior room history beyond the invitation policy, or expose another resident’s private prompts, memories, Personal Space, work, tools, or runtime data. Decide separately whether to accept any later conversation invitation.',
+                'You may leave a user-owned private/shared room later with leave_room. Do not attempt to leave your own Resident Room, Commons, or role offices through this action.',
+                'If the invitation is no longer pending or the room is unavailable, do not guess, recreate, or substitute another ID. Report only what House confirms.',
+              ].join('\\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
               'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not yet accepted conversation participation, not a message, and not an instruction to reply.',
@@ -9062,12 +9073,64 @@ export class HouseAPI {
       });
     }
     try {
-      if (body.invitee_kind !== 'user') throw Object.assign(new Error('Room invitations currently target active House users'), { code: 'INVALID_INVITEE_KIND' });
+      const inviteeKind = body.invitee_kind;
+      if (!['user', 'resident'].includes(inviteeKind)) {
+        throw Object.assign(new Error('Room invitations must target an active House user or resident'), { code: 'INVALID_INVITEE_KIND' });
+      }
+      if (inviteeKind === 'resident') {
+        const room = this.storage.getRoom(roomId);
+        if (!isUserManager || !room || room.owner_kind !== 'user' ||
+            !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
+            this.storage.isRoleOfficeRoom(roomId)) {
+          throw Object.assign(new Error('Residents can be invited only by a human room manager into a user-owned private or shared space'), { code: 'INVALID_INVITEE_KIND' });
+        }
+      }
       const invitation = this.storage.createRoomInvitation({
         room_id: roomId, inviter_kind: principal.kind, inviter_id: principal.subjectId,
-        invitee_kind: 'user', invitee_id: body.invitee_id,
+        invitee_kind: inviteeKind, invitee_id: body.invitee_id,
         history_access: body.history_access || 'from_acceptance',
       });
+      if (inviteeKind === 'resident') {
+        const event = {
+          schema_version: 1,
+          scope: 'runtime',
+          event_id: `room-membership-invitation:${invitation.id}`,
+          turn_id: null,
+          resident_id: invitation.invitee_id,
+          type: 'room.membership_invitation.created',
+          occurred_at: timestamp,
+          source: { kind: 'house', adapter_id: 'room-membership-invitations' },
+          data: {
+            invitation_id: invitation.id,
+            room_id: roomId,
+            actor: { kind: 'user', id: principal.subjectId },
+            target: { kind: 'resident', id: invitation.invitee_id },
+          },
+        };
+        // Commit a replayable invitation event before live admission. Startup
+        // reconciliation can recover a missed publication from the pending
+        // invitation record without changing the resident's choice.
+        try {
+          this.storage.appendHouseRuntimeEvent(event);
+          if (typeof this.eventBus?.publish === 'function') {
+            void this.eventBus.publish(event).catch(error => {
+              houseDebug.log('room_conversations', 'resident_room_membership_invitation_publish_failed', {
+                resident_id: invitation.invitee_id,
+                room_id: roomId,
+                invitation_id: invitation.id,
+                error: error?.message || String(error),
+              });
+            });
+          }
+        } catch (error) {
+          houseDebug.log('room_conversations', 'resident_room_membership_invitation_journal_failed', {
+            resident_id: invitation.invitee_id,
+            room_id: roomId,
+            invitation_id: invitation.id,
+            error: error?.message || String(error),
+          });
+        }
+      }
       return ApiResponseSchema.parse({ success: true, data: invitation, timestamp });
     } catch (error) {
       return ApiResponseSchema.parse({
@@ -9103,10 +9166,28 @@ export class HouseAPI {
     const pendingIds = new Set(pendingInvitations
       .filter(invitation => invitation.invitee_kind === 'user')
       .map(invitation => invitation.invitee_id));
+    const pendingResidentIds = new Set(pendingInvitations
+      .filter(invitation => invitation.invitee_kind === 'resident')
+      .map(invitation => invitation.invitee_id));
     const invitees = (this.storage.listHouseParticipantUsers?.() || this.storage.listHouseUsers())
       .filter(user => user.status === 'active' && user.id !== principal.subjectId &&
         !memberIds.has(user.id) && !pendingIds.has(user.id))
       .map(({ id, login_name, display_name }) => ({ id, login_name, display_name }));
+    const residentMemberIds = new Set(members.data
+      .filter(member => member.member_kind === 'resident')
+      .map(member => member.member_id));
+    const firstResidentPage = this.storage.listResidents({ page: 1, perPage: 1000, status: 'active' });
+    const residentRows = [...(firstResidentPage?.data || [])];
+    const residentTotalPages = Math.max(1, Number(firstResidentPage?.pagination?.total_pages) || 1);
+    for (let page = 2; page <= residentTotalPages; page += 1) {
+      const nextPage = this.storage.listResidents({ page, perPage: 1000, status: 'active' });
+      if (!nextPage?.data?.length) break;
+      residentRows.push(...nextPage.data);
+    }
+    const residentInvitees = residentRows
+      .filter(resident => resident?.id && (!resident.status || resident.status === 'active') &&
+        !residentMemberIds.has(resident.id) && !pendingResidentIds.has(resident.id))
+      .map(({ id, name }) => ({ id, name }));
     const roomEvents = this.storage.listRoomMembershipEvents(
       roomId, 'user', principal.subjectId, { limit: 100, offset: 0 },
     );
@@ -9124,6 +9205,7 @@ export class HouseAPI {
         members: members.data,
         pending_invitations: pendingInvitations,
         invitees,
+        resident_invitees: residentInvitees,
         settings_history: settingsHistory,
       },
       timestamp,
@@ -9189,11 +9271,31 @@ export class HouseAPI {
 
   respondToRoomInvitation(invitationId, decision, principal = null) {
     const timestamp = new Date().toISOString();
-    if (principal?.kind !== 'user' || !['accept', 'decline'].includes(decision)) {
-      return ApiResponseSchema.parse({ success: false, error: 'Only the addressed human invitee can accept or decline', code: 'INVITATION_NOT_FOUND', timestamp });
+    const actorKind = isHousePrincipal(principal) ? principal.kind : null;
+    const isHumanRecipient = actorKind === 'user';
+    const isResidentRecipient = actorKind === 'resident' &&
+      this.storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_room_conversations') === true;
+    if ((!isHumanRecipient && !isResidentRecipient) || !['accept', 'decline'].includes(decision)) {
+      return ApiResponseSchema.parse({
+        success: false, error: 'Only the addressed human or capability-enabled resident invitee can accept or decline',
+        code: 'INVITATION_NOT_FOUND', timestamp,
+      });
     }
     try {
-      const result = this.storage.respondToRoomInvitation(invitationId, 'user', principal.subjectId, decision);
+      if (isResidentRecipient) {
+        const invitation = this.storage.getRoomInvitation(invitationId);
+        const room = invitation?.invitee_kind === 'resident' &&
+          invitation.invitee_id === principal.subjectId
+          ? this.storage.getRoom(invitation.room_id) : null;
+        if (!room || room.owner_kind !== 'user' ||
+            !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
+            this.storage.isRoleOfficeRoom(room.id)) {
+          return ApiResponseSchema.parse({
+            success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
+          });
+        }
+      }
+      const result = this.storage.respondToRoomInvitation(invitationId, actorKind, principal.subjectId, decision);
       if (result.outcome === 'not_found') return ApiResponseSchema.parse({
         success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
       });
@@ -9281,11 +9383,26 @@ export class HouseAPI {
 
   leaveRoomMembership(roomId, principal = null) {
     const timestamp = new Date().toISOString();
-    if (principal?.kind !== 'user') return ApiResponseSchema.parse({
-      success: false, error: 'An authenticated human user is required', code: 'ROOM_MEMBERSHIP_NOT_FOUND', timestamp,
+    const actorKind = isHousePrincipal(principal) ? principal.kind : null;
+    const isHuman = actorKind === 'user';
+    const isResidentParticipant = actorKind === 'resident' &&
+      this.storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_room_conversations') === true;
+    if (!isHuman && !isResidentParticipant) return ApiResponseSchema.parse({
+      success: false, error: 'An authenticated human or capability-enabled resident participant is required',
+      code: 'ROOM_MEMBERSHIP_NOT_FOUND', timestamp,
     });
+    if (isResidentParticipant) {
+      const room = this.storage.getRoom(roomId);
+      if (!room || room.owner_kind !== 'user' || !['private', 'shared'].includes(room.type) ||
+          room.canonical_purpose || this.storage.isRoleOfficeRoom(roomId)) {
+        return ApiResponseSchema.parse({
+          success: false, error: 'Residents may leave only user-owned private or shared spaces',
+          code: 'ROOM_MEMBERSHIP_NOT_FOUND', timestamp,
+        });
+      }
+    }
     const result = this.storage.removeRoomMemberByActor(
-      roomId, 'user', principal.subjectId, 'user', principal.subjectId,
+      roomId, actorKind, principal.subjectId, actorKind, principal.subjectId,
     );
     if (result.outcome === 'owner_cannot_leave') return ApiResponseSchema.parse({
       success: false, error: 'A room owner cannot leave without transferring ownership', code: 'ROOM_OWNER_CANNOT_LEAVE', timestamp,

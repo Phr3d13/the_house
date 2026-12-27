@@ -40,7 +40,7 @@ export class HouseEventBus {
         throw new TypeError('House event bus accepts only normalized House Social domain events');
       }
     } else {
-      const roomInvitation = event?.type === 'room.conversation_invitation.created' &&
+      const roomConversationInvitation = event?.type === 'room.conversation_invitation.created' &&
         event.scope === 'runtime' && event.turn_id === null &&
         event.source?.kind === 'house' &&
         event.data?.target?.kind === 'resident' &&
@@ -48,13 +48,23 @@ export class HouseEventBus {
         typeof event.data?.invitation_id === 'string' &&
         typeof event.data?.conversation_id === 'string' &&
         typeof event.data?.room_id === 'string' &&
+        ['user', 'resident'].includes(event.data?.actor?.kind) &&
+        typeof event.data.actor.id === 'string';
+      const roomMembershipInvitation = event?.type === 'room.membership_invitation.created' &&
+        event.scope === 'runtime' && event.turn_id === null &&
+        event.source?.kind === 'house' &&
+        event.data?.target?.kind === 'resident' &&
+        event.data.target.id === event.resident_id &&
+        typeof event.data?.invitation_id === 'string' &&
+        typeof event.data?.room_id === 'string' &&
         event.data?.actor?.kind === 'user' &&
         typeof event.data.actor.id === 'string';
       if (!event || typeof event !== 'object' || event.schema_version !== 1 ||
           typeof event.event_id !== 'string' || typeof event.type !== 'string' ||
           !(typeof event.turn_id === 'string' ||
             (event.type === 'resident.lifecycle.changed' && event.turn_id === null) ||
-            (event.type === 'room.conversation_invitation.created' && roomInvitation)) ||
+            (event.type === 'room.conversation_invitation.created' && roomConversationInvitation) ||
+            (event.type === 'room.membership_invitation.created' && roomMembershipInvitation)) ||
           typeof event.resident_id !== 'string') {
         throw new TypeError('House event bus accepts only normalized House runtime events');
       }
