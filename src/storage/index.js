@@ -4867,8 +4867,11 @@ export class DatabaseStorage {
     if (inviteeKind === 'user') {
       const user = this.getHouseUser(inviteeId);
       if (!user || user.status !== 'active') throw Object.assign(new Error('Active invitee user was not found'), { code: 'INVITEE_NOT_FOUND' });
-    } else if (!this.getResident(inviteeId)) {
-      throw Object.assign(new Error('Invitee resident was not found'), { code: 'INVITEE_NOT_FOUND' });
+    } else {
+      const resident = this.getResident(inviteeId);
+      if (!resident || (resident.status && resident.status !== 'active')) {
+        throw Object.assign(new Error('Invited resident was not found or is not active'), { code: 'INVITEE_NOT_FOUND' });
+      }
     }
     if (this.isRoomMemberForActor(roomId, inviteeKind, inviteeId)) {
       throw Object.assign(new Error('The invitee is already a room member'), { code: 'ALREADY_MEMBER' });
@@ -5020,7 +5023,12 @@ export class DatabaseStorage {
         if (actorKind === 'user') {
           const user = this.getHouseUser(actorId);
           if (!user || user.status !== 'active') { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
-        } else if (!this.getResident(actorId)) { this.db.exec('COMMIT'); return { outcome: 'not_found' }; }
+        } else {
+          const resident = this.getResident(actorId);
+          if (!resident || (resident.status && resident.status !== 'active')) {
+            this.db.exec('COMMIT'); return { outcome: 'not_found' };
+          }
+        }
         if (this.isRoomMemberForActor(invitation.room_id, actorKind, actorId)) {
           this.db.prepare(`UPDATE house_room_invitations SET status = 'cancelled',
             updated_at = CURRENT_TIMESTAMP, responded_at = CURRENT_TIMESTAMP WHERE id = :id`)
