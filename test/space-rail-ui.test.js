@@ -469,10 +469,10 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
   assert.ok(commonRoomSource.includes("ownerManagedCommonRoomCreation"));
   assert.ok(commonRoomSource.includes('role === "owner" && !getParticipantAvailable()'),
     "the owner-managed creation fallback is reserved for sessions without a linked participant");
-  assert.ok(commonRoomSource.includes('"Invite people"'),
-    "Common Room conversation creation offers human invitees in the shared composer");
-  assert.ok(commonRoomSource.includes('"Invite additional residents"'),
-    "linked human participants can send separate invitations to additional residents");
+  assert.ok(commonRoomSource.includes('"Invite participants"'),
+    "Common Room conversation creation offers people and residents in one shared chooser");
+  assert.ok(commonRoomSource.includes('const inviteableResidents = isHumanParticipantSession() ? residentMembers() : []'),
+    "additional residents remain available only to a linked human participant");
   assert.ok(commonRoomSource.includes('user_ids: selectedUsers'),
     "human invitees use the participant conversation creation API");
   assert.ok(commonRoomSource.includes('body: JSON.stringify({ resident_id: inviteeResidentId })'),
@@ -492,6 +492,25 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
 
 });
 
+
+test("Common Room and invite-only spaces present people and residents in unified member controls", () => {
+  assert.ok(commonRoomSource.includes("const visibleMembers = [...humanMembers(), ...residentMembers()]"),
+    "the People drawer renders one mixed member collection");
+  assert.ok(commonRoomSource.includes('"Members · " + visibleMembers.length'),
+    "the roster has one member count rather than separate People and Residents sections");
+  assert.ok(commonRoomSource.includes('const kindLabel = member.member_kind === "resident" ? "Resident" : "Person"'),
+    "actor kind stays visible on each unified roster row");
+  assert.ok(commonRoomSource.includes('el("legend", "house-room-form-label", "Invite participants")'),
+    "Common Room invitations use one mixed participant chooser");
+  assert.ok(commonRoomSource.includes('checkbox.dataset.inviteeKind = invitee.inviteeKind'),
+    "each selected participant retains its typed invitation route");
+  assert.ok(commonRoomSource.includes('invitee.kind === "resident" ? "Resident · " : "Person · "'),
+    "invite-only space invitations use one selector with clear inline type labels");
+  assert.ok(!commonRoomSource.includes('addGroup("People", humans)'));
+  assert.ok(!commonRoomSource.includes('addGroup("Residents", residents)'));
+  assert.ok(!commonRoomSource.includes('"Invite people"'));
+  assert.ok(!commonRoomSource.includes('"Invite additional residents"'));
+});
 
 test("mobile context drawer closes on Escape and restores focus to its trigger", () => {
   assert.ok(railSource.includes('event.key !== "Escape" || !root.classList.contains("is-context-open")'),
