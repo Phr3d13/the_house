@@ -59,6 +59,8 @@ export function mountCommonRoomWorkspace({
   let threadParticipantNotice = null;
   let threadParticipantAction = false;
   let threadParticipantPanel = null;
+  let conversationInvitationDialog = null;
+  let conversationInvitationAction = false;
   let participantLoadGeneration = 0;
   let loadGeneration = 0;
   let messageGeneration = 0;
@@ -602,9 +604,110 @@ export function mountCommonRoomWorkspace({
       peopleList.append(el("p", "house-room-empty", "No active members are currently visible."));
     }
   }
+  async function openConversationInvitations() {
+    if (!isHumanParticipantSession() || !visible || conversationInvitationDialog) return;
+
+    const dialog = el("dialog", "house-room-conversation-invitation-dialog");
+    dialog.style.cssText = "width:min(620px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
+    const heading = el("h2", "", "Conversation invitations");
+    const introduction = el("p", "house-room-management-intro",
+      "These invitations are separate from space membership. Accepting one joins only that conversation.");
+    const status = el("p", "house-room-thread-participant-status");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    const list = el("div", "house-room-conversation-invitation-list");
+    list.style.cssText = "display:grid;gap:10px;margin:12px 0;";
+    const close = el("button", "house-room-action-button", "Close");
+    close.type = "button";
+    close.addEventListener("click", () => dialog.close());
+    dialog.append(heading, introduction, status, list, close);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (conversationInvitationDialog === dialog) conversationInvitationDialog = null;
+    }, { once: true });
+    document.body.append(dialog);
+    conversationInvitationDialog = dialog;
+    dialog.showModal();
+    status.textContent = "Loading invitations…";
+
+    try {
+      const rows = await api("/conversations/invitations");
+      const invitations = (Array.isArray(rows) ? rows : [])
+        .filter(invitation => typeof invitation?.room_id === "string" && invitation.room_id);
+      list.replaceChildren();
+      if (!invitations.length) {
+        status.textContent = "There are no pending Common Room or Invite Only conversation invitations.";
+        return;
+      }
+      status.textContent = invitations.length + " pending invitation" +
+        (invitations.length === 1 ? "" : "s");
+      for (const invitation of invitations) {
+        const card = el("article", "house-room-conversation-invitation");
+        card.style.cssText = "padding:12px;border:1px solid var(--house-border);border-radius:10px;";
+        card.append(el("strong", "", invitation.summary || "House conversation"));
+        const location = invitation.room_id === room?.id
+          ? (currentRoute === "room" ? "this Invite Only space" : "the Common Room")
+          : "another House space";
+        card.append(el("p", "house-room-management-intro",
+          "Invited by " + (invitation.invited_by_name || "a House participant") + " · " + location));
+        const actions = el("div", "house-room-conversation-invitation-actions");
+        actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:10px;";
+        const accept = el("button", "house-room-action-button", "Accept");
+        const decline = el("button", "house-room-management-quiet", "Decline");
+        accept.type = "button";
+        decline.type = "button";
+        const respond = async decision => {
+          if (conversationInvitationAction) return;
+          conversationInvitationAction = true;
+          accept.disabled = true;
+          decline.disabled = true;
+          status.textContent = decision === "accept" ? "Accepting invitation…" : "Declining invitation…";
+          try {
+            await api("/conversations/" + encodeURIComponent(invitation.conversation_id) +
+              "/invitations/" + decision, { method: "POST" });
+            card.remove();
+            if (decision === "decline") {
+              status.textContent = "Invitation declined.";
+            } else if (invitation.room_id === room?.id) {
+              status.textContent = "Invitation accepted. Opening conversation…";
+              dialog.close();
+              await refreshConversations(false);
+              if (conversations.some(item => item.id === invitation.conversation_id)) {
+                await selectConversation(invitation.conversation_id);
+              } else {
+                setStatus("Invitation accepted, but the conversation is not currently available in this space.", true);
+              }
+            } else {
+              status.textContent = "Invitation accepted. Open the invited space from the rail to find its conversation.";
+            }
+          } catch (error) {
+            status.textContent = error.message || "The invitation could not be updated.";
+            accept.disabled = false;
+            decline.disabled = false;
+          } finally {
+            conversationInvitationAction = false;
+          }
+        };
+        accept.addEventListener("click", () => void respond("accept"));
+        decline.addEventListener("click", () => void respond("decline"));
+        actions.append(accept, decline);
+        card.append(actions);
+        list.append(card);
+      }
+    } catch (error) {
+      status.textContent = error.message || "Conversation invitations could not be loaded.";
+    }
+  }
+
   function renderConversationList() {
     if (!conversationList) return;
     conversationList.replaceChildren();
+    if (isHumanParticipantSession()) {
+      const invitations = el("button", "house-room-new-button", "Conversation invitations");
+      invitations.type = "button";
+      invitations.addEventListener("click", () => void openConversationInvitations());
+      conversationList.append(invitations);
+    }
     const create = el("button", "house-room-new-button", "+ New conversation");
     create.type = "button";
     create.addEventListener("click", renderCreateForm);
@@ -1308,6 +1411,7 @@ export function mountCommonRoomWorkspace({
   leaveRoomButton?.addEventListener("click", () => void leaveCurrentRoom());
 
   function setRoute(route, shellVisible, roomId = null) {
+    if (conversationInvitationDialog?.open) conversationInvitationDialog.close();
     currentRoute = route;
     currentRoomId = route === "room" ? roomId : null;
     visible = Boolean(shellVisible && ["common-room", "room"].includes(route));

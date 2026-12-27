@@ -342,6 +342,113 @@ test('linked owner participant can manage and invite into its own invite-only ro
   assert.doesNotMatch(JSON.stringify(refreshedManagement), /PRIVATE_OWNER_ROOM_RESIDENT_PROMPT|PRIVATE_OWNER_ROOM_RESIDENT_STATE/);
 });
 
+test('linked owner participant accepts room and conversation invitations through its human identity', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'linked-owner-invitation-alice');
+  const aliceHeaders = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const ownerHeaders = { 'X-API-Key': TEST_OWNER_API_KEY, 'Content-Type': 'application/json' };
+  const roomResponse = await fetch(baseUrl + '/api/v1/rooms', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ name: 'Mixed participant invitation room', type: 'private' }),
+  });
+  assert.equal(roomResponse.status, 201);
+  const room = (await roomResponse.json()).data;
+  const resident = server.storage.createResident({
+    id: 'linked-owner-invitation-resident',
+    name: 'Room Conversation Resident',
+    system_prompt: 'PRIVATE_LINKED_OWNER_INVITATION_PROMPT',
+    state: { private_marker: 'PRIVATE_LINKED_OWNER_INVITATION_STATE' },
+  });
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+
+  const conversationResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ resident_id: resident.id, title: 'A mixed human and resident discussion' }),
+  });
+  assert.equal(conversationResponse.status, 201);
+  const conversation = (await conversationResponse.json()).data;
+
+  const roomInvitationResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/invitations', {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({
+      invitee_kind: 'user',
+      invitee_id: 'house-owner',
+      history_access: 'from_acceptance',
+    }),
+  });
+  assert.equal(roomInvitationResponse.status, 201);
+  const roomInvitation = (await roomInvitationResponse.json()).data;
+  assert.equal(roomInvitation.status, 'pending');
+
+  const roomInbox = await fetch(baseUrl + '/api/v1/room-invitations', { headers: ownerHeaders });
+  assert.equal(roomInbox.status, 200,
+    'the owner browser session reads personal room invitations as its linked human participant');
+  assert.ok((await roomInbox.json()).data.some(item => item.id === roomInvitation.id));
+  const roomAcceptance = await fetch(
+    baseUrl + '/api/v1/room-invitations/' + roomInvitation.id + '/accept',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(roomAcceptance.status, 200);
+  const membership = server.storage.getRoomMemberForActor(room.id, 'user', 'house-owner');
+  assert.equal(membership.role, 'member',
+    'accepting an invitation creates ordinary membership, not administrator privileges');
+  assert.equal(membership.history_access, 'from_acceptance');
+  assert.equal(server.storage.isRoomMemberForActor(room.id, 'user', 'house-owner'), true);
+
+  const roomManagement = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/management', { headers: ownerHeaders },
+  );
+  assert.equal(roomManagement.status, 403,
+    'the linked participant must be separately appointed before managing a room');
+
+  const conversationInvitationResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations',
+    {
+      method: 'POST',
+      headers: aliceHeaders,
+      body: JSON.stringify({ user_id: 'house-owner' }),
+    },
+  );
+  assert.equal(conversationInvitationResponse.status, 201);
+  const conversationInvitation = (await conversationInvitationResponse.json()).data;
+  assert.equal(conversationInvitation.status, 'pending');
+
+  const pendingConversationInbox = await fetch(
+    baseUrl + '/api/v1/conversations/invitations', { headers: ownerHeaders },
+  );
+  assert.equal(pendingConversationInbox.status, 200,
+    'pending room-thread invitations are visible to the linked participant without opening the transcript');
+  assert.ok((await pendingConversationInbox.json()).data.some(item =>
+    item.conversation_id === conversation.id));
+
+  const hiddenTranscript = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', { headers: ownerHeaders },
+  );
+  assert.equal(hiddenTranscript.status, 404,
+    'room membership and a pending conversation invite do not expose the transcript');
+  const acceptedConversation = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations/accept',
+    { method: 'POST', headers: ownerHeaders },
+  );
+  assert.equal(acceptedConversation.status, 200);
+  assert.equal(server.storage.isHouseUserAuthorizedForConversation('house-owner', conversation.id), true);
+
+  const visibleConversations = await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/conversations', { headers: ownerHeaders },
+  );
+  assert.equal(visibleConversations.status, 200);
+  assert.ok((await visibleConversations.json()).data.some(item => item.id === conversation.id));
+  const visibleTranscript = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', { headers: ownerHeaders },
+  );
+  assert.equal(visibleTranscript.status, 200);
+  assert.doesNotMatch(JSON.stringify((await visibleTranscript.json()).data),
+    /PRIVATE_LINKED_OWNER_INVITATION_PROMPT|PRIVATE_LINKED_OWNER_INVITATION_STATE/);
+});
+
 test('House Admin can explicitly grant linked owner participant manager access to House-owned invite-only spaces', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const invitee = createUser(server, 'house-owned-room-invitee');
