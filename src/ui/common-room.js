@@ -232,24 +232,26 @@ export function mountCommonRoomWorkspace({
     select.append(placeholder);
     const people = Array.isArray(data.invitees) ? data.invitees : [];
     const residents = Array.isArray(data.resident_invitees) ? data.resident_invitees : [];
-    const peopleGroup = el("optgroup");
-    peopleGroup.label = "People";
-    for (const user of people) {
-      const option = el("option", "", (user.display_name || user.login_name || "House user") +
-        (user.login_name ? " · @" + user.login_name : ""));
-      option.value = "user:" + user.id;
-      peopleGroup.append(option);
+    const invitees = [
+      ...people.map(user => ({
+        kind: "user",
+        id: user.id,
+        label: (user.display_name || user.login_name || "House user") +
+          (user.login_name ? " · @" + user.login_name : ""),
+      })),
+      ...residents.map(resident => ({
+        kind: "resident",
+        id: resident.id,
+        label: resident.name || "Resident",
+      })),
+    ].sort((a, b) => a.label.localeCompare(b.label));
+    for (const invitee of invitees) {
+      const option = el("option", "",
+        (invitee.kind === "resident" ? "Resident · " : "Person · ") + invitee.label);
+      option.value = invitee.kind + ":" + invitee.id;
+      select.append(option);
     }
-    if (people.length) select.append(peopleGroup);
-    const residentGroup = el("optgroup");
-    residentGroup.label = "Residents";
-    for (const resident of residents) {
-      const option = el("option", "", resident.name || "Resident");
-      option.value = "resident:" + resident.id;
-      residentGroup.append(option);
-    }
-    if (residents.length) select.append(residentGroup);
-    if (!people.length && !residents.length) {
+    if (!invitees.length) {
       select.disabled = true;
       label.append(select);
       inviteForm.append(label, el("p", "house-room-management-empty",
@@ -459,71 +461,68 @@ export function mountCommonRoomWorkspace({
   function renderPeople() {
     if (!peopleList) return;
     peopleList.replaceChildren();
-    const residents = residentMembers().sort((a, b) => memberName(a).localeCompare(memberName(b)));
-    const humans = humanMembers().sort((a, b) => memberName(a).localeCompare(memberName(b)));
+    const visibleMembers = [...humanMembers(), ...residentMembers()]
+      .sort((a, b) => memberName(a).localeCompare(memberName(b)));
     if (peopleDescription) {
       peopleDescription.textContent = currentRoute === "room"
         ? "People and residents who have accepted access to this invite-only space. Conversation participation and history access remain separate."
         : "Everyone with an active House account or resident identity can enter the Common Room. Individual conversations still have their own participation and history rules.";
     }
     if (roomManager && currentRoute === "room") peopleList.append(renderRoomManagement());
-    const addGroup = (label, list) => {
-      const group = el("section", "house-room-people-group");
-      group.append(el("h3", "house-room-people-group-title", label + " · " + list.length));
-      const ul = el("ul", "house-room-people-items");
-      for (const member of list) {
-        const item = el("li", "house-room-person");
-        const avatar = el("span", "house-room-person-mark", memberName(member).trim().slice(0, 1).toLocaleUpperCase() || "?");
-        avatar.setAttribute("aria-hidden", "true");
-        const details = el("span", "house-room-person-details");
-        details.append(el("strong", "", memberName(member)));
-        const isRoomOwner = room?.owner_kind === member.member_kind && member.member_id === room.owner_id;
-        const roleLabel = member.member_kind === "resident" ? "Resident"
-          : isRoomOwner ? "Space owner"
-            : member.role === "admin" ? "Space administrator" : "House member";
-        details.append(el("small", "", roleLabel));
-        item.append(avatar, details);
-        const isOtherHuman = member.member_kind === "user" && member.member_id !== currentUserId;
-        const isRemovableResident = member.member_kind === "resident";
-        if (roomManager && currentRoute === "room" && !isRoomOwner &&
-            (isOtherHuman || isRemovableResident)) {
-          const actions = el("div", "house-room-member-actions");
-          if (isOtherHuman && isCurrentUserRoomOwner()) {
-            const nextRole = member.role === "admin" ? "member" : "admin";
-            const roleButton = el("button", "house-room-management-quiet house-room-member-role",
-              managementAction === "role:" + member.member_id
-                ? "Updating…"
-                : nextRole === "admin" ? "Make admin" : "Remove admin");
-            roleButton.type = "button";
-            roleButton.disabled = Boolean(managementAction);
-            roleButton.setAttribute("aria-label",
-              (nextRole === "admin" ? "Make " : "Remove administrator role from ") + memberName(member));
-            roleButton.addEventListener("click", () => void changeRoomMemberRole(member, nextRole));
-            actions.append(roleButton);
-          }
-          if (member.role !== "admin" || isCurrentUserRoomOwner()) {
-            const remove = el("button", "house-room-management-quiet house-room-member-remove",
-              managementAction === "remove:" + member.member_kind + ":" + member.member_id ? "Removing…" : "Remove");
-            remove.type = "button";
-            remove.disabled = Boolean(managementAction);
-            remove.setAttribute("aria-label", "Remove " + memberName(member) + " from this space");
-            remove.addEventListener("click", () => void removeRoomMember(member));
-            actions.append(remove);
-          }
-          if (actions.childElementCount) item.append(actions);
+
+    const group = el("section", "house-room-people-group");
+    group.append(el("h3", "house-room-people-group-title", "Members · " + visibleMembers.length));
+    const ul = el("ul", "house-room-people-items");
+    for (const member of visibleMembers) {
+      const item = el("li", "house-room-person");
+      const name = memberName(member);
+      const avatar = el("span", "house-room-person-mark", name.trim().slice(0, 1).toLocaleUpperCase() || "?");
+      avatar.setAttribute("aria-hidden", "true");
+      const details = el("span", "house-room-person-details");
+      details.append(el("strong", "", name));
+      const kindLabel = member.member_kind === "resident" ? "Resident" : "Person";
+      const isRoomOwner = room?.owner_kind === member.member_kind && member.member_id === room.owner_id;
+      const roleLabel = isRoomOwner ? "Space owner"
+        : member.member_kind === "user" && member.role === "admin" ? "Space administrator" : null;
+      details.append(el("small", "", roleLabel ? kindLabel + " · " + roleLabel : kindLabel));
+      item.append(avatar, details);
+      const isOtherHuman = member.member_kind === "user" && member.member_id !== currentUserId;
+      const isRemovableResident = member.member_kind === "resident";
+      if (roomManager && currentRoute === "room" && !isRoomOwner &&
+          (isOtherHuman || isRemovableResident)) {
+        const actions = el("div", "house-room-member-actions");
+        if (isOtherHuman && isCurrentUserRoomOwner()) {
+          const nextRole = member.role === "admin" ? "member" : "admin";
+          const roleButton = el("button", "house-room-management-quiet house-room-member-role",
+            managementAction === "role:" + member.member_id
+              ? "Updating…"
+              : nextRole === "admin" ? "Make admin" : "Remove admin");
+          roleButton.type = "button";
+          roleButton.disabled = Boolean(managementAction);
+          roleButton.setAttribute("aria-label",
+            (nextRole === "admin" ? "Make " : "Remove administrator role from ") + name);
+          roleButton.addEventListener("click", () => void changeRoomMemberRole(member, nextRole));
+          actions.append(roleButton);
         }
-        ul.append(item);
+        if (member.role !== "admin" || isCurrentUserRoomOwner()) {
+          const remove = el("button", "house-room-management-quiet house-room-member-remove",
+            managementAction === "remove:" + member.member_kind + ":" + member.member_id ? "Removing…" : "Remove");
+          remove.type = "button";
+          remove.disabled = Boolean(managementAction);
+          remove.setAttribute("aria-label", "Remove " + name + " from this space");
+          remove.addEventListener("click", () => void removeRoomMember(member));
+          actions.append(remove);
+        }
+        if (actions.childElementCount) item.append(actions);
       }
-      group.append(ul);
-      peopleList.append(group);
-    };
-    addGroup("People", humans);
-    addGroup("Residents", residents);
-    if (!humans.length && !residents.length) {
+      ul.append(item);
+    }
+    group.append(ul);
+    peopleList.append(group);
+    if (!visibleMembers.length) {
       peopleList.append(el("p", "house-room-empty", "No active members are currently visible."));
     }
   }
-
   function renderConversationList() {
     if (!conversationList) return;
     conversationList.replaceChildren();
@@ -626,45 +625,36 @@ export function mountCommonRoomWorkspace({
 
     const selectedResidentInvitees = [];
     if (isCommonRoom) {
-      const appendInviteeGroup = (legendText, invitees, kind, emptyText) => {
-        const fieldset = el("fieldset", "house-room-invitees");
-        fieldset.append(el("legend", "house-room-form-label", legendText));
-        if (!invitees.length) {
-          fieldset.append(el("p", "house-room-empty", emptyText));
-        } else {
-          for (const member of invitees) {
-            const label = el("label", "house-room-invitee");
-            const checkbox = el("input");
-            checkbox.type = "checkbox";
-            checkbox.dataset.inviteeKind = kind;
-            checkbox.value = member.member_id;
-            if (kind === "resident") selectedResidentInvitees.push(checkbox);
-            label.append(checkbox, el("span", "", memberName(member)));
-            fieldset.append(label);
-          }
-        }
-        form.append(fieldset);
-      };
-
       const inviteablePeople = humanMembers()
-        .filter(member => member.member_id !== currentUserId)
-        .sort((a, b) => memberName(a).localeCompare(memberName(b)));
-      appendInviteeGroup(
-        "Invite people",
-        inviteablePeople,
-        "user",
-        "No other active House people are available to invite.",
-      );
+        .filter(member => member.member_id !== currentUserId);
+      const inviteableResidents = isHumanParticipantSession() ? residentMembers() : [];
+      const invitees = [
+        ...inviteablePeople.map(member => ({ member, inviteeKind: "user" })),
+        ...inviteableResidents.map(member => ({ member, inviteeKind: "resident" })),
+      ].sort((a, b) => memberName(a.member).localeCompare(memberName(b.member)) ||
+        a.inviteeKind.localeCompare(b.inviteeKind));
+
+      const fieldset = el("fieldset", "house-room-invitees");
+      fieldset.append(el("legend", "house-room-form-label", "Invite participants"));
+      if (!invitees.length) {
+        fieldset.append(el("p", "house-room-empty",
+          "No other active House people or residents are available to invite."));
+      } else {
+        for (const invitee of invitees) {
+          const label = el("label", "house-room-invitee");
+          const checkbox = el("input");
+          checkbox.type = "checkbox";
+          checkbox.dataset.inviteeKind = invitee.inviteeKind;
+          checkbox.value = invitee.member.member_id;
+          if (invitee.inviteeKind === "resident") selectedResidentInvitees.push(checkbox);
+          const typeLabel = invitee.inviteeKind === "resident" ? "Resident" : "Person";
+          label.append(checkbox, el("span", "", memberName(invitee.member) + " · " + typeLabel));
+          fieldset.append(label);
+        }
+      }
+      form.append(fieldset);
 
       if (isHumanParticipantSession()) {
-        const inviteableResidents = residentMembers()
-          .sort((a, b) => memberName(a).localeCompare(memberName(b)));
-        appendInviteeGroup(
-          "Invite additional residents",
-          inviteableResidents,
-          "resident",
-          "No other active residents are available to invite.",
-        );
         form.append(el("p", "house-room-form-note",
           "The lead resident is included automatically. Additional residents receive separate invitations and decide whether to join."));
         residentSelect.addEventListener("change", () => {
