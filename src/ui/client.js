@@ -8540,6 +8540,17 @@ function noteHouseEventReceived(type, event = null) {
     }
 }
 
+function getParticipantSocialEventWorkspace() {
+    if (currentAccessRole === "user") {
+        return directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;
+    }
+    // Owner Social Oversight remains administrative. Linked human events belong
+    // only to the separately scoped Direct Messages workspace.
+    return currentParticipantAvailable && directMessagesWorkspace?.role === "user"
+        ? directMessagesWorkspace
+        : null;
+}
+
 function connectHouseEventStream() {
     if (houseEventSource) return;
     if (typeof EventSource !== "function") {
@@ -8574,10 +8585,7 @@ function connectHouseEventStream() {
     ];
     for (const type of socialWorkspaceEventTypes) {
         source.addEventListener(type, () => {
-            if (currentAccessRole === "user") {
-                const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;
-                activeSocialWorkspace?.handleSocialEvent(type);
-            }
+            getParticipantSocialEventWorkspace()?.handleSocialEvent(type);
         });
     }
     source.addEventListener("client.update_available", event => {
@@ -8591,8 +8599,7 @@ function connectHouseEventStream() {
     });
 
     source.addEventListener("house.replay.reset", event => {
-        const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;
-        activeSocialWorkspace?.handleReplayReset();
+        getParticipantSocialEventWorkspace()?.handleReplayReset();
         noteHouseEventReceived("house.replay.reset", event);
         // The requested cursor aged out of the bounded journal. Reconcile from
         // canonical House state; this is not a turn failure or a restart.

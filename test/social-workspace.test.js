@@ -33,10 +33,17 @@ test("built-in WebUI keeps Social Oversight inside the unified menu without repl
     "social.contact.removed", "social.actor.blocked", "social.actor.unblocked",
     "social.direct_message.queued", "social.direct_message.delivery_status_changed",
   ]) assert.ok(client.includes('"' + eventType + '"'), "live House stream subscribes to " + eventType);
-  assert.ok(client.includes('const activeSocialWorkspace = directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;'),
-    "Social events target the new Direct Messages mount only while it is visible, otherwise preserving the legacy Social destination");
-  assert.ok(client.includes('activeSocialWorkspace?.handleReplayReset()'),
-    "replay reset reconciles notification state in the currently visible Social workspace");
+  const eventWorkspaceStart = client.indexOf("function getParticipantSocialEventWorkspace() {");
+  const eventWorkspaceEnd = client.indexOf("\n}", eventWorkspaceStart);
+  const eventWorkspace = client.slice(eventWorkspaceStart, eventWorkspaceEnd + 2);
+  assert.ok(eventWorkspace.includes('return directMessagesWorkspace?.visible ? directMessagesWorkspace : socialWorkspace;'),
+    "ordinary human sessions retain their existing Social/Direct Messages event target");
+  assert.ok(eventWorkspace.includes('return currentParticipantAvailable && directMessagesWorkspace?.role === "user"\n        ? directMessagesWorkspace\n        : null;'),
+    "the linked owner receives participant events only through the separately scoped human workspace");
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleSocialEvent(type);'),
+    "Social events refresh the participant workspace without targeting owner Social Oversight");
+  assert.ok(client.includes('getParticipantSocialEventWorkspace()?.handleReplayReset();'),
+    "replay resets reconcile participant notifications without refreshing owner Social Oversight");
 });
 
 test("Social workspace covers inbox, consent requests, contacts, discovery, profile, blocks, and mutes", async () => {
