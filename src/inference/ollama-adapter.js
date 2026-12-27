@@ -55,8 +55,8 @@ function isContextWindowFailure(message) {
 function gpuOutOfMemoryFailure(message) {
   const value = String(message || '');
   const matches = [
-    /cudaMalloc failed:\\s*out of memory/i,
-    /failed to allocate CUDA\\d* buffer/i,
+    /cudaMalloc failed:\s*out of memory/i,
+    /failed to allocate CUDA\d* buffer/i,
     /CUDA.{0,100}(?:out of memory|allocation failed|failed to allocate)/i,
     /(?:out of memory|allocation failed).{0,100}CUDA/i,
   ];
