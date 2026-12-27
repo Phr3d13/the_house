@@ -983,6 +983,7 @@ test('GPU OOM defers model discard until other same-model inferences are idle', 
               retryable: false,
             });
           })(),
+          async cancel() { return true; },
           async close() { return true; },
         };
       }
@@ -993,6 +994,7 @@ test('GPU OOM defers model discard until other same-model inferences are idle', 
           yield event(req.request_id, 1, 'content.delta', { text: 'Still running.' });
           yield event(req.request_id, 2, 'completed', { finish_reason: 'stop' });
         })(),
+        async cancel() { return true; },
         async close() { return true; },
       };
     },
