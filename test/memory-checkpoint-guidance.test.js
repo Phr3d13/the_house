@@ -22,7 +22,7 @@ test('memory update guidance preserves the exact resident-scoped identifier work
     'house_search_memories', 'house_list_memories', 'house_save_memory', 'house_update_memory',
   ]);
   assert.match(guidance, /exact full id from house_search_memories or house_list_memories/);
-  assert.match(guidance, /data\\.id/);
+  assert.match(guidance, /data\.id/);
   assert.match(guidance, /do not guess, shorten, or reuse an id from another resident/);
   assert.match(guidance, /keeps the same id and creates a new revision/);
 });
