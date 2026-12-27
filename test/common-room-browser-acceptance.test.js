@@ -782,6 +782,96 @@ test("real Chromium accepts a resident-originated invitation inside an Invite On
     "the human cannot load the resident-created thread before accepting",
   );
 
+  const declined = await browser.cdp.evaluate(sessionId, `(() => {
+    const dialog = document.querySelector('dialog[open]');
+    const button = Array.from(dialog?.querySelectorAll('button') || [])
+      .find(item => item.textContent.trim() === "Decline");
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(declined, true, "the resident-originated invitation presents an explicit Decline action");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseBrowserRequests.some(request =>
+      request.method === "POST" &&
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/invitations/decline")
+    )`,
+    "the resident invitation decline request",
+  );
+  assert.equal(
+    await browser.cdp.evaluate(sessionId, `window.__houseBrowserRequests.filter(request =>
+      request.url.includes("/conversations/${encodeURIComponent(conversation.id)}/state")
+    ).length`),
+    0,
+    "declining a resident invitation never fetches the protected transcript",
+  );
+  const declinedParticipant = server.storage.db.prepare(`
+    SELECT status, invitation_id, invited_by_resident_id
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(conversation.id, invitee.user.id);
+  assert.equal(declinedParticipant.status, "declined");
+  assert.equal(declinedParticipant.invitation_id, humanInvitation.data.invitation_id);
+  assert.equal(declinedParticipant.invited_by_resident_id, resident.id);
+
+  const closeInbox = await browser.cdp.evaluate(sessionId, `(() => {
+    const dialog = document.querySelector('dialog[open]');
+    const button = Array.from(dialog?.querySelectorAll('button') || [])
+      .find(item => item.textContent.trim() === "Close");
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(closeInbox, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "!document.querySelector('dialog[open]')",
+    "the dismissed conversation invitation inbox",
+  );
+
+  const reissuedInvitation = await server.toolExecutor.executeResidentCapability(
+    resident.id,
+    capability,
+    {
+      action: "invite_user",
+      conversation_id: conversation.id,
+      user_id: invitee.user.id,
+    },
+    principal,
+    null,
+    { ...provenance, call_id: "browser-reissue-human-room-invitation" },
+  );
+  assert.equal(reissuedInvitation.success, true);
+  assert.equal(reissuedInvitation.data.invited, true);
+  assert.notEqual(
+    reissuedInvitation.data.invitation_id,
+    humanInvitation.data.invitation_id,
+    "a declined invitation is reissued with a fresh invitation ID",
+  );
+  const pendingReissuedParticipant = server.storage.db.prepare(`
+    SELECT status, invitation_id, invited_by_user_id, invited_by_resident_id
+    FROM house_conversation_participants
+    WHERE conversation_id = ? AND participant_kind = 'user' AND participant_id = ?
+  `).get(conversation.id, invitee.user.id);
+  assert.equal(pendingReissuedParticipant.status, "pending");
+  assert.equal(pendingReissuedParticipant.invitation_id, reissuedInvitation.data.invitation_id);
+  assert.equal(pendingReissuedParticipant.invited_by_user_id, null);
+  assert.equal(pendingReissuedParticipant.invited_by_resident_id, resident.id);
+
+  const reopenedInbox = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll('#houseSpaceConversationList button'))
+      .find(item => item.textContent.includes('Conversation invitations'));
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(reopenedInbox, true, "the human can reopen the invitation inbox after a decline");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const dialog = document.querySelector('dialog[open]'); return dialog && dialog.innerText.includes('Discussion Starter'); })()",
+    "the resident's reissued invitation",
+  );
   const accepted = await browser.cdp.evaluate(sessionId, `(() => {
     const dialog = document.querySelector('dialog[open]');
     const button = Array.from(dialog?.querySelectorAll('button') || [])
