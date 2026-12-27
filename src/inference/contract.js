@@ -46,18 +46,23 @@ export function normalizeInferenceRequest(request) {
       }));
     }
     if (message.role === 'assistant' && message.tool_calls !== undefined) {
-      if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 16) {
-        throw new TypeError(`Inference message ${i} assistant tool_calls must contain 1 to 16 calls`);
+      if (!Array.isArray(message.tool_calls) || message.tool_calls.length > 16) {
+        throw new TypeError(`Inference message ${i} assistant tool_calls must be an array of at most 16 calls`);
       }
-      normalized.tool_calls = Object.freeze(message.tool_calls.map((call, callIndex) => {
-        const id = required(call?.id, `message ${i} tool call ${callIndex} id`);
-        const name = required(call?.name, `message ${i} tool call ${callIndex} name`);
-        if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) ||
-            JSON.stringify(call.arguments).length > 16000) {
-          throw new TypeError(`Inference message ${i} tool call ${callIndex} arguments must be a bounded object`);
-        }
-        return Object.freeze({ id, name, arguments: Object.freeze({ ...call.arguments }) });
-      }));
+      // An empty tool-call list is semantically identical to an assistant
+      // message with no tool_calls field. Omit it at the provider boundary;
+      // providers and adapters should only receive actual tool-call batches.
+      if (message.tool_calls.length > 0) {
+        normalized.tool_calls = Object.freeze(message.tool_calls.map((call, callIndex) => {
+          const id = required(call?.id, `message ${i} tool call ${callIndex} id`);
+          const name = required(call?.name, `message ${i} tool call ${callIndex} name`);
+          if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) ||
+              JSON.stringify(call.arguments).length > 16000) {
+            throw new TypeError(`Inference message ${i} tool call ${callIndex} arguments must be a bounded object`);
+          }
+          return Object.freeze({ id, name, arguments: Object.freeze({ ...call.arguments }) });
+        }));
+      }
     }
     if (message.role === 'tool') {
       normalized.tool_call_id = required(message.tool_call_id, `message ${i} tool_call_id`);
