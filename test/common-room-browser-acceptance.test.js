@@ -439,6 +439,12 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     "Boolean(document.querySelector('#houseSpaceContextToggle')) && Boolean(document.querySelector('#houseSpaceConversationList'))",
     "the mobile Common Room context controls",
   );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Browser invitation conversation'))",
+    "the accepted conversation appearing in the mobile list",
+  );
 
   const mobileLayout = await browser.cdp.evaluate(sessionId, `(() => ({
     width: window.innerWidth,
