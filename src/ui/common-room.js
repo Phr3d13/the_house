@@ -473,7 +473,17 @@ export function mountCommonRoomWorkspace({
         ? "People and residents who have accepted access to this invite-only space. Conversation participation and history access remain separate."
         : "Everyone with an active House account or resident identity can enter the Common Room. Individual conversations still have their own participation and history rules.";
     }
-    if (roomManager && currentRoute === "room") peopleList.append(renderRoomManagement());
+    if (roomManager && currentRoute === "room") {
+      peopleList.append(renderRoomManagement());
+    } else if (currentRoute === "room" && isHumanParticipantSession()) {
+      const accessNotice = el("section", "house-room-management");
+      accessNotice.append(el("h3", "house-room-people-group-title", "Space invitations"));
+      accessNotice.append(el("p", "house-room-management-intro",
+        room?.owner_kind === "house"
+          ? "This space is owned by House Admin. Your linked human participant does not automatically inherit Admin ownership or invitation rights. A separate participant manager role is required to invite people or residents."
+          : "Only the space owner or a space administrator can invite people and residents to this space."));
+      peopleList.append(accessNotice);
+    }
 
     const group = el("section", "house-room-people-group");
     group.append(el("h3", "house-room-people-group-title", "Members · " + visibleMembers.length));
@@ -936,6 +946,16 @@ export function mountCommonRoomWorkspace({
     header.append(el("p", "", "With " + (resident ? memberName(resident) : "a House resident") +
       (conversation.is_primary ? " · Primary conversation" : "")));
     if (conversation.is_archived) header.append(el("span", "house-room-archived", "Archived · read only"));
+    if (currentRoute === "room" && roomManager) {
+      const manageSpace = el("button", "house-room-action-button house-room-manage-space",
+        "Manage space & invitations");
+      manageSpace.type = "button";
+      manageSpace.addEventListener("click", () => {
+        const peopleToggle = root.querySelector("#houseSpacePeopleToggle");
+        if (peopleToggle && !peopleToggle.hidden) peopleToggle.click();
+      });
+      header.append(manageSpace);
+    }
     const participantDetails = el("details", "house-room-thread-participants");
     participantDetails.append(el("summary", "", "Participants · manage"));
     threadParticipantPanel = el("div", "house-room-thread-participant-panel");
