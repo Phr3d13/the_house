@@ -596,18 +596,19 @@ export function mountCommonRoomWorkspace({
     if (!mainContent || !room) return;
     const role = getAccessRole();
     const ownerManagedCommonRoomCreation = role === "owner" && !getParticipantAvailable();
+    const isCommonRoom = currentRoute === "common-room";
     mainContent.replaceChildren();
     const card = el("section", "house-room-create-card");
     card.append(el("p", "house-space-state-label", currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"));
     card.append(el("h2", "", "Start a conversation"));
     card.append(el("p", "house-room-form-intro",
-      ownerManagedCommonRoomCreation
-        ? "Choose a resident to take part and invite at least one active House member. Invitees must accept before the thread appears in their conversation list."
+      isCommonRoom
+        ? "Choose a lead resident, then invite any mix of people and additional residents. Each invitation stays pending until its recipient accepts."
         : currentRoute === "room"
           ? "Choose a resident to include in this space. You will participate in the new conversation; other members can be invited through the conversation's separate acceptance flow."
           : "Choose a resident to include. You will be a participant in the new conversation; other people can be invited later."));
     const form = el("form", "house-room-create-form");
-    const residentLabel = el("label", "house-room-form-label", "Resident participant");
+    const residentLabel = el("label", "house-room-form-label", "Lead resident");
     const residentSelect = el("select", "house-room-form-select");
     residentSelect.required = true;
     residentSelect.append(new Option("Choose a resident…", ""));
@@ -623,22 +624,56 @@ export function mountCommonRoomWorkspace({
     titleLabel.append(titleInput);
     form.append(residentLabel, titleLabel);
 
-    if (ownerManagedCommonRoomCreation) {
-      const participants = el("fieldset", "house-room-invitees");
-      participants.append(el("legend", "house-room-form-label", "Invite House members"));
-      const inviteableHumanMembers = humanMembers()
-        .filter(item => item.member_id !== "house-owner")
+    const selectedResidentInvitees = [];
+    if (isCommonRoom) {
+      const appendInviteeGroup = (legendText, invitees, kind, emptyText) => {
+        const fieldset = el("fieldset", "house-room-invitees");
+        fieldset.append(el("legend", "house-room-form-label", legendText));
+        if (!invitees.length) {
+          fieldset.append(el("p", "house-room-empty", emptyText));
+        } else {
+          for (const member of invitees) {
+            const label = el("label", "house-room-invitee");
+            const checkbox = el("input");
+            checkbox.type = "checkbox";
+            checkbox.dataset.inviteeKind = kind;
+            checkbox.value = member.member_id;
+            if (kind === "resident") selectedResidentInvitees.push(checkbox);
+            label.append(checkbox, el("span", "", memberName(member)));
+            fieldset.append(label);
+          }
+        }
+        form.append(fieldset);
+      };
+
+      const inviteablePeople = humanMembers()
+        .filter(member => member.member_id !== currentUserId)
         .sort((a, b) => memberName(a).localeCompare(memberName(b)));
-      for (const member of inviteableHumanMembers) {
-        const label = el("label", "house-room-invitee");
-        const checkbox = el("input");
-        checkbox.type = "checkbox";
-        checkbox.value = member.member_id;
-        label.append(checkbox, el("span", "", memberName(member)));
-        participants.append(label);
+      appendInviteeGroup(
+        "Invite people",
+        inviteablePeople,
+        "user",
+        "No other active House people are available to invite.",
+      );
+
+      if (isHumanParticipantSession()) {
+        const inviteableResidents = residentMembers()
+          .sort((a, b) => memberName(a).localeCompare(memberName(b)));
+        appendInviteeGroup(
+          "Invite additional residents",
+          inviteableResidents,
+          "resident",
+          "No other active residents are available to invite.",
+        );
+        form.append(el("p", "house-room-form-note",
+          "The lead resident is included automatically. Additional residents receive separate invitations and decide whether to join."));
+        residentSelect.addEventListener("change", () => {
+          for (const checkbox of selectedResidentInvitees) {
+            if (checkbox.value === residentSelect.value) checkbox.checked = false;
+            checkbox.disabled = checkbox.value === residentSelect.value;
+          }
+        });
       }
-      if (!inviteableHumanMembers.length) participants.append(el("p", "house-room-empty", "No other active House members are available to invite."));
-      form.append(participants);
     }
 
     const actions = el("div", "house-room-form-actions");
@@ -659,11 +694,15 @@ export function mountCommonRoomWorkspace({
       if (busy) return;
       const residentId = residentSelect.value;
       if (!residentId) {
-        feedback.textContent = "Choose a resident to include.";
+        feedback.textContent = "Choose a lead resident.";
         return;
       }
       const title = titleInput.value.trim();
-      const selectedUsers = [...form.querySelectorAll('input[type="checkbox"]:checked')].map(input => input.value);
+      const selectedUsers = [...form.querySelectorAll('input[data-invitee-kind="user"]:checked')]
+        .map(input => input.value);
+      const selectedResidents = selectedResidentInvitees
+        .filter(input => input.checked && input.value !== residentId)
+        .map(input => input.value);
       if (ownerManagedCommonRoomCreation && !selectedUsers.length) {
         feedback.textContent = "Invite at least one active House member.";
         return;
@@ -672,18 +711,50 @@ export function mountCommonRoomWorkspace({
       submit.disabled = true;
       feedback.textContent = "Creating conversation…";
       try {
-        const body = ownerManagedCommonRoomCreation
-          ? { resident_id: residentId, title: title || undefined, summary: title || "Common Room discussion", participant_user_ids: selectedUsers }
-          : { resident_id: residentId, title: title || undefined, summary: title || ((room?.name || "Common Room") + " discussion") };
+        const participantInvites = ownerManagedCommonRoomCreation
+          ? { participant_user_ids: selectedUsers }
+          : { user_ids: selectedUsers };
+        const body = {
+          resident_id: residentId,
+          title: title || undefined,
+          summary: title || ((room?.name || "Common Room") + " discussion"),
+          ...(isCommonRoom ? participantInvites : {}),
+        };
         const created = await api("/rooms/" + encodeURIComponent(room.id) + "/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
+
+        const failedResidentInvites = [];
+        for (const inviteeResidentId of selectedResidents) {
+          try {
+            await api("/conversations/" + encodeURIComponent(created.id) + "/invitations", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ resident_id: inviteeResidentId }),
+            });
+          } catch {
+            failedResidentInvites.push(inviteeResidentId);
+          }
+        }
+
         activeConversationId = created.id;
         setSelectedConversationQuery(activeConversationId);
         await refreshConversations(false);
         await selectConversation(activeConversationId, { updateQuery: false });
+        if (failedResidentInvites.length) {
+          const failedNames = failedResidentInvites.map(id =>
+            memberName(residentMembers().find(member => member.member_id === id) || {
+              member_kind: "resident",
+              resident: { name: "a resident" },
+            }));
+          setStatus("Conversation created, but invitations could not be sent to: " + failedNames.join(", ") + ".", true);
+        } else if (selectedResidents.length) {
+          setStatus("Resident invitations sent. Each resident decides whether to join.");
+        } else if (selectedUsers.length) {
+          setStatus("People invitations sent. They must accept before the conversation appears for them.");
+        }
       } catch (error) {
         feedback.textContent = error.message || "Conversation could not be created.";
       } finally {
@@ -695,7 +766,6 @@ export function mountCommonRoomWorkspace({
     mainContent.append(card);
     residentSelect.focus();
   }
-
   function renderThreadShell(conversation) {
     mainContent.replaceChildren();
     const thread = el("section", "house-room-thread");
@@ -877,8 +947,14 @@ export function mountCommonRoomWorkspace({
         if (mainSummary) mainSummary.textContent = "An invite-only space · " + (room.type || "private");
         if (mainEyebrow) mainEyebrow.textContent = "THE HOUSE / INVITE ONLY";
       } else {
-        currentUserId = getAccessRole() === "owner" && getParticipantAvailable()
-          ? "house-owner" : null;
+        if (getAccessRole() === "owner") {
+          currentUserId = "house-owner";
+        } else if (isHumanParticipantSession()) {
+          const profile = await api("/users/me");
+          currentUserId = profile?.user?.id || null;
+        } else {
+          currentUserId = null;
+        }
         if (leaveRoomButton) leaveRoomButton.hidden = true;
         if (leaveRoomStatus) {
           leaveRoomStatus.hidden = true;
