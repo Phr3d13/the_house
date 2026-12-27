@@ -5641,13 +5641,16 @@ export class HouseAPI {
 
   // ==================== Authenticated resident Reading Room API ====================
 
-  #libraryReaderAccess(residentId, principal) {
+  #libraryReaderAccess(residentId, principal, { residentPrivateState = false } = {}) {
     const timestamp = new Date().toISOString();
-    if (!isHousePrincipal(principal) || principal.kind !== 'user') {
+    const isLinkedOwnerParticipant = isHousePrincipal(principal) &&
+      principal.kind === 'owner-participant' && principal.subjectId === 'house-owner';
+    if (!isHousePrincipal(principal) ||
+        (principal.kind !== 'user' && !isLinkedOwnerParticipant)) {
       return {
         success: false,
         code: 'LIBRARY_READER_USER_REQUIRED',
-        error: 'An authenticated human House user is required to enter a resident Reading Room',
+        error: 'An authenticated human House participant is required to enter a Reading Room',
         timestamp,
       };
     }
@@ -5659,9 +5662,21 @@ export class HouseAPI {
         timestamp,
       };
     }
-    // Check the human's current resident grant before looking up the resident
-    // so an ungranted account cannot use this API to enumerate resident IDs.
-    if (!this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
+    if (isLinkedOwnerParticipant && residentPrivateState) {
+      return {
+        success: false,
+        code: 'LIBRARY_READER_STATE_PRIVATE',
+        error: 'Resident reading progress and bookmarks are private to that resident and are not available to the linked owner participant',
+        timestamp,
+      };
+    }
+
+    // Ordinary House users still need their explicit resident-home grant.
+    // The linked owner persona never receives that grant: its Reader-only
+    // access is limited to residents whose owner-granted Library capability
+    // is enabled, and never includes resident-private progress or bookmarks.
+    if (!isLinkedOwnerParticipant &&
+        !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
       return {
         success: false,
         code: 'RESIDENT_ACCESS_REQUIRED',
@@ -5669,7 +5684,8 @@ export class HouseAPI {
         timestamp,
       };
     }
-    if (!this.storage.getResident(residentId)) {
+    const resident = this.storage.getResident(residentId);
+    if (!resident || (resident.status && resident.status !== 'active')) {
       return {
         success: false,
         code: 'RESIDENT_NOT_FOUND',
@@ -5696,8 +5712,37 @@ export class HouseAPI {
     return null;
   }
 
-  async #runLibraryReaderOperation(residentId, principal, operation) {
-    const denied = this.#libraryReaderAccess(residentId, principal);
+  listOwnerParticipantReadingRoomResidents(principal) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner-participant' ||
+        principal.subjectId !== 'house-owner') {
+      return ApiResponseSchema.parse({
+        success: false,
+        code: 'LIBRARY_READER_PARTICIPANT_REQUIRED',
+        error: 'The linked owner participant identity is required',
+        timestamp,
+      });
+    }
+    const firstPage = this.storage.listResidents({ page: 1, perPage: 1000, status: 'active' });
+    const residents = [...(firstPage?.data || [])];
+    const totalPages = Math.max(1, Number(firstPage?.pagination?.total_pages) || 1);
+    for (let page = 2; page <= totalPages; page += 1) {
+      const nextPage = this.storage.listResidents({ page, perPage: 1000, status: 'active' });
+      if (!nextPage?.data?.length) break;
+      residents.push(...nextPage.data);
+    }
+    return ApiResponseSchema.parse({
+      success: true,
+      data: residents
+        .filter(resident => resident?.id &&
+          this.storage.isResidentCapabilityEnabled(resident.id, 'house_library_reader'))
+        .map(({ id, name }) => ({ id, name })),
+      timestamp,
+    });
+  }
+
+  async #runLibraryReaderOperation(residentId, principal, operation, options = {}) {
+    const denied = this.#libraryReaderAccess(residentId, principal, options);
     if (denied) return denied;
     const timestamp = new Date().toISOString();
     try {
@@ -5756,13 +5801,13 @@ export class HouseAPI {
         limit: query.limit === undefined ? 50 : Number(query.limit),
         offset: query.offset === undefined ? 0 : Number(query.offset),
       });
-    });
+    }, { residentPrivateState: true });
   }
 
   saveLibraryReadingRoomProgress(residentId, body = {}, principal) {
     return this.#runLibraryReaderOperation(residentId, principal, () =>
       this.libraryService.saveReaderProgress(residentId, body.item_id, body.position),
-    );
+    { residentPrivateState: true });
   }
 
   getLibraryReadingRoomBookmarks(residentId, principal, query = {}) {
@@ -5772,7 +5817,7 @@ export class HouseAPI {
         limit: query.limit === undefined ? 50 : Number(query.limit),
         offset: query.offset === undefined ? 0 : Number(query.offset),
       }),
-    );
+    { residentPrivateState: true });
   }
 
   saveLibraryReadingRoomBookmark(residentId, itemId, body = {}, principal) {
@@ -5780,13 +5825,13 @@ export class HouseAPI {
       this.libraryService.saveReaderBookmark(
         residentId, itemId, body.position, body.label ?? '',
       ),
-    );
+    { residentPrivateState: true });
   }
 
   deleteLibraryReadingRoomBookmark(residentId, bookmarkId, principal) {
     return this.#runLibraryReaderOperation(residentId, principal, () =>
       this.libraryService.deleteReaderBookmark(residentId, bookmarkId),
-    );
+    { residentPrivateState: true });
   }
 
   readLibraryReadingRoomCover(residentId, itemId, principal) {
