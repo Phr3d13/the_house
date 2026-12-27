@@ -206,6 +206,12 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     event.preventDefault();
     closePeople({ restoreFocus: true });
   });
+  root.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !root.classList.contains("is-context-open")) return;
+    event.preventDefault();
+    closeContext();
+    contextToggle?.focus();
+  });
   window.addEventListener("popstate", () => {
     const peopleWasOpen = peopleOpen;
     route = readSpaceRailRoute();
