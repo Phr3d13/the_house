@@ -626,7 +626,7 @@ test('resident room host capability manages only its own canonical room and keep
 });
 
 test('schema 1.52 adds a durable message sequence and exact from-acceptance history cursor', () => {
-  assert.equal(SCHEMA_VERSION, '1.73.0');
+  assert.equal(SCHEMA_VERSION, '1.74.0');
   const migration = DATABASE_MIGRATIONS.find(item => item.version === '1.52.0');
   assert.ok(migration);
   assert.equal(migration.transactional, true);
