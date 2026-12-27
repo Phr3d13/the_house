@@ -477,6 +477,17 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
     "human invitees use the participant conversation creation API");
   assert.ok(commonRoomSource.includes('body: JSON.stringify({ resident_id: inviteeResidentId })'),
     "additional residents use the existing consent-based invitation API");
+  assert.ok(commonRoomSource.includes('"/conversations/" +\n        encodeURIComponent(conversation.id) + "/participants"'),
+    "an open thread loads its own accepted and pending participant roster");
+  assert.ok(commonRoomSource.includes("inviteConversationParticipant"),
+    "the open thread exposes participant invitations after conversation creation");
+  assert.ok(commonRoomSource.includes("{ user_id: inviteeId }") &&
+    commonRoomSource.includes("{ resident_id: inviteeId }"),
+    "existing threads can invite either a person or a resident through typed consent routes");
+  assert.ok(commonRoomSource.includes('"Participants · manage"'),
+    "participant management is available from the active conversation, not only its creation form");
+  assert.ok(css.includes(".house-room-thread-participants{"),
+    "the active conversation participant panel has a visible management surface");
   assert.ok(commonRoomSource.includes('profile?.user?.id || null'),
     "ordinary human participants resolve their own identity so the composer excludes self-invitations");
   assert.ok(serverSource.includes("ownerParticipantRoomConversation &&") &&

@@ -75,6 +75,20 @@
 .house-room-form-feedback,.house-room-composer-feedback{min-height:1.2em;margin:0;color:var(--house-muted,#9ba6b5);font-size:.75rem}
 .house-room-thread{display:flex;flex-direction:column;gap:12px;width:min(100%,1000px);height:100%;min-height:420px;margin:0 auto}
 .house-room-thread-heading{flex:0 0 auto;padding:4px 0 12px;border-bottom:1px solid var(--house-border,#303947)}
+.house-room-thread-participants{display:grid;gap:8px;margin:0 0 12px;padding:9px 11px;border:1px solid var(--house-border,#3a4756);border-radius:9px;background:var(--house-surface,#171d26)}
+.house-room-thread-participants>summary{color:var(--house-text,#e7edf5);font-size:.7rem;font-weight:750;cursor:pointer}
+.house-room-thread-participant-panel{display:grid;gap:8px}
+.house-room-thread-participant-list{display:grid;gap:5px;margin:0;padding:0;list-style:none}
+.house-room-thread-participant-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:5px 0;border-bottom:1px solid var(--house-border,#303947)}
+.house-room-thread-participant-item strong{overflow:hidden;color:var(--house-text,#e7edf5);font-size:.66rem;text-overflow:ellipsis}
+.house-room-thread-participant-item small,.house-room-thread-participant-empty,.house-room-thread-participant-status{color:var(--house-muted,#9ba6b5);font-size:.62rem;line-height:1.45}
+.house-room-thread-participant-status{margin:0}
+.house-room-thread-participant-status[data-state="error"]{color:var(--house-danger,#e28a8a)}
+.house-room-thread-invite-form{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.house-room-thread-invite-label{display:grid;flex:1 1 220px;gap:5px;color:var(--house-text,#e7edf5);font-size:.65rem;font-weight:700}
+.house-room-thread-invite-select{width:100%;min-width:0;min-height:34px;padding:7px 8px;border:1px solid var(--house-border,#3a4756);border-radius:7px;background:var(--house-bg,#10151d);color:var(--house-text,#e8edf4);font:inherit;font-size:.68rem}
+.house-room-thread-invite-button{min-height:34px;padding:7px 10px;border:1px solid var(--house-border,#3a4756);border-radius:7px;background:var(--house-panel,#202936);color:var(--house-text,#e8edf4);font:inherit;font-size:.66rem;font-weight:700;cursor:pointer}
+.house-room-thread-invite-button:disabled{opacity:.55;cursor:wait}
 .house-room-thread-heading h2{margin:0;color:var(--house-text,#edf2f7);font-size:1.15rem;letter-spacing:-.025em}
 .house-room-thread-heading p{margin:5px 0 0;color:var(--house-muted,#9ba6b5);font-size:.72rem}
 .house-room-archived{display:inline-block;margin-top:8px;color:var(--house-muted,#abb5c2);font-size:.7rem}
