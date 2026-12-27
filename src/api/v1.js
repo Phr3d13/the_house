@@ -9271,7 +9271,7 @@ export class HouseAPI {
 
   respondToRoomInvitation(invitationId, decision, principal = null) {
     const timestamp = new Date().toISOString();
-    const actorKind = principal?.kind;
+    const actorKind = isHousePrincipal(principal) ? principal.kind : null;
     const isHumanRecipient = actorKind === 'user';
     const isResidentRecipient = actorKind === 'resident' &&
       this.storage.isResidentCapabilityEnabled?.(principal.subjectId, 'house_room_conversations') === true;
@@ -9282,6 +9282,19 @@ export class HouseAPI {
       });
     }
     try {
+      if (isResidentRecipient) {
+        const invitation = this.storage.getRoomInvitation(invitationId);
+        const room = invitation?.invitee_kind === 'resident' &&
+          invitation.invitee_id === principal.subjectId
+          ? this.storage.getRoom(invitation.room_id) : null;
+        if (!room || room.owner_kind !== 'user' ||
+            !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
+            this.storage.isRoleOfficeRoom(room.id)) {
+          return ApiResponseSchema.parse({
+            success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
+          });
+        }
+      }
       const result = this.storage.respondToRoomInvitation(invitationId, actorKind, principal.subjectId, decision);
       if (result.outcome === 'not_found') return ApiResponseSchema.parse({
         success: false, error: 'Room invitation not found', code: 'INVITATION_NOT_FOUND', timestamp,
