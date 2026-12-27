@@ -13,6 +13,18 @@ test('memory checkpoints retain only grounded, useful takeaways', () => {
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /source_experience_ids/);
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /If nothing merits retention, skip the save/);
   assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /Do not claim something was remembered unless the save tool confirms it/);
+  assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /exact full id/);
+  assert.match(HOUSE_MEMORY_CHECKPOINT_GUIDANCE, /house_update_memory/);
+});
+
+test('memory update guidance preserves the exact resident-scoped identifier workflow', () => {
+  const guidance = buildHouseTurnClosureGuidance([
+    'house_search_memories', 'house_list_memories', 'house_save_memory', 'house_update_memory',
+  ]);
+  assert.match(guidance, /exact full id from house_search_memories or house_list_memories/);
+  assert.match(guidance, /data\.id/);
+  assert.match(guidance, /do not guess, shorten, or reuse an id from another resident/);
+  assert.match(guidance, /keeps the same id and creates a new revision/);
 });
 
 test('record retrieval guidance uses the authoritative source for each kind of history', () => {

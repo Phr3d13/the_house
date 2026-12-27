@@ -4,6 +4,8 @@
  */
 import { randomUUID } from 'node:crypto';
 
+export const RESIDENT_MEMORY_NOT_FOUND_MESSAGE = 'Memory not found for this resident. Retrieve the exact full id with house_search_memories or house_list_memories before retrying.';
+
 const MEMORY_TYPES = new Set(['fact', 'preference', 'goal', 'task', 'working_note', 'conversation_entry']);
 const MEMORY_STATUSES = new Set(['active', 'disputed', 'archived', 'deleted', 'superseded']);
 const MEMORY_RELATIONS = new Set([
@@ -159,7 +161,7 @@ export function reviseResidentMemory(storage, residentId, memoryId, updates = {}
   try {
     db = dbOf(storage);
     existing = getMemory(storage, memoryId, residentId);
-    if (!existing) throw new Error('Memory not found');
+    if (!existing) throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
     if (['deleted', 'superseded'].includes(existing.status)) {
       throw new Error('A ' + existing.status + ' memory cannot be revised; restore or create a new memory instead');
     }
@@ -237,7 +239,7 @@ export function setResidentMemoryStatus(storage, residentId, memoryId, status, r
   try {
     db = dbOf(storage);
     existing = getMemory(storage, memoryId, residentId);
-    if (!existing) throw new Error('Memory not found');
+    if (!existing) throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
     // Preserve the pre-existing idempotent no-op: an unchanged status needs
     // neither a new revision nor a lifecycle reason.
     if (existing.status === status) return existing;
@@ -301,7 +303,7 @@ export function manageResidentMemoryTags(storage, residentId, memoryId, action, 
   try {
     db = dbOf(storage);
     memory = getMemory(storage, memoryId, residentId);
-    if (!memory) throw new Error('Memory not found');
+    if (!memory) throw new Error(RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
     if (!['add', 'remove', 'list'].includes(action)) throw new TypeError('Tag action must be add, remove, or list');
     if (action === 'list') return listResidentMemoryTags(storage, residentId, memoryId);
     if (!Array.isArray(tags) || tags.length < 1 || tags.length > 20) throw new TypeError('Supply 1-20 tags');

@@ -9,6 +9,7 @@ import { runDreaming } from '../src/agency/dreaming.js';
 import { ToolExecutor } from '../src/tool/executor.js';
 import { createResidentPrincipal } from '../src/security/authorization.js';
 import {
+  RESIDENT_MEMORY_NOT_FOUND_MESSAGE,
   getMemoryDreamingCursor, startMemoryDreamingRun,
   finishMemoryDreamingRun, listMemoryDreamingRuns,
 } from '../src/memory/lifecycle.js';
@@ -340,7 +341,7 @@ test('resident memory governance verifies evidence and preserves a complete revi
     principal,
   );
   assert.equal(missingUpdate.success, false);
-  assert.equal(missingUpdate.error, 'Memory not found');
+  assert.equal(missingUpdate.error, RESIDENT_MEMORY_NOT_FOUND_MESSAGE);
   assert.equal(missingUpdate.not_executed, true,
     'a missing resident-owned target is a proven no-op, not an uncertain mutation');
 
@@ -578,4 +579,90 @@ test('durable Dreaming cursors advance only after a completed run', async (t) =>
   const runs = listMemoryDreamingRuns(storage, resident.id);
   assert.deepEqual(runs.map(run => run.status).sort(), ['completed', 'failed', 'partial']);
   assert.equal(runs.find(run => run.id === 'dream-run-completed').stage_results.timeline_truncated, true);
+});
+
+
+test('resident memory updates use the exact full id returned by save or retrieval', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-memory-update-workflow-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000071',
+    name: 'Memory Workflow Resident', system_prompt: 'Test', state: {},
+  });
+  const other = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000072',
+    name: 'Other Memory Resident', system_prompt: 'Test', state: {},
+  });
+  const executor = new ToolExecutor({ storage });
+  const principal = createResidentPrincipal(resident.id);
+
+  const saved = await executor.executeResidentCapability(
+    resident.id,
+    'house_save_memory',
+    { content: 'The project uses a stable memory identifier.', type: 'fact', reason: 'Exercise the supported save-to-update workflow.' },
+    principal,
+  );
+  assert.equal(saved.success, true);
+  assert.match(saved.data.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
+  const listed = await executor.executeResidentCapability(
+    resident.id, 'house_list_memories', { limit: 50 }, principal,
+  );
+  assert.equal(listed.success, true);
+  assert.ok(listed.data.memories.some(memory => memory.id === saved.data.id),
+    'memory listing must expose the same full id returned by the save result');
+
+  const updated = await executor.executeResidentCapability(
+    resident.id,
+    'house_update_memory',
+    {
+      memory_id: saved.data.id,
+      content: 'The project uses a stable, resident-scoped memory identifier.',
+      reason: 'Clarified the ownership boundary.',
+    },
+    principal,
+  );
+  assert.equal(updated.success, true);
+  assert.equal(updated.data.id, saved.data.id, 'updating a memory must preserve its stable id');
+  assert.equal(updated.data.revision, 2);
+
+  const history = await executor.executeResidentCapability(
+    resident.id, 'house_read_memory_history', { memory_id: saved.data.id }, principal,
+  );
+  assert.equal(history.success, true);
+  assert.equal(history.data.length, 2);
+  assert.equal(history.data[1].content, 'The project uses a stable memory identifier.');
+
+  const shortenedIdUpdate = await executor.executeResidentCapability(
+    resident.id,
+    'house_update_memory',
+    { memory_id: saved.data.id.slice(0, 8), content: 'This must not be written.', reason: 'Exercise stale or shortened ID handling.' },
+    principal,
+  );
+  assert.equal(shortenedIdUpdate.success, false);
+  assert.match(shortenedIdUpdate.error, /Retrieve the exact full id/);
+  assert.equal(shortenedIdUpdate.not_executed, true);
+  assert.equal(storage.getMemoryForResident(saved.data.id, resident.id).revision, 2);
+
+  const foreignMemory = storage.createMemory({
+    id: '00000000-0000-4000-8000-000000000073',
+    resident_id: other.id,
+    type: 'fact',
+    content: 'Private memory belonging to another resident.',
+    metadata: { source: 'test' },
+  });
+  const foreignIdUpdate = await executor.executeResidentCapability(
+    resident.id,
+    'house_update_memory',
+    { memory_id: foreignMemory.id, content: 'This must remain private.', reason: 'Exercise resident ownership.' },
+    principal,
+  );
+  assert.equal(foreignIdUpdate.success, false);
+  assert.equal(foreignIdUpdate.error, shortenedIdUpdate.error,
+    'unknown and other-resident IDs must have the same non-disclosing response');
+  assert.equal(foreignIdUpdate.not_executed, true);
+  assert.equal(storage.getMemoryForResident(foreignMemory.id, other.id).content, 'Private memory belonging to another resident.');
 });
