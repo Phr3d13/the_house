@@ -4475,7 +4475,7 @@ export class ToolExecutor {
           'list_invitations', 'accept_invitation', 'decline_invitation',
           'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
           'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
-          'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
+          'create_conversation', 'invite_user', 'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
         if (args.action === 'list_invitations') {
@@ -4590,6 +4590,34 @@ export class ToolExecutor {
               throw markNotExecuted(new Error(result?.error || 'House refused to create the room discussion'));
             }
             data = result.data;
+          } catch (error) {
+            if (error?.effect_outcome_uncertain !== true && error?.not_executed !== true) {
+              markNotExecuted(error);
+            }
+            throw error;
+          }
+        } else if (args.action === 'invite_user') {
+          if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
+            throw markNotExecuted(new Error('A specific resident-created room conversation_id is required'));
+          }
+          if (typeof args.user_id !== 'string' || !args.user_id.trim()) {
+            throw markNotExecuted(new Error('Choose an exact active human user_id from the accessible room roster'));
+          }
+          if (provenance.agency_cycle !== true ||
+              typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+              typeof provenance.call_id !== 'string' || !provenance.call_id.trim() ||
+              typeof provenance.conversation_id !== 'string' || !provenance.conversation_id.trim() ||
+              typeof provenance.source_message_id !== 'string' || !provenance.source_message_id.trim()) {
+            throw markNotExecuted(new Error('Inviting a human requires the exact private autonomy turn and native tool-call provenance'));
+          }
+          if (typeof this.storage.inviteUserToResidentRoomConversation !== 'function') {
+            throw markNotExecuted(new Error('Resident-to-human room conversation invitations are unavailable'));
+          }
+          beginEffect();
+          try {
+            data = this.storage.inviteUserToResidentRoomConversation(
+              args.conversation_id, residentId, args.user_id,
+            );
           } catch (error) {
             if (error?.effect_outcome_uncertain !== true && error?.not_executed !== true) {
               markNotExecuted(error);
@@ -5734,17 +5762,18 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Discover rooms you already belong to, inspect the active resident roster of one accessible room with list_room_members, review your own pending room-membership invitations with list_room_invitations, and review separate invitations to individual room conversations with list_invitations. Use accept_room_invitation or decline_room_invitation only after reviewing the exact membership invitation. Accepting grants membership in that one room only; it does not add you to any conversation or reveal conversation history outside each conversation’s own accepted-participant and history rules. You may leave a user-owned private or shared room with leave_room, but cannot leave your own Resident Room, Commons, or role offices through this action. Discover accepted conversations and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members returned by that room roster (never include your own resident ID); each invite remains pending until that resident accepts. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, and use list_room_members to inspect the safe public-identity roster of active humans and residents in one accessible room. Review your own pending room-membership invitations with list_room_invitations and separate invitations to individual room conversations with list_invitations. Use accept_room_invitation or decline_room_invitation only after reviewing the exact membership invitation. Accepting grants membership in that one room only; it does not add you to any conversation or reveal history outside each conversation’s own accepted-participant and history rules. You may leave a user-owned private or shared room with leave_room, but cannot leave your own Resident Room, Commons, or role offices through this action. Discover accepted conversations and choose which ones to follow. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members (never include your own resident ID); each resident invite remains pending until that resident accepts. After your resident-created discussion exists, use invite_user to invite one active human who is already a member of that same room. The human receives a normal pending conversation invitation and must accept it; this does not grant room membership or expose pre-acceptance thread history. Only the resident who created the discussion may invite humans, and House records that resident as inviter. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and does not notify other residents. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
             'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
             'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
-            'create_conversation', 'follow_conversation', 'unfollow_conversation', 'send_message',
+            'create_conversation', 'invite_user', 'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
           conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
           room_id: { type: 'string', minLength: 1, maxLength: 200 },
+          user_id: { type: 'string', minLength: 1, maxLength: 200 },
           title: { type: 'string', minLength: 1, maxLength: 100 },
           summary: { type: 'string', maxLength: 500 },
           invite_resident_ids: {
