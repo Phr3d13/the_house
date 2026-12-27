@@ -246,6 +246,83 @@ test('humans can read rooms they own, belong to, or that are Commons', async t =
   assert.ok(bobCommons.data.some(item => item.id === commonId));
 });
 
+test('linked owner participant can manage and invite into its own invite-only room', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const invitee = createUser(server, 'owner-private-room-invitee');
+  const resident = server.storage.createResident({
+    id: 'owner-private-room-resident-invitee',
+    name: 'Owner Room Resident Invitee',
+    system_prompt: 'PRIVATE_OWNER_ROOM_RESIDENT_PROMPT',
+    state: { private_marker: 'PRIVATE_OWNER_ROOM_RESIDENT_STATE' },
+  });
+  const ownerHeaders = {
+    'X-API-Key': TEST_OWNER_API_KEY,
+    'Content-Type': 'application/json',
+  };
+
+  const created = await fetch(baseUrl + '/api/v1/rooms', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      name: 'Owner participant private room',
+      type: 'private',
+      description: 'A user-owned private room created through the linked persona.',
+    }),
+  });
+  assert.equal(created.status, 201);
+  const room = (await created.json()).data;
+  assert.equal(room.owner_kind, 'user');
+  assert.equal(room.owner_id, 'house-owner');
+
+  const managementResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/management', {
+    headers: ownerHeaders,
+  });
+  assert.equal(managementResponse.status, 200,
+    'the owner browser session routes this management read through its linked human participant');
+  const management = (await managementResponse.json()).data;
+  assert.ok(management.invitees.some(user => user.id === invitee.user.id));
+  assert.ok(management.resident_invitees.some(person => person.id === resident.id));
+  assert.deepEqual(management.members.map(member => [member.member_kind, member.member_id]), [
+    ['user', 'house-owner'],
+  ]);
+
+  const humanInvitation = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/invitations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      invitee_kind: 'user',
+      invitee_id: invitee.user.id,
+      history_access: 'from_acceptance',
+    }),
+  });
+  assert.equal(humanInvitation.status, 201,
+    'the linked owner participant can invite a human into the room');
+  assert.equal((await humanInvitation.json()).data.status, 'pending');
+
+  const residentInvitation = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/invitations', {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({
+      invitee_kind: 'resident',
+      invitee_id: resident.id,
+      history_access: 'from_acceptance',
+    }),
+  });
+  assert.equal(residentInvitation.status, 201,
+    'the linked owner participant can invite a resident into the room');
+  assert.equal((await residentInvitation.json()).data.status, 'pending');
+
+  const refreshedManagement = await (await fetch(
+    baseUrl + '/api/v1/rooms/' + room.id + '/management', { headers: ownerHeaders },
+  )).json();
+  assert.equal(refreshedManagement.status, 200);
+  assert.deepEqual(
+    refreshedManagement.data.pending_invitations.map(invitation => invitation.invitee_kind).sort(),
+    ['resident', 'user'],
+  );
+  assert.doesNotMatch(JSON.stringify(refreshedManagement), /PRIVATE_OWNER_ROOM_RESIDENT_PROMPT|PRIVATE_OWNER_ROOM_RESIDENT_STATE/);
+});
+
 test('House can provision resident-owned rooms and resident join routes write typed members', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const resident = server.storage.createResident({
