@@ -1038,9 +1038,45 @@ export class DatabaseStorage {
       return { allowed: false, after_sequence: null };
     }
     const membership = this.getRoomMemberForActor(conversation.room_id, actorKind, actorId);
-    const afterSequence = membership?.history_access === 'from_acceptance'
+    let afterSequence = membership?.history_access === 'from_acceptance'
       ? Math.max(0, Number(membership.history_access_after_sequence) || 0)
       : null;
+
+    // Room membership does not imply participation in every conversation.
+    // When an individual is admitted to a thread later, start their visible
+    // history at that conversation acceptance boundary as well.
+    if (['user', 'resident'].includes(actorKind)) {
+      const participant = this.db.prepare(`
+        SELECT joined_after_sequence, joined_at
+        FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = :actor_kind AND participant_id = :actor_id
+          AND status = 'accepted'
+      `).get({
+        ':conversation_id': conversationId,
+        ':actor_kind': actorKind,
+        ':actor_id': actorId,
+      });
+      if (participant) {
+        let conversationAfterSequence = participant.joined_after_sequence;
+        if (conversationAfterSequence === null || conversationAfterSequence === undefined) {
+          const joinedAt = participant.joined_at || conversation.created_at;
+          conversationAfterSequence = Number(this.db.prepare(`
+            SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
+            FROM conversation_messages message
+            JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+            WHERE message.conversation_id = :conversation_id
+              AND datetime(message.created_at) <= datetime(:joined_at)
+          `).get({
+            ':conversation_id': conversationId,
+            ':joined_at': joinedAt,
+          })?.sequence || 0);
+        }
+        const boundary = Math.max(0, Number(conversationAfterSequence) || 0);
+        afterSequence = afterSequence === null ? boundary : Math.max(afterSequence, boundary);
+      }
+    }
+
     return {
       allowed: true,
       history_access: membership?.history_access || 'all_history',
@@ -4022,7 +4058,14 @@ export class DatabaseStorage {
       }
       const result = this.db.prepare(`
         UPDATE house_conversation_participants
-        SET status = 'accepted', joined_at = CURRENT_TIMESTAMP
+        SET status = 'accepted',
+          joined_at = CURRENT_TIMESTAMP,
+          joined_after_sequence = COALESCE((
+            SELECT MAX(sequence.sequence)
+            FROM conversation_messages message
+            JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+            WHERE message.conversation_id = :conversation_id
+          ), 0)
         WHERE conversation_id = :conversation_id
           AND participant_kind = 'user' AND participant_id = :user_id
           AND status = 'pending' AND invitation_id IS :invitation_id
