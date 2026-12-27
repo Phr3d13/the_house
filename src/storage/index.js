@@ -1057,22 +1057,13 @@ export class DatabaseStorage {
         ':actor_kind': actorKind,
         ':actor_id': actorId,
       });
-      if (participant) {
-        let conversationAfterSequence = participant.joined_after_sequence;
-        if (conversationAfterSequence === null || conversationAfterSequence === undefined) {
-          const joinedAt = participant.joined_at || conversation.created_at;
-          conversationAfterSequence = Number(this.db.prepare(`
-            SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
-            FROM conversation_messages message
-            JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
-            WHERE message.conversation_id = :conversation_id
-              AND datetime(message.created_at) <= datetime(:joined_at)
-          `).get({
-            ':conversation_id': conversationId,
-            ':joined_at': joinedAt,
-          })?.sequence || 0);
-        }
-        const boundary = Math.max(0, Number(conversationAfterSequence) || 0);
+      // Only an explicitly persisted sequence is precise enough to enforce.
+      // joined_at uses SQLite's second-resolution timestamp, so deriving a
+      // cursor from it can hide messages posted later in that same second for
+      // participants who were accepted when the conversation was created.
+      if (participant && participant.joined_after_sequence !== null &&
+          participant.joined_after_sequence !== undefined) {
+        const boundary = Math.max(0, Number(participant.joined_after_sequence) || 0);
         afterSequence = afterSequence === null ? boundary : Math.max(afterSequence, boundary);
       }
     }
