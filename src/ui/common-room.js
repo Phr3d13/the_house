@@ -605,7 +605,7 @@ export function mountCommonRoomWorkspace({
     }
   }
   async function openConversationInvitations() {
-    if (!isHumanParticipantSession() || !visible || conversationInvitationDialog) return;
+    if (!isHumanParticipantSession() || !visible || conversationInvitationDialog?.open) return;
 
     const dialog = el("dialog", "house-room-conversation-invitation-dialog");
     dialog.style.cssText = "width:min(620px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--house-border);border-radius:14px;background:var(--house-surface);color:var(--house-text);padding:20px;";
