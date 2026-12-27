@@ -9124,10 +9124,14 @@ export class HouseAPI {
       }
       if (inviteeKind === 'resident') {
         const room = this.storage.getRoom(roomId);
-        if (!isUserManager || !room || room.owner_kind !== 'user' ||
+        const linkedOwnerManagesHouseRoom = room?.owner_kind === 'house' &&
+          room.owner_id === 'house-owner' && principal?.subjectId === 'house-owner' &&
+          this.storage.getRoomMemberForActor(roomId, 'user', 'house-owner')?.role === 'admin';
+        const eligibleOwner = room?.owner_kind === 'user' || linkedOwnerManagesHouseRoom;
+        if (!isUserManager || !room || !eligibleOwner ||
             !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
             this.storage.isRoleOfficeRoom(roomId)) {
-          throw Object.assign(new Error('Residents can be invited only by a human room manager into a user-owned private or shared space'), { code: 'INVALID_INVITEE_KIND' });
+          throw Object.assign(new Error('Residents can be invited only by an authorized human manager into an invite-only space'), { code: 'INVALID_INVITEE_KIND' });
         }
       }
       const invitation = this.storage.createRoomInvitation({
@@ -9181,6 +9185,65 @@ export class HouseAPI {
       return ApiResponseSchema.parse({
         success: false, error: error?.message || 'Room invitation could not be created',
         code: error?.code || 'INVALID_ROOM_INVITATION', timestamp,
+      });
+    }
+  }
+
+  listLinkedOwnerParticipantRoomAccessCandidates(principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner' ||
+        principal.subjectId !== 'house-owner') {
+      return ApiResponseSchema.parse({
+        success: false, error: 'House Admin ownership is required',
+        code: 'ROOM_OWNER_REQUIRED', timestamp,
+      });
+    }
+    const data = this.storage.listRooms()
+      .filter(room => room.owner_kind === 'house' && room.owner_id === 'house-owner' &&
+        ['private', 'shared'].includes(room.type) && !this.storage.isCanonicalRoom(room.id) &&
+        !this.storage.isRoleOfficeRoom(room.id))
+      .map(room => ({
+        id: room.id,
+        name: room.name,
+        type: room.type,
+        participant_role: this.storage.getRoomMemberForActor(room.id, 'user', 'house-owner')?.role || null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return ApiResponseSchema.parse({ success: true, data, timestamp });
+  }
+
+  grantLinkedOwnerParticipantRoomManager(roomId, principal = null) {
+    const timestamp = new Date().toISOString();
+    if (!isHousePrincipal(principal) || principal.kind !== 'owner' ||
+        principal.subjectId !== 'house-owner') {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: 'House Admin ownership is required to grant linked participant access',
+        code: 'ROOM_OWNER_REQUIRED',
+        timestamp,
+      });
+    }
+    try {
+      const result = this.storage.grantLinkedOwnerParticipantRoomManager(roomId, principal.subjectId);
+      if (result.outcome === 'not_found') {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'This action is available only for House-owned private or shared spaces',
+          code: 'ROOM_NOT_FOUND',
+          timestamp,
+        });
+      }
+      return ApiResponseSchema.parse({
+        success: true,
+        data: { outcome: result.outcome, membership: result.membership },
+        timestamp,
+      });
+    } catch (error) {
+      return ApiResponseSchema.parse({
+        success: false,
+        error: error?.message || 'Linked participant access could not be granted',
+        code: error?.code || 'ROOM_ACCESS_GRANT_FAILED',
+        timestamp,
       });
     }
   }
@@ -9332,7 +9395,11 @@ export class HouseAPI {
         const room = invitation?.invitee_kind === 'resident' &&
           invitation.invitee_id === principal.subjectId
           ? this.storage.getRoom(invitation.room_id) : null;
-        if (!room || room.owner_kind !== 'user' ||
+        const linkedOwnerInvitation = room?.owner_kind === 'house' &&
+          room.owner_id === 'house-owner' &&
+          invitation?.inviter_kind === 'user' && invitation?.inviter_id === 'house-owner' &&
+          this.storage.getRoomMemberForActor(room.id, 'user', 'house-owner')?.role === 'admin';
+        if (!room || (room.owner_kind !== 'user' && !linkedOwnerInvitation) ||
             !['private', 'shared'].includes(room.type) || room.canonical_purpose ||
             this.storage.isRoleOfficeRoom(room.id)) {
           return ApiResponseSchema.parse({
