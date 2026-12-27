@@ -229,6 +229,18 @@ test('owner API key can accept room and conversation invitations and participate
   assert.deepEqual(afterConversationAcceptance.data.map(item => item.id), [invitedConversation.id],
     'the linked participant sees only the accepted conversation, not other room threads');
 
+  const residentConversationDiscovery = await fetch(
+    baseUrl + '/api/v1/residents/' + resident.id + '/conversations',
+    { headers: ownerHeaders },
+  );
+  assert.equal(residentConversationDiscovery.status, 200,
+    'the linked human identity can discover its accepted private-room conversation through the resident conversation list');
+  assert.deepEqual(
+    (await residentConversationDiscovery.json()).data.map(item => item.id),
+    [invitedConversation.id],
+    'resident-scoped participant discovery returns only accepted room conversations, without granting private resident-home access',
+  );
+
   const messageResponse = await fetch(
     baseUrl + '/api/v1/conversations/' + invitedConversation.id + '/messages',
     {
