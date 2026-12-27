@@ -228,6 +228,12 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
   const rootNodes = new Map();
   root.querySelector = selector => {
     if (!selector.startsWith("#")) return null;
+    const id = selector.slice(1);
+    for (const node of rootNodes.values()) {
+      if (node.id === id) return node;
+      const descendant = node.querySelector(selector);
+      if (descendant) return descendant;
+    }
     if (!rootNodes.has(selector)) rootNodes.set(selector, new FakeElement("div", documentRef));
     return rootNodes.get(selector);
   };
