@@ -1229,23 +1229,6 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.equal(carolDeclineArchived.status, 404,
     'declining, like accepting, is unavailable after the conversation is archived');
 
-  const inviteBeforeRoomAccessLoss = await fetch(
-    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations',
-    { method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }) },
-  );
-  assert.equal(inviteBeforeRoomAccessLoss.status, 201);
-  assert.equal(server.storage.removeRoomMemberForActor(room.id, 'user', carol.user.id), true);
-  const carolInboxAfterRoomLeave = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
-    headers: carolHeaders,
-  })).json();
-  assert.equal(carolInboxAfterRoomLeave.data.some(item => item.conversation_id === breakout.id), false,
-    'room conversation invitations disappear when the invitee loses room membership');
-  const carolDeclineAfterRoomLeave = await fetch(
-    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations/decline',
-    { method: 'POST', headers: carolHeaders },
-  );
-  assert.equal(carolDeclineAfterRoomLeave.status, 404,
-    'a user who has lost room membership cannot decide an invitation for that room');
   const carolAcceptance = await fetch(baseUrl + '/api/v1/conversations/' + main.id + '/invitations/accept', {
     method: 'POST', headers: carolHeaders,
   });
@@ -1322,6 +1305,24 @@ test('room conversation lifecycle supports rename, archive, safe restore, and pr
   assert.ok(events.every(event => event.actor_kind === 'user' && event.actor_id === alice.user.id));
   assert.equal(events[0].previous_title, 'Main discussion');
   assert.equal(events[0].title, 'House announcements');
+
+  const inviteBeforeRoomAccessLoss = await fetch(
+    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations',
+    { method: 'POST', headers: aliceHeaders, body: JSON.stringify({ user_id: carol.user.id }) },
+  );
+  assert.equal(inviteBeforeRoomAccessLoss.status, 201);
+  assert.equal(server.storage.removeRoomMemberForActor(room.id, 'user', carol.user.id), true);
+  const carolInboxAfterRoomLeave = await (await fetch(baseUrl + '/api/v1/conversations/invitations', {
+    headers: carolHeaders,
+  })).json();
+  assert.equal(carolInboxAfterRoomLeave.data.some(item => item.conversation_id === breakout.id), false,
+    'room conversation invitations disappear when the invitee loses room membership');
+  const carolDeclineAfterRoomLeave = await fetch(
+    baseUrl + '/api/v1/conversations/' + breakout.id + '/invitations/decline',
+    { method: 'POST', headers: carolHeaders },
+  );
+  assert.equal(carolDeclineAfterRoomLeave.status, 404,
+    'a user who has lost room membership cannot decide an invitation for that room');
 });
 
 test('a restored room conversation becomes primary when its room has no active primary stream', async t => {
