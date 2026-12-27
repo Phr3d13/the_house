@@ -629,6 +629,11 @@ export class AutonomyScheduler {
         this.#inspectRoomConversationInvitationWorkItem(residentId, item) !== null &&
         this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
     }
+    if (item?.type === 'room_membership_invitation') {
+      return autonomyEnabled &&
+        this.#inspectRoomMembershipInvitationWorkItem(residentId, item) !== null &&
+        this.storage.isResidentCapabilityEnabled?.(residentId, 'house_room_conversations') === true;
+    }
     if (item?.type === 'room_conversation_attention') {
       return autonomyEnabled &&
         this.#inspectRoomConversationAttentionWorkItem(residentId, item) !== null &&
@@ -1191,6 +1196,126 @@ export class AutonomyScheduler {
   }
 
 
+  #roomMembershipInvitationDescriptor(event) {
+    const target = event?.data?.target;
+    const actor = event?.data?.actor;
+    const invitationId = event?.data?.invitation_id;
+    const roomId = event?.data?.room_id;
+    if (event?.scope !== 'runtime' ||
+        event.type !== 'room.membership_invitation.created' ||
+        event.turn_id !== null ||
+        typeof event.event_id !== 'string' || !event.event_id.trim() ||
+        typeof event.resident_id !== 'string' || !event.resident_id.trim() ||
+        target?.kind !== 'resident' || target.id !== event.resident_id ||
+        actor?.kind !== 'user' || typeof actor.id !== 'string' || !actor.id.trim() ||
+        typeof invitationId !== 'string' || !invitationId.trim() ||
+        typeof roomId !== 'string' || !roomId.trim()) return null;
+    return {
+      residentId: event.resident_id,
+      inviterId: actor.id,
+      invitationId,
+      roomId,
+      eventId: event.event_id,
+    };
+  }
+
+  async #queueRoomMembershipInvitation(event, invitationRecord = null, { schedule = true } = {}) {
+    const details = this.#roomMembershipInvitationDescriptor(event);
+    if (!details) return false;
+    const resident = this.storage.getResident?.(details.residentId);
+    if (!resident || (resident.status && resident.status !== 'active')) return false;
+
+    const invitation = invitationRecord ||
+      this.storage.listRoomInvitationsForActor?.('resident', details.residentId)
+        ?.find(item => item.id === details.invitationId);
+    if (!invitation ||
+        invitation.id !== details.invitationId ||
+        invitation.room_id !== details.roomId ||
+        invitation.invitee_kind !== 'resident' ||
+        invitation.invitee_id !== details.residentId ||
+        invitation.inviter_kind !== 'user' ||
+        invitation.inviter_id !== details.inviterId) return false;
+
+    const queued = await this.workStack.enqueue(details.residentId, {
+      id: `room-membership-invitation:${details.invitationId}`,
+      type: 'room_membership_invitation',
+      source_id: details.eventId,
+      payload: {
+        invitation_id: details.invitationId,
+        room_id: details.roomId,
+        inviter_id: details.inviterId,
+        event_id: details.eventId,
+      },
+    });
+    if (schedule && queued.item?.status === 'pending') {
+      this.#scheduleAdmissionTick(details.residentId);
+    }
+    return !queued.duplicate;
+  }
+
+  #inspectRoomMembershipInvitationWorkItem(residentId, item) {
+    const payload = item?.payload;
+    if (item?.type !== 'room_membership_invitation' ||
+        typeof payload?.invitation_id !== 'string' || !payload.invitation_id.trim() ||
+        typeof payload?.room_id !== 'string' || !payload.room_id.trim() ||
+        typeof payload?.inviter_id !== 'string' || !payload.inviter_id.trim() ||
+        typeof payload?.event_id !== 'string' || !payload.event_id.trim()) return null;
+    return {
+      invitation: {
+        invitation_id: payload.invitation_id,
+        room_id: payload.room_id,
+        inviter_kind: 'user',
+        inviter_id: payload.inviter_id,
+      },
+      capability: 'house_room_conversations',
+    };
+  }
+
+  async #reconcilePendingRoomMembershipInvitations() {
+    if (typeof this.storage.listRoomInvitationsForActor !== 'function') return 0;
+    const residents = this.#listAllResidents();
+    let queuedCount = 0;
+    for (const resident of residents) {
+      if (!resident?.id || (resident.status && resident.status !== 'active')) continue;
+      const invitations = this.storage.listRoomInvitationsForActor('resident', resident.id);
+      for (const invitation of invitations) {
+        if (!invitation?.id || invitation.invitee_kind !== 'resident' ||
+            invitation.invitee_id !== resident.id || invitation.inviter_kind !== 'user' ||
+            typeof invitation.inviter_id !== 'string' || !invitation.inviter_id.trim() ||
+            typeof invitation.room_id !== 'string' || !invitation.room_id.trim()) continue;
+        const event = {
+          schema_version: 1,
+          scope: 'runtime',
+          event_id: `room-membership-invitation:${invitation.id}`,
+          turn_id: null,
+          resident_id: resident.id,
+          type: 'room.membership_invitation.created',
+          occurred_at: invitation.created_at || this.now().toISOString(),
+          source: { kind: 'house', adapter_id: 'room-membership-invitation-reconciliation' },
+          data: {
+            invitation_id: invitation.id,
+            room_id: invitation.room_id,
+            actor: { kind: 'user', id: invitation.inviter_id },
+            target: { kind: 'resident', id: resident.id },
+          },
+        };
+        try {
+          if (await this.#queueRoomMembershipInvitation(event, invitation, { schedule: false })) {
+            queuedCount += 1;
+          }
+        } catch (error) {
+          houseDebug.log('room_conversations', 'resident_room_membership_invitation_reconciliation_failed', {
+            resident_id: resident.id,
+            invitation_id: invitation.id,
+            error: error.message,
+          });
+        }
+      }
+    }
+    return queuedCount;
+  }
+
+
   #inspectRoomConversationAttentionWorkItem(residentId, item) {
     const payload = item?.payload;
     if (item?.type !== 'room_conversation_attention' ||
@@ -1583,6 +1708,15 @@ export class AutonomyScheduler {
             });
           });
         }
+        if (event?.type === 'room.membership_invitation.created') {
+          return this.#queueRoomMembershipInvitation(event).catch(error => {
+            houseDebug.log('room_conversations', 'resident_room_membership_invitation_event_admission_failed', {
+              resident_id: event.resident_id,
+              invitation_id: event.data?.invitation_id,
+              error: error.message,
+            });
+          });
+        }
         if (STEWARD_ISSUE_EVENT_TYPES.has(event?.type)) {
           return this.#queueStewardIssueReviewEvent(event).catch(error => {
             houseDebug.log('steward', 'issue_review_admission_failed', {
@@ -1616,6 +1750,9 @@ export class AutonomyScheduler {
         }),
         this.#reconcilePendingRoomConversationInvitations().catch(error => {
           houseDebug.log('room_conversations', 'resident_invitation_startup_reconciliation_failed', { error: error.message });
+        }),
+        this.#reconcilePendingRoomMembershipInvitations().catch(error => {
+          houseDebug.log('room_conversations', 'resident_room_membership_invitation_startup_reconciliation_failed', { error: error.message });
         }),
         this.#reconcilePendingRoomConversationAttention().catch(error => {
           houseDebug.log('room_conversations', 'resident_attention_startup_reconciliation_failed', { error: error.message });
@@ -2411,6 +2548,30 @@ export class AutonomyScheduler {
           continue;
         }
       }
+      if (workItem.type === 'room_membership_invitation') {
+        const roomInvitation = this.#inspectRoomMembershipInvitationWorkItem(resident.id, workItem);
+        const stillGranted = roomInvitation &&
+          this.storage.isResidentCapabilityEnabled?.(resident.id, roomInvitation.capability) === true;
+        if (!stillGranted) {
+          await this.workStack.settle(resident.id, workItem.id, workItem.lease_id, 'pending', {
+            reason: 'room_membership_capability_revoked_before_dispatch',
+          });
+          continue;
+        }
+        const pendingInvitation = this.storage.listRoomInvitationsForActor?.('resident', resident.id)
+          ?.find(invitation => invitation.id === workItem.payload.invitation_id);
+        if (!pendingInvitation ||
+            pendingInvitation.room_id !== workItem.payload.room_id ||
+            pendingInvitation.invitee_kind !== 'resident' ||
+            pendingInvitation.invitee_id !== resident.id ||
+            pendingInvitation.inviter_kind !== 'user' ||
+            pendingInvitation.inviter_id !== roomInvitation.invitation.inviter_id) {
+          await this.workStack.settlePending(resident.id, workItem.id, 'superseded', {
+            reason: 'room_membership_invitation_no_longer_pending',
+          });
+          continue;
+        }
+      }
       if (workItem.type === 'room_conversation_attention') {
         const latestLifecycle = this.workStack.list(resident.id);
         const latestSettings = this.storage.getResidentAutonomySettings?.(resident.id) || {};
@@ -2929,6 +3090,10 @@ export class AutonomyScheduler {
           }
           if (item.type === 'room_conversation_invitation') {
             return this.#inspectRoomConversationInvitationWorkItem(resident.id, item) !== null &&
+              this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_room_conversations') === true;
+          }
+          if (item.type === 'room_membership_invitation') {
+            return this.#inspectRoomMembershipInvitationWorkItem(resident.id, item) !== null &&
               this.storage.isResidentCapabilityEnabled?.(resident.id, 'house_room_conversations') === true;
           }
           if (item.type === 'room_conversation_attention') {
