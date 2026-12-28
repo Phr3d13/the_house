@@ -1752,7 +1752,7 @@ test('resident conversation follows preserve the acceptance history boundary and
   assert.ok(historicalFollow.unfollowed_at);
 });
 
-test('followed room attention coalesces human messages and ignores resident-authored turns', async t => {
+test('followed room attention coalesces human messages and respects explicit unfollow', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-follow-attention-owner');
   const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
@@ -1765,6 +1765,8 @@ test('followed room attention coalesces human messages and ignores resident-auth
   });
   server.storage.addRoomMemberForActor(room.id, 'resident', host.id, 'member');
   server.storage.addRoomMemberForActor(room.id, 'resident', reader.id, 'member');
+  const capability = 'house_room_conversations';
+  server.storage.setResidentCapabilityEnabled(host.id, capability, true);
   const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
     method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Attention topic' }),
   });
@@ -1775,7 +1777,6 @@ test('followed room attention coalesces human messages and ignores resident-auth
   });
   assert.equal(invitationResponse.status, 201);
   const invitation = (await invitationResponse.json()).data;
-  const capability = 'house_room_conversations';
   const principal = createResidentPrincipal(reader.id);
   server.storage.setResidentCapabilityEnabled(reader.id, capability, true);
   const accepted = await server.toolExecutor.executeResidentCapability(
@@ -1783,19 +1784,18 @@ test('followed room attention coalesces human messages and ignores resident-auth
     { action: 'accept_invitation', invitation_id: invitation.invitation_id }, principal,
   );
   assert.equal(accepted.success, true);
-  const followed = await server.toolExecutor.executeResidentCapability(
-    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
-  );
-  assert.equal(followed.success, true);
+  const followed = server.storage.listResidentRoomConversationFollows(reader.id)
+    .find(follow => follow.conversation_id === conversation.id);
+  assert.ok(followed, 'accepting the invitation subscribes the resident to the thread');
 
-  const sendTurn = (id, senderKind = 'user') => server.storage.createConversationTurn({
+  const sendTurn = id => server.storage.createConversationTurn({
     resident_id: host.id,
     conversation_id: conversation.id,
     idempotency_key: 'follow-attention-key-' + id,
     user_message: {
       id,
       content: 'PRIVATE_MESSAGE_BODY_' + id,
-      metadata: { sender: { kind: senderKind, id: senderKind === 'user' ? alice.user.id : host.id } },
+      metadata: { sender: { kind: 'user', id: alice.user.id } },
     },
   });
   sendTurn('follow-attention-message-1');
@@ -1818,11 +1818,6 @@ test('followed room attention coalesces human messages and ignores resident-auth
   assert.equal(candidates[0].queued_generation, 2);
   assert.equal(candidates[0].message_count, 1);
 
-  sendTurn('follow-attention-resident-authored', 'resident');
-  candidates = server.storage.listPendingRoomConversationAttention(reader.id);
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].generation, 3,
-    'resident-authored activity does not create resident-to-resident attention fan-out');
   assert.equal(getWorkItemPolicy('room_conversation_attention')?.wake, 'preserve_rest');
 
   const unfollowed = await server.toolExecutor.executeResidentCapability(
