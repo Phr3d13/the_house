@@ -1871,7 +1871,13 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(followed.success, true);
 
   const messageId = 'human-room-post-idempotency';
-  const payload = { id: messageId, role: 'user', content: 'A room message, not a crafted prompt.' };
+  const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF2kAAAAASUVORK5CYII=';
+  const payload = {
+    id: messageId,
+    role: 'user',
+    content: 'A room message, not a crafted prompt.',
+    images: [imageDataUrl],
+  };
   const post = () => fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
     method: 'POST',
     headers: { ...headers, 'Idempotency-Key': messageId },
@@ -1887,6 +1893,18 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(firstResult.message.metadata.sender.kind, 'user');
   assert.equal(firstResult.message.metadata.sender.id, alice.user.id);
   assert.equal(firstResult.message.metadata.source, 'human_user');
+  assert.equal(firstResult.message.attachments.length, 1);
+  assert.equal(firstResult.message.attachments[0].mime_type, 'image/png');
+  const attachmentResponse = await fetch(
+    baseUrl + '/api/v1/conversations/' + conversation.id + '/messages/' + messageId +
+      '/attachments/' + firstResult.message.attachments[0].id,
+    { headers },
+  );
+  assert.equal(attachmentResponse.status, 200);
+  assert.equal(
+    Buffer.from(await attachmentResponse.arrayBuffer()).length,
+    Buffer.from(imageDataUrl.split(',')[1], 'base64').length,
+  );
   assert.equal(firstResult.turn, undefined);
 
   const turnCount = Number(server.storage.db.prepare(
