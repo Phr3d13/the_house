@@ -45,6 +45,8 @@ let ownerLoginInProgress = null;
 let resolveOwnerLogin = null;
 let currentAccessRole = null;
 let currentParticipantAvailable = false;
+let residents = [];
+let residentsLoaded = false;
 let socialWorkspace = null;
 let directMessagesWorkspace = null;
 let inviteOnlySpaces = null;
@@ -222,6 +224,9 @@ const commonRoomWorkspace = mountCommonRoomWorkspace({
     apiBaseUrl: API_BASE_URL,
     getAccessRole: () => currentAccessRole,
     getParticipantAvailable: () => currentParticipantAvailable,
+    getHiddenResidentIds: () => residentsLoaded
+        ? residents.filter(resident => resident.sidebar_visible === false).map(resident => resident.id)
+        : null,
     onLeaveRoom: () => {
         void inviteOnlySpaces?.refresh();
         spaceRail?.navigate("common-room");
@@ -631,7 +636,6 @@ function setHumanInteractionPageActive() {
 }
 
 // State
-let residents = [];
 const residentLifecycleStates = new Map();
 const lifecycleControlInFlight = new Set();
 const residentWorkRecoveryStates = new Map();
@@ -4206,8 +4210,12 @@ async function updateResidentSidebarVisibility(resident, checkbox) {
             throw new Error(result.error || "Could not update resident visibility");
         }
         resident.sidebar_visible = result.data?.sidebar_visible !== false;
+        const cachedResident = residents.find(item => item.id === resident.id);
+        if (cachedResident) cachedResident.sidebar_visible = resident.sidebar_visible;
         renderResidentList();
         renderResidentManager();
+        commonRoomWorkspace?.refreshResidentVisibility();
+        void houseWorkWorkspace?.refreshResidents?.();
         if (residentManagerStatus) {
             residentManagerStatus.textContent = resident.sidebar_visible
                 ? (resident.name || "Resident") + " is visible in the owner sidebar."
@@ -4456,7 +4464,9 @@ async function fetchResidents({ quiet = false } = {}) {
             allResidents.push(...pageResidents);
         }
         residents = allResidents;
+        residentsLoaded = true;
         renderResidentList();
+        commonRoomWorkspace?.refreshResidentVisibility();
         if (residentManagerModal && !residentManagerModal.classList.contains("hidden")) renderResidentManager();
         if (residentExportModal && !residentExportModal.classList.contains("hidden")) renderResidentExportSelection();
         if (currentAccessRole !== "user") void refreshResidentLifecycles();
