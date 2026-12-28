@@ -111,7 +111,7 @@ test('scheduler reconciles and completes resident delegation across restart with
 
   const workStack = new ResidentWorkStack({ storage, now: clock.now });
   const service = new ResidentDelegationService(storage, { now: clock.now });
-  const executor = new ToolExecutor({ storage, workStack });
+  const executor = new ToolExecutor({ storage, workStack, delegationService: service });
   const recipientConversation = storage.createConversation({
     resident_id: recipient.id,
     kind: 'autonomy',
