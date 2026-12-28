@@ -2725,7 +2725,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
   const summonId = "browser-owner-stewardship-summon";
   const proposalId = "browser-owner-stewardship-proposal";
   const now = new Date().toISOString();
-  server.storage.db.prepare(\`
+  server.storage.db.prepare(`
     INSERT INTO house_owner_summons (
       id, issue_id, episode_started_at, issue_revision, source_event_id,
       source_event_cursor, subsystem, title, severity, decision_needed,
@@ -2735,7 +2735,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
       1, 'storage', :title, 'high', :decision_needed,
       :owner_reason, :safe_state, 'open', :created_at, :updated_at
     )
-  \`).run({
+  `).run({
     ":id": summonId,
     ":issue_id": "browser-owner-stewardship-storage",
     ":episode_started_at": now,
@@ -2747,7 +2747,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
     ":created_at": now,
     ":updated_at": now,
   });
-  server.storage.db.prepare(\`
+  server.storage.db.prepare(`
     INSERT INTO house_owner_summon_events (
       id, summon_id, event_id, source_event_id, event_type, actor_kind,
       actor_id, event_data_json, created_at
@@ -2755,7 +2755,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
       :id, :summon_id, :event_id, :source_event_id, 'created', 'house',
       'house', '{}', :created_at
     )
-  \`).run({
+  `).run({
     ":id": "browser-owner-stewardship-summon-created",
     ":summon_id": summonId,
     ":event_id": "browser-owner-stewardship-created-event",
@@ -2766,7 +2766,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
   // Seed the owner-review queue through the same durable tables used by the
   // resident proposal flow. The retrospective reference is deliberately a
   // fixture identifier; this browser test focuses on the owner's review UI.
-  server.storage.db.prepare(\`
+  server.storage.db.prepare(`
     INSERT INTO house_role_steward_improvement_proposals (
       id, role_id, title, category, problem_statement, proposed_change,
       expected_benefit, risk_assessment, validation_plan, rollback_plan,
@@ -2778,7 +2778,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
       :retrospective_ids_json, 'pending_owner_review', :turn_id, :call_id,
       :resident_id, :created_at
     )
-  \`).run({
+  `).run({
     ":id": proposalId,
     ":role_id": stewardRole.id,
     ":title": "Improve bounded storage cleanup reporting",
@@ -2794,13 +2794,13 @@ test("real Chromium lets the owner review Steward requests and proposals without
     ":resident_id": steward.id,
     ":created_at": now,
   });
-  server.storage.db.prepare(\`
+  server.storage.db.prepare(`
     INSERT INTO house_role_steward_improvement_events (
       id, proposal_id, actor_kind, actor_id, event_type, details_json, created_at
     ) VALUES (
       :id, :proposal_id, 'resident', :actor_id, 'submitted', :details, :created_at
     )
-  \`).run({
+  `).run({
     ":id": "browser-owner-stewardship-proposal-submitted",
     ":proposal_id": proposalId,
     ":actor_id": steward.id,
