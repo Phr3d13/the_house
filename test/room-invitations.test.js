@@ -1857,6 +1857,10 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(primaryFollows.length, 1,
     'the primary resident follows a human-created room conversation they were explicitly selected for');
   assert.equal(primaryFollows[0].conversation_id, conversation.id);
+  // Simulate a pre-existing room thread created before primary follows were added.
+  server.storage.db.prepare(
+    'DELETE FROM house_room_conversation_follows WHERE id = ?',
+  ).run(primaryFollows[0].follow_id);
 
   const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
     method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
