@@ -1843,6 +1843,7 @@ test('human room posts are stored without resident turns and notify followed aut
   const reader = server.storage.createResident({
     id: 'human-room-post-reader', name: 'Room Reader', system_prompt: 'PRIVATE_READER_PROMPT', state: {},
   });
+  server.storage.setResidentCapabilityEnabled(host.id, 'house_room_conversations', true);
   for (const resident of [host, reader]) {
     server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
   }
@@ -1852,6 +1853,11 @@ test('human room posts are stored without resident turns and notify followed aut
   });
   assert.equal(created.status, 201);
   const conversation = (await created.json()).data;
+  const primaryFollows = server.storage.listResidentRoomConversationFollows(host.id);
+  assert.equal(primaryFollows.length, 1,
+    'the primary resident follows a human-created room conversation they were explicitly selected for');
+  assert.equal(primaryFollows[0].conversation_id, conversation.id);
+
   const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
     method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
   });
@@ -1865,6 +1871,12 @@ test('human room posts are stored without resident turns and notify followed aut
     { action: 'accept_invitation', invitation_id: invitation.invitation_id }, principal,
   );
   assert.equal(accepted.success, true);
+  assert.equal(
+    server.storage.listResidentRoomConversationFollows(reader.id)
+      .some(follow => follow.conversation_id === conversation.id),
+    false,
+    'accepting an invitation does not implicitly subscribe an additional resident',
+  );
   const followed = await server.toolExecutor.executeResidentCapability(
     reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
   );
@@ -1917,7 +1929,13 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(pending[0].follow_id, followed.data.follow_id);
   assert.equal(pending[0].generation, 1);
   assert.equal(pending[0].message_count, 1);
-  assert.doesNotMatch(JSON.stringify(pending), /A room message|PRIVATE_READER_PROMPT/,
+
+  const primaryPending = server.storage.listPendingRoomConversationAttention(host.id);
+  assert.equal(primaryPending.length, 1,
+    'the primary resident receives room attention without requiring a second follow action');
+  assert.equal(primaryPending[0].conversation_id, conversation.id);
+  assert.equal(primaryPending[0].message_count, 1);
+  assert.doesNotMatch(JSON.stringify([...pending, ...primaryPending]), /A room message|PRIVATE_READER_PROMPT/,
     'attention records contain metadata only, not message bodies or resident prompt content');
 
   const retry = await post();
@@ -1931,6 +1949,20 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(Number(server.storage.db.prepare(
     'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
   ).get(conversation.id).count), 0);
+
+  server.storage.unfollowRoomConversation(host.id, conversation.id);
+  const secondPost = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
+    method: 'POST',
+    headers: { ...headers, 'Idempotency-Key': 'human-room-post-after-primary-unfollow' },
+    body: JSON.stringify({
+      id: 'human-room-post-after-primary-unfollow',
+      role: 'user',
+      content: 'A later room message after the primary resident unfollowed.',
+    }),
+  });
+  assert.equal(secondPost.status, 201);
+  assert.equal(server.storage.listPendingRoomConversationAttention(host.id).length, 0,
+    'an explicit primary-resident unfollow is not silently reversed by a later room post');
 });
 
 test('accepted room residents can contribute with exact turn attribution and idempotent delivery', async t => {
