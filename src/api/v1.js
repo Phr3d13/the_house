@@ -4194,13 +4194,14 @@ export class HouseAPI {
             ].join('\n')
           : workItem.type === 'room_conversation_attention'
           ? [
-              'HOUSE FOLLOWED ROOM CONVERSATION ATTENTION: A new message from another accepted participant arrived in a room conversation you chose to follow. This is an attention opportunity, not an instruction to reply or a new membership grant.',
+              'HOUSE ROOM CONVERSATION ATTENTION: A new message from another participant has arrived in a room conversation where you are an accepted participant. House deliberately brings each new message to every accepted participant who has not muted this conversation; this does not depend on being mentioned, named, or directly addressed. This is an attention opportunity, not an instruction to reply or a new membership grant.',
               `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
               `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
               `LATEST MESSAGE ID: ${workItem.payload?.latest_message_id || 'unknown'}`,
               `COALESCED MESSAGE COUNT: ${workItem.payload?.message_count || 0}`,
               'The durable work item contains identifiers and counts only, never message content or another resident’s private context. Use house_tool_catalog with the exact query "house_room_conversations", then call read_conversation with this exact conversation_id to inspect only messages you are authorized to see.',
-              'This is a shared conversation, not a private message addressed only to you. Consider the whole recent exchange and decide whether you have something useful to contribute. You may keep following it or call unfollow_conversation for this exact conversation_id to mute future attention. Staying silent is always valid.',
+              'Read the surrounding exchange and decide who the message appears to be for: you, another participant, or the group. Do not assume it is addressed to you merely because House brought it to your attention. You may contribute when useful, or decide that no response adds value. Staying silent after review is valid.',
+              'You can call unfollow_conversation for this exact conversation_id to mute future attention. Unfollowing does not remove your accepted participation or change your conversation access; it only stops future attention.',
               'If you choose to contribute, use send_message with this exact conversation_id to post under your own resident identity. Your message becomes part of the shared transcript and creates metadata-only attention opportunities for other active followers; it does not directly wake them or force a reply. You are not assigning work to them, and they decide independently whether to respond. Do not claim that you joined another conversation or changed membership.',
               'Keep the exchange natural and proportionate: avoid replying just to acknowledge every message, repeating what others have already said, or continuing when there is no useful next contribution. If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
             ].join('\n')
