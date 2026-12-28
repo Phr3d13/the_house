@@ -2584,7 +2584,7 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   );
 
   const spyInstalled = await browser.cdp.evaluate(sessionId,
-    "(() => { window.__spacesDirectoryRequests = []; window.__spacesAllApiRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const initiatorStack = new Error().stack || ''; const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) { const record = { pathname, method, status: response.status, body: await response.clone().text() }; window.__spacesAllApiRequests.push(record); if (initiatorStack.includes('owner-admin-pages.js')) window.__spacesDirectoryRequests.push(record); } return response; }; return true; })()");
+    "(() => { window.__spacesDirectoryRequests = []; window.__spacesAllApiRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const initiatorStack = new Error().stack || ''; const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) { const record = { pathname, method, requestBody: typeof init.body === "string" ? init.body : null, status: response.status, body: await response.clone().text() }; window.__spacesAllApiRequests.push(record); if (initiatorStack.includes('owner-admin-pages.js')) window.__spacesDirectoryRequests.push(record); } return response; }; return true; })()");
   assert.equal(spyInstalled, true, "the browser records requests made by this page");
 
   const openedSpaces = await browser.cdp.evaluate(sessionId,
@@ -2997,7 +2997,7 @@ test("real Chromium lets the owner review Steward requests and proposals without
   const reviewPosts = pageRequests.requests.filter(request =>
     request.method === "POST" && request.pathname.endsWith("/" + proposalId + "/review"));
   assert.equal(reviewPosts.length, 1, "the UI submits exactly one explicit proposal review decision");
-  const reviewBody = JSON.parse(reviewPosts[0].body);
+  const reviewBody = JSON.parse(reviewPosts[0].requestBody);
   assert.deepEqual(reviewBody, {
     decision: "accept_for_planning",
     note: "Planning only; implementation and capability grants remain separate owner decisions.",
