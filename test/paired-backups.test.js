@@ -70,6 +70,33 @@ test('paired House backup contains the full Spaces tree and verifies SQLite and 
   );
 });
 
+test('paired backups normalize runtime TRUNCATE journaling to portable DELETE mode', async t => {
+  const paths = await fixture(t, { withGit: false });
+  const sourceDb = new sqlite.Database(paths.databasePath);
+  try {
+    const mode = sourceDb.prepare('PRAGMA journal_mode = TRUNCATE').get().journal_mode;
+    assert.equal(mode, 'truncate');
+  } finally {
+    sourceDb.close();
+  }
+
+  const backup = await createPairedBackup({
+    databasePath: paths.databasePath,
+    spacesPath: paths.spacesPath,
+    backupRoot: paths.backupRoot,
+  });
+  const backupDb = new sqlite.Database(path.join(backup.backup_path, 'house.db'));
+  try {
+    assert.equal(
+      backupDb.prepare('PRAGMA journal_mode').get().journal_mode,
+      'delete',
+      'backup copies are normalized to the canonical DELETE journal mode',
+    );
+  } finally {
+    backupDb.close();
+  }
+});
+
 test('manual paired backup refuses an active or unresolved House instance lease', async t => {
   const paths = await fixture(t, { lease: true });
   await assert.rejects(

@@ -20,6 +20,11 @@ import {
   normalizeResidentSnapshotSourceRefs,
 } from '../continuity/resident-snapshot-contract.js';
 
+// SQLite keeps the page cache in RAM up to this ceiling; it does not preallocate it.
+// The mmap limit is a cap, not a reservation, and lets the OS page cache serve reads.
+const SQLITE_CACHE_SIZE_KIB = 256 * 1024;
+const SQLITE_MMAP_SIZE_BYTES = 1024 * 1024 * 1024;
+
 // Helper function to create UUIDs
 function createId() {
   return uuidv7();
@@ -314,6 +319,40 @@ export class DatabaseStorage {
   }
 
   /**
+   * Configure this connection to use available RAM for database working data.
+   * Keep FULL synchronous durability; TRUNCATE changes only rollback-journal cleanup.
+   */
+  #configureDatabasePerformance() {
+    this.db.exec(`PRAGMA cache_size = -${SQLITE_CACHE_SIZE_KIB}`);
+    this.db.exec('PRAGMA temp_store = MEMORY');
+    this.db.exec('PRAGMA synchronous = FULL');
+
+    // mmap_size is connection-local and caps memory-mapped database reads. It
+    // does not reserve this amount of physical memory.
+    if (this.databasePath !== ':memory:') {
+      this.db.exec(`PRAGMA mmap_size = ${SQLITE_MMAP_SIZE_BYTES}`);
+
+      // Acquire the exclusive House database lease before changing the
+      // persistent journal mode. If another SQLite reader temporarily prevents
+      // the switch, retain SQLite's existing safe journal mode and
+      // report the fallback rather than making House unavailable.
+      try {
+        const result = this.db.prepare('PRAGMA journal_mode = TRUNCATE').get();
+        const mode = String(result?.journal_mode || '').toLowerCase();
+        if (mode !== 'truncate') {
+          console.warn(
+            `[House storage] Could not enable TRUNCATE journaling (SQLite kept journal_mode=${mode || 'unknown'}); continuing with the existing journal mode.`,
+          );
+        }
+      } catch (error) {
+        console.warn(
+          `[House storage] Could not enable TRUNCATE journaling; continuing with the existing journal mode: ${error.message}`,
+        );
+      }
+    }
+  }
+
+  /**
    * Initialize the database connection and run migrations
    */
   async initialize() {
@@ -351,6 +390,7 @@ export class DatabaseStorage {
       // schema_version were created before the lease, two simultaneous first
       // starts could both mutate the database before exclusive ownership.
       await this.#acquireInstanceLease();
+      this.#configureDatabasePerformance();
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version TEXT PRIMARY KEY,
