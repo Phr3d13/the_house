@@ -1,3 +1,22 @@
+const ROOM_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ROOM_IMAGE_MAX_FILE_BYTES = 6 * 1024 * 1024;
+const ROOM_IMAGE_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+const ROOM_IMAGE_MAX_COUNT = 4;
+
+function readRoomImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The selected image could not be read."));
+    }, { once: true });
+    reader.addEventListener("error", () => {
+      reject(reader.error || new Error("The selected image could not be read."));
+    }, { once: true });
+    reader.readAsDataURL(file);
+  });
+}
+
 const el = (tag, className = "", text = null) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -103,6 +122,62 @@ export function mountCommonRoomWorkspace({
       throw error;
     }
     return result.data;
+  }
+
+  async function loadRoomMessageAttachmentImage(image, attachmentPath) {
+    try {
+      const response = await request(apiBaseUrl + attachmentPath, {
+        credentials: "same-origin",
+        cache: "force-cache",
+      });
+      if (!response.ok) throw new Error("Attachment request failed: " + response.status);
+      const blob = await response.blob();
+      if (!blob.type.startsWith("image/")) {
+        throw new Error("The attachment response was not an image.");
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      image.addEventListener("load", () => URL.revokeObjectURL(objectUrl), { once: true });
+      image.addEventListener("error", () => {
+        URL.revokeObjectURL(objectUrl);
+        image.alt = "Attached image could not be displayed";
+      }, { once: true });
+      image.src = objectUrl;
+      if (typeof image.decode === "function") {
+        try { await image.decode(); } catch { /* the image error state remains visible */ }
+        image.removeAttribute("data-loading");
+      }
+    } catch (error) {
+      image.alt = "Attached image unavailable: " + error.message;
+      image.title = image.alt;
+      image.removeAttribute("data-loading");
+    }
+  }
+
+  function renderRoomMessageAttachments(article, message) {
+    const attachments = Array.isArray(message.attachments)
+      ? message.attachments.filter(item =>
+        typeof item?.id === "string" && ROOM_IMAGE_MIME_TYPES.has(item.mime_type))
+      : [];
+    if (!attachments.length || !message.id || !message.conversation_id) return;
+
+    const gallery = el("div", "house-room-message-attachments");
+    for (const attachment of attachments) {
+      const image = el("img", "house-room-message-attachment");
+      image.alt = "Image attached to this message";
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.dataset.loading = "true";
+      const attachmentPath = "/conversations/" + encodeURIComponent(message.conversation_id) +
+        "/messages/" + encodeURIComponent(message.id) +
+        "/attachments/" + encodeURIComponent(attachment.id);
+      image.title = "Open image in a new tab";
+      image.addEventListener("click", () => {
+        window.open(apiBaseUrl + attachmentPath, "_blank", "noopener");
+      });
+      void loadRoomMessageAttachmentImage(image, attachmentPath);
+      gallery.append(image);
+    }
+    article.append(gallery);
   }
 
   function setStatus(message, isError = false) {
@@ -1131,6 +1206,16 @@ export function mountCommonRoomWorkspace({
     const messageList = el("div", "house-room-messages");
     messageList.id = "houseRoomMessages";
     const composer = el("form", "house-room-composer");
+    const attach = el("button", "house-room-action-button house-room-attach-button", "Attach");
+    attach.type = "button";
+    attach.setAttribute("aria-label", "Attach images");
+    attach.title = "Attach up to four JPEG, PNG, or WebP images";
+    const filePicker = el("input", "house-room-attachment-input");
+    filePicker.type = "file";
+    filePicker.accept = "image/jpeg,image/png,image/webp";
+    filePicker.multiple = true;
+    filePicker.hidden = true;
+    filePicker.setAttribute("aria-label", "Choose images to attach");
     const textarea = el("textarea", "house-room-composer-input");
     textarea.rows = 2;
     textarea.maxLength = 20000;
@@ -1138,13 +1223,66 @@ export function mountCommonRoomWorkspace({
     textarea.setAttribute("aria-label", "Write a message");
     const send = el("button", "house-room-action-button", "Send");
     send.type = "submit";
-    composer.append(textarea, send);
+    composer.append(attach, filePicker, textarea, send);
+    const attachmentSelection = el("div", "house-room-attachment-selection");
+    const attachmentSummary = el("span", "house-room-attachment-selection-label");
+    const clearAttachments = el("button", "house-room-attachment-clear", "Remove");
+    clearAttachments.type = "button";
+    clearAttachments.setAttribute("aria-label", "Remove selected images");
+    attachmentSelection.append(attachmentSummary, clearAttachments);
+    attachmentSelection.hidden = true;
     const feedback = el("p", "house-room-composer-feedback");
     let pendingSend = null;
+    let selectedAttachmentFiles = [];
     feedback.setAttribute("role", "status");
+
+    function renderAttachmentSelection() {
+      attachmentSelection.hidden = selectedAttachmentFiles.length === 0;
+      attachmentSummary.textContent = selectedAttachmentFiles.length
+        ? "Attached to next message: " + selectedAttachmentFiles.map(file => file.name).join(", ")
+        : "";
+    }
+
+    function clearSelectedAttachments() {
+      selectedAttachmentFiles = [];
+      filePicker.value = "";
+      renderAttachmentSelection();
+    }
+
+    attach.addEventListener("click", () => filePicker.click());
+    clearAttachments.addEventListener("click", () => {
+      clearSelectedAttachments();
+      feedback.textContent = "";
+    });
+    filePicker.addEventListener("change", () => {
+      const chosen = Array.from(filePicker.files || []);
+      filePicker.value = "";
+      if (!chosen.length) return;
+      if (chosen.length > ROOM_IMAGE_MAX_COUNT) {
+        feedback.textContent = "Choose up to four images.";
+        return;
+      }
+      if (chosen.some(file => !ROOM_IMAGE_MIME_TYPES.has(file.type))) {
+        feedback.textContent = "Only JPEG, PNG, and WebP images can be attached.";
+        return;
+      }
+      if (chosen.some(file => file.size > ROOM_IMAGE_MAX_FILE_BYTES)) {
+        feedback.textContent = "Each image must be 6 MiB or smaller.";
+        return;
+      }
+      if (chosen.reduce((total, file) => total + file.size, 0) > ROOM_IMAGE_MAX_TOTAL_BYTES) {
+        feedback.textContent = "The combined image size must be 8 MiB or smaller.";
+        return;
+      }
+      selectedAttachmentFiles = chosen;
+      renderAttachmentSelection();
+      feedback.textContent = "";
+    });
     if (conversation.is_archived) {
       textarea.disabled = true;
       send.disabled = true;
+      attach.disabled = true;
+      filePicker.disabled = true;
       textarea.placeholder = "This conversation is archived and read only.";
     }
     textarea.addEventListener("keydown", event => {
@@ -1155,23 +1293,33 @@ export function mountCommonRoomWorkspace({
     composer.addEventListener("submit", async event => {
       event.preventDefault();
       const content = textarea.value.trim();
-      if (!content || busy || conversation.is_archived) return;
+      if ((!content && !selectedAttachmentFiles.length) || busy || conversation.is_archived) return;
       busy = true;
       send.disabled = true;
-      const messageId = pendingSend?.content === content ? pendingSend.id : crypto.randomUUID();
-      pendingSend = { id: messageId, content };
-      feedback.textContent = "Sending…";
+      attach.disabled = true;
+      filePicker.disabled = true;
+      const filesToSend = selectedAttachmentFiles.slice();
+      feedback.textContent = filesToSend.length ? "Preparing attachments…" : "Sending…";
       try {
+        const images = await Promise.all(filesToSend.map(readRoomImageAsDataUrl));
+        const imageSignature = images.join("\n");
+        const messageId = pendingSend?.content === content &&
+          pendingSend?.imageSignature === imageSignature ? pendingSend.id : crypto.randomUUID();
+        pendingSend = { id: messageId, content, imageSignature };
+        feedback.textContent = "Sending…";
+        const payload = { id: messageId, role: "user", content };
+        if (images.length) payload.images = images;
         await api("/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Idempotency-Key": messageId,
           },
-          body: JSON.stringify({ id: messageId, role: "user", content }),
+          body: JSON.stringify(payload),
         });
         if (textarea.value.trim() === content) textarea.value = "";
         pendingSend = null;
+        clearSelectedAttachments();
         feedback.textContent = "Message sent.";
         await refreshMessages(conversation.id, false);
         await refreshConversations(true);
@@ -1180,6 +1328,8 @@ export function mountCommonRoomWorkspace({
       } finally {
         busy = false;
         send.disabled = Boolean(conversation.is_archived);
+        attach.disabled = Boolean(conversation.is_archived);
+        filePicker.disabled = Boolean(conversation.is_archived);
         textarea.focus();
       }
     });
@@ -1187,7 +1337,7 @@ export function mountCommonRoomWorkspace({
     status.id = "houseRoomLiveStatus";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    thread.append(header, participantDetails, messageList, composer, feedback, status);
+    thread.append(header, participantDetails, messageList, feedback, status, attachmentSelection, composer);
     mainContent.append(thread);
   }
 
@@ -1226,6 +1376,7 @@ export function mountCommonRoomWorkspace({
       const time = messageTime(message.created_at);
       if (time) meta.append(el("time", "", time));
       article.append(meta, el("p", "house-room-message-content", message.content || ""));
+      renderRoomMessageAttachments(article, message);
       list.append(article);
     }
     if (stickToBottom && !silent) list.scrollTop = list.scrollHeight;
