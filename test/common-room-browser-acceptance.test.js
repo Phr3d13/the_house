@@ -1682,12 +1682,19 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     },
   };
   const { server, baseUrl } = await startIsolatedServer(t, { runtimeAdapter: runtime });
-  const resident = server.storage.createResident({
+  const createdResident = await server.api.createResident({
     id: "legacy-browser-workspace-resident",
     name: "Legacy Workspace Resident",
     system_prompt: "Private test prompt; never rendered in the chat history.",
     state: {},
   });
+  assert.equal(createdResident.success, true, "the resident is created through the runtime-aware House API");
+  const resident = createdResident.data;
+  assert.equal(
+    runtime.activeSessions.has(resident.id),
+    true,
+    "the test resident is provisioned in the injected runtime before it receives a turn",
+  );
   const conversation = server.storage.createConversation({
     id: "legacy-browser-workspace-conversation",
     resident_id: resident.id,
