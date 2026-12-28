@@ -1359,23 +1359,36 @@ export class AutonomyScheduler {
           call?.status === 'succeeded' &&
           call?.arguments?.conversation_id === conversationId)
       : [];
-    const transcriptReviewed = successfulRoomActions.some(call =>
+    const transcriptRead = successfulRoomActions.some(call =>
       call.arguments?.action === 'read_conversation');
+    const reviewRecord = successfulRoomActions.find(call =>
+      call.arguments?.action === 'record_attention_review' &&
+      call.arguments?.latest_message_id === workItem?.payload?.latest_message_id) || null;
     const contribution = successfulRoomActions.find(call =>
       call.arguments?.action === 'send_message') || null;
+    const responseDecision = reviewRecord?.arguments?.response_decision || null;
     const outcome = contribution
       ? 'contributed'
-      : transcriptReviewed && cycleStatus === 'completed'
+      : reviewRecord && cycleStatus === 'completed' && responseDecision === 'no_response'
         ? 'reviewed_no_contribution'
-        : transcriptReviewed
-          ? 'reviewed_but_interrupted'
-          : ['failed', 'cancelled'].includes(cycleStatus)
-            ? 'processing_failed_before_review'
-            : 'review_not_confirmed';
+        : reviewRecord && cycleStatus === 'completed' && responseDecision === 'leave_to_other_participant'
+          ? 'reviewed_left_for_other_participant'
+          : reviewRecord && responseDecision === 'contribute'
+            ? 'contribution_not_recorded'
+            : reviewRecord
+              ? 'reviewed_but_interrupted'
+              : transcriptRead
+                ? 'transcript_read_without_review_decision'
+                : ['failed', 'cancelled'].includes(cycleStatus)
+                  ? 'processing_failed_before_review'
+                  : 'review_not_confirmed';
     return {
       outcome,
-      transcript_reviewed: transcriptReviewed,
+      transcript_read: transcriptRead,
+      transcript_reviewed: Boolean(reviewRecord),
       contribution_recorded: Boolean(contribution),
+      audience: reviewRecord?.arguments?.audience || null,
+      response_decision: responseDecision,
       cycle_status: cycleStatus,
       turn_id: typeof turnId === 'string' ? turnId : null,
       tool_journal_available: Array.isArray(toolCalls),
