@@ -395,6 +395,11 @@ test("the shell has responsive layouts and a separate People drawer", () => {
     "the horizontal phone rail resets the desktop bottom-push margin and keeps utilities at the far end");
   assert.match(css, /\.house-space-people-panel\s*\{[^}]*position:\s*absolute/);
   assert.match(css, /\.house-space-shell\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+
+  assert.match(css, /\.house-space-invites\{display:flex;flex:0 0 auto;align-items:center/);
+  assert.match(css, /\.house-space-invite-room-list\{flex-direction:row;align-items:center/);
+  assert.match(css, /\.house-space-admin-room-grants\{display:flex;flex:0 0 auto;align-items:center/,
+    "invite-only rooms and owner grant controls stay in the horizontal phone rail");
 });
 
 test("House serves and fingerprints both Space Rail assets", async t => {
