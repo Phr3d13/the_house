@@ -2638,7 +2638,7 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   assert.ok(apiRequests.length > 0, "the directory makes its room metadata requests");
   assert.equal(apiRequests.every(request => request.method === "GET" &&
     (request.pathname === "/api/v1/rooms" ||
-      /^\\/api\\/v1\\/rooms\\/[^/]+\\/members$/.test(request.pathname))), true,
+      /^\/api\/v1\/rooms\/[^/]+\/members$/.test(request.pathname))), true,
   "the page reads only the room directory and per-room membership projections");
   const roomListRequests = apiRequests.filter(request => request.pathname === "/api/v1/rooms");
   const memberRequests = apiRequests.filter(request => request.pathname !== "/api/v1/rooms");
