@@ -1864,6 +1864,13 @@ test('human room posts are stored without resident turns and notify followed aut
   });
   assert.equal(created.status, 201);
   const conversation = (await created.json()).data;
+  const notifiedConversations = [];
+  const scheduler = server.api.autonomyScheduler;
+  const originalNotifyRoomConversationMessage = scheduler.notifyRoomConversationMessage.bind(scheduler);
+  scheduler.notifyRoomConversationMessage = async conversationId => {
+    notifiedConversations.push(conversationId);
+    return originalNotifyRoomConversationMessage(conversationId);
+  };
   const primaryFollows = server.storage.listResidentRoomConversationFollows(host.id);
   assert.equal(primaryFollows.length, 1,
     'the primary resident follows a human-created room conversation they were explicitly selected for');
@@ -1931,6 +1938,8 @@ test('human room posts are stored without resident turns and notify followed aut
     Buffer.from(imageDataUrl.split(',')[1], 'base64').length,
   );
   assert.equal(firstResult.turn, undefined);
+  assert.deepEqual(notifiedConversations, [conversation.id],
+    'a committed human room post is handed to autonomy exactly once');
 
   const turnCount = Number(server.storage.db.prepare(
     'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
@@ -1961,6 +1970,8 @@ test('human room posts are stored without resident turns and notify followed aut
   const retryResult = (await retry.json()).data;
   assert.equal(retryResult.created, false);
   assert.equal(retryResult.message.id, messageId);
+  assert.deepEqual(notifiedConversations, [conversation.id],
+    'an idempotent retry must not restart the attention review window');
   assert.equal(server.storage.listConversationMessages(conversation.id, { limit: 20 }).length, 1);
   assert.equal(server.storage.listPendingRoomConversationAttention(reader.id)[0].generation, 1,
     'an idempotent retry must not create a second autonomy attention event');

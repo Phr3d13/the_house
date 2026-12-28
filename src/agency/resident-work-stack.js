@@ -204,7 +204,8 @@ function normalizeItem(input, now) {
     attempts: 0,
     active_attempt_key: null,
     last_attempt_key: null,
-    available_at: null,
+    available_at: typeof input.available_at === 'string' &&
+      Number.isFinite(Date.parse(input.available_at)) ? input.available_at : null,
     lease_id: null,
     lease_expires_at: null,
     source_id: input.source_id || null,

@@ -1,3 +1,4 @@
+const ROOM_CONVERSATION_ATTENTION_COALESCE_MS = 30_000;
 /**
  * House-owned resident autonomy scheduler.
  *
@@ -189,6 +190,9 @@ export class AutonomyScheduler {
     this.delegationService = options.delegationService || (this.storage?.db?.prepare && typeof this.storage.getResident === 'function' && typeof this.storage.isResidentCapabilityEnabled === 'function' ? new ResidentDelegationService(this.storage, { now: this.now }) : null);
     this.setIntervalFn = options.setIntervalFn || setInterval;
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
+    this.setTimeoutFn = options.setTimeoutFn || setTimeout;
+    this.clearTimeoutFn = options.clearTimeoutFn || clearTimeout;
+    this.roomAttentionTimers = new Map();
     this.timer = null;
     this.isRunning = false;
     this.isStopping = false;
@@ -1335,6 +1339,87 @@ export class AutonomyScheduler {
     return { ...candidate, capability: 'house_room_conversations' };
   }
 
+  #scheduleRoomConversationAttentionReview(residentId, availableAt) {
+    if (!this.isRunning || this.isStopping || typeof residentId !== 'string' || !residentId) return;
+    const dueAt = Date.parse(availableAt || '');
+    const delayMs = Number.isFinite(dueAt)
+      ? Math.max(0, dueAt - this.now().getTime())
+      : ROOM_CONVERSATION_ATTENTION_COALESCE_MS;
+    const previous = this.roomAttentionTimers.get(residentId);
+    if (previous) this.clearTimeoutFn(previous);
+    const timer = this.setTimeoutFn(() => {
+      if (this.roomAttentionTimers.get(residentId) !== timer) return;
+      this.roomAttentionTimers.delete(residentId);
+      // This is a scheduler admission nudge, not a resident wake. The work
+      // item remains subject to owner/system pause and explicit rest gates.
+      this.#scheduleAdmissionTick(residentId);
+    }, delayMs);
+    this.roomAttentionTimers.set(residentId, timer);
+    timer?.unref?.();
+  }
+
+  async #queueRoomConversationAttentionCandidate(residentId, candidate) {
+    if (!candidate?.follow_id || !candidate.conversation_id || !candidate.room_id ||
+        !Number.isSafeInteger(candidate.generation) || candidate.generation < 1 ||
+        !candidate.latest_message_id) return false;
+    const workId = `room-conversation-attention:${candidate.follow_id}:${candidate.generation}`;
+    const availableAt = new Date(
+      this.now().getTime() + ROOM_CONVERSATION_ATTENTION_COALESCE_MS,
+    ).toISOString();
+    const queued = await this.workStack.enqueue(residentId, {
+      id: workId,
+      type: 'room_conversation_attention',
+      source_id: workId,
+      available_at: availableAt,
+      payload: {
+        candidate_id: candidate.follow_id,
+        generation: candidate.generation,
+        conversation_id: candidate.conversation_id,
+        room_id: candidate.room_id,
+        latest_message_id: candidate.latest_message_id,
+        latest_message_sequence: candidate.latest_message_sequence,
+        message_count: candidate.message_count,
+      },
+    });
+    if (queued.item?.status !== 'pending' && queued.item?.status !== 'claimed') return false;
+    this.storage.markRoomConversationAttentionQueued?.(
+      candidate.follow_id, candidate.generation,
+    );
+    this.#scheduleRoomConversationAttentionReview(
+      residentId, queued.item.available_at || availableAt,
+    );
+    return true;
+  }
+
+  /**
+   * A post is committed before this is called. Persist its attention in the
+   * resident work stack immediately, even when another autonomous slice is
+   * running. The bounded review timer never wakes or interrupts the resident.
+   */
+  async notifyRoomConversationMessage(conversationId) {
+    if (typeof conversationId !== 'string' || !conversationId.trim() ||
+        !this.isRunning || this.isStopping ||
+        typeof this.storage.listPendingRoomConversationAttention !== 'function') return 0;
+    let queuedCount = 0;
+    for (const resident of this.#listAllResidents()) {
+      if (!resident?.id || (resident.status && resident.status !== 'active') ||
+          this.storage.getResidentAutonomySettings?.(resident.id)?.enabled !== true) continue;
+      const lifecycle = this.workStack.list(resident.id);
+      const timedRestActive = Boolean(lifecycle.rest_until) &&
+        Number.isFinite(Date.parse(lifecycle.rest_until)) &&
+        Date.parse(lifecycle.rest_until) > this.now().getTime();
+      if (isResidentPaused(lifecycle) || timedRestActive ||
+          lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest' ||
+          ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) continue;
+      const candidates = this.storage.listPendingRoomConversationAttention(resident.id, { limit: 100 });
+      for (const candidate of candidates) {
+        if (candidate?.conversation_id !== conversationId) continue;
+        if (await this.#queueRoomConversationAttentionCandidate(resident.id, candidate)) queuedCount += 1;
+      }
+    }
+    return queuedCount;
+  }
+
   async #reconcilePendingRoomConversationAttention() {
     if (typeof this.storage.listPendingRoomConversationAttention !== 'function') return 0;
     const residents = this.#listAllResidents();
@@ -1360,39 +1445,22 @@ export class AutonomyScheduler {
         }
       }
 
-      // Message arrival never wakes a resident. A candidate becomes work only
-      // at a normal awake opportunity and cannot override rest or owner pause.
-      if (lifecycle.mode !== 'awake' || isResidentPaused(lifecycle) ||
-          lifecycle.rest_until || lifecycle.rest_kind === 'resident_choice' ||
-          this.activeResidents.has(resident.id) || this.dreamingRuns.has(resident.id) ||
-          this.storage.getResidentAutonomySettings?.(resident.id)?.enabled !== true ||
-          !capabilityGranted) continue;
+      // Soft attention is durable work, not a wake signal. Queue it while
+      // the resident is already doing other autonomy work, but preserve explicit
+      // owner/system pauses and resident/session rest. A short review window
+      // batches follow-up messages before the next ordinary admission.
+      const settings = this.storage.getResidentAutonomySettings?.(resident.id);
+      const timedRestActive = Boolean(lifecycle.rest_until) &&
+        Number.isFinite(Date.parse(lifecycle.rest_until)) &&
+        Date.parse(lifecycle.rest_until) > this.now().getTime();
+      if (isResidentPaused(lifecycle) || timedRestActive ||
+          lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest' ||
+          ['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason) ||
+          settings?.enabled !== true || !capabilityGranted) continue;
 
       const candidates = this.storage.listPendingRoomConversationAttention(resident.id, { limit: 100 });
       for (const candidate of candidates) {
-        if (!candidate?.follow_id || !candidate.conversation_id || !candidate.room_id ||
-            !Number.isSafeInteger(candidate.generation) || candidate.generation < 1 ||
-            !candidate.latest_message_id) continue;
-        const workId = `room-conversation-attention:${candidate.follow_id}:${candidate.generation}`;
-        const queued = await this.workStack.enqueue(resident.id, {
-          id: workId,
-          type: 'room_conversation_attention',
-          source_id: workId,
-          payload: {
-            candidate_id: candidate.follow_id,
-            generation: candidate.generation,
-            conversation_id: candidate.conversation_id,
-            room_id: candidate.room_id,
-            latest_message_id: candidate.latest_message_id,
-            latest_message_sequence: candidate.latest_message_sequence,
-            message_count: candidate.message_count,
-          },
-        });
-        if (queued.item?.status === 'pending' || queued.item?.status === 'claimed') {
-          if (this.storage.markRoomConversationAttentionQueued?.(
-            candidate.follow_id, candidate.generation,
-          )) queuedCount += 1;
-        }
+        if (await this.#queueRoomConversationAttentionCandidate(resident.id, candidate)) queuedCount += 1;
       }
     }
     return queuedCount;
@@ -1852,6 +1920,8 @@ export class AutonomyScheduler {
       this.clearIntervalFn(this.timer);
       this.timer = null;
     }
+    for (const timer of this.roomAttentionTimers.values()) this.clearTimeoutFn(timer);
+    this.roomAttentionTimers.clear();
 
     // Dreaming uses the same House inference broker but is a distinct bounded
     // operation. Abort it before waiting for the scheduler tick to drain.

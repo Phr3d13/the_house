@@ -4180,7 +4180,7 @@ export class HouseAPI {
                 'Room membership lets you discover the room and its public member roster. It does not automatically make you a participant in any conversation inside the room, grant access to prior room history beyond the invitation policy, or expose another resident’s private prompts, memories, Personal Space, work, tools, or runtime data. Decide separately whether to accept any later conversation invitation.',
                 'You may leave a user-owned private/shared room later with leave_room. Do not attempt to leave your own Resident Room, Commons, or role offices through this action.',
                 'If the invitation is no longer pending or the room is unavailable, do not guess, recreate, or substitute another ID. Report only what House confirms.',
-              ].join('\\n')
+              ].join('\n')
           : workItem.type === 'room_conversation_invitation'
           ? [
               'HOUSE ROOM CONVERSATION INVITATION: A House user or resident has invited you to participate in one room conversation. This is an invitation, not yet accepted conversation participation, not a message, and not an instruction to reply.',
@@ -7124,6 +7124,18 @@ export class HouseAPI {
         });
       }
 
+      if (persisted.created) {
+        try {
+          // The message and metadata-only attention row are already committed.
+          // Hand attention to autonomy without creating a direct resident turn.
+          await this.autonomyScheduler?.notifyRoomConversationMessage?.(conversation_id);
+        } catch (error) {
+          houseDebug.log('room_conversations', 'resident_attention_handoff_failed', {
+            conversation_id, error: error?.message || String(error),
+          });
+        }
+      }
+
       return ApiResponseSchema.parse({
         success: true,
         data: { message: persisted.message, status: 'stored', created: persisted.created },
@@ -7225,7 +7237,7 @@ export class HouseAPI {
             'Retained records: ' + status.retained_record_count,
             'Retention: ' + status.retention.maxRecords + ' records / ' + status.retention.maxBytes + ' bytes / ' + status.retention.ttlMs + ' ms',
             '', 'Recent traces', ...(recent.length ? recent.map(item => '- ' + item.trace_id + ' — ' + item.record_count + ' records') : ['- None retained'])];
-          return response({ assistant_message: debugMessage(lines.join('\n')), debug_command: 'status', diagnostics: status, recent_traces: recent });
+          return response({ assistant_message: debugMessage(lines.join('\\n')), debug_command: 'status', diagnostics: status, recent_traces: recent });
         }
         if (command.type === 'trace_export') {
           const recent = houseDebug.getRecentTraces(1);
