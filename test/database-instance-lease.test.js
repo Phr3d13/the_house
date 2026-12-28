@@ -41,6 +41,20 @@ test('a live House process exclusively owns its database until close', async (t)
   await second.close();
 });
 
+test('House configures SQLite to use RAM while retaining full synchronous durability', async t => {
+  const storage = await createStorage(t);
+  await storage.initialize();
+  const database = storage.getDatabase();
+  const pragma = sql => database.prepare(sql).get();
+
+  assert.equal(pragma('PRAGMA journal_mode').journal_mode, 'truncate');
+  assert.equal(pragma('PRAGMA synchronous').synchronous, 2, 'FULL synchronous durability remains enabled');
+  assert.equal(pragma('PRAGMA temp_store').temp_store, 2, 'temporary tables and indexes stay in memory');
+  assert.equal(pragma('PRAGMA cache_size').cache_size, -256 * 1024, 'page cache has a 256 MiB upper bound');
+  const mmapSize = pragma('PRAGMA mmap_size').mmap_size;
+  assert.ok(mmapSize > 0 && mmapSize <= 1024 * 1024 * 1024, 'memory mapping is enabled up to the configured 1 GiB cap');
+});
+
 test('a dead process lease can be reclaimed without allowing the old owner to release the new lease', async (t) => {
   const first = await createStorage(t);
   await first.initialize();
