@@ -2114,6 +2114,71 @@ test('accepted room residents can contribute with exact turn attribution and ide
     'a resident contribution creates attention for every other follower');
   assert.equal(server.storage.listPendingRoomConversationAttention(host.id)[0].latest_message_id, sent.data.message.id);
   assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id)[0].latest_message_id, sent.data.message.id);
+
+  const watcherFollow = server.storage.listResidentRoomConversationFollows(watcher.id)
+    .find(follow => follow.conversation_id === conversation.id);
+  const watcherAttention = server.storage.listPendingRoomConversationAttention(watcher.id)[0];
+  assert.equal(server.storage.markRoomConversationAttentionQueued(
+    watcherFollow.follow_id, watcherAttention.generation,
+  ), true, 'simulate the watcher receiving the first resident message attention');
+
+  const watcherOriginConversation = server.storage.createConversation({
+    id: 'room-contribution-watcher-autonomy', resident_id: watcher.id, kind: 'autonomy',
+  });
+  const watcherOrigin = server.storage.createConversationTurn({
+    resident_id: watcher.id,
+    conversation_id: watcherOriginConversation.id,
+    idempotency_key: 'room-contribution-watcher-origin-key',
+    user_message: {
+      id: 'room-contribution-watcher-origin',
+      content: 'Respond to the shared room discussion if useful.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(watcherOrigin.turn.id).started, true);
+  const watcherProvenance = {
+    conversation_id: watcherOriginConversation.id,
+    turn_id: watcherOrigin.turn.id,
+    call_id: 'call-room-contribution-watcher-once',
+    source_message_id: watcherOrigin.user_message.id,
+    lifecycle_work_item: {
+      id: 'room-conversation-attention:watcher-follow:1',
+      type: 'room_conversation_attention',
+    },
+    agency_cycle: true,
+  };
+  const watcherReply = await server.toolExecutor.executeResidentCapability(
+    watcher.id, capability,
+    {
+      action: 'send_message',
+      conversation_id: conversation.id,
+      content: 'I checked the references and agree that we should validate them before deciding.',
+    },
+    createResidentPrincipal(watcher.id), null, watcherProvenance,
+  );
+  assert.equal(watcherReply.success, true);
+  assert.equal(watcherReply.data.created, true);
+  assert.equal(server.storage.completeConversationTurn(watcherOrigin.turn.id, {
+    id: 'room-contribution-watcher-origin-assistant',
+    content: 'I added my findings to the shared room thread.',
+    metadata: { source: 'house_runtime' },
+  }).turn.status, 'completed');
+
+  const hostFollow = server.storage.listResidentRoomConversationFollows(host.id)
+    .find(follow => follow.conversation_id === conversation.id);
+  const senderFollow = server.storage.listResidentRoomConversationFollows(sender.id)
+    .find(follow => follow.conversation_id === conversation.id);
+  const hostAfterReply = server.storage.listPendingRoomConversationAttention(host.id)[0];
+  const senderAfterReply = server.storage.listPendingRoomConversationAttention(sender.id)[0];
+  assert.equal(hostAfterReply.generation, 2);
+  assert.equal(hostAfterReply.message_count, 2,
+    'the host can catch up on both resident contributions as one coalesced attention opportunity');
+  assert.equal(hostAfterReply.latest_message_id, watcherReply.data.message.id);
+  assert.equal(senderAfterReply.follow_id, senderFollow.follow_id);
+  assert.equal(senderAfterReply.latest_message_id, watcherReply.data.message.id,
+    'the first resident contributor receives a new opportunity to continue the exchange');
+  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id).length, 0,
+    'the second resident is not notified about their own reply');
 });
 
 test('room membership alone does not authorize a resident to contribute to a conversation', async t => {
