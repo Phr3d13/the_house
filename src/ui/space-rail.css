@@ -39,7 +39,7 @@
 .house-space-welcome h2{margin:0;color:var(--house-text,#f1f4f8);font-size:clamp(1.55rem,3vw,2.25rem);font-weight:730;letter-spacing:-.045em;line-height:1.14}
 .house-space-welcome>p:last-child{max-width:58ch;margin:15px 0 0;color:var(--house-muted,#a4adba);font-size:.9rem;line-height:1.75}
 .house-space-people-panel{position:absolute;inset:0 0 0 auto;z-index:2;display:flex;flex-direction:column;min-height:0;overflow:hidden;width:min(300px,88%);padding:20px;border-left:1px solid var(--house-border,#303947);background:var(--house-panel,#151c25);box-shadow:-18px 0 44px rgba(0,0,0,.22)}
-.house-space-people-panel header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--house-border,#303947)}
+.house-space-people-panel header{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--house-border,#303947)}
 .house-space-people-panel header h2{margin:0;font-size:1.05rem;font-weight:720}
 .house-space-people-panel header button{width:34px;height:34px;border:1px solid var(--house-border,#3a4655);border-radius:8px;background:transparent;color:var(--house-text,#e8edf3);cursor:pointer;font-size:1.2rem}
 .house-space-people-panel>p{flex:0 0 auto;margin-top:18px;color:var(--house-muted,#a4adba);font-size:.8rem;line-height:1.6}.house-space-people-panel>#houseSpacePeopleList{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
