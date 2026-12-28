@@ -1375,7 +1375,7 @@ export class AutonomyScheduler {
         : reviewRecord && cycleStatus === 'completed' && responseDecision === 'leave_to_other_participant'
           ? 'reviewed_left_for_other_participant'
           : reviewRecord && responseDecision === 'contribute'
-            ? 'contribution_not_recorded'
+            ? 'contribution_not_confirmed'
             : reviewRecord
               ? 'reviewed_but_interrupted'
               : transcriptRead
