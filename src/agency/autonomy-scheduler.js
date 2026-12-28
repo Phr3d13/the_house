@@ -1442,21 +1442,41 @@ export class AutonomyScheduler {
     let queuedCount = 0;
     for (const resident of residents) {
       if (!resident?.id || (resident.status && resident.status !== 'active')) continue;
-      const lifecycle = this.workStack.list(resident.id);
+      let lifecycle = this.workStack.list(resident.id);
       const capabilityGranted = this.storage.isResidentCapabilityEnabled?.(
         resident.id, 'house_room_conversations',
       ) === true;
       // Keep queued attention pending when the owner revokes the capability;
       // a later re-grant can resume it without requiring another message.
+      // Re-arm future review timers from durable work items after a House
+      // restart, and recover an overdue review on the next scheduler sweep.
       if (capabilityGranted) {
         for (const item of lifecycle.items.filter(candidate =>
           candidate.type === 'room_conversation_attention' && candidate.status === 'pending')) {
-          if (!this.storage.getRoomConversationAttentionCandidate?.(
+          const candidate = this.storage.getRoomConversationAttentionCandidate?.(
             resident.id, item.payload?.candidate_id, item.payload?.generation,
-          )) {
+          );
+          if (!candidate) {
             await this.workStack.settlePending(resident.id, item.id, 'superseded', {
               reason: 'room_conversation_attention_no_longer_valid',
             });
+            continue;
+          }
+          const availableAtMs = Date.parse(item.available_at || '');
+          if (Number.isFinite(availableAtMs) && availableAtMs > this.now().getTime()) {
+            this.#scheduleRoomConversationAttentionReview(resident.id, item.available_at);
+            continue;
+          }
+          const nowMs = this.now().getTime();
+          const restUntil = Date.parse(lifecycle.rest_until || '');
+          const timedRestActive = Number.isFinite(restUntil) && restUntil > nowMs;
+          const protectedRest = timedRestActive ||
+            lifecycle.rest_kind === 'resident_choice' || lifecycle.reason === 'resident_rest';
+          if (lifecycle.mode === 'asleep' && !isResidentPaused(lifecycle) &&
+              !protectedRest &&
+              !['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+            await this.workStack.setMode(resident.id, 'awake', 'room_conversation_attention_review');
+            lifecycle = this.workStack.list(resident.id);
           }
         }
       }
