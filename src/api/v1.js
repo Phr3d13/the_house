@@ -7036,7 +7036,7 @@ export class HouseAPI {
     // A human post to a shared room is a durable message, not an instruction
     // to the conversation's lead resident. Followed residents decide whether
     // and when to contribute through the normal autonomy attention pipeline.
-    if (role === 'user' && conversation.room_id && conversation.kind === 'chat' &&
+    if (role === 'user' && conversation.room_id &&
         ['user', 'owner'].includes(actor?.kind)) {
       if (actor.kind === 'user' &&
           !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
