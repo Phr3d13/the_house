@@ -1840,16 +1840,25 @@ test('human room posts are stored without resident turns and notify followed aut
   const host = server.storage.createResident({
     id: 'human-room-post-host', name: 'Room Host', system_prompt: 'Host prompt.', state: {},
   });
+  const peer = server.storage.createResident({
+    id: 'human-room-post-peer', name: 'Room Peer', system_prompt: 'Peer prompt.', state: {},
+  });
   const reader = server.storage.createResident({
     id: 'human-room-post-reader', name: 'Room Reader', system_prompt: 'PRIVATE_READER_PROMPT', state: {},
   });
-  server.storage.setResidentCapabilityEnabled(host.id, 'house_room_conversations', true);
-  for (const resident of [host, reader]) {
+  for (const resident of [host, peer]) {
+    server.storage.setResidentCapabilityEnabled(resident.id, 'house_room_conversations', true);
+  }
+  for (const resident of [host, peer, reader]) {
     server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
   }
 
   const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
-    method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Autonomy decides' }),
+    method: 'POST', headers, body: JSON.stringify({
+      resident_id: host.id,
+      participant_resident_ids: [peer.id],
+      title: 'Autonomy decides',
+    }),
   });
   assert.equal(created.status, 201);
   const conversation = (await created.json()).data;
@@ -1857,10 +1866,14 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(primaryFollows.length, 1,
     'the primary resident follows a human-created room conversation they were explicitly selected for');
   assert.equal(primaryFollows[0].conversation_id, conversation.id);
-  // Simulate a pre-existing room thread created before primary follows were added.
+  const peerFollows = server.storage.listResidentRoomConversationFollows(peer.id);
+  assert.equal(peerFollows.length, 1,
+    'every explicitly selected resident participant follows the shared thread');
+  assert.equal(peerFollows[0].conversation_id, conversation.id);
+  // Simulate a pre-existing room thread created before participant follows were added.
   server.storage.db.prepare(
-    'DELETE FROM house_room_conversation_follows WHERE id = ?',
-  ).run(primaryFollows[0].follow_id);
+    'DELETE FROM house_room_conversation_follows WHERE id IN (?, ?)',
+  ).run(primaryFollows[0].follow_id, peerFollows[0].follow_id);
 
   const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
     method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
@@ -1939,7 +1952,12 @@ test('human room posts are stored without resident turns and notify followed aut
     'the primary resident receives room attention without requiring a second follow action');
   assert.equal(primaryPending[0].conversation_id, conversation.id);
   assert.equal(primaryPending[0].message_count, 1);
-  assert.doesNotMatch(JSON.stringify([...pending, ...primaryPending]), /A room message|PRIVATE_READER_PROMPT/,
+  const peerPending = server.storage.listPendingRoomConversationAttention(peer.id);
+  assert.equal(peerPending.length, 1,
+    'additional accepted residents also receive their own attention opportunity');
+  assert.equal(peerPending[0].conversation_id, conversation.id);
+  assert.equal(peerPending[0].message_count, 1);
+  assert.doesNotMatch(JSON.stringify([...pending, ...primaryPending, ...peerPending]), /A room message|PRIVATE_READER_PROMPT/,
     'attention records contain metadata only, not message bodies or resident prompt content');
 
   const retry = await post();
@@ -1967,6 +1985,8 @@ test('human room posts are stored without resident turns and notify followed aut
   assert.equal(secondPost.status, 201);
   assert.equal(server.storage.listPendingRoomConversationAttention(host.id).length, 0,
     'an explicit primary-resident unfollow is not silently reversed by a later room post');
+  assert.equal(server.storage.listPendingRoomConversationAttention(peer.id).length, 1,
+    'one participant unfollowing does not prevent other residents from receiving room attention');
 });
 
 test('accepted room residents can contribute with exact turn attribution and idempotent delivery', async t => {
