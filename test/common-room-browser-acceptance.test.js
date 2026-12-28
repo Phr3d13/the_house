@@ -2697,3 +2697,318 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
       "private data is absent from the directory API responses: " + sentinel);
   }
 });
+
+
+test("real Chromium lets the owner review Steward requests and proposals without granting implementation authority", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const steward = server.storage.createResident({
+    id: "browser-owner-stewardship-resident",
+    name: "Browser Stewardship Resident",
+    system_prompt: "STEWARD_PRIVATE_PROMPT_SENTINEL",
+    state: { private_marker: "STEWARD_PRIVATE_STATE_SENTINEL" },
+  });
+  const stewardRole = server.storage.createRole({
+    slug: "house-steward",
+    name: "House Steward",
+    charter: "Coordinates bounded operational review and proposes improvements for owner consideration.",
+  });
+  assert.ok(stewardRole);
+  assert.ok(server.storage.assignResidentToRole(stewardRole.id, steward.id, "house-owner"));
+  assert.notEqual(
+    server.storage.isResidentCapabilityEnabled(steward.id, "house_steward"),
+    true,
+    "the browser fixture appoints a Steward without granting the separate Steward capability",
+  );
+
+  const summonId = "browser-owner-stewardship-summon";
+  const proposalId = "browser-owner-stewardship-proposal";
+  const now = new Date().toISOString();
+  server.storage.db.prepare(\`
+    INSERT INTO house_owner_summons (
+      id, issue_id, episode_started_at, issue_revision, source_event_id,
+      source_event_cursor, subsystem, title, severity, decision_needed,
+      owner_reason, safe_state, status, created_at, updated_at
+    ) VALUES (
+      :id, :issue_id, :episode_started_at, 1, :source_event_id,
+      1, 'storage', :title, 'high', :decision_needed,
+      :owner_reason, :safe_state, 'open', :created_at, :updated_at
+    )
+  \`).run({
+    ":id": summonId,
+    ":issue_id": "browser-owner-stewardship-storage",
+    ":episode_started_at": now,
+    ":source_event_id": "browser-owner-stewardship-source-event",
+    ":title": "Storage requires an owner decision",
+    ":decision_needed": "Choose whether to expand storage or approve a separate retention review.",
+    ":owner_reason": "The bounded automatic cleanup did not reclaim enough space.",
+    ":safe_state": "House preserved resident and conversation data and paused further cleanup.",
+    ":created_at": now,
+    ":updated_at": now,
+  });
+  server.storage.db.prepare(\`
+    INSERT INTO house_owner_summon_events (
+      id, summon_id, event_id, source_event_id, event_type, actor_kind,
+      actor_id, event_data_json, created_at
+    ) VALUES (
+      :id, :summon_id, :event_id, :source_event_id, 'created', 'house',
+      'house', '{}', :created_at
+    )
+  \`).run({
+    ":id": "browser-owner-stewardship-summon-created",
+    ":summon_id": summonId,
+    ":event_id": "browser-owner-stewardship-created-event",
+    ":source_event_id": "browser-owner-stewardship-source-event",
+    ":created_at": now,
+  });
+
+  // Seed the owner-review queue through the same durable tables used by the
+  // resident proposal flow. The retrospective reference is deliberately a
+  // fixture identifier; this browser test focuses on the owner's review UI.
+  server.storage.db.prepare(\`
+    INSERT INTO house_role_steward_improvement_proposals (
+      id, role_id, title, category, problem_statement, proposed_change,
+      expected_benefit, risk_assessment, validation_plan, rollback_plan,
+      retrospective_ids_json, status, originating_turn_id, originating_call_id,
+      created_by_resident_id, created_at
+    ) VALUES (
+      :id, :role_id, :title, 'reliability', :problem_statement, :proposed_change,
+      :expected_benefit, :risk_assessment, :validation_plan, :rollback_plan,
+      :retrospective_ids_json, 'pending_owner_review', :turn_id, :call_id,
+      :resident_id, :created_at
+    )
+  \`).run({
+    ":id": proposalId,
+    ":role_id": stewardRole.id,
+    ":title": "Improve bounded storage cleanup reporting",
+    ":problem_statement": "The current owner summary does not make the cleanup boundary and retained data easy to distinguish.",
+    ":proposed_change": "Add a concise before-and-after storage summary with explicit skipped and retained categories.",
+    ":expected_benefit": "The owner can understand what House attempted without inspecting private resident data.",
+    ":risk_assessment": "The report must not include paths, conversation contents, resident prompts, or raw process output.",
+    ":validation_plan": "Verify the counts against an isolated fixture and ensure sensitive sentinels never appear.",
+    ":rollback_plan": "Remove the summary projection and retain the existing safe cleanup behavior.",
+    ":retrospective_ids_json": JSON.stringify(["browser-owner-stewardship-retrospective-fixture"]),
+    ":turn_id": "browser-owner-stewardship-turn",
+    ":call_id": "browser-owner-stewardship-call",
+    ":resident_id": steward.id,
+    ":created_at": now,
+  });
+  server.storage.db.prepare(\`
+    INSERT INTO house_role_steward_improvement_events (
+      id, proposal_id, actor_kind, actor_id, event_type, details_json, created_at
+    ) VALUES (
+      :id, :proposal_id, 'resident', :actor_id, 'submitted', :details, :created_at
+    )
+  \`).run({
+    ":id": "browser-owner-stewardship-proposal-submitted",
+    ":proposal_id": proposalId,
+    ":actor_id": steward.id,
+    ":details": JSON.stringify({ category: "reliability", title: "Improve bounded storage cleanup reporting" }),
+    ":created_at": now,
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: baseUrl + "/?house_space=common-room",
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in owner login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId,
+    "(() => { const input = document.querySelector('#ownerApiKey'); const submit = document.querySelector('#ownerLoginSubmit'); if (!input || !submit) return false; input.value = " +
+    JSON.stringify(TEST_OWNER_API_KEY) +
+    "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(loginSubmitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const rail = document.querySelector('#houseAdminRail'); return modal && getComputedStyle(modal).display === 'none' && rail && !rail.hidden; })()",
+    "the authenticated owner administration rail",
+  );
+
+  const spyInstalled = await browser.cdp.evaluate(sessionId,
+    "(() => { window.__stewardshipRequests = []; window.__allStewardshipBrowserApiRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const initiatorStack = new Error().stack || ''; const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) { const record = { pathname, method, status: response.status, body: await response.clone().text() }; window.__allStewardshipBrowserApiRequests.push(record); if (initiatorStack.includes('owner-admin-pages.js')) window.__stewardshipRequests.push(record); } return response; }; return true; })()");
+  assert.equal(spyInstalled, true);
+
+  const adminOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const button = document.querySelector('#houseAdminMenuButton'); if (!button || button.hidden) return false; button.click(); return true; })()");
+  assert.equal(adminOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false'; })()",
+    "the owner administration menu",
+  );
+
+  const operationsOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const tab = document.querySelector('#operationsMenuCategoryTab'); if (!tab || tab.hidden) return false; tab.click(); return true; })()");
+  assert.equal(operationsOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#operationsMenuPanel')?.hidden === false",
+    "the Operations administration category",
+  );
+
+  const stewardshipOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const button = document.querySelector('#ownerStewardshipBtn'); if (!button || button.hidden || button.closest('[hidden]')) return false; button.click(); return true; })()");
+  assert.equal(stewardshipOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const status = root?.querySelector('.owner-admin-page-status'); return root && !root.classList.contains('hidden') && status?.innerText.startsWith('Updated '); })()",
+    "the owner Stewardship overview loading its live digest",
+  );
+
+  const overview = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); return { text: root?.innerText || '', tabs: Array.from(root?.querySelectorAll('[role=tab]') || []).map(tab => ({ label: tab.innerText.trim(), selected: tab.getAttribute('aria-selected') })), requests: window.__stewardshipRequests || [] }; })()");
+  assert.ok(overview.text.includes("Stewardship"));
+  assert.ok(overview.text.includes("House Steward"));
+  assert.ok(overview.text.includes(steward.name));
+  assert.ok(overview.text.includes("Storage requires an owner decision"));
+  assert.equal(overview.tabs.length, 4, "the Stewardship page exposes Overview, Owner Requests, Activity, and Improvements tabs");
+  assert.equal(overview.tabs[0].selected, "true");
+
+  const requestsTabOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const tab = Array.from(document.querySelectorAll('#ownerStewardshipModal [role=tab]')).find(item => item.innerText.trim() === 'Owner Requests'); if (!tab) return false; tab.click(); return true; })()");
+  assert.equal(requestsTabOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#ownerStewardshipModal')?.innerText.includes('Storage requires an owner decision')",
+    "the owner request list showing the seeded open intervention",
+  );
+
+  const acknowledgeClicked = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const card = Array.from(root?.querySelectorAll('.owner-admin-request-card') || []).find(item => item.innerText.includes('Storage requires an owner decision')); const button = Array.from(card?.querySelectorAll('button') || []).find(item => item.innerText.trim() === 'Acknowledge'); if (!button) return false; button.click(); return true; })()");
+  assert.equal(acknowledgeClicked, true, "the owner can acknowledge a pending request from the browser UI");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const status = document.querySelector('#ownerStewardshipModal .owner-admin-page-status'); return status?.innerText.startsWith('Updated '); })()",
+    "the Stewardship page refreshing after acknowledgment",
+  );
+  assert.equal(server.storage.getHouseOwnerSummon(summonId).status, "acknowledged");
+  assert.equal(server.storage.getHouseOwnerSummon(summonId).acknowledged_by_user_id, "house-owner");
+  const summonEvents = server.storage.listHouseOwnerSummonEvents(summonId);
+  assert.deepEqual(summonEvents.map(event => event.event_type), ["acknowledged", "created"]);
+  assert.equal(summonEvents[0].actor_kind, "owner");
+
+  const improvementsTabOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const tab = Array.from(document.querySelectorAll('#ownerStewardshipModal [role=tab]')).find(item => item.innerText.trim() === 'Improvements'); if (!tab) return false; tab.click(); return true; })()");
+  assert.equal(improvementsTabOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const status = root?.querySelector('.owner-admin-page-status'); return root?.innerText.includes('Improve bounded storage cleanup reporting') && status?.innerText.includes('Loaded 1 of 1'); })()",
+    "the Steward proposal queue showing the pending proposal",
+  );
+
+  const proposalDetailsOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const card = Array.from(root?.querySelectorAll('.owner-admin-proposal-card') || []).find(item => item.innerText.includes('Improve bounded storage cleanup reporting')); const details = card?.querySelector('.owner-admin-proposal-details'); const review = card?.querySelector('.owner-admin-proposal-review'); if (!details || !review) return false; details.open = true; review.open = true; return { text: card.innerText, maxLength: review.querySelector('textarea')?.maxLength }; })()");
+  assert.ok(proposalDetailsOpened);
+  assert.ok(proposalDetailsOpened.text.includes("Problem"));
+  assert.ok(proposalDetailsOpened.text.includes("Proposed change"));
+  assert.ok(proposalDetailsOpened.text.includes("Expected benefit"));
+  assert.ok(proposalDetailsOpened.text.includes("Risks and boundaries"));
+  assert.ok(proposalDetailsOpened.text.includes("Validation plan"));
+  assert.ok(proposalDetailsOpened.text.includes("Rollback plan"));
+  assert.ok(proposalDetailsOpened.text.includes("Owner review only"));
+  assert.ok(proposalDetailsOpened.text.includes("does not authorize code changes"));
+  assert.equal(proposalDetailsOpened.maxLength, 1200, "the owner note input enforces the documented bound");
+
+  const reviewSubmitted = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const card = Array.from(root?.querySelectorAll('.owner-admin-proposal-card') || []).find(item => item.innerText.includes('Improve bounded storage cleanup reporting')); const decision = card?.querySelector('select[aria-label=\"Steward proposal decision\"]'); const note = card?.querySelector('textarea'); const form = card?.querySelector('.owner-admin-proposal-review-form'); if (!decision || !note || !form) return false; decision.value = 'accept_for_planning'; decision.dispatchEvent(new Event('change', { bubbles: true })); note.value = 'Planning only; implementation and capability grants remain separate owner decisions.'; form.querySelector('button[type=submit]')?.click(); return true; })()");
+  assert.equal(reviewSubmitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#ownerStewardshipModal .owner-admin-page-status')?.innerText.includes('Accept for planning recorded')",
+    "the owner UI confirming that the planning-only decision was recorded",
+  );
+
+  const reviewedProposal = server.storage.getRoleStewardImprovementProposal(proposalId);
+  assert.equal(reviewedProposal.status, "accepted_for_planning");
+  assert.equal(reviewedProposal.reviewed_by_owner_id, "house-owner");
+  assert.equal(reviewedProposal.review_note,
+    "Planning only; implementation and capability grants remain separate owner decisions.");
+  assert.equal(reviewedProposal.version, 2);
+  assert.deepEqual(reviewedProposal.events.map(event => event.event_type), [
+    "submitted", "accepted_for_planning",
+  ]);
+  assert.equal(reviewedProposal.events[1].actor_kind, "owner");
+  assert.equal(reviewedProposal.events[1].details.decision, "accept_for_planning");
+  assert.notEqual(
+    server.storage.isResidentCapabilityEnabled(steward.id, "house_steward"),
+    true,
+    "accepting a proposal for planning does not grant the Steward capability",
+  );
+
+  const acceptedFilter = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); const filter = root?.querySelector('select[aria-label=\"Filter Steward proposals\"]'); if (!filter) return false; filter.value = 'accepted_for_planning'; filter.dispatchEvent(new Event('change', { bubbles: true })); return true; })()");
+  assert.equal(acceptedFilter, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#ownerStewardshipModal'); return root?.innerText.includes('Improve bounded storage cleanup reporting') && root?.innerText.includes('Planning only; implementation and capability grants remain separate owner decisions.'); })()",
+    "the accepted-for-planning proposal appearing in its filtered review history",
+  );
+
+  const pageRequests = await browser.cdp.evaluate(sessionId,
+    "(() => ({ requests: window.__stewardshipRequests || [], all: window.__allStewardshipBrowserApiRequests || [] }))()");
+  assert.ok(pageRequests.requests.length > 0);
+  assert.equal(pageRequests.requests.every(request =>
+    (request.method === "GET" &&
+      (request.pathname === "/api/v1/owner/stewardship/digest" ||
+       request.pathname === "/api/v1/owner/summons" ||
+       request.pathname === "/api/v1/owner/stewardship/improvements")) ||
+    (request.method === "POST" &&
+      (request.pathname === "/api/v1/owner/summons/" + summonId + "/acknowledge" ||
+       request.pathname === "/api/v1/owner/stewardship/improvements/" + proposalId + "/review"))), true,
+  "Stewardship owner-page calls stay within digest, request, proposal-list, acknowledge, and review endpoints: " +
+    JSON.stringify(pageRequests.requests.map(({ pathname, method }) => ({ pathname, method }))));
+  const reviewPosts = pageRequests.requests.filter(request =>
+    request.method === "POST" && request.pathname.endsWith("/" + proposalId + "/review"));
+  assert.equal(reviewPosts.length, 1, "the UI submits exactly one explicit proposal review decision");
+  const reviewBody = JSON.parse(reviewPosts[0].body);
+  assert.deepEqual(reviewBody, {
+    decision: "accept_for_planning",
+    note: "Planning only; implementation and capability grants remain separate owner decisions.",
+  });
+
+  const allResponses = pageRequests.all.map(request => request.body).join("\n");
+  for (const sentinel of [
+    "STEWARD_PRIVATE_PROMPT_SENTINEL",
+    "STEWARD_PRIVATE_STATE_SENTINEL",
+  ]) {
+    assert.equal(allResponses.includes(sentinel), false,
+      "Stewardship API responses do not expose resident-private data: " + sentinel);
+  }
+});
