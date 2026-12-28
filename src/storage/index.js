@@ -4880,6 +4880,21 @@ export class DatabaseStorage {
             ':role': 'member', ':status': 'accepted', ':invited_by': created_by_user_id,
           });
         }
+
+        // The human explicitly selected this resident as the conversation's
+        // primary participant. Keep that relationship on their attention
+        // agenda; additional resident participants still choose to follow.
+        if (room_id) {
+          this.db.prepare(`
+            INSERT INTO house_room_conversation_follows
+              (id, resident_id, conversation_id, after_sequence)
+            VALUES (:id, :resident_id, :conversation_id, 0)
+          `).run({
+            ':id': createId(),
+            ':resident_id': resident_id,
+            ':conversation_id': conversationId,
+          });
+        }
       }
       this.db.exec('COMMIT');
     } catch (error) {
@@ -5664,6 +5679,32 @@ export class DatabaseStorage {
       `).get({ ':message_id': message.id })?.sequence || 0);
       if (messageSequence < 1) {
         throw new Error('Room message sequence could not be assigned');
+      }
+
+      // Older human-created room conversations predate automatic primary
+      // resident follows. On their next human post, preserve the original
+      // lead-resident behavior without reviving an explicit prior unfollow.
+      const primaryFollowHistory = this.db.prepare(`
+        SELECT 1
+        FROM house_room_conversation_follows
+        WHERE resident_id = :resident_id AND conversation_id = :conversation_id
+        LIMIT 1
+      `).get({
+        ':resident_id': conversation.resident_id,
+        ':conversation_id': conversation_id,
+      });
+      if (!primaryFollowHistory &&
+          this.isResidentAuthorizedForConversation(conversation.resident_id, conversation_id)) {
+        this.db.prepare(`
+          INSERT INTO house_room_conversation_follows
+            (id, resident_id, conversation_id, after_sequence)
+          VALUES (:id, :resident_id, :conversation_id, :after_sequence)
+        `).run({
+          ':id': createId(),
+          ':resident_id': conversation.resident_id,
+          ':conversation_id': conversation_id,
+          ':after_sequence': Math.max(0, messageSequence - 1),
+        });
       }
 
       const follows = this.db.prepare(`
