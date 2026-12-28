@@ -7032,6 +7032,90 @@ export class HouseAPI {
     }
 
     const actor = options.actor || null;
+
+    // A human post to a shared room is a durable message, not an instruction
+    // to the conversation's lead resident. Followed residents decide whether
+    // and when to contribute through the normal autonomy attention pipeline.
+    if (role === 'user' && conversation.room_id && conversation.kind === 'chat' &&
+        actor?.kind === 'user') {
+      if (!this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Conversation access is not available to this user',
+          timestamp,
+        });
+      }
+
+      const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
+      if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'idempotency_key must be a non-empty string of at most 200 characters',
+          timestamp,
+        });
+      }
+      const messageId = typeof body.id === 'string' && body.id.trim()
+        ? body.id.trim() : idempotencyKey;
+      if (messageId.length > 200) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Message ID must be at most 200 characters',
+          timestamp,
+        });
+      }
+      const roomAttachments = (images || []).map((image, index) => {
+        const match = image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/);
+        const data = Buffer.from(match[2], 'base64');
+        return { id: createId(), index, mime_type: match[1], data };
+      });
+      const roomMetadata = {
+        ...(metadata && typeof metadata === 'object' ? metadata : {}),
+        ...(roomAttachments.length ? { attachments: roomAttachments.map((attachment, index) => ({
+          id: attachment.id,
+          type: 'image',
+          index,
+          mime_type: attachment.mime_type,
+          byte_size: attachment.data.length,
+          delivery: 'persistent',
+        })) } : {}),
+        source: 'human_user',
+        sender: {
+          kind: 'user',
+          id: actor.subjectId,
+          display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User',
+        },
+        created_at: timestamp,
+      };
+
+      let persisted;
+      try {
+        persisted = this.storage.createHumanRoomConversationMessage({
+          conversation_id,
+          message: {
+            id: messageId,
+            role: 'user',
+            content: content.trim() ? content : 'Please inspect the attached image.',
+            metadata: roomMetadata,
+          },
+          attachments: roomAttachments,
+        });
+      } catch (error) {
+        return ApiResponseSchema.parse({
+          success: false,
+          ...(error?.message === 'Archived conversations are read-only'
+            ? { code: 'CONVERSATION_ARCHIVED' } : {}),
+          error: error.message || 'Unable to persist room message',
+          timestamp,
+        });
+      }
+
+      return ApiResponseSchema.parse({
+        success: true,
+        data: { message: persisted.message, status: 'stored', created: persisted.created },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const isDirectHumanTurn = role === 'user' &&
       (!actor || ['owner', 'user'].includes(actor.kind)) &&
       options.runtime_options?.agencyCycle !== true;
