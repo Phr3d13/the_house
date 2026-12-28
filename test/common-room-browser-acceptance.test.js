@@ -2436,7 +2436,7 @@ test("real Chromium lets the owner connect and scan a House Library folder and g
   await waitForBrowser(
     browser.cdp,
     sessionId,
-    "(() => { const root = document.querySelector('#houseLibraryModal'); const text = root?.innerText || ''; return text.includes('A Quiet Orbit') && text.includes('TXT') && text.includes('Present') && text.includes('Scan complete'); })()",
+    "(() => { const root = document.querySelector('#houseLibraryModal'); const text = root?.innerText || ''; return text.includes('A Quiet Orbit') && text.includes('TXT') && text.includes('Present') && text.includes('Catalog inventory'); })()",
     "the scanned TXT book appearing in the owner catalogue",
   );
 
