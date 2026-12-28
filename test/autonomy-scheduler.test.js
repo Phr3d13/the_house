@@ -5755,6 +5755,8 @@ test('Steward catch-up remembers a scan through a journal with no issue events',
   const latestCursor = 50_000;
   const storage = {
     listResidents: () => [],
+    getResidentAutonomySettings: () => ({ enabled: false, lifecycle: { mode: 'asleep', items: [] } }),
+    updateResidentAutonomySettings: () => ({ enabled: false, lifecycle: { mode: 'asleep', items: [] } }),
     listRoles: () => [role],
     getRole: id => id === role.id ? role : null,
     getResident: id => id === resident.id ? resident : null,

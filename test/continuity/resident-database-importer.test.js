@@ -511,7 +511,7 @@ test('transactional import preserves selected resident history, remaps collision
   assert.equal(scanResponse.status, 200);
   const scanResult = await scanResponse.json();
   assert.equal(scanResult.success, true);
-  assert.equal(scanResult.data.import_compatibility.supported, true);
+  assert.equal(scanResult.data.import_compatibility.supported, true, JSON.stringify(scanResult.data.import_compatibility));
   assert.equal(scanResult.data.import_compatibility.source_schema_version, '1.44.0');
 
   const response = await importFile(baseUrl, source, plan);
@@ -641,7 +641,7 @@ test('schema 1.15 sources import through an explicit compatibility adapter witho
   assert.equal(scan.data.import_compatibility.supported, true);
   assert.equal(
     scan.data.import_compatibility.adapter,
-    'house-schema-1.15.0-to-1.74.0',
+    'house-schema-1.15.0-to-1.75.0',
   );
   assert.ok(scan.data.warnings.some(warning => warning.includes('source House instance ID is unavailable')));
   assert.ok(!scan.data.warnings.some(warning => warning.includes('Import is disabled')));
