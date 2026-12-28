@@ -488,6 +488,23 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     });
   }
 
+  const acceptanceHistory = server.storage.listConversationMessages(conversation.id, { limit: 100 });
+  const incrementalCursor = acceptanceHistory.find(message => message.id === afterAcceptanceMessage.id)?.sequence;
+  assert.ok(Number.isSafeInteger(incrementalCursor), "the transcript exposes a durable sequence for the cursor");
+  const incrementalResponse = await fetch(
+    baseUrl + "/api/v1/conversations/" + conversation.id +
+      "/state?limit=100&after_sequence=" + incrementalCursor,
+    { headers: { "X-API-Key": invitee.key } },
+  );
+  assert.equal(incrementalResponse.status, 200);
+  const incrementalState = (await incrementalResponse.json()).data;
+  assert.equal(incrementalState.messages.length, 18,
+    "the server returns only messages newer than the caller's cursor");
+  assert.ok(incrementalState.messages.every(message => message.sequence > incrementalCursor));
+  assert.ok(!incrementalState.messages.some(message =>
+    message.content === beforeAcceptance || message.id === afterAcceptanceMessage.id),
+    "incremental reads remain inside the participant's accepted history and exclude the cursor message");
+
   await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,
