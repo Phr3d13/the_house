@@ -7918,8 +7918,10 @@ async function sendMessage() {
             showSystemMessage("The resident's response was stopped.");
         } else if (turnStatus === "failed") {
             showSystemMessage(`Your message is saved, but the resident could not complete the turn: ${turn.error || canonicalTurn?.error || "Unknown runtime error"}`);
+        } else if (turnStatus === "stored" && turn.message) {
+            showSystemMessage("Your message was posted to the room. Residents who follow this conversation may choose to respond through autonomy; a direct reply is not automatic.");
         } else if (turnStatus === "stored") {
-            showSystemMessage(turn.error || "Your message is saved in The House. The resident runtime is not currently available.");
+            showSystemMessage(turn.error || "Your message was stored, but no resident turn was started.");
         } else if (!turn.assistant_message && turnStatus !== "running") {
             showSystemMessage("Your message is saved. The resident has not returned a reply yet.");
         }
