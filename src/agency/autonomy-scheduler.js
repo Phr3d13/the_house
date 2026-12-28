@@ -1,4 +1,3 @@
-const ROOM_CONVERSATION_ATTENTION_COALESCE_MS = 30_000;
 /**
  * House-owned resident autonomy scheduler.
  *
@@ -15,6 +14,8 @@ import {
   recoverClaimedWorkItemAttempt,
 } from '../tool/recovery-coordinator.js';
 import { reconcileOrphanedAutoResumeCheckpoints } from '../tool/interrupted-work-recovery.js';
+
+const ROOM_CONVERSATION_ATTENTION_COALESCE_MS = 30_000;
 
 function workRunIdFor(item) {
   return typeof item?.payload?.work_run_id === 'string' && item.payload.work_run_id
@@ -2433,7 +2434,7 @@ export class AutonomyScheduler {
         .sort((a, b) => a - b)[0] ?? null;
       if (futureWorkAt !== null) {
         const configuredWake = Date.parse(settings.next_wake_at || '');
-        if (!Number.isFinite(configuredWake) || futureWorkAt < configuredWake) {
+        if (!Number.isFinite(configuredWake) || configuredWake <= nowMs || futureWorkAt < configuredWake) {
           const nextWakeAt = new Date(futureWorkAt).toISOString();
           settings = this.storage.updateResidentAutonomySettings(resident.id, {
             ...settings,

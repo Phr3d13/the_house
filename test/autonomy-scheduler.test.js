@@ -5724,6 +5724,8 @@ test('followed room attention remains pending while owner-paused and dispatches 
   assert.equal(dispatched.length, 0,
     'resuming does not turn the preserved room post into an immediate interruption');
   assert.equal(candidate.queued_generation, 1);
+  assert.equal(settings.next_wake_at, '2026-12-28T12:00:30.000Z',
+    'the due wake is deferred until the coalesced attention review becomes available');
   clock.advance(30_000);
   await scheduler.tick();
   await scheduler.stop();
