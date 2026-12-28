@@ -151,7 +151,13 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   }
 
   const allActivities = storage.listAgencyActivity(residentId, {
-    limit: activityLimit, offset: 0, ...cursorOptions, excludeDreamingLifecycle: true,
+    limit: activityLimit,
+    offset: 0,
+    ...cursorOptions,
+    excludeDreamingLifecycle: true,
+    // Filter known scheduler refusal noise before the bounded storage query
+    // applies its limit, so operational bursts cannot starve real experiences.
+    excludeAutonomyCycleFailureNoise: options.reflectable_only === true,
   });
   const requestedWorkRunId = typeof options.work_run_id === 'string' ? options.work_run_id : null;
   const requestedCheckpointIds = new Set(Array.isArray(options.checkpoint_ids)

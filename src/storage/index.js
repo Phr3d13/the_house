@@ -11039,9 +11039,23 @@ export class DatabaseStorage {
     const lifecycleClause = options.excludeDreamingLifecycle === true
       ? " AND CASE WHEN json_valid(details) THEN COALESCE(json_extract(details, '$.source'), '') ELSE '' END != 'house-dreaming'"
       : '';
+    // This exact failure shape is a scheduler admission refusal, not a
+    // resident experience. Apply it in SQL before LIMIT/OFFSET so a burst
+    // cannot occupy the entire bounded reflection window.
+    const autonomyCycleFailureNoiseClause = options.excludeAutonomyCycleFailureNoise === true
+      ? " AND NOT (activity_type = 'decision' AND status = 'failed' " +
+        "AND summary = 'Resident autonomy cycle did not complete' " +
+        "AND CASE WHEN json_valid(details) THEN (" +
+        "COALESCE(json_extract(details, '$.source'), '') = 'house-resident-work-cycle' " +
+        "AND COALESCE(json_extract(details, '$.status'), '') = 'failed' " +
+        "AND COALESCE(json_extract(details, '$.error'), '') LIKE " +
+        "'This resident has an interrupted provider or capability operation whose outcome is%') " +
+        "ELSE 0 END)"
+      : '';
     const order = hasCursor ? " ORDER BY created_at ASC, ('activity:' || id) ASC" : ' ORDER BY created_at DESC';
     return this.db.prepare(
-      'SELECT * FROM house_agency_activity WHERE resident_id = :resident_id' + cursorClause + lifecycleClause + order +
+      'SELECT * FROM house_agency_activity WHERE resident_id = :resident_id' +
+      cursorClause + lifecycleClause + autonomyCycleFailureNoiseClause + order +
       ' LIMIT :limit OFFSET :offset'
     ).all(params).map(row => ({ ...row, details: JSON.parse(row.details) }));
   }

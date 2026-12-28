@@ -566,6 +566,26 @@ test('Dreaming experience view excludes internal autonomy cycles and housekeepin
     summary: 'Owner selected a new direction',
     details: { actor: 'house-owner' },
   });
+  const genuineFailure = storage.addAgencyActivity({
+    resident_id: resident.id, activity_type: 'decision', status: 'failed',
+    summary: 'Research could not verify the independent date',
+    details: {
+      source: 'house-resident-work-cycle',
+      wake_reason: 'work:intention',
+      status: 'failed',
+      error: 'The available archive did not contain the required record.',
+    },
+  });
+  const repeatedAdmissionFailure = storage.addAgencyActivity({
+    resident_id: resident.id, activity_type: 'decision', status: 'failed',
+    summary: 'Resident autonomy cycle did not complete',
+    details: {
+      source: 'house-resident-work-cycle',
+      wake_reason: 'work:desire',
+      status: 'failed',
+      error: 'This resident has an interrupted provider or capability operation whose outcome is uncertain and requires reconciliation.',
+    },
+  });
   const housekeeping = storage.createWorkCheckpoint({
     resident_id: resident.id, intent: 'House work-stack completion projection',
     origin: 'house_work_stack', created_by: 'house', status: 'completed',
@@ -589,6 +609,12 @@ test('Dreaming experience view excludes internal autonomy cycles and housekeepin
   assert.ok(archive.events.some(item => item.content.includes('House-generated autonomy prompt.')),
     'the ordinary experience archive remains complete and searchable');
   assert.ok(archive.events.some(item => item.source_id === cycleActivity.id));
+  assert.ok(archive.events.some(item => item.source_id === repeatedAdmissionFailure.id),
+    'the ordinary archive retains scheduler admission diagnostics');
+  assert.ok(reflectable.events.some(item => item.source_id === genuineFailure.id),
+    'substantive failed decisions remain available to Dreaming');
+  assert.ok(!reflectable.events.some(item => item.source_id === repeatedAdmissionFailure.id),
+    'repeated generic scheduler admission failures are not resident experiences');
   assert.ok(reflectable.events.some(item => item.kind === 'conversation_message' &&
     item.content.includes('I found a new source')));
   assert.ok(reflectable.events.some(item => item.source_id === ownerActivity.id),
@@ -601,6 +627,15 @@ test('Dreaming experience view excludes internal autonomy cycles and housekeepin
     'per-slice autonomy bookkeeping does not count as a new experience');
   assert.ok(!reflectable.events.some(item => item.source_id === housekeeping.id),
     'a checkpoint containing only the House completion marker is not a learning event');
+
+  const boundedReflectable = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 200,
+    activity_limit: 1,
+    reflectable_only: true,
+  });
+  assert.ok(boundedReflectable.events.some(item => item.source_id === genuineFailure.id),
+    'noise is excluded before the activity limit so a real failure behind it remains reflectable');
+  assert.ok(!boundedReflectable.events.some(item => item.source_id === repeatedAdmissionFailure.id));
 });
 
 
