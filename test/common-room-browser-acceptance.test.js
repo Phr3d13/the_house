@@ -253,19 +253,25 @@ async function inviteRoomMember(baseUrl, headers, roomId, userId) {
   });
 }
 
-async function startIsolatedServer(t) {
+async function startIsolatedServer(t, serverOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "house-room-browser-e2e-"));
   const server = new HouseServer({
     dataDir: directory,
     ownerApiKey: TEST_OWNER_API_KEY,
+    ...serverOptions,
   });
   server.port = 0;
-  server.initialize = async function initializeForBrowserTest() {
-    await this.storage.initialize();
-    this.storage.setServerInstance(this);
-    this.toolExecutor.setStorage(this.storage);
-    this.isInitialized = true;
-  };
+  // Most browser acceptance tests need only the HTTP/UI shell and use this
+  // lightweight initializer. Tests that inject a runtime must exercise the
+  // real House startup path so the adapter is initialized and attached to API.
+  if (!serverOptions.runtimeAdapter) {
+    server.initialize = async function initializeForBrowserTest() {
+      await this.storage.initialize();
+      this.storage.setServerInstance(this);
+      this.toolExecutor.setStorage(this.storage);
+      this.isInitialized = true;
+    };
+  }
   await server.start();
   const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
   t.after(async () => {
@@ -1642,13 +1648,58 @@ test("real Chromium lets a human invite a room resident into one conversation wi
 test("real Chromium hands off to Legacy Chat & Work without breaking resident chat or history", {
   timeout: 90000,
 }, async t => {
-  const { server, baseUrl } = await startIsolatedServer(t);
-  const resident = server.storage.createResident({
-    id: "legacy-browser-workspace-resident",
+  // Keep this as a real House turn path while replacing only inference with a
+  // deterministic in-process adapter. House initializes and owns the adapter
+  // through its normal server lifecycle; the browser still uses the legacy
+  // composer and authenticated conversation API.
+  const runtime = {
+    contractVersion: 1,
+    adapterId: "legacy-browser-acceptance",
+    runtimeId: "legacy-browser-acceptance",
+    isInitialized: false,
+    activeSessions: new Map(),
+    async initialize() { this.isInitialized = true; },
+    async provisionResident(resident) {
+      const session = Object.freeze({ resident_id: resident.id });
+      this.activeSessions.set(resident.id, session);
+      return { association: Object.freeze({}) };
+    },
+    async restoreResident(residentId) {
+      const session = Object.freeze({ resident_id: residentId });
+      this.activeSessions.set(residentId, session);
+      return { association: Object.freeze({}) };
+    },
+    async executeTurn(request) {
+      await request.options.onRuntimeDispatchStarted?.({
+        turnId: request.turn_id,
+        residentId: request.resident_id,
+      });
+      await request.options.onRuntimeDispatchAccepted?.({
+        turnId: request.turn_id,
+        residentId: request.resident_id,
+      });
+      return { content: "LEGACY_CHAT_WORK_RESPONSE: " + request.input.content };
+    },
+    async deleteResident(residentId) { this.activeSessions.delete(residentId); },
+    async stop() {
+      this.activeSessions.clear();
+      this.isInitialized = false;
+    },
+  };
+  const { server, baseUrl } = await startIsolatedServer(t, { runtimeAdapter: runtime });
+  const createdResident = await server.api.createResident({
+    id: "00000000-0000-4000-8000-000000000272",
     name: "Legacy Workspace Resident",
     system_prompt: "Private test prompt; never rendered in the chat history.",
     state: {},
   });
+  assert.equal(createdResident.success, true, "the resident is created through the runtime-aware House API");
+  const resident = createdResident.data;
+  assert.equal(
+    runtime.activeSessions.has(resident.id),
+    true,
+    "the test resident is provisioned in the injected runtime before it receives a turn",
+  );
   const conversation = server.storage.createConversation({
     id: "legacy-browser-workspace-conversation",
     resident_id: resident.id,
@@ -1802,4 +1853,46 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     })()`,
     "browser Forward restoring the working Legacy Chat & Work transcript",
   );
+
+  const prompt = "LEGACY_CHAT_WORK_SUBMISSION_SENTINEL";
+  const responseText = "LEGACY_CHAT_WORK_RESPONSE: " + prompt;
+  const clickedSend = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#messageInput");
+    const send = document.querySelector("#sendBtn");
+    if (!input || !send || send.disabled) return false;
+    input.value = ${JSON.stringify(prompt)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    if (send.disabled) return false;
+    send.click();
+    return true;
+  })()`);
+  assert.equal(clickedSend, true, "the legacy composer submits an actual message");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector("#chatContainer")?.innerText.includes(${JSON.stringify(responseText)})`,
+    "the House turn response rendered in the legacy transcript",
+  );
+
+  const submittedTurn = await browser.cdp.evaluate(sessionId, `(() => ({
+    route: document.querySelector("#houseSpaceShell")?.hidden === true ? "legacy" : "space-rail",
+    promptVisible: document.querySelector("#chatContainer")?.innerText.includes(${JSON.stringify(prompt)}) || false,
+    responseVisible: document.querySelector("#chatContainer")?.innerText.includes(${JSON.stringify(responseText)}) || false,
+    composerCleared: document.querySelector("#messageInput")?.value === "",
+    sendEnabled: document.querySelector("#sendBtn")?.disabled === false,
+  }))()`);
+  assert.equal(submittedTurn.route, "legacy");
+  assert.equal(submittedTurn.promptVisible, true);
+  assert.equal(submittedTurn.responseVisible, true);
+  assert.equal(submittedTurn.composerCleared, true);
+  assert.equal(submittedTurn.sendEnabled, true);
+
+  const persistedMessages = server.storage.listConversationMessages(conversation.id);
+  assert.equal(persistedMessages.length, 4, "the original history and the new exchange are persisted");
+  assert.equal(persistedMessages[2].role, "user");
+  assert.equal(persistedMessages[2].content, prompt);
+  assert.equal(persistedMessages[3].role, "assistant");
+  assert.equal(persistedMessages[3].content, responseText);
+  assert.equal(persistedMessages[3].metadata.reply_to_message_id, persistedMessages[2].id);
 });
