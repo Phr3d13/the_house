@@ -5961,10 +5961,20 @@ export class HouseServer {
           if (principal?.kind === 'user') {
             this.storage.markConversationRead(conversationId, 'user', principal.subjectId);
           }
-          const afterSequence = conversationHistoryAfterSequence(this.storage, principal, conversationId);
+          const historyAfterSequence = conversationHistoryAfterSequence(this.storage, principal, conversationId);
+          const requestedAfterSequence = query.after_sequence !== undefined &&
+            Number.isSafeInteger(Number(query.after_sequence)) && Number(query.after_sequence) >= 0
+            ? Number(query.after_sequence) : null;
+          const afterSequence = historyAfterSequence === null
+            ? requestedAfterSequence
+            : requestedAfterSequence === null
+              ? historyAfterSequence
+              : Math.max(historyAfterSequence, requestedAfterSequence);
           const result = this.api.getConversationState(conversationId, {
             limit: parseInt(query.limit) || 100,
-            ...(query.offset !== undefined ? { offset: parseInt(query.offset) || 0 } : {}),
+            ...(query.offset !== undefined
+              ? { offset: Math.max(0, parseInt(query.offset) || 0) }
+              : requestedAfterSequence !== null ? { offset: 0 } : {}),
             ...(afterSequence !== null ? { after_sequence: afterSequence } : {}),
           });
           return { statusCode: result.success ? 200 : 404, body: result };

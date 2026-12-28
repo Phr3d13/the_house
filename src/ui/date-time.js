@@ -51,6 +51,13 @@ export function formatHouseUiDateTime(value) {
   return formatWithOptions(value, { dateStyle: "medium", timeStyle: "short" });
 }
 
+export function formatHouseUiMessageTime(value) {
+  const formatted = formatWithOptions(value, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return formatted === "Date unavailable" ? "" : formatted;
+}
+
 export function formatHouseUiDate(value) {
   return formatWithOptions(value, { dateStyle: "medium" });
 }
