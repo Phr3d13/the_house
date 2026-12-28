@@ -70,7 +70,9 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
         contextRoot.replaceChildren();
         if (!residents.length) {
             contextRoot.append(node("p", "house-work-sidebar-empty",
-                loadingResidents ? "Loading residents…" : "No residents are currently shared with this account."));
+                loadingResidents ? "Loading residents…" : accessRole === "owner"
+                    ? "No residents are visible here. Open Resident Manager to show one."
+                    : "No residents are currently shared with this account."));
             return;
         }
         const list = node("div", "house-work-resident-list");
@@ -173,8 +175,10 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
         if (!residents.length) {
             const empty = node("section", "house-work-empty");
             empty.append(
-                node("h3", "", "No shared residents yet"),
-                node("p", "", "When a resident is shared with this account, their projects, goals, and tasks will appear here."),
+                node("h3", "", accessRole === "owner" ? "No residents are visible" : "No shared residents yet"),
+                node("p", "", accessRole === "owner"
+                    ? "Residents hidden from the owner sidebar are omitted here. Open Resident Manager to make one visible."
+                    : "When a resident is shared with this account, their projects, goals, and tasks will appear here."),
             );
             page.append(empty);
             root.append(page);
@@ -253,7 +257,10 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
                 if (!pageRows.length) break;
                 rows.push(...pageRows);
             }
-            residents = rows.filter(resident => resident && typeof resident.id === "string");
+            residents = rows.filter(resident =>
+                resident &&
+                typeof resident.id === "string" &&
+                (accessRole !== "owner" || resident.sidebar_visible !== false));
             const current = residents.find(resident => resident.id === selectedResidentId);
             selectedResidentId = current?.id || residents[0]?.id || null;
             loadingResidents = false;
@@ -350,5 +357,8 @@ export function mountHouseWorkWorkspace({ root, contextRoot, request, apiBaseUrl
         setRoute,
         setAccessRole,
         refresh,
+        refreshResidents: async () => {
+            if (visible) await loadResidents();
+        },
     });
 }
