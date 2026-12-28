@@ -2164,8 +2164,6 @@ test('accepted room residents can contribute with exact turn attribution and ide
     metadata: { source: 'house_runtime' },
   }).turn.status, 'completed');
 
-  const hostFollow = server.storage.listResidentRoomConversationFollows(host.id)
-    .find(follow => follow.conversation_id === conversation.id);
   const senderFollow = server.storage.listResidentRoomConversationFollows(sender.id)
     .find(follow => follow.conversation_id === conversation.id);
   const hostAfterReply = server.storage.listPendingRoomConversationAttention(host.id)[0];
