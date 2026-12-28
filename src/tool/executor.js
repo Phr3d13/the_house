@@ -4664,6 +4664,7 @@ export class ToolExecutor {
           const transcriptWasRead = priorToolCalls.some(call =>
             call?.capability === 'house_room_conversations' &&
             call?.status === 'succeeded' &&
+            call?.result?.success === true &&
             call?.arguments?.action === 'read_conversation' &&
             call?.arguments?.conversation_id === args.conversation_id &&
             call?.arguments?.latest_message_id === args.latest_message_id);
