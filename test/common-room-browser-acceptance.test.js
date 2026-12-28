@@ -2202,3 +2202,132 @@ test("real Chromium shows owner Developer Access configuration without exposing 
   });
   assert.equal(githubRequests, 0);
 });
+
+
+test("real Chromium lets the owner appoint and release a resident through Roles & Offices without granting role capability", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: "browser-roles-offices-resident",
+    name: "Roles UI Resident",
+    system_prompt: "Private role UI acceptance prompt.",
+    state: { identity_marker: "resident-identity-preserved" },
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: baseUrl + "/?house_space=common-room",
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in owner login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId, "(() => { const input = document.querySelector('#ownerApiKey'); const submit = document.querySelector('#ownerLoginSubmit'); if (!input || !submit) return false; input.value = " + JSON.stringify(TEST_OWNER_API_KEY) + "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(loginSubmitted, true, "the real owner login form accepts the owner API key");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const rail = document.querySelector('#houseAdminRail'); return modal && getComputedStyle(modal).display === 'none' && rail && !rail.hidden; })()",
+    "the authenticated owner administration rail",
+  );
+
+  const openedMenu = await browser.cdp.evaluate(sessionId, "(() => { const button = document.querySelector('#houseAdminMenuButton'); if (!button || button.hidden) return false; button.click(); return true; })()");
+  assert.equal(openedMenu, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false'; })()",
+    "the owner administration menu",
+  );
+
+  const openedPeopleMemory = await browser.cdp.evaluate(sessionId, "(() => { const tab = document.querySelector('#peopleMemoryMenuCategoryTab'); if (!tab || tab.hidden) return false; tab.click(); return true; })()");
+  assert.equal(openedPeopleMemory, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#peopleMemoryMenuPanel')?.hidden === false",
+    "the People & Memory category",
+  );
+
+  const openedRoles = await browser.cdp.evaluate(sessionId, "(() => { const button = document.querySelector('#rolesOfficesBtn'); if (!button || button.hidden || button.closest('[hidden]')) return false; button.click(); return true; })()");
+  assert.equal(openedRoles, true, "Roles & Offices is reachable from the owner People & Memory menu");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#rolesOfficesModal'); return root && !root.classList.contains('hidden') && root.innerText.includes('Standard operating roles'); })()",
+    "the owner Roles & Offices page",
+  );
+
+  const createSteward = await browser.cdp.evaluate(sessionId, "(() => { const button = Array.from(document.querySelectorAll('#rolesOfficesModal button')).find(item => item.textContent.trim() === 'Create House Steward'); if (!button || button.disabled) return false; button.click(); return true; })()");
+  assert.equal(createSteward, true, "the owner can create the standard Steward role from the page");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "Array.from(document.querySelectorAll('#rolesOfficesModal .owner-admin-role-card')).some(card => card.innerText.includes('House Steward'))",
+    "the newly created House Steward office card",
+  );
+
+  const submittedAppointment = await browser.cdp.evaluate(sessionId, "(() => { const card = Array.from(document.querySelectorAll('#rolesOfficesModal .owner-admin-role-card')).find(item => item.innerText.includes('House Steward')); const form = card?.querySelector('.owner-admin-appoint-form'); const select = form?.querySelector('select'); const submit = form?.querySelector('button[type=submit]'); if (!select || !submit) return false; select.value = " + JSON.stringify(resident.id) + "; submit.click(); return true; })()");
+  assert.equal(submittedAppointment, true, "the owner can select the active resident and submit an appointment");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const card = Array.from(document.querySelectorAll('#rolesOfficesModal .owner-admin-role-card')).find(item => item.innerText.includes('House Steward')); return card && card.innerText.includes('Roles UI Resident') && card.innerText.includes('Capability house_steward') && card.innerText.includes('Not granted') && Array.from(card.querySelectorAll('button')).some(button => button.textContent.trim() === 'End appointment'); })()",
+    "the resident's active appointment and separate capability status",
+  );
+
+  const assignedCapability = server.api.listResidentCapabilities(resident.id).data
+    .find(item => item.capability === "house_steward");
+  assert.equal(assignedCapability?.enabled, false,
+    "appointing a resident does not grant the separate house_steward capability");
+  const assignedResident = server.storage.getResident(resident.id);
+  assert.equal(assignedResident.name, "Roles UI Resident");
+  assert.deepEqual(assignedResident.state, { identity_marker: "resident-identity-preserved" });
+
+  const endedAppointment = await browser.cdp.evaluate(sessionId, "(() => { window.confirm = () => true; const card = Array.from(document.querySelectorAll('#rolesOfficesModal .owner-admin-role-card')).find(item => item.innerText.includes('House Steward')); const button = Array.from(card?.querySelectorAll('button') || []).find(item => item.textContent.trim() === 'End appointment'); if (!button || button.disabled) return false; button.click(); return true; })()");
+  assert.equal(endedAppointment, true, "the owner can end the active appointment in the real page");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const card = Array.from(document.querySelectorAll('#rolesOfficesModal .owner-admin-role-card')).find(item => item.innerText.includes('House Steward')); return card && card.innerText.includes('Unassigned') && card.innerText.includes('No active appointment'); })()",
+    "the role returning to an unassigned state",
+  );
+
+  const role = server.storage.db.prepare(
+    "SELECT id FROM house_roles WHERE slug = ?",
+  ).get("house-steward");
+  assert.ok(role, "the role record remains after ending its appointment");
+  const assignments = server.storage.listRoleAssignments(role.id);
+  assert.equal(assignments.length, 1);
+  assert.ok(assignments[0].ended_at, "the appointment is retained as historical institutional record");
+  assert.equal(server.storage.getResident(resident.id).name, "Roles UI Resident",
+    "ending the appointment does not delete or rename the resident");
+  assert.equal(server.api.listResidentCapabilities(resident.id).data
+    .find(item => item.capability === "house_steward")?.enabled, false);
+});
