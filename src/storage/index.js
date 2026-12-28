@@ -6006,12 +6006,12 @@ export class DatabaseStorage {
     }
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
-      cursorClauses.push('rowid < (SELECT rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
+      cursorClauses.push('conversation_messages.rowid < (SELECT conversation_messages.rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
     }
     const hasAfterMessageCursor = typeof options.after_message_id === 'string' && options.after_message_id;
     if (hasAfterMessageCursor) {
       params[':after_message_id'] = options.after_message_id;
-      cursorClauses.push('rowid > (SELECT rowid FROM conversation_messages WHERE id = :after_message_id AND conversation_id = :conversation_id)');
+      cursorClauses.push('conversation_messages.rowid > (SELECT conversation_messages.rowid FROM conversation_messages WHERE id = :after_message_id AND conversation_id = :conversation_id)');
     }
     const orderByRowid = options.order_by_rowid === true || hasAfterMessageCursor;
     const hasCursor = typeof options.after_occurred_at === 'string' &&
@@ -6020,7 +6020,7 @@ export class DatabaseStorage {
       params[':after_occurred_at'] = options.after_occurred_at;
       if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
-        cursorClauses.push("(datetime(created_at) > datetime(:after_occurred_at) OR " +
+        cursorClauses.push("(datetime(conversation_messages.created_at) > datetime(:after_occurred_at) OR " +
           "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))");
       } else {
         cursorClauses.push('datetime(created_at) > datetime(:after_occurred_at)');
@@ -6034,8 +6034,8 @@ export class DatabaseStorage {
         "COALESCE(json_extract(metadata, '$.snapshot_lifecycle'), 0) = 1)) ELSE 0 END)"
       : '';
     const order = orderByRowid
-      ? ' ORDER BY rowid ASC'
-      : hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
+      ? ' ORDER BY conversation_messages.rowid ASC'
+      : hasCursor ? " ORDER BY conversation_messages.created_at ASC, ('message:' || conversation_messages.id) ASC" : ' ORDER BY conversation_messages.created_at ASC, conversation_messages.rowid ASC';
     return this.db.prepare(
       `SELECT conversation_messages.id, conversation_messages.conversation_id,
          conversation_messages.role, conversation_messages.content, conversation_messages.metadata,
