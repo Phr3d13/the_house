@@ -1683,7 +1683,7 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
   };
   const { server, baseUrl } = await startIsolatedServer(t, { runtimeAdapter: runtime });
   const createdResident = await server.api.createResident({
-    id: "legacy-browser-workspace-resident",
+    id: "00000000-0000-4000-8000-000000000272",
     name: "Legacy Workspace Resident",
     system_prompt: "Private test prompt; never rendered in the chat history.",
     state: {},
