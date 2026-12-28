@@ -1146,6 +1146,11 @@ export function mountCommonRoomWorkspace({
       send.disabled = true;
       textarea.placeholder = "This conversation is archived and read only.";
     }
+    textarea.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      composer.requestSubmit(send);
+    });
     composer.addEventListener("submit", async event => {
       event.preventDefault();
       const content = textarea.value.trim();

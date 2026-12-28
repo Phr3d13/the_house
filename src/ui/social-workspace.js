@@ -453,6 +453,11 @@ export class HouseSocialWorkspace {
     const send = el("button", "Send message", "house-social-button house-social-button-primary");
     send.type = "submit";
     form.append(input, send);
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      form.requestSubmit(send);
+    });
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const text = input.value.trim();
