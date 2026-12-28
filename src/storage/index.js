@@ -5596,12 +5596,12 @@ export class DatabaseStorage {
     try {
       const existing = this.getConversationMessage(message.id);
       if (existing) {
-        const storedAttachments = this.db.prepare(\`
+        const storedAttachments = this.db.prepare(`
           SELECT mime_type, byte_size, data
           FROM conversation_message_attachments
           WHERE message_id = :message_id
           ORDER BY created_at ASC, rowid ASC
-        \`).all({ ':message_id': message.id });
+        `).all({ ':message_id': message.id });
         const sameAttachments = storedAttachments.length === attachments.length &&
           storedAttachments.every((stored, index) => {
             const incoming = attachments[index];
@@ -5628,11 +5628,11 @@ export class DatabaseStorage {
         throw new Error('Archived conversations are read-only');
       }
 
-      this.db.prepare(\`
+      this.db.prepare(`
         INSERT INTO conversation_messages
           (id, conversation_id, role, content, metadata, created_at)
         VALUES (:id, :conversation_id, 'user', :content, :metadata, CURRENT_TIMESTAMP)
-      \`).run({
+      `).run({
         ':id': message.id,
         ':conversation_id': conversation_id,
         ':content': message.content,
@@ -5640,11 +5640,11 @@ export class DatabaseStorage {
       });
 
       if (attachments.length) {
-        const insertAttachment = this.db.prepare(\`
+        const insertAttachment = this.db.prepare(`
           INSERT INTO conversation_message_attachments
             (id, message_id, mime_type, byte_size, data)
           VALUES (:id, :message_id, :mime_type, :byte_size, :data)
-        \`);
+        `);
         for (const attachment of attachments) {
           insertAttachment.run({
             ':id': attachment.id || createId(),
@@ -5659,19 +5659,19 @@ export class DatabaseStorage {
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversation_id });
 
-      const messageSequence = Number(this.db.prepare(\`
+      const messageSequence = Number(this.db.prepare(`
         SELECT sequence FROM house_conversation_message_sequences WHERE message_id = :message_id
-      \`).get({ ':message_id': message.id })?.sequence || 0);
+      `).get({ ':message_id': message.id })?.sequence || 0);
       if (messageSequence < 1) {
         throw new Error('Room message sequence could not be assigned');
       }
 
-      const follows = this.db.prepare(\`
+      const follows = this.db.prepare(`
         SELECT id, resident_id, after_sequence
         FROM house_room_conversation_follows
         WHERE conversation_id = :conversation_id AND unfollowed_at IS NULL
-      \`).all({ ':conversation_id': conversation_id });
-      const upsertAttention = this.db.prepare(\`
+      `).all({ ':conversation_id': conversation_id });
+      const upsertAttention = this.db.prepare(`
         INSERT INTO house_room_conversation_attention
           (follow_id, latest_message_id, latest_message_sequence,
             generation, queued_generation, message_count)
@@ -5682,7 +5682,7 @@ export class DatabaseStorage {
           generation = house_room_conversation_attention.generation + 1,
           message_count = house_room_conversation_attention.message_count + 1,
           updated_at = CURRENT_TIMESTAMP
-      \`);
+      `);
       for (const follow of follows) {
         if (messageSequence <= Number(follow.after_sequence || 0) ||
             !this.isResidentAuthorizedForConversation(follow.resident_id, conversation_id)) continue;
