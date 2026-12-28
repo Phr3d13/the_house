@@ -167,6 +167,12 @@ async function createSourceHouse(t, {
   // Build from the complete schema, then remove later-version metadata and
   // destination-only tables to model the requested source compatibility level.
   const versionDb = new sqlite.Database(databasePath);
+  // Rewind the newest Steward scan migration before older schema markers.
+  const stewardIssueScanMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.75.0'
+  );
+  versionDb.exec(stewardIssueScanMigration.down);
+  versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.75.0');
   // Pending human conversation invitation IDs are durable receipts, so rewind
   // the migration marker without deleting those IDs before rewinding 1.73.
   versionDb.prepare('DELETE FROM schema_version WHERE version = ?').run('1.74.0');
