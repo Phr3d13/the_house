@@ -205,6 +205,7 @@ function setAccessRole(role, participant = null) {
     // The owner may have hidden residents in the sidebar. Human-user sessions
     // intentionally show every resident granted to that account.
     renderResidentList();
+    commonRoomWorkspace?.refreshResidentVisibility();
     if (currentAccessRole !== "owner") closeSidebarMenu();
 }
 
