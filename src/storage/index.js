@@ -6006,12 +6006,12 @@ export class DatabaseStorage {
     }
     if (typeof options.before_message_id === 'string' && options.before_message_id) {
       params[':before_message_id'] = options.before_message_id;
-      cursorClauses.push('conversation_messages.rowid < (SELECT conversation_messages.rowid FROM conversation_messages WHERE id = :before_message_id AND conversation_id = :conversation_id)');
+      cursorClauses.push('conversation_messages.rowid < (SELECT conversation_messages.rowid FROM conversation_messages WHERE conversation_messages.id = :before_message_id AND conversation_messages.conversation_id = :conversation_id)');
     }
     const hasAfterMessageCursor = typeof options.after_message_id === 'string' && options.after_message_id;
     if (hasAfterMessageCursor) {
       params[':after_message_id'] = options.after_message_id;
-      cursorClauses.push('conversation_messages.rowid > (SELECT conversation_messages.rowid FROM conversation_messages WHERE id = :after_message_id AND conversation_id = :conversation_id)');
+      cursorClauses.push('conversation_messages.rowid > (SELECT conversation_messages.rowid FROM conversation_messages WHERE conversation_messages.id = :after_message_id AND conversation_messages.conversation_id = :conversation_id)');
     }
     const orderByRowid = options.order_by_rowid === true || hasAfterMessageCursor;
     const hasCursor = typeof options.after_occurred_at === 'string' &&
@@ -6021,9 +6021,9 @@ export class DatabaseStorage {
       if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
         cursorClauses.push("(datetime(conversation_messages.created_at) > datetime(:after_occurred_at) OR " +
-          "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))");
+          "(datetime(conversation_messages.created_at) = datetime(:after_occurred_at) AND ('message:' || conversation_messages.id) > :after_event_id))");
       } else {
-        cursorClauses.push('datetime(created_at) > datetime(:after_occurred_at)');
+        cursorClauses.push('datetime(conversation_messages.created_at) > datetime(:after_occurred_at)');
       }
     }
     const cursorClause = cursorClauses.length ? ' AND ' + cursorClauses.join(' AND ') : '';
