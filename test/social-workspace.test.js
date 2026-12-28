@@ -73,6 +73,8 @@ test("Social workspace covers inbox, consent requests, contacts, discovery, prof
   assert.match(source, /Decline/);
   assert.match(source, /Withdraw/);
   assert.match(source, /Send message/);
+  assert.match(source, /input\.addEventListener\("keydown", event => \{[\s\S]*?form\.requestSubmit\(send\)/);
+  assert.match(source, /event\.shiftKey \|\| event\.isComposing \|\| event\.keyCode === 229/);
   assert.ok(source.includes("/messages?limit=100&offset="), "human direct history is paginated");
   assert.ok(source.includes("sender?.id === this.selfProfile?.actor_id"), "message alignment follows the authenticated sender identity");
   assert.ok(source.includes('resident turn ended as " + delivery'), "failed recipient turns are not reported as sent");
