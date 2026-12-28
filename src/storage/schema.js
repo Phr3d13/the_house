@@ -3524,7 +3524,7 @@ export const DATABASE_MIGRATIONS = [
       -- Keep Steward catch-up from walking unrelated turn, conversation, and
       -- lifecycle records on every scheduler sweep.
       CREATE INDEX idx_house_runtime_events_issue_cursor
-        ON house_runtime_events(event_type, cursor)
+        ON house_runtime_events(cursor)
         WHERE event_scope = 'runtime'
           AND event_type IN (
             'house.issue.opened', 'house.issue.updated', 'house.issue.resolved'
