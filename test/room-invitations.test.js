@@ -1890,16 +1890,10 @@ test('human room posts are stored without resident turns and notify followed aut
     { action: 'accept_invitation', invitation_id: invitation.invitation_id }, principal,
   );
   assert.equal(accepted.success, true);
-  assert.equal(
-    server.storage.listResidentRoomConversationFollows(reader.id)
-      .some(follow => follow.conversation_id === conversation.id),
-    false,
-    'accepting an invitation does not implicitly subscribe an additional resident',
-  );
-  const followed = await server.toolExecutor.executeResidentCapability(
-    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
-  );
-  assert.equal(followed.success, true);
+  const readerFollows = server.storage.listResidentRoomConversationFollows(reader.id);
+  const followed = readerFollows.find(follow => follow.conversation_id === conversation.id);
+  assert.ok(followed,
+    'accepting a conversation invitation subscribes the resident to the shared thread');
 
   const messageId = 'human-room-post-idempotency';
   const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF2kAAAAASUVORK5CYII=';
