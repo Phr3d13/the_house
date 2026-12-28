@@ -6037,8 +6037,14 @@ export class DatabaseStorage {
       ? ' ORDER BY rowid ASC'
       : hasCursor ? " ORDER BY created_at ASC, ('message:' || id) ASC" : ' ORDER BY created_at ASC, rowid ASC';
     return this.db.prepare(
-      `SELECT id, conversation_id, role, content, metadata, datetime(created_at) as created_at
-       FROM conversation_messages WHERE conversation_id = :conversation_id` + cursorClause +
+      `SELECT conversation_messages.id, conversation_messages.conversation_id,
+         conversation_messages.role, conversation_messages.content, conversation_messages.metadata,
+         datetime(conversation_messages.created_at) as created_at,
+         sequence.sequence AS sequence
+       FROM conversation_messages
+       LEFT JOIN house_conversation_message_sequences sequence
+         ON sequence.message_id = conversation_messages.id
+       WHERE conversation_messages.conversation_id = :conversation_id` + cursorClause +
        lifecycleClause + order + ' LIMIT :limit OFFSET :offset'
     ).all(params).map(row => ({
       ...row,

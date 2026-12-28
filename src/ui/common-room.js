@@ -1,3 +1,5 @@
+import { formatHouseUiMessageTime } from "./date-time.js";
+
 const ROOM_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const ROOM_IMAGE_MAX_FILE_BYTES = 6 * 1024 * 1024;
 const ROOM_IMAGE_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -25,11 +27,7 @@ const el = (tag, className = "", text = null) => {
 };
 
 function messageTime(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString([], {
-    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-  });
+  return formatHouseUiMessageTime(value);
 }
 
 function responseError(result, fallback) {
@@ -101,6 +99,10 @@ export function mountCommonRoomWorkspace({
   let participantLoadGeneration = 0;
   let loadGeneration = 0;
   let messageGeneration = 0;
+  const messageRefreshPromises = new Map();
+  let messageHistoryConversationId = null;
+  let messageHistoryLoaded = false;
+  let lastMessageSequence = 0;
   let pollTimer = null;
   let busy = false;
 
@@ -1372,61 +1374,118 @@ export function mountCommonRoomWorkspace({
     mainContent.append(thread);
   }
 
-  function renderMessages(messages, silent = false) {
+  function createRoomMessageElement(message) {
+    const role = message.role || "system";
+    const article = el("article", "house-room-message house-room-message-" + role);
+    if (typeof message.id === "string" && message.id) article.dataset.messageId = message.id;
+
+    const streamResidentId = conversations.find(item => item.id === activeConversationId)?.resident_id;
+    const sender = message.metadata?.sender &&
+      ["user", "resident", "owner"].includes(message.metadata.sender.kind) &&
+      typeof message.metadata.sender.id === "string" &&
+      message.metadata.sender.id.trim()
+      ? message.metadata.sender : null;
+    const senderMember = sender && members.find(member =>
+      member.member_kind === sender.kind && member.member_id === sender.id);
+    const senderName = senderMember?.user?.display_name || senderMember?.resident?.name ||
+      (typeof sender?.display_name === "string" && sender.display_name.trim()) || null;
+    const isResidentContribution = role === "assistant" &&
+      message.metadata?.source === "house_room_conversation_contribution" &&
+      sender?.kind === "resident";
+    const primaryResident = members.find(member =>
+      member.member_kind === "resident" && member.member_id === streamResidentId);
+    const author = role === "assistant"
+      ? (isResidentContribution ? senderName || "Resident" : primaryResident?.resident?.name || "Resident")
+      : role === "user" ? senderName || "House member" : role === "tool" ? "Tool activity" : "House";
+    const meta = el("div", "house-room-message-meta");
+    meta.append(el("strong", "", author));
+    const time = messageTime(message.created_at);
+    if (time) meta.append(el("time", "", time));
+    article.append(meta, el("p", "house-room-message-content", message.content || ""));
+    renderRoomMessageAttachments(article, message);
+    return article;
+  }
+
+  function renderMessages(messages, { append = false } = {}) {
     const list = $("houseRoomMessages");
     if (!list) return;
-    const stickToBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100 || !list.children.length;
-    list.replaceChildren();
+
+    // Appending at the end leaves older content and its scroll anchor intact.
+    // Only follow the conversation when the reader was already at the bottom.
+    const wasAtBottom = !append || !list.children.length ||
+      list.scrollHeight - list.scrollTop - list.clientHeight < 100;
+    if (!append) list.replaceChildren();
+
     if (!Array.isArray(messages) || !messages.length) {
-      list.append(el("p", "house-room-empty", "No messages yet. Start the conversation."));
+      if (!append) list.append(el("p", "house-room-empty", "No messages yet. Start the conversation."));
       return;
     }
+
+    list.querySelector(".house-room-empty")?.remove();
+    const existingIds = new Set(Array.from(
+      list.querySelectorAll(".house-room-message[data-message-id]"),
+      item => item.dataset.messageId,
+    ));
+    const fragment = document.createDocumentFragment();
+    let appended = 0;
     for (const message of messages) {
-      const role = message.role || "system";
-      const article = el("article", "house-room-message house-room-message-" + role);
-      const streamResidentId = conversations.find(item => item.id === activeConversationId)?.resident_id;
-      const sender = message.metadata?.sender &&
-        ["user", "resident", "owner"].includes(message.metadata.sender.kind) &&
-        typeof message.metadata.sender.id === "string" &&
-        message.metadata.sender.id.trim()
-        ? message.metadata.sender : null;
-      const senderMember = sender && members.find(member =>
-        member.member_kind === sender.kind && member.member_id === sender.id);
-      const senderName = senderMember?.user?.display_name || senderMember?.resident?.name ||
-        (typeof sender?.display_name === "string" && sender.display_name.trim()) || null;
-      const isResidentContribution = role === "assistant" &&
-        message.metadata?.source === "house_room_conversation_contribution" &&
-        sender?.kind === "resident";
-      const primaryResident = members.find(member =>
-        member.member_kind === "resident" && member.member_id === streamResidentId);
-      const author = role === "assistant"
-        ? (isResidentContribution ? senderName || "Resident" : primaryResident?.resident?.name || "Resident")
-        : role === "user" ? senderName || "House member" : role === "tool" ? "Tool activity" : "House";
-      const meta = el("div", "house-room-message-meta");
-      meta.append(el("strong", "", author));
-      const time = messageTime(message.created_at);
-      if (time) meta.append(el("time", "", time));
-      article.append(meta, el("p", "house-room-message-content", message.content || ""));
-      renderRoomMessageAttachments(article, message);
-      list.append(article);
+      if (message?.id && existingIds.has(message.id)) continue;
+      const article = createRoomMessageElement(message);
+      fragment.append(article);
+      if (message?.id) existingIds.add(message.id);
+      appended += 1;
     }
-    if (stickToBottom && !silent) list.scrollTop = list.scrollHeight;
-    else if (stickToBottom) list.scrollTop = list.scrollHeight;
+    if (appended) list.append(fragment);
+    if (appended && wasAtBottom) list.scrollTop = list.scrollHeight;
   }
 
   async function refreshMessages(conversationId, silent = false) {
-    const generation = ++messageGeneration;
-    try {
-      const state = await api("/conversations/" + encodeURIComponent(conversationId) + "/state?limit=100");
-      if (!visible || activeConversationId !== conversationId || generation !== messageGeneration) return;
-      renderMessages(state.messages || [], silent);
-      setStatus("");
-    } catch (error) {
-      if (generation === messageGeneration && error.status === 404) {
-        await refreshConversations(false);
-        return;
+    // Avoid overlapping polls for the same transcript. If a manual refresh
+    // arrives during a poll, let that request finish and then check again.
+    const pending = messageRefreshPromises.get(conversationId);
+    if (pending) {
+      await pending;
+      if (visible && activeConversationId === conversationId) {
+        return refreshMessages(conversationId, silent);
       }
-      if (generation === messageGeneration) setStatus(error.message || "Could not refresh messages.", true);
+      return;
+    }
+
+    const generation = ++messageGeneration;
+    const initialLoad = !messageHistoryLoaded || messageHistoryConversationId !== conversationId;
+    const params = new URLSearchParams({ limit: "100" });
+    if (!initialLoad) params.set("after_sequence", String(lastMessageSequence));
+    const refresh = (async () => {
+      try {
+        const state = await api("/conversations/" + encodeURIComponent(conversationId) +
+          "/state?" + params.toString());
+        if (!visible || activeConversationId !== conversationId || generation !== messageGeneration) return;
+        const messages = Array.isArray(state.messages) ? state.messages : [];
+        renderMessages(messages, { append: !initialLoad });
+        for (const message of messages) {
+          const sequence = Number(message.sequence);
+          if (Number.isSafeInteger(sequence) && sequence > lastMessageSequence) {
+            lastMessageSequence = sequence;
+          }
+        }
+        messageHistoryConversationId = conversationId;
+        messageHistoryLoaded = true;
+        setStatus("");
+      } catch (error) {
+        if (generation === messageGeneration && error.status === 404) {
+          await refreshConversations(false);
+          return;
+        }
+        if (generation === messageGeneration) setStatus(error.message || "Could not refresh messages.", true);
+      }
+    })();
+    messageRefreshPromises.set(conversationId, refresh);
+    try {
+      await refresh;
+    } finally {
+      if (messageRefreshPromises.get(conversationId) === refresh) {
+        messageRefreshPromises.delete(conversationId);
+      }
     }
   }
 
@@ -1470,6 +1529,10 @@ export function mountCommonRoomWorkspace({
     const conversation = conversations.find(item => item.id === conversationId);
     if (!conversation) return;
     activeConversationId = conversationId;
+    messageGeneration += 1;
+    messageHistoryConversationId = conversationId;
+    messageHistoryLoaded = false;
+    lastMessageSequence = 0;
     if (updateQuery) setSelectedConversationQuery(conversationId);
     renderConversationList();
     renderThreadShell(conversation);

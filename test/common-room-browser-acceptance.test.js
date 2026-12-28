@@ -336,6 +336,7 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     mobile: false,
   }, sessionId);
 
+  await browser.cdp.send("Emulation.setTimezoneOverride", { timezoneId: "America/New_York" }, sessionId);
   await browser.cdp.send("Page.navigate", {
     url: `${baseUrl}/?house_space=common-room`,
   }, sessionId);
@@ -474,11 +475,18 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     "the accepted human participant does not see messages from before the invitation was accepted",
   );
 
-  server.storage.createConversationMessage({
+  const afterAcceptanceMessage = server.storage.createConversationMessage({
     conversation_id: conversation.id,
     role: "assistant",
     content: afterAcceptance,
   });
+  for (let index = 0; index < 18; index += 1) {
+    server.storage.createConversationMessage({
+      conversation_id: conversation.id,
+      role: "assistant",
+      content: "SCROLL_HISTORY_" + index + " " + "A longer Common Room history line for scroll anchoring. ".repeat(5),
+    });
+  }
 
   await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 390,
@@ -507,6 +515,18 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     "Array.from(document.querySelectorAll('#houseSpaceConversationList button')).some(button => button.textContent.includes('Browser invitation conversation'))",
     "the accepted conversation appearing in the mobile list",
   );
+  await browser.cdp.evaluate(sessionId, `(() => {
+    window.__houseBrowserRequests = [];
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const url = typeof input === "string" ? input : input?.url;
+      window.__houseBrowserRequests.push({
+        url: String(url || ""),
+        method: String(init.method || input?.method || "GET").toUpperCase(),
+      });
+      return originalFetch(input, init);
+    };
+  })()`);
 
   const mobileLayout = await browser.cdp.evaluate(sessionId, `(() => ({
     width: window.innerWidth,
@@ -538,6 +558,101 @@ test("real Chromium accepts a room-conversation invitation and restores its hist
     `document.body.innerText.includes(${JSON.stringify(afterAcceptance)})`,
     "the post-acceptance message in the mobile conversation view",
   );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelectorAll('#houseRoomMessages .house-room-message').length >= 19",
+    "the full accepted transcript appearing in the mobile message area",
+  );
+
+  const timestampCheck = await browser.cdp.evaluate(sessionId, `(() => {
+    const message = document.querySelector('[data-message-id="' + ${JSON.stringify(afterAcceptanceMessage.id)} + '"]');
+    const value = ${JSON.stringify(afterAcceptanceMessage.created_at)};
+    const expected = new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      timeZone: "America/New_York",
+    }).format(new Date(value.replace(" ", "T") + "Z"));
+    return { actual: message?.querySelector("time")?.textContent || null, expected };
+  })()`);
+  assert.equal(timestampCheck.actual, timestampCheck.expected,
+    "Common Room timestamps normalize SQLite UTC and display in the participant's local zone");
+
+  const beforeNoopPoll = await browser.cdp.evaluate(sessionId, `(() => {
+    const list = document.querySelector("#houseRoomMessages");
+    list.scrollTop = 0;
+    window.__firstRoomMessage = list.firstElementChild;
+    window.__roomChildCount = list.children.length;
+    window.__roomPollCount = window.__houseBrowserRequests.filter(request =>
+      request.url.includes("/state?") && request.method === "GET").length;
+    return { scrollTop: list.scrollTop, childCount: list.children.length, pollCount: window.__roomPollCount };
+  })()`);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `window.__houseBrowserRequests.filter(request => request.url.includes("/state?") && request.method === "GET").length > ${beforeNoopPoll.pollCount}`,
+    "the next unchanged Common Room polling cycle",
+    20000,
+  );
+  const afterNoopPoll = await browser.cdp.evaluate(sessionId, `(() => {
+    const list = document.querySelector("#houseRoomMessages");
+    return {
+      sameFirstMessage: window.__firstRoomMessage === list.firstElementChild,
+      scrollTop: list.scrollTop,
+      childCount: list.children.length,
+      incrementalCursorUsed: window.__houseBrowserRequests.some(request =>
+        request.url.includes("/state?") && new URL(request.url).searchParams.has("after_sequence")),
+    };
+  })()`);
+  assert.equal(afterNoopPoll.sameFirstMessage, true, "an unchanged poll keeps existing message DOM nodes");
+  assert.equal(afterNoopPoll.scrollTop, beforeNoopPoll.scrollTop, "an unchanged poll does not move the reader");
+  assert.equal(afterNoopPoll.childCount, beforeNoopPoll.childCount, "an unchanged poll does not rebuild the transcript");
+  assert.equal(afterNoopPoll.incrementalCursorUsed, true, "later polls request only messages after the rendered sequence");
+
+  const scrolledMessage = server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: "APPENDED_WHILE_READING_HISTORY " + "New activity should not pull the reader away from older messages. ".repeat(3),
+  });
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector('[data-message-id="${scrolledMessage.id}"]') !== null`,
+    "a new message appending while the reader is at the top",
+    20000,
+  );
+  const preservedHistoryPosition = await browser.cdp.evaluate(sessionId, `(() => {
+    const list = document.querySelector("#houseRoomMessages");
+    return {
+      sameFirstMessage: window.__firstRoomMessage === list.firstElementChild,
+      scrollTop: list.scrollTop,
+    };
+  })()`);
+  assert.equal(preservedHistoryPosition.sameFirstMessage, true, "new messages append without replacing older message elements");
+  assert.equal(preservedHistoryPosition.scrollTop, beforeNoopPoll.scrollTop,
+    "new messages do not pull a reader who is reviewing history to the bottom");
+
+  const bottomMessage = server.storage.createConversationMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    content: "APPENDED_WHILE_AT_BOTTOM " + "Readers already at the bottom continue following new replies. ".repeat(3),
+  });
+  await browser.cdp.evaluate(sessionId, `(() => {
+    const list = document.querySelector("#houseRoomMessages");
+    list.scrollTop = list.scrollHeight;
+  })()`);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `document.querySelector('[data-message-id="${bottomMessage.id}"]') !== null`,
+    "a new message appending while the reader is at the bottom",
+    20000,
+  );
+  const bottomPosition = await browser.cdp.evaluate(sessionId, `(() => {
+    const list = document.querySelector("#houseRoomMessages");
+    return list.scrollHeight - list.scrollTop - list.clientHeight;
+  })()`);
+  assert.ok(bottomPosition < 2, "the Common Room continues following new messages when already at the bottom");
+
   const finalHistory = await browser.cdp.evaluate(sessionId, `(() => ({
     oldMessageVisible: document.body.innerText.includes(${JSON.stringify(beforeAcceptance)}),
     newMessageVisible: document.body.innerText.includes(${JSON.stringify(afterAcceptance)}),

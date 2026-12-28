@@ -5,6 +5,7 @@ import {
   setHouseUiTimeZone,
   parseHouseUiTimestamp,
   formatHouseUiDateTime,
+  formatHouseUiMessageTime,
   formatHouseUiDate,
   formatHouseUiTime,
 } from "../src/ui/date-time.js";
@@ -21,6 +22,12 @@ test("browser timestamp formatter interprets SQLite timestamps as UTC before app
   assert.equal(parseHouseUiTimestamp("2026-12-20 21:00:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
   assert.equal(parseHouseUiTimestamp("2026-12-20T21:00:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
   assert.equal(parseHouseUiTimestamp("2026-12-20T16:00:00-05:00")?.toISOString(), "2026-12-20T21:00:00.000Z");
+  const expectedMessageTime = new Intl.DateTimeFormat(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    timeZone: "America/Los_Angeles",
+  }).format(new Date("2026-12-20T21:00:00Z"));
+  assert.equal(formatHouseUiMessageTime("2026-12-20 21:00:00"), expectedMessageTime);
+  assert.equal(formatHouseUiMessageTime("not a timestamp"), "");
 });
 
 test("browser timestamp formatter exposes date-only and time-only variants and resets to device zone", () => {
