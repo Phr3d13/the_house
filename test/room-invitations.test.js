@@ -2812,3 +2812,144 @@ test('human room managers can invite residents who decide room membership throug
   assert.equal(cannotLeaveHome.success, false);
   assert.equal(cannotLeaveHome.not_executed, true);
 });
+
+
+test('room attention review must follow a successful read of the exact accepted conversation', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const owner = createUser(server, 'room-attention-review-owner');
+  const headers = { 'X-API-Key': owner.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Attention review room');
+  const resident = server.storage.createResident({
+    id: 'room-attention-review-resident',
+    name: 'Attention Reviewer',
+    system_prompt: 'Reviewer prompt.',
+    state: {},
+  });
+  const capability = 'house_room_conversations';
+  server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+  server.storage.setResidentCapabilityEnabled(resident.id, capability, true);
+
+  const createdResponse = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ resident_id: resident.id, title: 'Attention review thread' }),
+  });
+  assert.equal(createdResponse.status, 201);
+  const conversation = (await createdResponse.json()).data;
+  const humanPostResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      id: 'room-attention-review-human-message',
+      role: 'user',
+      content: 'Could someone tell me whether this is for the group?',
+    }),
+  });
+  assert.equal(humanPostResponse.status, 201);
+  const latestMessageId = (await humanPostResponse.json()).data.message.id;
+
+  const originConversation = server.storage.createConversation({
+    id: 'room-attention-review-autonomy',
+    resident_id: resident.id,
+    kind: 'autonomy',
+  });
+  const origin = server.storage.createConversationTurn({
+    resident_id: resident.id,
+    conversation_id: originConversation.id,
+    idempotency_key: 'room-attention-review-origin-key',
+    user_message: {
+      id: 'room-attention-review-origin-turn',
+      content: 'Review the new room message.',
+      metadata: { source: 'autonomy_cycle' },
+    },
+  });
+  assert.equal(server.storage.startConversationTurn(origin.turn.id).started, true);
+  const workItem = {
+    id: 'room-conversation-attention:review-follow:1',
+    type: 'room_conversation_attention',
+    payload: {
+      conversation_id: conversation.id,
+      latest_message_id: latestMessageId,
+    },
+  };
+  const baseProvenance = {
+    conversation_id: originConversation.id,
+    turn_id: origin.turn.id,
+    source_message_id: origin.user_message.id,
+    lifecycle_work_item: workItem,
+    agency_cycle: true,
+  };
+  const reviewArgs = {
+    action: 'record_attention_review',
+    conversation_id: conversation.id,
+    latest_message_id: latestMessageId,
+    audience: 'group',
+    response_decision: 'no_response',
+  };
+  const principal = createResidentPrincipal(resident.id);
+  const beforeRead = await server.toolExecutor.executeResidentCapability(
+    resident.id, capability, reviewArgs, principal, null,
+    { ...baseProvenance, call_id: 'room-attention-review-before-read' },
+  );
+  assert.equal(beforeRead.success, false);
+  assert.equal(beforeRead.not_executed, true,
+    'House refuses a review disposition until the resident has successfully read the exact thread');
+
+  const readArgs = {
+    action: 'read_conversation',
+    conversation_id: conversation.id,
+  };
+  const readProvenance = { ...baseProvenance, call_id: 'room-attention-review-read' };
+  const read = await server.toolExecutor.executeResidentCapability(
+    resident.id, capability, readArgs, principal, null, readProvenance,
+  );
+  assert.equal(read.success, true);
+  assert.ok(read.data.messages.some(message => message.id === latestMessageId));
+  server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: readProvenance.call_id,
+    capability,
+    arguments: readArgs,
+    status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: readProvenance.call_id,
+    capability,
+    arguments: readArgs,
+    status: 'succeeded',
+    result: read,
+  });
+
+  const reviewProvenance = { ...baseProvenance, call_id: 'room-attention-review-decision' };
+  const reviewed = await server.toolExecutor.executeResidentCapability(
+    resident.id, capability, reviewArgs, principal, null, reviewProvenance,
+  );
+  assert.equal(reviewed.success, true);
+  assert.deepEqual(reviewed.data, {
+    reviewed: true,
+    conversation_id: conversation.id,
+    latest_message_id: latestMessageId,
+    audience: 'group',
+    response_decision: 'no_response',
+  });
+  assert.equal(isReadOnlyCapabilityAction(capability, reviewArgs), true,
+    'recording the disposition is an auditable read-only decision, not a room mutation');
+  server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: reviewProvenance.call_id,
+    capability,
+    arguments: reviewArgs,
+    status: 'requested',
+  });
+  const reviewRecord = server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: reviewProvenance.call_id,
+    capability,
+    arguments: reviewArgs,
+    status: 'succeeded',
+    result: reviewed,
+  });
+  assert.equal(reviewRecord.status, 'succeeded');
+  assert.equal(reviewRecord.arguments.response_decision, 'no_response');
+});
