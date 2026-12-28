@@ -5711,6 +5711,7 @@ test('followed room attention remains pending while owner-paused and dispatches 
 
   scheduler.start();
   await new Promise(resolve => setImmediate(resolve));
+  await scheduler.tick();
   assert.equal(dispatched.length, 0,
     'room messages must not bypass the owner pause or start inference');
   assert.equal(candidate.queued_generation, 0,
