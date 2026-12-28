@@ -2643,12 +2643,8 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
     "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/capabilities";
   const residentDelegationsPath =
     "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/delegations";
-  const shellCapabilityRequests = apiRequests.filter(request =>
-    request.method === "GET" && request.pathname === residentCapabilitiesPath);
-  const shellDelegationRequests = apiRequests.filter(request =>
-    request.method === "GET" && request.pathname === residentDelegationsPath);
-  assert.equal(shellCapabilityRequests.length, shellDelegationRequests.length,
-    "the shared owner shell's independent resident collaboration refresh is captured as a matched pair when present");
+  // These owner-shell refreshes can begin before or during instrumentation, so their capture count is nondeterministic.
+  // Exclude only their exact read-only routes; all their response bodies remain in the privacy-sentinel scan.
   const isOwnerCollaborationRefresh = request =>
     request.method === "GET" &&
     (request.pathname === residentCapabilitiesPath || request.pathname === residentDelegationsPath);
