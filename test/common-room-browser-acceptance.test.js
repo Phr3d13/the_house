@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
 import { createUserApiKey } from "../src/security/user-api-key.js";
-import { createResidentPrincipal } from "../src/security/authorization.js";
+import { createOwnerPrincipal, createResidentPrincipal } from "../src/security/authorization.js";
 
 function findChromium() {
   const candidates = [
@@ -1895,4 +1895,167 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
   assert.equal(persistedMessages[3].role, "assistant");
   assert.equal(persistedMessages[3].content, responseText);
   assert.equal(persistedMessages[3].metadata.reply_to_message_id, persistedMessages[2].id);
+});
+
+
+test("real Chromium surfaces owner tool approvals and keeps approve-once scoped to one invocation", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const approvalRequest = {
+    residentId: "legacy-browser-approval-resident",
+    residentName: "Approval Test Resident",
+    toolName: "house_workspace_write",
+    description: "Update the owner-approved project note.",
+    arguments: {
+      operation: "update",
+      path: "notes/owner-approval.md",
+      content: "First invocation content",
+    },
+    sessionId: "owner-approval-conversation",
+  };
+  const firstDecisionPromise = server.toolApprovalManager.request(approvalRequest);
+  const firstPending = server.toolApprovalManager.listPending()[0];
+  assert.ok(firstPending, "the test creates a pending resident approval before owner login");
+
+  t.after(() => {
+    for (const pending of server.toolApprovalManager.listPending()) {
+      server.toolApprovalManager.decide(
+        pending.id,
+        { decision: "deny", reason: "Browser acceptance cleanup" },
+        createOwnerPrincipal(),
+      );
+    }
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=common-room`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in WebUI login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the unauthenticated owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(TEST_OWNER_API_KEY)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(loginSubmitted, true, "the real owner login form accepts the owner API key");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden && shell.dataset.route === 'common-room'; })()",
+    "the authenticated Common Room shell",
+  );
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `(() => {
+      const modal = document.querySelector("#toolApprovalsModal");
+      const list = document.querySelector("#toolApprovalsList");
+      return modal && !modal.classList.contains("hidden") &&
+        list?.innerText.includes("Approval Test Resident requests house_workspace_write") &&
+        list?.innerText.includes("notes/owner-approval.md") &&
+        list?.innerText.includes("First invocation content") &&
+        Array.from(list.querySelectorAll("button")).some(button => button.textContent.trim() === "Approve once");
+    })()`,
+    "the owner approval popup showing the exact pending invocation",
+  );
+
+  const clickedFirstApproval = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll("#toolApprovalsList button"))
+      .find(candidate => candidate.textContent.trim() === "Approve once");
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clickedFirstApproval, true, "the owner can choose Approve once in the real popup");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    'document.querySelector("#toolApprovalsList")?.innerText.includes("There are no pending resident tool requests.")',
+    "the first invocation disappearing after the owner decision",
+  );
+  const firstDecision = await firstDecisionPromise;
+  assert.equal(firstDecision.approved, true);
+  assert.equal(firstDecision.invocationId, firstPending.id);
+  assert.equal(firstDecision.sessionApproved, undefined,
+    "Approve once does not create a conversation-scoped standing grant");
+
+  const secondDecisionPromise = server.toolApprovalManager.request({
+    ...approvalRequest,
+    arguments: {
+      operation: "update",
+      path: "notes/owner-approval.md",
+      content: "Second invocation content",
+    },
+  });
+  assert.equal(server.toolApprovalManager.listPending().length, 1,
+    "a later invocation of the same tool type still needs its own decision");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `(() => {
+      const modal = document.querySelector("#toolApprovalsModal");
+      const list = document.querySelector("#toolApprovalsList");
+      return modal && !modal.classList.contains("hidden") &&
+        list?.innerText.includes("Second invocation content") &&
+        Array.from(list.querySelectorAll("button")).some(button => button.textContent.trim() === "Approve once");
+    })()`,
+    "a second invocation appearing separately in the owner approval popup",
+  );
+
+  const clickedSecondApproval = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = Array.from(document.querySelectorAll("#toolApprovalsList button"))
+      .find(candidate => candidate.textContent.trim() === "Approve once");
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clickedSecondApproval, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    'document.querySelector("#toolApprovalsList")?.innerText.includes("There are no pending resident tool requests.")',
+    "the second invocation disappearing after its separate owner decision",
+  );
+
+  const secondDecision = await secondDecisionPromise;
+  assert.equal(secondDecision.approved, true);
+  assert.equal(secondDecision.sessionApproved, undefined);
+  assert.equal(server.toolApprovalManager.listPending().length, 0);
 });
