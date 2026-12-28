@@ -2003,8 +2003,10 @@ test('accepted room residents can contribute with exact turn attribution and ide
   const watcher = server.storage.createResident({
     id: 'room-contribution-watcher', name: 'Room Watcher', system_prompt: 'Private watcher prompt.', state: {},
   });
+  const capability = 'house_room_conversations';
   for (const resident of [host, sender, watcher]) {
     server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+    server.storage.setResidentCapabilityEnabled(resident.id, capability, true);
   }
 
   const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
@@ -2012,10 +2014,8 @@ test('accepted room residents can contribute with exact turn attribution and ide
   });
   assert.equal(created.status, 201);
   const conversation = (await created.json()).data;
-  const capability = 'house_room_conversations';
 
   for (const resident of [sender, watcher]) {
-    server.storage.setResidentCapabilityEnabled(resident.id, capability, true);
     const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
       method: 'POST', headers, body: JSON.stringify({ resident_id: resident.id }),
     });
@@ -2027,12 +2027,10 @@ test('accepted room residents can contribute with exact turn attribution and ide
       createResidentPrincipal(resident.id),
     );
     assert.equal(accepted.success, true);
-    const followed = await server.toolExecutor.executeResidentCapability(
-      resident.id, capability,
-      { action: 'follow_conversation', conversation_id: conversation.id },
-      createResidentPrincipal(resident.id),
-    );
-    assert.equal(followed.success, true);
+    const follows = server.storage.listResidentRoomConversationFollows(resident.id);
+    assert.equal(follows.length, 1,
+      'accepting a room conversation invitation starts following the shared conversation');
+    assert.equal(follows[0].conversation_id, conversation.id);
   }
 
   const originConversation = server.storage.createConversation({
@@ -2095,6 +2093,9 @@ test('accepted room residents can contribute with exact turn attribution and ide
   assert.equal(retried.data.created, false);
   assert.equal(retried.data.message.id, sent.data.message.id,
     'replaying the same turn/tool call returns the original room message');
+  assert.equal(server.storage.listPendingRoomConversationAttention(host.id)[0].generation, 1,
+    'idempotent retries do not create duplicate attention');
+  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id)[0].generation, 1);
   const conflictingRetry = await server.toolExecutor.executeResidentCapability(
     sender.id, capability, { ...args, content: 'A different body for the same call.' },
     createResidentPrincipal(sender.id), null, provenance,
@@ -2109,9 +2110,14 @@ test('accepted room residents can contribute with exact turn attribution and ide
   ).get(conversation.id);
   assert.equal(Number(roomTurns.count), 0,
     'a resident contribution is a room message, not a nested inference turn');
-  assert.equal(server.storage.listPendingRoomConversationAttention(sender.id).length, 0);
-  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id).length, 0,
-    'resident contributions do not fan out attention to other followers');
+  assert.equal(server.storage.listPendingRoomConversationAttention(sender.id).length, 0,
+    'a resident does not notify themselves about their own contribution');
+  assert.equal(server.storage.listPendingRoomConversationAttention(host.id).length, 1,
+    'a resident contribution creates attention for the primary resident');
+  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id).length, 1,
+    'a resident contribution creates attention for every other follower');
+  assert.equal(server.storage.listPendingRoomConversationAttention(host.id)[0].latest_message_id, sent.data.message.id);
+  assert.equal(server.storage.listPendingRoomConversationAttention(watcher.id)[0].latest_message_id, sent.data.message.id);
 });
 
 test('room membership alone does not authorize a resident to contribute to a conversation', async t => {
