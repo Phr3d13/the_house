@@ -4881,19 +4881,23 @@ export class DatabaseStorage {
           });
         }
 
-        // The human explicitly selected this resident as the conversation's
-        // primary participant. Keep that relationship on their attention
-        // agenda; additional resident participants still choose to follow.
+        // Every resident explicitly included in this room conversation is
+        // an accepted participant, not merely an invitee. Keep each of their
+        // attention agendas connected to the thread. Residents invited later
+        // still accept and follow separately.
         if (room_id) {
-          this.db.prepare(`
+          const insertFollow = this.db.prepare(`
             INSERT INTO house_room_conversation_follows
               (id, resident_id, conversation_id, after_sequence)
             VALUES (:id, :resident_id, :conversation_id, 0)
-          `).run({
-            ':id': createId(),
-            ':resident_id': resident_id,
-            ':conversation_id': conversationId,
-          });
+          `);
+          for (const memberResidentId of residentIds) {
+            insertFollow.run({
+              ':id': createId(),
+              ':resident_id': memberResidentId,
+              ':conversation_id': conversationId,
+            });
+          }
         }
       }
       this.db.exec('COMMIT');
@@ -5681,27 +5685,35 @@ export class DatabaseStorage {
         throw new Error('Room message sequence could not be assigned');
       }
 
-      // Older human-created room conversations predate automatic primary
-      // resident follows. On their next human post, preserve the original
-      // lead-resident behavior without reviving an explicit prior unfollow.
-      const primaryFollowHistory = this.db.prepare(`
+      // Backfill human-created legacy threads for every accepted resident
+      // participant. Existing follow history (including an explicit unfollow)
+      // is authoritative and must never be silently recreated.
+      const acceptedResidents = this.db.prepare(`
+        SELECT participant_id
+        FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'resident' AND status = 'accepted'
+      `).all({ ':conversation_id': conversation_id });
+      const hasFollowHistory = this.db.prepare(`
         SELECT 1
         FROM house_room_conversation_follows
         WHERE resident_id = :resident_id AND conversation_id = :conversation_id
         LIMIT 1
-      `).get({
-        ':resident_id': conversation.resident_id,
-        ':conversation_id': conversation_id,
-      });
-      if (!primaryFollowHistory &&
-          this.isResidentAuthorizedForConversation(conversation.resident_id, conversation_id)) {
-        this.db.prepare(`
-          INSERT INTO house_room_conversation_follows
-            (id, resident_id, conversation_id, after_sequence)
-          VALUES (:id, :resident_id, :conversation_id, :after_sequence)
-        `).run({
+      `);
+      const insertLegacyFollow = this.db.prepare(`
+        INSERT INTO house_room_conversation_follows
+          (id, resident_id, conversation_id, after_sequence)
+        VALUES (:id, :resident_id, :conversation_id, :after_sequence)
+      `);
+      for (const participant of acceptedResidents) {
+        const participantId = participant.participant_id;
+        if (hasFollowHistory.get({
+          ':resident_id': participantId,
+          ':conversation_id': conversation_id,
+        }) || !this.isResidentAuthorizedForConversation(participantId, conversation_id)) continue;
+        insertLegacyFollow.run({
           ':id': createId(),
-          ':resident_id': conversation.resident_id,
+          ':resident_id': participantId,
           ':conversation_id': conversation_id,
           ':after_sequence': Math.max(0, messageSequence - 1),
         });
