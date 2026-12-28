@@ -123,7 +123,7 @@
 .house-room-person-details small{color:var(--house-muted,#95a1b1);font-size:.65rem}
 .house-room-main-content{display:flex;flex-direction:column}
 .house-room-main-content:has(.house-room-thread){padding:18px clamp(16px,2vw,28px);min-height:0;overflow:hidden}
-@media(max-width:760px){.house-room-thread{min-height:360px}.house-room-main-content:has(.house-room-thread){padding:12px}.house-room-message{max-width:94%}}
+@media(max-width:760px){.house-room-thread{min-height:0}.house-room-main-content:has(.house-room-thread){padding:12px}.house-room-message{max-width:94%}}
 
 .house-space-invite-room-list{display:flex;flex-direction:column;gap:4px;min-width:0}
 .house-space-room-rail-button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;min-height:54px;padding:5px 3px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--house-muted,#9aa5b5);cursor:pointer;font-size:.63rem;font-weight:650;line-height:1.15;text-align:center}
