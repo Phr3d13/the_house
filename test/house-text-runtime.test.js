@@ -4080,3 +4080,148 @@ test('native text runtime exposes assigned House roles as responsibilities, not 
   assert.equal(serialized.roles_truncated, false);
   await runtime.stop();
 });
+
+
+test('native runtime discovers a room conversation tool, reviews the thread, and can contribute', async () => {
+  const requests = [];
+  const capabilityCalls = [];
+  const journal = [];
+  const pickedUp = [];
+  const roomToolDefinition = {
+    type: 'function',
+    function: {
+      name: 'house_room_conversations',
+      description: 'Read and contribute to accepted room conversations.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+          conversation_id: { type: 'string' },
+          content: { type: 'string' },
+        },
+        required: ['action', 'conversation_id'],
+        additionalProperties: false,
+      },
+    },
+  };
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      const call = async (id, name, args) => options.onEvent({
+        schema_version: 1,
+        request_id: request.request_id,
+        sequence: 1,
+        type: 'tool.call',
+        occurred_at: new Date().toISOString(),
+        data: { id, name, arguments: args },
+      });
+      if (requests.length === 1) {
+        assert.deepEqual(request.tools.map(tool => tool.function.name), [HOUSE_TOOL_CATALOG_NAME]);
+        await call('room-attention-catalog', HOUSE_TOOL_CATALOG_NAME, {
+          query: 'house_room_conversations',
+        });
+      } else if (requests.length === 2) {
+        assert.ok(request.tools.some(tool => tool.function.name === 'house_room_conversations'));
+        await call('room-attention-read', 'house_room_conversations', {
+          action: 'read_conversation',
+          conversation_id: 'conversation-room-attention-runtime',
+        });
+      } else if (requests.length === 3) {
+        assert.ok(request.tools.some(tool => tool.function.name === 'house_room_conversations'));
+        await call('room-attention-send', 'house_room_conversations', {
+          action: 'send_message',
+          conversation_id: 'conversation-room-attention-runtime',
+          content: 'I reviewed the exchange and can take care of checking the references.',
+        });
+      } else {
+        assert.equal(requests.length, 4,
+          'the resident finishes after reviewing and optionally contributing');
+        assert.ok(request.messages.some(message =>
+          message.role === 'tool' && message.tool_call_id === 'room-attention-read'));
+        assert.ok(request.messages.some(message =>
+          message.role === 'tool' && message.tool_call_id === 'room-attention-send'));
+        await options.onEvent({
+          schema_version: 1,
+          request_id: request.request_id,
+          sequence: 1,
+          type: 'content.delta',
+          occurred_at: new Date().toISOString(),
+          data: { text: 'The message was addressed to the group. I reviewed it and added a useful contribution.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/room-attention' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-room-attention-runtime' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-room-attention-runtime',
+    resident_id: 'resident-room-attention-runtime',
+    conversation_id: 'conversation-resident-autonomy',
+    house_context: houseContext('resident-room-attention-runtime', 'conversation-resident-autonomy'),
+    input: {
+      role: 'user',
+      content: [
+        'HOUSE ROOM CONVERSATION ATTENTION: House deliberately brings each new message to every accepted participant who has not muted this conversation, regardless of mentions or direct address.',
+        'Read the surrounding exchange and decide whether it is for you, another participant, or the group.',
+        'Staying silent after review is valid; contribute only when useful.',
+      ].join(' '),
+    },
+    available_capabilities: ['house_room_conversations'],
+    capability_tools: [HOUSE_TOOL_CATALOG_DEFINITION],
+    capability_catalog: async request => {
+      assert.equal(request.query, 'house_room_conversations');
+      return [roomToolDefinition];
+    },
+    capability_bench: async ({ action, tools }) => {
+      assert.equal(action, 'pick_up');
+      pickedUp.push(...tools);
+      return { success: true };
+    },
+    capability_executor: async (name, args, _signal, lifecycle, callId) => {
+      capabilityCalls.push({ name, args, callId });
+      if (args.action === 'read_conversation') {
+        return {
+          success: true,
+          data: {
+            conversation_id: args.conversation_id,
+            messages: [{ id: 'human-room-message', role: 'user', content: 'Can someone check these references?' }],
+          },
+        };
+      }
+      if (args.action === 'send_message') {
+        await lifecycle.onExecutionStarting();
+        return {
+          success: true,
+          data: {
+            created: true,
+            message: { id: 'resident-room-contribution', role: 'assistant' },
+          },
+        };
+      }
+      return { success: false, error: 'Unexpected room conversation action' };
+    },
+    tool_step_reporter: async step => { journal.push(step); },
+    execution_context: execution.context,
+  });
+
+  assert.equal(result.content, 'The message was addressed to the group. I reviewed it and added a useful contribution.');
+  assert.equal(requests.length, 4, 'tool discovery, transcript reading, contribution, and final response use separate inference steps');
+  assert.deepEqual(pickedUp, ['house_room_conversations']);
+  assert.deepEqual(capabilityCalls.map(call => call.args.action), ['read_conversation', 'send_message']);
+  assert.ok(journal.some(step => step.call_id === 'room-attention-read' && step.status === 'succeeded'));
+  assert.ok(journal.some(step => step.call_id === 'room-attention-send' && step.status === 'succeeded'));
+  assert.deepEqual(result.adapter_metadata.executed_capabilities.map(call => call.name), [
+    'house_room_conversations',
+    'house_room_conversations',
+  ]);
+  assert.deepEqual(result.adapter_metadata.tool_calls, [
+    HOUSE_TOOL_CATALOG_NAME,
+    'house_room_conversations',
+    'house_room_conversations',
+  ]);
+  await runtime.stop();
+});
