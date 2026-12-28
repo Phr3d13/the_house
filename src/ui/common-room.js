@@ -385,7 +385,9 @@ export function mountCommonRoomWorkspace({
     }
     section.append(inviteForm);
 
-    const pending = Array.isArray(data.pending_invitations) ? data.pending_invitations : [];
+    const pending = (Array.isArray(data.pending_invitations) ? data.pending_invitations : [])
+      .filter(invitation => invitation.invitee_kind !== "resident" ||
+        isResidentSidebarVisible(invitation.invitee_id));
     const pendingSection = el("div", "house-room-pending-invitations");
     pendingSection.append(el("h4", "house-room-management-subtitle", "Pending invitations · " + pending.length));
     if (!pending.length) {
