@@ -64,8 +64,15 @@ export function mountCommonRoomWorkspace({
   let participantLoadGeneration = 0;
   let loadGeneration = 0;
   let messageGeneration = 0;
+  let activeMessages = [];
+  const pendingMessages = new Map();
   let pollTimer = null;
   let busy = false;
+
+  function createClientMessageId() {
+    return globalThis.crypto?.randomUUID?.() ||
+      "house-room-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+  }
 
   function isHumanParticipantSession() {
     const role = getAccessRole();
@@ -1104,6 +1111,7 @@ export function mountCommonRoomWorkspace({
   }
 
   function renderThreadShell(conversation) {
+    activeMessages = [];
     mainContent.replaceChildren();
     const thread = el("section", "house-room-thread");
     const header = el("header", "house-room-thread-heading");
@@ -1153,18 +1161,59 @@ export function mountCommonRoomWorkspace({
       busy = true;
       send.disabled = true;
       feedback.textContent = "Sending…";
+      const messageId = createClientMessageId();
+      const senderKind = getAccessRole() === "owner" ? "owner" : "user";
+      const senderId = currentUserId || (senderKind === "owner" ? "house-owner" : "current-user");
+      const senderMember = members.find(member =>
+        member.member_kind === senderKind && member.member_id === senderId);
+      pendingMessages.set(messageId, {
+        id: messageId,
+        conversation_id: conversation.id,
+        role: "user",
+        content,
+        metadata: {
+          sender: {
+            kind: senderKind,
+            id: senderId,
+            display_name: senderMember?.user?.display_name || senderMember?.resident?.name ||
+              (senderKind === "owner" ? "House owner" : "You"),
+          },
+        },
+        created_at: new Date().toISOString(),
+      });
+      // Match the legacy composer: move the draft into the transcript immediately,
+      // rather than waiting for addConversationMessage's full resident turn.
+      textarea.value = "";
+      renderMessages(activeMessages, false);
       try {
         await api("/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role: "user", content }),
+          body: JSON.stringify({
+            id: messageId,
+            idempotency_key: messageId,
+            role: "user",
+            content,
+          }),
         });
-        textarea.value = "";
         feedback.textContent = "Message sent.";
         await refreshMessages(conversation.id, false);
         await refreshConversations(true);
       } catch (error) {
-        feedback.textContent = error.message || "Message could not be sent.";
+        if (Number.isInteger(error.status) && error.status < 500) {
+          // A definite rejection means the message was not persisted; put the
+          // draft back so the person can correct it without losing their text.
+          pendingMessages.delete(messageId);
+          if (!textarea.value) textarea.value = content;
+          renderMessages(activeMessages, false);
+          feedback.textContent = error.message || "Message could not be sent.";
+        } else {
+          // A transport/server failure can occur after durable persistence.
+          // Keep the optimistic entry and its idempotency key visible; never
+          // imply that retrying with a new ID is safe.
+          feedback.textContent = "Could not confirm delivery. The message may already be saved; refresh this conversation before retrying.";
+          setStatus(error.message || "The message outcome is uncertain.", true);
+        }
       } finally {
         busy = false;
         send.disabled = Boolean(conversation.is_archived);
@@ -1182,13 +1231,23 @@ export function mountCommonRoomWorkspace({
   function renderMessages(messages, silent = false) {
     const list = $("houseRoomMessages");
     if (!list) return;
+    if (Array.isArray(messages)) activeMessages = messages;
+    const canonicalMessages = Array.isArray(messages) ? messages : activeMessages;
+    const canonicalIds = new Set(canonicalMessages.map(message => message?.id).filter(Boolean));
+    for (const id of canonicalIds) pendingMessages.delete(id);
+    const visibleMessages = [...canonicalMessages];
+    for (const pending of pendingMessages.values()) {
+      if (pending.conversation_id === activeConversationId && !canonicalIds.has(pending.id)) {
+        visibleMessages.push(pending);
+      }
+    }
     const stickToBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100 || !list.children.length;
     list.replaceChildren();
-    if (!Array.isArray(messages) || !messages.length) {
+    if (!visibleMessages.length) {
       list.append(el("p", "house-room-empty", "No messages yet. Start the conversation."));
       return;
     }
-    for (const message of messages) {
+    for (const message of visibleMessages) {
       const role = message.role || "system";
       const article = el("article", "house-room-message house-room-message-" + role);
       const streamResidentId = conversations.find(item => item.id === activeConversationId)?.resident_id;
