@@ -1140,6 +1140,7 @@ export function mountCommonRoomWorkspace({
     send.type = "submit";
     composer.append(textarea, send);
     const feedback = el("p", "house-room-composer-feedback");
+    let pendingSend = null;
     feedback.setAttribute("role", "status");
     if (conversation.is_archived) {
       textarea.disabled = true;
@@ -1157,14 +1158,20 @@ export function mountCommonRoomWorkspace({
       if (!content || busy || conversation.is_archived) return;
       busy = true;
       send.disabled = true;
+      const messageId = pendingSend?.content === content ? pendingSend.id : crypto.randomUUID();
+      pendingSend = { id: messageId, content };
       feedback.textContent = "Sending…";
       try {
         await api("/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role: "user", content }),
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": messageId,
+          },
+          body: JSON.stringify({ id: messageId, role: "user", content }),
         });
-        textarea.value = "";
+        if (textarea.value.trim() === content) textarea.value = "";
+        pendingSend = null;
         feedback.textContent = "Message sent.";
         await refreshMessages(conversation.id, false);
         await refreshConversations(true);

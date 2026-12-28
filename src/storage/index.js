@@ -5569,6 +5569,138 @@ export class DatabaseStorage {
     return this.getConversationMessage(messageId);
   }
 
+  
+  /**
+   * Persist a human-authored room post without creating a resident turn.
+   * Followed residents receive metadata-only attention candidates in the same
+   * transaction as the message; the autonomy scheduler decides when to act.
+   */
+  createHumanRoomConversationMessage({ conversation_id, message, attachments = [] }) {
+    if (typeof conversation_id !== 'string' || !conversation_id.trim() ||
+        !message?.id || typeof message.content !== 'string' || message.role !== 'user') {
+      throw new TypeError('A room conversation and user message are required');
+    }
+    let metadata = message.metadata || {};
+    if (typeof metadata === 'string') metadata = JSON.parse(metadata);
+    if (!['user', 'owner'].includes(metadata?.sender?.kind) ||
+        typeof metadata.sender.id !== 'string' || !metadata.sender.id.trim()) {
+      throw new TypeError('A room post must have an authenticated human sender');
+    }
+    const conversation = this.getConversation(conversation_id);
+    if (!conversation || !conversation.room_id) {
+      throw new Error('Human room messages require a room chat conversation');
+    }
+    if (!Array.isArray(attachments)) throw new TypeError('Message attachments must be an array');
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getConversationMessage(message.id);
+      if (existing) {
+        const storedAttachments = this.db.prepare(`
+          SELECT mime_type, byte_size, data
+          FROM conversation_message_attachments
+          WHERE message_id = :message_id
+          ORDER BY created_at ASC, rowid ASC
+        `).all({ ':message_id': message.id });
+        const sameAttachments = storedAttachments.length === attachments.length &&
+          storedAttachments.every((stored, index) => {
+            const incoming = attachments[index];
+            return Boolean(incoming) &&
+              stored.mime_type === incoming.mime_type &&
+              stored.byte_size === incoming.data?.length &&
+              Buffer.compare(Buffer.from(stored.data), Buffer.from(incoming.data)) === 0;
+          });
+        if (existing.conversation_id !== conversation_id || existing.role !== 'user' ||
+            existing.content !== message.content ||
+            existing.metadata?.sender?.kind !== metadata.sender.kind ||
+            existing.metadata?.sender?.id !== metadata.sender.id ||
+            !sameAttachments) {
+          throw new Error('Idempotency key was already used for a different room message');
+        }
+        this.db.exec('COMMIT');
+        return { created: false, message: existing };
+      }
+
+      const currentConversation = this.db.prepare(
+        'SELECT archived_at FROM conversations WHERE id = :conversation_id'
+      ).get({ ':conversation_id': conversation_id });
+      if (!currentConversation || currentConversation.archived_at) {
+        throw new Error('Archived conversations are read-only');
+      }
+
+      this.db.prepare(`
+        INSERT INTO conversation_messages
+          (id, conversation_id, role, content, metadata, created_at)
+        VALUES (:id, :conversation_id, 'user', :content, :metadata, CURRENT_TIMESTAMP)
+      `).run({
+        ':id': message.id,
+        ':conversation_id': conversation_id,
+        ':content': message.content,
+        ':metadata': JSON.stringify(metadata),
+      });
+
+      if (attachments.length) {
+        const insertAttachment = this.db.prepare(`
+          INSERT INTO conversation_message_attachments
+            (id, message_id, mime_type, byte_size, data)
+          VALUES (:id, :message_id, :mime_type, :byte_size, :data)
+        `);
+        for (const attachment of attachments) {
+          insertAttachment.run({
+            ':id': attachment.id || createId(),
+            ':message_id': message.id,
+            ':mime_type': attachment.mime_type,
+            ':byte_size': attachment.data.length,
+            ':data': attachment.data,
+          });
+        }
+      }
+
+      this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
+        .run({ ':id': conversation_id });
+
+      const messageSequence = Number(this.db.prepare(`
+        SELECT sequence FROM house_conversation_message_sequences WHERE message_id = :message_id
+      `).get({ ':message_id': message.id })?.sequence || 0);
+      if (messageSequence < 1) {
+        throw new Error('Room message sequence could not be assigned');
+      }
+
+      const follows = this.db.prepare(`
+        SELECT id, resident_id, after_sequence
+        FROM house_room_conversation_follows
+        WHERE conversation_id = :conversation_id AND unfollowed_at IS NULL
+      `).all({ ':conversation_id': conversation_id });
+      const upsertAttention = this.db.prepare(`
+        INSERT INTO house_room_conversation_attention
+          (follow_id, latest_message_id, latest_message_sequence,
+            generation, queued_generation, message_count)
+        VALUES (:follow_id, :message_id, :message_sequence, 1, 0, 1)
+        ON CONFLICT(follow_id) DO UPDATE SET
+          latest_message_id = excluded.latest_message_id,
+          latest_message_sequence = excluded.latest_message_sequence,
+          generation = house_room_conversation_attention.generation + 1,
+          message_count = house_room_conversation_attention.message_count + 1,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      for (const follow of follows) {
+        if (messageSequence <= Number(follow.after_sequence || 0) ||
+            !this.isResidentAuthorizedForConversation(follow.resident_id, conversation_id)) continue;
+        upsertAttention.run({
+          ':follow_id': follow.id,
+          ':message_id': message.id,
+          ':message_sequence': messageSequence,
+        });
+      }
+
+      this.db.exec('COMMIT');
+      return { created: true, message: this.getConversationMessage(message.id) };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /**
    * Retrieve a conversation message by ID
    * @param {string} id - Message ID

@@ -1831,6 +1831,90 @@ test('followed room attention coalesces human messages and ignores resident-auth
 });
 
 
+
+test('human room posts are stored without resident turns and notify followed autonomy', async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const alice = createUser(server, 'human-room-post-owner');
+  const headers = { 'X-API-Key': alice.key, 'Content-Type': 'application/json' };
+  const room = await createUserRoom(baseUrl, headers, 'Human room post');
+  const host = server.storage.createResident({
+    id: 'human-room-post-host', name: 'Room Host', system_prompt: 'Host prompt.', state: {},
+  });
+  const reader = server.storage.createResident({
+    id: 'human-room-post-reader', name: 'Room Reader', system_prompt: 'PRIVATE_READER_PROMPT', state: {},
+  });
+  for (const resident of [host, reader]) {
+    server.storage.addRoomMemberForActor(room.id, 'resident', resident.id, 'member');
+  }
+
+  const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: host.id, title: 'Autonomy decides' }),
+  });
+  assert.equal(created.status, 201);
+  const conversation = (await created.json()).data;
+  const invitationResponse = await fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/invitations', {
+    method: 'POST', headers, body: JSON.stringify({ resident_id: reader.id }),
+  });
+  assert.equal(invitationResponse.status, 201);
+  const invitation = (await invitationResponse.json()).data;
+  const capability = 'house_room_conversations';
+  server.storage.setResidentCapabilityEnabled(reader.id, capability, true);
+  const principal = createResidentPrincipal(reader.id);
+  const accepted = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability,
+    { action: 'accept_invitation', invitation_id: invitation.invitation_id }, principal,
+  );
+  assert.equal(accepted.success, true);
+  const followed = await server.toolExecutor.executeResidentCapability(
+    reader.id, capability, { action: 'follow_conversation', conversation_id: conversation.id }, principal,
+  );
+  assert.equal(followed.success, true);
+
+  const messageId = 'human-room-post-idempotency';
+  const payload = { id: messageId, role: 'user', content: 'A room message, not a crafted prompt.' };
+  const post = () => fetch(baseUrl + '/api/v1/conversations/' + conversation.id + '/messages', {
+    method: 'POST',
+    headers: { ...headers, 'Idempotency-Key': messageId },
+    body: JSON.stringify(payload),
+  });
+  const first = await post();
+  assert.equal(first.status, 201);
+  const firstResult = (await first.json()).data;
+  assert.equal(firstResult.status, 'stored');
+  assert.equal(firstResult.created, true);
+  assert.equal(firstResult.message.id, messageId);
+  assert.equal(firstResult.message.role, 'user');
+  assert.equal(firstResult.message.metadata.sender.kind, 'user');
+  assert.equal(firstResult.message.metadata.sender.id, alice.user.id);
+  assert.equal(firstResult.message.metadata.source, 'human_user');
+  assert.equal(firstResult.turn, undefined);
+
+  const turnCount = Number(server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
+  ).get(conversation.id).count);
+  assert.equal(turnCount, 0, 'a human room post must not create a resident inference turn');
+
+  const pending = server.storage.listPendingRoomConversationAttention(reader.id);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].follow_id, followed.data.follow_id);
+  assert.equal(pending[0].generation, 1);
+  assert.equal(pending[0].message_count, 1);
+  assert.doesNotMatch(JSON.stringify(pending), /A room message|PRIVATE_READER_PROMPT/,
+    'attention records contain metadata only, not message bodies or resident prompt content');
+
+  const retry = await post();
+  assert.equal(retry.status, 201);
+  const retryResult = (await retry.json()).data;
+  assert.equal(retryResult.created, false);
+  assert.equal(retryResult.message.id, messageId);
+  assert.equal(server.storage.listConversationMessages(conversation.id, { limit: 20 }).length, 1);
+  assert.equal(server.storage.listPendingRoomConversationAttention(reader.id)[0].generation, 1,
+    'an idempotent retry must not create a second autonomy attention event');
+  assert.equal(Number(server.storage.db.prepare(
+    'SELECT COUNT(*) AS count FROM conversation_turns WHERE conversation_id = ?',
+  ).get(conversation.id).count), 0);
+});
+
 test('accepted room residents can contribute with exact turn attribution and idempotent delivery', async t => {
   const { server, baseUrl } = await startIsolatedServer(t);
   const alice = createUser(server, 'room-contribution-owner');
