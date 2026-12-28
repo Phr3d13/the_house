@@ -2940,6 +2940,13 @@ test('room attention review must follow a successful read of the exact accepted 
     call_id: readProvenance.call_id,
     capability,
     arguments: readArgs,
+    status: 'executing',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: readProvenance.call_id,
+    capability,
+    arguments: readArgs,
     status: 'succeeded',
     // A large 50-message result may be truncated in the audit journal; the
     // successful anchored call arguments still prove the triggering message
@@ -2967,6 +2974,13 @@ test('room attention review must follow a successful read of the exact accepted 
     capability,
     arguments: reviewArgs,
     status: 'requested',
+  });
+  server.storage.recordConversationTurnToolCall({
+    turn_id: origin.turn.id,
+    call_id: reviewProvenance.call_id,
+    capability,
+    arguments: reviewArgs,
+    status: 'executing',
   });
   const reviewRecord = server.storage.recordConversationTurnToolCall({
     turn_id: origin.turn.id,
