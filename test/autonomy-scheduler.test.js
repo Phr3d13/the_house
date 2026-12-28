@@ -5809,6 +5809,17 @@ test('room attention queues during active autonomy and is reviewed after a coale
           arguments: { action: 'read_conversation', conversation_id: candidate.conversation_id },
           status: 'succeeded',
           result: { success: true, data: { conversation_id: candidate.conversation_id } },
+        }, {
+          capability: 'house_room_conversations',
+          arguments: {
+            action: 'record_attention_review',
+            conversation_id: candidate.conversation_id,
+            latest_message_id: candidate.latest_message_id,
+            audience: 'group',
+            response_decision: 'no_response',
+          },
+          status: 'succeeded',
+          result: { success: true, data: { reviewed: true } },
         }]
       : [],
     listPendingRoomConversationAttention: () => attentionAvailable &&
@@ -5900,13 +5911,16 @@ test('room attention queues during active autonomy and is reviewed after a coale
   assert.equal(settledAttention?.status, 'completed');
   assert.deepEqual(settledAttention?.result?.room_attention_review, {
     outcome: 'reviewed_no_contribution',
+    transcript_read: true,
     transcript_reviewed: true,
     contribution_recorded: false,
+    audience: 'group',
+    response_decision: 'no_response',
     cycle_status: 'completed',
     turn_id: 'room-attention-reviewed-turn',
     tool_journal_available: true,
     conversation_id: candidate.conversation_id,
-  }, 'completed attention records a confirmed transcript review separately from a room reply');
+  }, 'completed attention records the resident’s explicit review decision separately from a room reply');
 });
 
 test('Steward catch-up remembers a scan through a journal with no issue events', async () => {
