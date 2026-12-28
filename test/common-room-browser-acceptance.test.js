@@ -3012,3 +3012,186 @@ test("real Chromium lets the owner review Steward requests and proposals without
       "Stewardship API responses do not expose resident-private data: " + sentinel);
   }
 });
+
+
+test("real Chromium verifies responsive Space Rail anchoring, skip navigation, and reduced motion", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: baseUrl + "/?house_space=common-room",
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in owner login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId,
+    "(() => { const input = document.querySelector('#ownerApiKey'); const submit = document.querySelector('#ownerLoginSubmit'); if (!input || !submit) return false; input.value = " +
+    JSON.stringify(TEST_OWNER_API_KEY) +
+    "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(loginSubmitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const shell = document.querySelector('#houseSpaceShell'); const admin = document.querySelector('#houseSpaceAdminButton'); return modal && getComputedStyle(modal).display === 'none' && shell && !shell.hidden && admin && !admin.hidden; })()",
+    "the authenticated owner Space Rail and its Administration control",
+  );
+
+  const desktopLayout = await browser.cdp.evaluate(sessionId, "(() => {
+    const rail = document.querySelector('.house-space-rail');
+    const admin = document.querySelector('#houseSpaceAdminButton');
+    const skip = document.querySelector('.house-skip-link');
+    const railRect = rail.getBoundingClientRect();
+    const adminRect = admin.getBoundingClientRect();
+    return {
+      direction: getComputedStyle(rail).flexDirection,
+      railBottom: railRect.bottom,
+      adminBottom: adminRect.bottom,
+      adminTop: adminRect.top,
+      railTop: railRect.top,
+      railHeight: railRect.height,
+      adminVisible: !admin.hidden && admin.getClientRects().length > 0,
+      skipHref: skip?.getAttribute('href') || null,
+      skipBottomBeforeFocus: skip?.getBoundingClientRect().bottom ?? null,
+    };
+  })()");
+  assert.equal(desktopLayout.direction, "column");
+  assert.equal(desktopLayout.adminVisible, true);
+  assert.ok(desktopLayout.adminBottom <= desktopLayout.railBottom);
+  assert.ok(desktopLayout.railBottom - desktopLayout.adminBottom <= 20,
+    "desktop Administration remains anchored at the bottom of the vertical Space Rail");
+  assert.ok(desktopLayout.adminTop > desktopLayout.railTop + desktopLayout.railHeight / 2);
+  assert.equal(desktopLayout.skipHref, "#houseSpaceMain");
+  assert.ok(desktopLayout.skipBottomBeforeFocus < 0,
+    "the skip link stays off-screen until keyboard focus reaches it");
+
+  const skipFocused = await browser.cdp.evaluate(sessionId, "(() => {
+    const skip = document.querySelector('.house-skip-link');
+    skip?.focus();
+    const rect = skip?.getBoundingClientRect();
+    return {
+      focused: document.activeElement === skip,
+      top: rect?.top ?? -1,
+      bottom: rect?.bottom ?? -1,
+    };
+  })()");
+  assert.equal(skipFocused.focused, true);
+  assert.ok(skipFocused.top >= 0 && skipFocused.bottom <= 100,
+    "focusing the skip link brings it into the visible viewport");
+
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+    screenWidth: 390,
+    screenHeight: 844,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "getComputedStyle(document.querySelector('.house-space-rail')).flexDirection === 'row'",
+    "the horizontal Space Rail at a narrow viewport",
+  );
+
+  const mobileLayout = await browser.cdp.evaluate(sessionId, "(() => {
+    const rail = document.querySelector('.house-space-rail');
+    const admin = document.querySelector('#houseSpaceAdminButton');
+    const legacy = rail?.querySelector('[data-space-route=legacy]');
+    return {
+      direction: getComputedStyle(rail).flexDirection,
+      overflowX: getComputedStyle(rail).overflowX,
+      adminAfterLegacy: Boolean(legacy && admin && legacy.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING),
+      adminTabIndex: admin?.tabIndex ?? -1,
+      railScrollWidth: rail?.scrollWidth ?? 0,
+      railClientWidth: rail?.clientWidth ?? 0,
+    };
+  })()");
+  assert.equal(mobileLayout.direction, "row");
+  assert.equal(mobileLayout.overflowX, "auto");
+  assert.equal(mobileLayout.adminAfterLegacy, true,
+    "Administration stays at the far end of the horizontal rail after the other utility destinations");
+  assert.equal(mobileLayout.adminTabIndex, 0);
+  assert.ok(mobileLayout.railScrollWidth >= mobileLayout.railClientWidth);
+
+  const mobileFocus = await browser.cdp.evaluate(sessionId, "(() => {
+    const rail = document.querySelector('.house-space-rail');
+    const admin = document.querySelector('#houseSpaceAdminButton');
+    rail.scrollLeft = 0;
+    admin.focus();
+    const railRect = rail.getBoundingClientRect();
+    const adminRect = admin.getBoundingClientRect();
+    return {
+      focused: document.activeElement === admin,
+      scrollLeft: rail.scrollLeft,
+      railLeft: railRect.left,
+      railRight: railRect.right,
+      adminLeft: adminRect.left,
+      adminRight: adminRect.right,
+      adminWidth: adminRect.width,
+      adminHeight: adminRect.height,
+    };
+  })()");
+  assert.equal(mobileFocus.focused, true);
+  assert.ok(mobileFocus.adminWidth >= 44 && mobileFocus.adminHeight >= 44,
+    "the mobile Administration touch target remains at least 44 by 44 CSS pixels");
+  assert.ok(mobileFocus.adminLeft >= mobileFocus.railLeft - 1 &&
+    mobileFocus.adminRight <= mobileFocus.railRight + 1,
+  "keyboard focus scrolls the horizontal rail far enough to reveal Administration");
+
+  const adminOpened = await browser.cdp.evaluate(sessionId,
+    "(() => { const button = document.querySelector('#houseSpaceAdminButton'); if (!button || button.hidden) return false; button.click(); return true; })()");
+  assert.equal(adminOpened, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); const button = document.querySelector('#houseSpaceAdminButton'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false' && button?.getAttribute('aria-expanded') === 'true'; })()",
+    "the Administration menu opening from the mobile Space Rail",
+  );
+
+  await browser.cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  }, sessionId);
+  const reducedMotion = await browser.cdp.evaluate(sessionId, "(() => {
+    const button = document.querySelector('#houseSpaceAdminButton');
+    const durations = getComputedStyle(button).transitionDuration.split(',').map(value => {
+      const trimmed = value.trim();
+      const duration = Number.parseFloat(trimmed) || 0;
+      return trimmed.endsWith('ms') ? duration / 1000 : duration;
+    });
+    return {
+      preferenceHonored: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      maxTransitionSeconds: Math.max(0, ...durations),
+    };
+  })()");
+  assert.equal(reducedMotion.preferenceHonored, true);
+  assert.ok(reducedMotion.maxTransitionSeconds <= 0.00001,
+    "the Space Rail honors reduced motion by removing its animated transition");
+});
