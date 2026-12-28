@@ -3328,6 +3328,86 @@ export class DatabaseStorage {
       });
       this.db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = :id')
         .run({ ':id': conversationId });
+
+      const messageSequence = Number(this.db.prepare(`
+        SELECT sequence FROM house_conversation_message_sequences WHERE message_id = :message_id
+      `).get({ ':message_id': id })?.sequence || 0);
+      if (messageSequence < 1) {
+        throw new Error('Resident room message sequence could not be assigned');
+      }
+
+      // Backfill accepted participants in legacy threads that predate default
+      // attention subscriptions. Preserve any prior follow history, including
+      // an explicit unfollow, and do not replay older messages.
+      const acceptedResidents = this.db.prepare(`
+        SELECT participant_id
+        FROM house_conversation_participants
+        WHERE conversation_id = :conversation_id
+          AND participant_kind = 'resident' AND status = 'accepted'
+        UNION
+        SELECT resident_id AS participant_id
+        FROM conversations
+        WHERE id = :conversation_id AND room_id IS NOT NULL
+      `).all({ ':conversation_id': conversationId });
+      const hasFollowHistory = this.db.prepare(`
+        SELECT 1
+        FROM house_room_conversation_follows
+        WHERE resident_id = :resident_id AND conversation_id = :conversation_id
+        LIMIT 1
+      `);
+      const insertLegacyFollow = this.db.prepare(`
+        INSERT INTO house_room_conversation_follows
+          (id, resident_id, conversation_id, after_sequence)
+        VALUES (:id, :resident_id, :conversation_id, :after_sequence)
+      `);
+      for (const participant of acceptedResidents) {
+        const participantId = participant.participant_id;
+        if (hasFollowHistory.get({
+          ':resident_id': participantId,
+          ':conversation_id': conversationId,
+        }) || !this.isResidentAuthorizedForConversation(participantId, conversationId)) continue;
+        insertLegacyFollow.run({
+          ':id': createId(),
+          ':resident_id': participantId,
+          ':conversation_id': conversationId,
+          ':after_sequence': Math.max(0, messageSequence - 1),
+        });
+      }
+
+      // A resident contribution is a real conversation message. Give every
+      // other active follower a metadata-only attention opportunity; never
+      // notify the author about their own post or start inference here.
+      const follows = this.db.prepare(`
+        SELECT id, resident_id, after_sequence
+        FROM house_room_conversation_follows
+        WHERE conversation_id = :conversation_id AND unfollowed_at IS NULL
+          AND resident_id != :author_resident_id
+      `).all({
+        ':conversation_id': conversationId,
+        ':author_resident_id': residentId,
+      });
+      const upsertAttention = this.db.prepare(`
+        INSERT INTO house_room_conversation_attention
+          (follow_id, latest_message_id, latest_message_sequence,
+            generation, queued_generation, message_count)
+        VALUES (:follow_id, :message_id, :message_sequence, 1, 0, 1)
+        ON CONFLICT(follow_id) DO UPDATE SET
+          latest_message_id = excluded.latest_message_id,
+          latest_message_sequence = excluded.latest_message_sequence,
+          generation = house_room_conversation_attention.generation + 1,
+          message_count = house_room_conversation_attention.message_count + 1,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      for (const follow of follows) {
+        if (messageSequence <= Number(follow.after_sequence || 0) ||
+            !this.isResidentAuthorizedForConversation(follow.resident_id, conversationId)) continue;
+        upsertAttention.run({
+          ':follow_id': follow.id,
+          ':message_id': id,
+          ':message_sequence': messageSequence,
+        });
+      }
+
       const message = this.getConversationMessage(id);
       this.db.exec('COMMIT');
       transactionOpen = false;
@@ -4514,6 +4594,31 @@ export class DatabaseStorage {
         ':event_type': decision === 'accept' ? 'invitation_accepted' : 'invitation_declined',
         ':actor_id': residentId, ':subject_id': residentId,
       });
+      if (decision === 'accept') {
+        const followHistory = this.db.prepare(`
+          SELECT 1 FROM house_room_conversation_follows
+          WHERE resident_id = :resident_id AND conversation_id = :conversation_id
+          LIMIT 1
+        `).get({ ':resident_id': residentId, ':conversation_id': invitation.conversation_id });
+        if (!followHistory) {
+          const joinBoundary = this.db.prepare(`
+            SELECT joined_after_sequence
+            FROM house_conversation_participants
+            WHERE invitation_id = :invitation_id
+              AND participant_kind = 'resident' AND participant_id = :resident_id
+          `).get({ ':invitation_id': invitationId, ':resident_id': residentId });
+          this.db.prepare(`
+            INSERT INTO house_room_conversation_follows
+              (id, resident_id, conversation_id, after_sequence)
+            VALUES (:id, :resident_id, :conversation_id, :after_sequence)
+          `).run({
+            ':id': createId(),
+            ':resident_id': residentId,
+            ':conversation_id': invitation.conversation_id,
+            ':after_sequence': Math.max(0, Number(joinBoundary?.joined_after_sequence) || 0),
+          });
+        }
+      }
       this.db.exec('COMMIT');
       return {
         invitation_id: invitationId, conversation_id: invitation.conversation_id,
