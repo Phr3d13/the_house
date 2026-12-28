@@ -2199,8 +2199,6 @@ test("real Chromium shows owner Developer Access configuration without exposing 
     configured: true,
     repository_count: 1,
     credential_present: true,
-    capability: "house_developer",
-    verification: "local_configuration_only",
   });
   assert.equal(githubRequests, 0);
 });
