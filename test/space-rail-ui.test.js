@@ -196,6 +196,8 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(commonRoomSource.includes("isResidentSidebarVisible"));
   assert.match(commonRoomSource, /getAccessRole\(\) !== "owner"\) return true/);
   assert.ok(commonRoomSource.includes("refreshResidentVisibility"));
+  assert.match(commonRoomSource, /invitation\.invitee_kind !== "resident" \|\|\s*isResidentSidebarVisible\(invitation\.invitee_id\)/);
+  assert.ok(client.includes("commonRoomWorkspace?.refreshResidentVisibility()"));
   assert.match(workWorkspaceSource, /accessRole !== "owner" \|\| resident\.sidebar_visible !== false/);
   assert.ok(workWorkspaceSource.includes("refreshResidents"));
   assert.ok(commonRoomSource.includes('currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"'));
