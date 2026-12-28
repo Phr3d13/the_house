@@ -1548,6 +1548,12 @@ test('room conversation invitations require room membership and the invited resi
   assert.equal(accepted.success, true);
   assert.equal(accepted.data.status, 'accepted');
   assert.equal(server.storage.isResidentAuthorizedForConversation(invited.id, conversation.id), true);
+  assert.equal(
+    server.storage.listResidentRoomConversationFollows(invited.id)
+      .some(follow => follow.conversation_id === conversation.id),
+    true,
+    'accepting the thread invitation subscribes the resident to its shared conversation',
+  );
   assert.deepEqual(
     server.storage.listPendingRoomConversationInvitations(invited.id)
       .map(item => item.invitation_id),
