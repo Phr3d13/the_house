@@ -1661,7 +1661,7 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     },
     async restoreResident(residentId) {
       const session = Object.freeze({ resident_id: residentId });
-      this.activeSessions.set(residentId, Object.freeze({ resident_id: residentId }));
+      this.activeSessions.set(residentId, session);
       return { association: Object.freeze({}) };
     },
     async executeTurn(request) {
