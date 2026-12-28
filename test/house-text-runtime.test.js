@@ -4129,6 +4129,7 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
         await call('room-attention-read', 'house_room_conversations', {
           action: 'read_conversation',
           conversation_id: 'conversation-room-attention-runtime',
+          latest_message_id: 'latest-room-message-runtime',
         });
       } else if (requests.length === 3) {
         assert.ok(request.tools.some(tool => tool.function.name === 'house_room_conversations'));
@@ -4180,7 +4181,7 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
       role: 'user',
       content: [
         'HOUSE ROOM CONVERSATION ATTENTION: House deliberately brings each new message to every accepted participant who has not muted this conversation, regardless of mentions or direct address.',
-        'Read the surrounding exchange and decide whether it is for you, another participant, or the group.',
+        'Read the surrounding exchange ending at latest-room-message-runtime and decide whether it is for you, another participant, or the group.',
         'Staying silent after review is valid; contribute only when useful.',
       ].join(' '),
     },
@@ -4202,7 +4203,8 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
           success: true,
           data: {
             conversation_id: args.conversation_id,
-            messages: [{ id: 'human-room-message', role: 'user', content: 'Can someone check these references?' }],
+            latest_message_id: args.latest_message_id,
+            messages: [{ id: args.latest_message_id, role: 'user', content: 'Can someone check these references?' }],
           },
         };
       }
