@@ -2059,3 +2059,148 @@ test("real Chromium surfaces owner tool approvals and keeps approve-once scoped 
   assert.equal(secondDecision.sessionApproved, undefined);
   assert.equal(server.toolApprovalManager.listPending().length, 0);
 });
+
+
+test("real Chromium shows owner Developer Access configuration without exposing secrets or contacting GitHub", {
+  timeout: 90000,
+}, async t => {
+  const secret = "owner-developer-status-secret-token-sentinel";
+  const repositoryOwner = "private-developer-allowlist-owner";
+  const repositoryName = "private-developer-allowlist-repository";
+  let githubRequests = 0;
+  const { server, baseUrl } = await startIsolatedServer(t, {
+    developerGithubToken: secret,
+    developerRepositories: [{ owner: repositoryOwner, name: repositoryName }],
+    developerFetch: async () => {
+      githubRequests += 1;
+      throw new Error("Developer Access status must not contact GitHub.");
+    },
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: `${baseUrl}/?house_space=common-room`,
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in WebUI login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the unauthenticated owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId, `(() => {
+    const input = document.querySelector("#ownerApiKey");
+    const submit = document.querySelector("#ownerLoginSubmit");
+    if (!input || !submit) return false;
+    input.value = ${JSON.stringify(TEST_OWNER_API_KEY)};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    submit.click();
+    return true;
+  })()`);
+  assert.equal(loginSubmitted, true, "the real owner login form accepts the owner API key");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const rail = document.querySelector('#houseAdminRail'); return modal && getComputedStyle(modal).display === 'none' && rail && !rail.hidden; })()",
+    "the authenticated owner administration rail",
+  );
+
+  const openedAdminMenu = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = document.querySelector("#houseAdminMenuButton");
+    if (!button || button.hidden) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(openedAdminMenu, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false'; })()",
+    "the owner administration menu",
+  );
+
+  const openedOperations = await browser.cdp.evaluate(sessionId, `(() => {
+    const tab = document.querySelector("#operationsMenuCategoryTab");
+    if (!tab || tab.hidden) return false;
+    tab.click();
+    return true;
+  })()`);
+  assert.equal(openedOperations, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#operationsMenuPanel')?.hidden === false",
+    "the Operations category",
+  );
+
+  const openedDeveloperAccess = await browser.cdp.evaluate(sessionId, `(() => {
+    const button = document.querySelector("#developerAccessBtn");
+    if (!button || button.hidden || button.closest("[hidden]")) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(openedDeveloperAccess, true, "Developer Access is reachable from the owner Operations menu");
+
+  const status = await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    `(() => {
+      const root = document.querySelector("#developerAccessModal");
+      const text = root?.innerText || "";
+      return root && !root.classList.contains("hidden") &&
+        text.includes("Configuration present") &&
+        text.includes("This is a local configuration check only.") &&
+        text.includes("has not contacted GitHub") &&
+        text.includes("explicit house_developer grant at execution time.")
+        ? {
+            text,
+            credentialPresent: text.includes("GitHub credential") && text.includes("Present"),
+            repositoryCount: text.includes("Allowlisted repositories") && text.includes("1"),
+            capability: text.includes("Required resident grant") && text.includes("house_developer"),
+          }
+        : null;
+    })()`,
+    "the local Developer Access status and its explicit safety boundary",
+  );
+
+  assert.equal(status.credentialPresent, true);
+  assert.equal(status.repositoryCount, true);
+  assert.equal(status.capability, true);
+  assert.equal(status.text.includes(secret), false, "the configured GitHub credential is never rendered");
+  assert.equal(status.text.includes(repositoryOwner), false, "the private repository owner is never rendered");
+  assert.equal(status.text.includes(repositoryName), false, "the private repository name is never rendered");
+  assert.equal(githubRequests, 0, "opening or refreshing this page does not contact GitHub");
+
+  const configuration = server.developerService.status();
+  assert.deepEqual(configuration, {
+    configured: true,
+    repository_count: 1,
+    credential_present: true,
+    capability: "house_developer",
+    verification: "local_configuration_only",
+  });
+  assert.equal(githubRequests, 0);
+});
