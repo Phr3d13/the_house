@@ -5791,7 +5791,10 @@ test('Steward catch-up remembers a scan through a journal with no issue events',
     clearIntervalFn: () => {},
   });
 
-  scheduler.start();
+  // Test two periodic sweeps in isolation. start() also schedules its own
+  // startup reconciliation and initial tick, which are separate from this
+  // persisted-cursor behavior.
+  scheduler.isRunning = true;
   await scheduler.tick();
   await scheduler.tick();
   await scheduler.stop();
