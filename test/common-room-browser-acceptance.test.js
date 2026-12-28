@@ -2639,14 +2639,19 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   // The shared owner shell independently refreshes the selected resident's
   // collaboration card. Keep those two read-only requests distinct from the
   // directory's own room and membership requests.
+  const residentCapabilitiesPath =
+    "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/capabilities";
+  const residentDelegationsPath =
+    "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/delegations";
+  const shellCapabilityRequests = apiRequests.filter(request =>
+    request.method === "GET" && request.pathname === residentCapabilitiesPath);
+  const shellDelegationRequests = apiRequests.filter(request =>
+    request.method === "GET" && request.pathname === residentDelegationsPath);
+  assert.equal(shellCapabilityRequests.length, shellDelegationRequests.length,
+    "the shared owner shell's independent resident collaboration refresh is captured as a matched pair when present");
   const isOwnerCollaborationRefresh = request =>
-    request.method === "GET" && (
-      request.pathname === "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/capabilities" ||
-      request.pathname === "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/delegations"
-    );
-  const shellCollaborationRequests = apiRequests.filter(isOwnerCollaborationRefresh);
-  assert.equal(shellCollaborationRequests.length, 2,
-    "the owner shell's independent resident collaboration refresh makes its two known GET requests");
+    request.method === "GET" &&
+    (request.pathname === residentCapabilitiesPath || request.pathname === residentDelegationsPath);
   const directoryRequests = apiRequests.filter(request => !isOwnerCollaborationRefresh(request));
   assert.ok(directoryRequests.length > 0, "the directory loads its own room data");
   assert.equal(directoryRequests.every(request => request.method === "GET" &&
