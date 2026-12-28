@@ -179,8 +179,9 @@ test("the rail contains House destinations, the invite-only divider, Legacy, DMs
   assert.ok(serverSource.includes("getRoomManagement(match[1], principal)"));
   assert.ok(css.includes(".house-room-management{"));
   assert.ok(css.includes(".house-room-create-card"));
-  assert.match(css, /\.house-room-thread\{[^}]*width:min\(100%,1200px\)/);
-  assert.match(css, /\.house-room-message\{max-width:min\(90%,960px\)/);
+  assert.match(css, /\.house-room-thread\{[^}]*width:100%;max-width:none/);
+  assert.match(css, /\.house-room-message\{max-width:min\(94%,1200px\)/);
+  assert.match(css, /\.house-room-main-content:has\(\.house-room-thread\)\{padding:18px clamp\(16px,2vw,28px\)\}/);
   assert.ok(client.includes('onRoomAccessLost: () => {'));
   assert.ok(commonRoomSource.includes('"/membership"'));
   assert.ok(commonRoomSource.includes('currentRoute === "room" ? "INVITE ONLY" : "COMMON ROOM"'));
