@@ -6878,6 +6878,25 @@ export class DatabaseStorage {
     }));
   }
 
+  listHouseIssueRuntimeEventsAfter(cursor = 0, limit = 5000) {
+    const after = Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0;
+    const boundedLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 5000)) : 5000;
+    return this.db.prepare(`
+      SELECT cursor, payload FROM house_runtime_events
+      WHERE event_scope = 'runtime'
+        AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+        AND cursor > :cursor
+        AND json_extract(payload, '$.scope') = 'owner'
+        AND json_extract(payload, '$.source.kind') = 'house'
+        AND json_extract(payload, '$.source.component') = 'issue_manager'
+      ORDER BY cursor ASC
+      LIMIT :limit
+    `).all({ ':cursor': after, ':limit': boundedLimit }).map(row => ({
+      ...JSON.parse(row.payload),
+      stream_cursor: Number(row.cursor),
+    }));
+  }
+
   getHouseRuntimeEventBounds() {
     const row = this.db.prepare('SELECT MIN(cursor) AS oldest_cursor, MAX(cursor) AS latest_cursor FROM house_runtime_events').get();
     return { oldest_cursor: row.oldest_cursor === null ? null : Number(row.oldest_cursor),
@@ -9293,20 +9312,103 @@ export class DatabaseStorage {
   getRoleReviewCheckpoint(roleId) {
     if (typeof roleId !== 'string' || !roleId.trim()) return null;
     const row = this.db.prepare(
-      'SELECT role_id, reviewed_through_cursor, reviewed_through_event_id, revision, updated_by_resident_id, datetime(updated_at) AS updated_at FROM house_role_review_checkpoints WHERE role_id = :role_id',
+      'SELECT role_id, reviewed_through_cursor, reviewed_through_event_id, scan_through_cursor, revision, updated_by_resident_id, datetime(updated_at) AS updated_at FROM house_role_review_checkpoints WHERE role_id = :role_id',
     ).get({ ':role_id': roleId });
     return row ? {
       ...row,
       reviewed_through_cursor: Number(row.reviewed_through_cursor),
+      scan_through_cursor: Number(row.scan_through_cursor),
       revision: Number(row.revision),
     } : {
       role_id: roleId,
       reviewed_through_cursor: 0,
       reviewed_through_event_id: null,
+      scan_through_cursor: 0,
       revision: 0,
       updated_by_resident_id: null,
       updated_at: null,
     };
+  }
+
+  advanceRoleReviewScanCursor(roleId, cursor) {
+    if (typeof roleId !== 'string' || !roleId.trim() ||
+        !Number.isSafeInteger(cursor) || cursor < 0) {
+      throw new TypeError('A valid Steward role and scan-through cursor are required');
+    }
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const role = this.getRole(roleId);
+      if (!role || role.status !== 'active' ||
+          !['steward', 'house-steward'].includes(role.slug)) {
+        throw Object.assign(new Error('An active Steward role is required'), { code: 'STEWARD_ROLE_REQUIRED' });
+      }
+
+      const current = this.getRoleReviewCheckpoint(roleId);
+      const priorCursor = Math.max(
+        current.reviewed_through_cursor,
+        current.scan_through_cursor,
+      );
+      if (cursor <= priorCursor) {
+        this.db.exec('COMMIT');
+        return { ...current, advanced: false, already_current: true };
+      }
+
+      const bounds = this.getHouseRuntimeEventBounds();
+      if (cursor > bounds.latest_cursor) {
+        throw Object.assign(new Error('The Steward scan cursor cannot advance beyond the canonical event journal'), {
+          code: 'STEWARD_SCAN_CURSOR_INVALID',
+        });
+      }
+      if (bounds.oldest_cursor !== null && priorCursor < bounds.oldest_cursor - 1) {
+        throw Object.assign(new Error('The canonical event journal no longer contains the complete unscanned range'), {
+          code: 'STEWARD_SCAN_CURSOR_HISTORY_GAP',
+        });
+      }
+      const throughEvent = this.db.prepare(
+        'SELECT 1 AS present FROM house_runtime_events WHERE cursor = :cursor',
+      ).get({ ':cursor': cursor });
+      if (!throughEvent) {
+        throw Object.assign(new Error('The Steward scan cursor must reference a retained canonical journal event'), {
+          code: 'STEWARD_SCAN_CURSOR_EVENT_MISMATCH',
+        });
+      }
+
+      const unreviewedIssue = this.db.prepare(`
+        SELECT event_id FROM house_runtime_events
+        WHERE event_scope = 'runtime'
+          AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
+          AND cursor > :after_cursor AND cursor <= :through_cursor
+          AND json_extract(payload, '$.scope') = 'owner'
+          AND json_extract(payload, '$.source.kind') = 'house'
+          AND json_extract(payload, '$.source.component') = 'issue_manager'
+        LIMIT 1
+      `).get({ ':after_cursor': priorCursor, ':through_cursor': cursor });
+      if (unreviewedIssue) {
+        throw Object.assign(new Error('The Steward scan cursor cannot pass an unqueued canonical issue transition'), {
+          code: 'STEWARD_SCAN_CURSOR_UNREVIEWED_ISSUE',
+        });
+      }
+
+      this.db.prepare(`
+        INSERT INTO house_role_review_checkpoints (role_id, scan_through_cursor)
+        VALUES (:role_id, :cursor)
+        ON CONFLICT(role_id) DO UPDATE SET
+          scan_through_cursor = MAX(
+            house_role_review_checkpoints.scan_through_cursor,
+            house_role_review_checkpoints.reviewed_through_cursor,
+            excluded.scan_through_cursor
+          ),
+          updated_at = CURRENT_TIMESTAMP
+      `).run({ ':role_id': roleId, ':cursor': cursor });
+
+      const next = this.getRoleReviewCheckpoint(roleId);
+      this.db.exec('COMMIT');
+      return { ...next, advanced: true, already_current: false };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   advanceRoleReviewCheckpoint(roleId, reviewerResidentId, input = {}) {
@@ -9351,8 +9453,12 @@ export class DatabaseStorage {
       if (expectedRevision !== current.revision) {
         throw Object.assign(new Error('The Steward review checkpoint changed; reload before advancing'), { code: 'REVIEW_CHECKPOINT_CONFLICT' });
       }
-      if (cursor <= current.reviewed_through_cursor) {
-        throw Object.assign(new Error('A Steward review checkpoint cannot move backwards'), { code: 'REVIEW_CHECKPOINT_REGRESSION' });
+      const reviewStartCursor = Math.max(
+        current.reviewed_through_cursor,
+        current.scan_through_cursor,
+      );
+      if (cursor <= reviewStartCursor) {
+        throw Object.assign(new Error('A Steward review checkpoint must advance beyond the already-scanned journal range'), { code: 'REVIEW_CHECKPOINT_REGRESSION' });
       }
       const event = this.db.prepare(
         'SELECT event_id FROM house_runtime_events WHERE cursor = :cursor',
@@ -9361,7 +9467,7 @@ export class DatabaseStorage {
         throw Object.assign(new Error('The reviewed-through event does not match the canonical House journal'), { code: 'REVIEW_CHECKPOINT_EVENT_MISMATCH' });
       }
       const bounds = this.getHouseRuntimeEventBounds();
-      if (bounds.oldest_cursor !== null && current.reviewed_through_cursor < bounds.oldest_cursor - 1) {
+      if (bounds.oldest_cursor !== null && reviewStartCursor < bounds.oldest_cursor - 1) {
         throw Object.assign(new Error('The canonical event journal no longer contains the complete unreviewed range'), { code: 'REVIEW_CHECKPOINT_HISTORY_GAP' });
       }
       const requiredReviewEvents = this.db.prepare(`
@@ -9369,9 +9475,12 @@ export class DatabaseStorage {
         WHERE event_scope = 'runtime'
           AND event_type IN ('house.issue.opened', 'house.issue.updated', 'house.issue.resolved')
           AND cursor > :after_cursor AND cursor <= :through_cursor
+          AND json_extract(payload, '$.scope') = 'owner'
+          AND json_extract(payload, '$.source.kind') = 'house'
+          AND json_extract(payload, '$.source.component') = 'issue_manager'
         ORDER BY cursor ASC
       `).all({
-        ':after_cursor': current.reviewed_through_cursor,
+        ':after_cursor': reviewStartCursor,
         ':through_cursor': cursor,
       }).map(row => row.event_id);
       const suppliedReviewEvents = [...reviewedEventIds].sort();
@@ -9380,19 +9489,25 @@ export class DatabaseStorage {
         throw Object.assign(new Error('Every canonical House issue transition in the review range must be accounted for before advancing'), { code: 'REVIEW_CHECKPOINT_INCOMPLETE' });
       }
 
-      if (current.revision === 0) {
+      const checkpointExists = this.db.prepare(
+        'SELECT 1 AS present FROM house_role_review_checkpoints WHERE role_id = :role_id',
+      ).get({ ':role_id': roleId });
+      if (!checkpointExists) {
         this.db.prepare(`
           INSERT INTO house_role_review_checkpoints
-            (role_id, reviewed_through_cursor, reviewed_through_event_id, revision, updated_by_resident_id)
-          VALUES (:role_id, :cursor, :event_id, 1, :reviewer_id)
+            (role_id, reviewed_through_cursor, reviewed_through_event_id, scan_through_cursor, revision, updated_by_resident_id)
+          VALUES (:role_id, :cursor, :event_id, :cursor, 1, :reviewer_id)
         `).run({
           ':role_id': roleId, ':cursor': cursor, ':event_id': eventId, ':reviewer_id': reviewerResidentId,
         });
       } else {
+        // A system scan may already have created a row at revision zero.
+        // Advance that row rather than attempting a duplicate first insert.
         const updated = this.db.prepare(`
           UPDATE house_role_review_checkpoints
           SET reviewed_through_cursor = :cursor,
               reviewed_through_event_id = :event_id,
+              scan_through_cursor = MAX(scan_through_cursor, :cursor),
               revision = revision + 1,
               updated_by_resident_id = :reviewer_id,
               updated_at = CURRENT_TIMESTAMP
