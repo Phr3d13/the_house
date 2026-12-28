@@ -391,6 +391,8 @@ test("Direct Messages is a human-participant Social surface and leaves owner Adm
 test("the shell has responsive layouts and a separate People drawer", () => {
   assert.match(css, /@media\s*\(max-width:\s*760px\)/);
   assert.match(css, /@media\s*\(max-width:\s*480px\)/);
+  assert.match(css, /\.house-space-rail-utility\{margin-top:0;margin-left:auto\}/,
+    "the horizontal phone rail resets the desktop bottom-push margin and keeps utilities at the far end");
   assert.match(css, /\.house-space-people-panel\s*\{[^}]*position:\s*absolute/);
   assert.match(css, /\.house-space-shell\[hidden\]\s*\{\s*display:\s*none\s*!important/);
 });
