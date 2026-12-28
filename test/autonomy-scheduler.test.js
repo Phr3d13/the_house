@@ -4766,6 +4766,7 @@ test('followed conversation attention is queued only at awake autonomy opportuni
   };
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   await stack.setMode('attention-resting', 'asleep', 'resident_rest', { residentChoice: true });
+  const timers = [];
   const dispatched = [];
   const scheduler = new AutonomyScheduler({
     storage,
@@ -4780,19 +4781,41 @@ test('followed conversation attention is queued only at awake autonomy opportuni
     intervalMs: 600000,
     setIntervalFn: () => 1,
     clearIntervalFn: () => {},
+    setTimeoutFn: (callback, delay) => {
+      const timer = { callback, delay, unref() {}, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeoutFn: timer => { if (timer) timer.cleared = true; },
   });
 
   scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
   await scheduler.tick();
-  await scheduler.stop();
 
-  assert.deepEqual(dispatched.map(item => item.id), [
-    'room-conversation-attention:follow-attention-awake:1',
-  ]);
+  assert.deepEqual(dispatched, [],
+    'awake residents receive the attention in their durable queue but not an immediate inference');
+  const queued = stack.list('attention-awake').items.find(item =>
+    item.type === 'room_conversation_attention');
+  assert.ok(queued);
+  assert.equal(queued.status, 'pending');
+  assert.equal(queued.available_at, '2026-12-25T12:00:30.000Z');
   assert.equal(candidates.get('attention-awake').queued_generation, 1);
   assert.equal(candidates.get('attention-resting').queued_generation, 0);
   assert.equal(stack.list('attention-resting').mode, 'asleep');
   assert.equal(stack.list('attention-resting').rest_kind, 'resident_choice');
+
+  clock.advance(30_000);
+  const reviewTimer = timers.find(timer => !timer.cleared && timer.delay === 30_000);
+  assert.ok(reviewTimer);
+  await reviewTimer.callback();
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.deepEqual(dispatched.map(item => item.id), [
+    'room-conversation-attention:follow-attention-awake:1',
+  ]);
+  assert.equal(stack.list('attention-resting').mode, 'asleep',
+    'the delayed review never overrides resident-choice rest');
 });
 
 
@@ -5721,6 +5744,13 @@ test('followed room attention remains pending while owner-paused and dispatches 
   await stack.setOwnerPaused(residentId, false);
   assert.equal(scheduler.wakeResident(residentId, { externalEvent: true }), true);
   await scheduler.tick();
+  assert.equal(dispatched.length, 0,
+    'resuming does not turn the preserved room post into an immediate interruption');
+  assert.equal(candidate.queued_generation, 1);
+  assert.equal(settings.next_wake_at, '2026-12-28T12:00:30.000Z',
+    'the due wake is deferred until the coalesced attention review becomes available');
+  clock.advance(30_000);
+  await scheduler.tick();
   await scheduler.stop();
 
   assert.equal(dispatched.length, 1);
@@ -5733,6 +5763,130 @@ test('followed room attention remains pending while owner-paused and dispatches 
   );
 });
 
+
+test('room attention queues during active autonomy and is reviewed after a coalescing window', async () => {
+  const clock = fakeClock('2026-12-28T12:00:00.000Z');
+  const residentId = 'resident-room-attention-active';
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    last_status: 'running',
+    lifecycle: {
+      version: 1,
+      mode: 'awake',
+      phase: 'considering',
+      reason: 'startup',
+      owner_paused: false,
+      system_paused: false,
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const candidate = {
+    follow_id: 'follow-room-attention-active',
+    conversation_id: 'conversation-room-attention-active',
+    room_id: 'room-room-attention-active',
+    generation: 1,
+    queued_generation: 0,
+    latest_message_id: 'message-room-attention-active',
+    latest_message_sequence: 1,
+    message_count: 1,
+  };
+  let attentionAvailable = false;
+  const storage = {
+    listResidents: () => [{ id: residentId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_room_conversations',
+    listPendingRoomConversationAttention: () => attentionAvailable &&
+      candidate.generation > candidate.queued_generation ? [structuredClone(candidate)] : [],
+    getRoomConversationAttentionCandidate: (_id, followId, generation) =>
+      candidate.follow_id === followId && candidate.generation === generation &&
+      candidate.queued_generation >= generation ? structuredClone(candidate) : null,
+    markRoomConversationAttentionQueued: (followId, generation) => {
+      if (candidate.follow_id !== followId || candidate.generation !== generation ||
+          candidate.queued_generation >= generation) return false;
+      candidate.queued_generation = generation;
+      candidate.message_count = 0;
+      return true;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const timers = [];
+  let releaseActiveSlice;
+  let signalActiveSlice;
+  const activeSliceStarted = new Promise(resolve => { signalActiveSlice = resolve; });
+  const activeSliceGate = new Promise(resolve => { releaseActiveSlice = resolve; });
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    setIntervalFn: () => ({ unref() {} }),
+    clearIntervalFn: () => {},
+    setTimeoutFn: (callback, delay) => {
+      const timer = { callback, delay, unref() {}, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeoutFn: timer => { if (timer) timer.cleared = true; },
+    api: {
+      async runAgencyCycle(_id, _body, options) {
+        dispatched.push(options.work_item);
+        if (dispatched.length === 1) {
+          signalActiveSlice();
+          await activeSliceGate;
+        }
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await activeSliceStarted;
+  assert.equal(dispatched.length, 1, 'an ordinary autonomous slice is already in flight');
+
+  // Simulate a newly committed human room post arriving during that slice.
+  attentionAvailable = true;
+  const queuedCount = await scheduler.notifyRoomConversationMessage(candidate.conversation_id);
+  assert.equal(queuedCount, 1);
+  const attentionItem = stack.list(residentId).items.find(item =>
+    item.type === 'room_conversation_attention');
+  assert.ok(attentionItem, 'room attention is written to the durable work stack immediately');
+  assert.equal(attentionItem.status, 'pending');
+  assert.equal(attentionItem.available_at, '2026-12-28T12:00:30.000Z');
+  assert.equal(dispatched.length, 1, 'queuing attention does not interrupt the active slice');
+  assert.equal(candidate.queued_generation, 1);
+
+  clock.advance(30_000);
+  const reviewTimer = timers.find(timer => !timer.cleared && timer.delay === 30_000);
+  assert.ok(reviewTimer, 'a bounded review timer is installed');
+  await reviewTimer.callback();
+  assert.equal(dispatched.length, 1, 'the timer does not pre-empt an active inference');
+
+  releaseActiveSlice();
+  const currentSweep = scheduler.tickPromise;
+  if (currentSweep) await currentSweep;
+  for (let attempt = 0; attempt < 5 && dispatched.length < 2; attempt += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (scheduler.tickPromise) await scheduler.tickPromise;
+  }
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 2);
+  assert.equal(dispatched[0].type, 'self_directed');
+  assert.equal(dispatched[1].type, 'room_conversation_attention');
+  assert.equal(dispatched[1].payload.conversation_id, candidate.conversation_id);
+  assert.equal(
+    stack.list(residentId).items.find(item => item.type === 'room_conversation_attention')?.status,
+    'completed',
+  );
+});
 
 test('Steward catch-up remembers a scan through a journal with no issue events', async () => {
   const clock = fakeClock('2026-12-28T12:00:00.000Z');
