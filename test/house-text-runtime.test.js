@@ -4098,6 +4098,9 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
           action: { type: 'string' },
           conversation_id: { type: 'string' },
           content: { type: 'string' },
+          latest_message_id: { type: 'string' },
+          audience: { type: 'string' },
+          response_decision: { type: 'string' },
         },
         required: ['action', 'conversation_id'],
         additionalProperties: false,
@@ -4129,16 +4132,27 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
         });
       } else if (requests.length === 3) {
         assert.ok(request.tools.some(tool => tool.function.name === 'house_room_conversations'));
+        await call('room-attention-review', 'house_room_conversations', {
+          action: 'record_attention_review',
+          conversation_id: 'conversation-room-attention-runtime',
+          latest_message_id: 'latest-room-message-runtime',
+          audience: 'group',
+          response_decision: 'contribute',
+        });
+      } else if (requests.length === 4) {
+        assert.ok(request.tools.some(tool => tool.function.name === 'house_room_conversations'));
         await call('room-attention-send', 'house_room_conversations', {
           action: 'send_message',
           conversation_id: 'conversation-room-attention-runtime',
           content: 'I reviewed the exchange and can take care of checking the references.',
         });
       } else {
-        assert.equal(requests.length, 4,
-          'the resident finishes after reviewing and optionally contributing');
+        assert.equal(requests.length, 5,
+          'the resident finishes after tool discovery, reading, recording a decision, and optionally contributing');
         assert.ok(request.messages.some(message =>
           message.role === 'tool' && message.tool_call_id === 'room-attention-read'));
+        assert.ok(request.messages.some(message =>
+          message.role === 'tool' && message.tool_call_id === 'room-attention-review'));
         assert.ok(request.messages.some(message =>
           message.role === 'tool' && message.tool_call_id === 'room-attention-send'));
         await options.onEvent({
@@ -4192,6 +4206,18 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
           },
         };
       }
+      if (args.action === 'record_attention_review') {
+        return {
+          success: true,
+          data: {
+            reviewed: true,
+            conversation_id: args.conversation_id,
+            latest_message_id: args.latest_message_id,
+            audience: args.audience,
+            response_decision: args.response_decision,
+          },
+        };
+      }
       if (args.action === 'send_message') {
         await lifecycle.onExecutionStarting();
         return {
@@ -4209,17 +4235,22 @@ test('native runtime discovers a room conversation tool, reviews the thread, and
   });
 
   assert.equal(result.content, 'The message was addressed to the group. I reviewed it and added a useful contribution.');
-  assert.equal(requests.length, 4, 'tool discovery, transcript reading, contribution, and final response use separate inference steps');
+  assert.equal(requests.length, 5, 'tool discovery, transcript reading, review decision, contribution, and final response use separate inference steps');
   assert.deepEqual(pickedUp, ['house_room_conversations']);
-  assert.deepEqual(capabilityCalls.map(call => call.args.action), ['read_conversation', 'send_message']);
+  assert.deepEqual(capabilityCalls.map(call => call.args.action), [
+    'read_conversation', 'record_attention_review', 'send_message',
+  ]);
   assert.ok(journal.some(step => step.call_id === 'room-attention-read' && step.status === 'succeeded'));
+  assert.ok(journal.some(step => step.call_id === 'room-attention-review' && step.status === 'succeeded'));
   assert.ok(journal.some(step => step.call_id === 'room-attention-send' && step.status === 'succeeded'));
   assert.deepEqual(result.adapter_metadata.executed_capabilities.map(call => call.name), [
+    'house_room_conversations',
     'house_room_conversations',
     'house_room_conversations',
   ]);
   assert.deepEqual(result.adapter_metadata.tool_calls, [
     HOUSE_TOOL_CATALOG_NAME,
+    'house_room_conversations',
     'house_room_conversations',
     'house_room_conversations',
   ]);
