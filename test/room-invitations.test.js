@@ -2846,7 +2846,24 @@ test('room attention review must follow a successful read of the exact accepted 
     }),
   });
   assert.equal(humanPostResponse.status, 201);
-  const latestMessageId = (await humanPostResponse.json()).data.message.id;
+  let latestMessageId = (await humanPostResponse.json()).data.message.id;
+  // Make the triggering post fall beyond the ordinary first 50-message page.
+  for (let index = 1; index <= 60; index += 1) {
+    const posted = server.storage.createHumanRoomConversationMessage({
+      conversation_id: conversation.id,
+      message: {
+        id: 'room-attention-review-followup-' + index,
+        role: 'user',
+        content: 'Follow-up room message ' + index,
+        metadata: {
+          source: 'human_user',
+          sender: { kind: 'user', id: owner.user.id, display_name: owner.user.display_name },
+        },
+      },
+    });
+    assert.equal(posted.created, true);
+    latestMessageId = posted.message.id;
+  }
 
   const originConversation = server.storage.createConversation({
     id: 'room-attention-review-autonomy',
@@ -2898,13 +2915,19 @@ test('room attention review must follow a successful read of the exact accepted 
   const readArgs = {
     action: 'read_conversation',
     conversation_id: conversation.id,
+    latest_message_id: latestMessageId,
   };
   const readProvenance = { ...baseProvenance, call_id: 'room-attention-review-read' };
   const read = await server.toolExecutor.executeResidentCapability(
     resident.id, capability, readArgs, principal, null, readProvenance,
   );
   assert.equal(read.success, true);
-  assert.ok(read.data.messages.some(message => message.id === latestMessageId));
+  assert.equal(read.data.messages.length, 50);
+  assert.equal(read.data.messages.at(-1).id, latestMessageId,
+    'an anchored attention read returns the latest message even when it is beyond the default first transcript page');
+  assert.equal(read.data.messages.some(message =>
+    message.id === 'room-attention-review-human-message'), false,
+  'the anchored page includes the newest context, not the oldest transcript page');
   server.storage.recordConversationTurnToolCall({
     turn_id: origin.turn.id,
     call_id: readProvenance.call_id,
