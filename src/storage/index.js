@@ -5587,7 +5587,7 @@ export class DatabaseStorage {
       throw new TypeError('A room post must have an authenticated human sender');
     }
     const conversation = this.getConversation(conversation_id);
-    if (!conversation || !conversation.room_id || conversation.kind !== 'chat') {
+    if (!conversation || !conversation.room_id) {
       throw new Error('Human room messages require a room chat conversation');
     }
     if (!Array.isArray(attachments)) throw new TypeError('Message attachments must be an array');
