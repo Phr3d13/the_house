@@ -39,6 +39,8 @@ jobs:
         run: npm ci
 
       - name: Run the full test suite
+        env:
+          HOUSE_TEST_CONCURRENCY: "4"
         run: npm test
 
       - name: Test vendored Ollama tool parser
