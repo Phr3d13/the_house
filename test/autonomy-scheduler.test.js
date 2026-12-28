@@ -4766,6 +4766,7 @@ test('followed conversation attention is queued only at awake autonomy opportuni
   };
   const stack = new ResidentWorkStack({ storage, now: clock.now });
   await stack.setMode('attention-resting', 'asleep', 'resident_rest', { residentChoice: true });
+  const timers = [];
   const dispatched = [];
   const scheduler = new AutonomyScheduler({
     storage,
@@ -4780,19 +4781,41 @@ test('followed conversation attention is queued only at awake autonomy opportuni
     intervalMs: 600000,
     setIntervalFn: () => 1,
     clearIntervalFn: () => {},
+    setTimeoutFn: (callback, delay) => {
+      const timer = { callback, delay, unref() {}, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeoutFn: timer => { if (timer) timer.cleared = true; },
   });
 
   scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
   await scheduler.tick();
-  await scheduler.stop();
 
-  assert.deepEqual(dispatched.map(item => item.id), [
-    'room-conversation-attention:follow-attention-awake:1',
-  ]);
+  assert.deepEqual(dispatched, [],
+    'awake residents receive the attention in their durable queue but not an immediate inference');
+  const queued = stack.list('attention-awake').items.find(item =>
+    item.type === 'room_conversation_attention');
+  assert.ok(queued);
+  assert.equal(queued.status, 'pending');
+  assert.equal(queued.available_at, '2026-12-25T12:00:30.000Z');
   assert.equal(candidates.get('attention-awake').queued_generation, 1);
   assert.equal(candidates.get('attention-resting').queued_generation, 0);
   assert.equal(stack.list('attention-resting').mode, 'asleep');
   assert.equal(stack.list('attention-resting').rest_kind, 'resident_choice');
+
+  clock.advance(30_000);
+  const reviewTimer = timers.find(timer => !timer.cleared && timer.delay === 30_000);
+  assert.ok(reviewTimer);
+  await reviewTimer.callback();
+  await scheduler.tick();
+  await scheduler.stop();
+  assert.deepEqual(dispatched.map(item => item.id), [
+    'room-conversation-attention:follow-attention-awake:1',
+  ]);
+  assert.equal(stack.list('attention-resting').mode, 'asleep',
+    'the delayed review never overrides resident-choice rest');
 });
 
 
@@ -5843,7 +5866,7 @@ test('room attention queues during active autonomy and is reviewed after a coale
   clock.advance(30_000);
   const reviewTimer = timers.find(timer => !timer.cleared && timer.delay === 30_000);
   assert.ok(reviewTimer, 'a bounded review timer is installed');
-  reviewTimer.callback();
+  await reviewTimer.callback();
   assert.equal(dispatched.length, 1, 'the timer does not pre-empt an active inference');
 
   releaseActiveSlice();

@@ -1348,11 +1348,26 @@ export class AutonomyScheduler {
       : ROOM_CONVERSATION_ATTENTION_COALESCE_MS;
     const previous = this.roomAttentionTimers.get(residentId);
     if (previous) this.clearTimeoutFn(previous);
-    const timer = this.setTimeoutFn(() => {
+    const timer = this.setTimeoutFn(async () => {
       if (this.roomAttentionTimers.get(residentId) !== timer) return;
       this.roomAttentionTimers.delete(residentId);
-      // This is a scheduler admission nudge, not a resident wake. The work
-      // item remains subject to owner/system pause and explicit rest gates.
+      const lifecycle = this.workStack.list(residentId);
+      const nowMs = this.now().getTime();
+      const hasDueAttention = lifecycle.items.some(item =>
+        item.type === 'room_conversation_attention' && item.status === 'pending' &&
+        (!item.available_at || Date.parse(item.available_at) <= nowMs));
+      const restUntil = Date.parse(lifecycle.rest_until || '');
+      const timedRestActive = Number.isFinite(restUntil) && restUntil > nowMs;
+      const protectedRest = timedRestActive || lifecycle.rest_kind === 'resident_choice' ||
+        lifecycle.reason === 'resident_rest';
+      // Once the coalescing window expires, a due soft-attention item may
+      // create one ordinary review opportunity. This is the delayed review,
+      // not an arrival-time wake; explicit rest, pauses, and uncertainty win.
+      if (hasDueAttention && lifecycle.mode === 'asleep' &&
+          !isResidentPaused(lifecycle) && !protectedRest &&
+          !['provider_outcome_uncertain', 'capability_outcome_uncertain'].includes(lifecycle.reason)) {
+        await this.workStack.setMode(residentId, 'awake', 'room_conversation_attention_review');
+      }
       this.#scheduleAdmissionTick(residentId);
     }, delayMs);
     this.roomAttentionTimers.set(residentId, timer);
