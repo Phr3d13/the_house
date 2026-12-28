@@ -2941,7 +2941,10 @@ test('room attention review must follow a successful read of the exact accepted 
     capability,
     arguments: readArgs,
     status: 'succeeded',
-    result: read,
+    // A large 50-message result may be truncated in the audit journal; the
+    // successful anchored call arguments still prove the triggering message
+    // was included in the actual response delivered to the resident.
+    result: { success: true, data: { _house_journal_truncated: true } },
   });
 
   const reviewProvenance = { ...baseProvenance, call_id: 'room-attention-review-decision' };
