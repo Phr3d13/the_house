@@ -394,6 +394,8 @@ test("the shell has responsive layouts and a separate People drawer", () => {
   assert.match(css, /\.house-space-rail-utility\{margin-top:0;margin-left:auto\}/,
     "the horizontal phone rail resets the desktop bottom-push margin and keeps utilities at the far end");
   assert.match(css, /\.house-space-people-panel\s*\{[^}]*position:\s*absolute/);
+  assert.match(css, /\.house-space-people-panel>#houseSpacePeopleList\{flex:1 1 auto;min-height:0;overflow-y:auto;/,
+    "the People drawer keeps its member list scrollable within the viewport");
   assert.match(css, /\.house-space-shell\[hidden\]\s*\{\s*display:\s*none\s*!important/);
 
   assert.match(css, /\.house-space-invites\{display:flex;flex:0 0 auto;align-items:center/);
