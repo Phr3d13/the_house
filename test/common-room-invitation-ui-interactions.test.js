@@ -204,7 +204,12 @@ async function drainUiTasks() {
   }
 }
 
-function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
+function makeWorkspace({
+  decision = "accept",
+  showConversation = false,
+  messages = [],
+  hiddenResidentIds = [],
+} = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -329,6 +334,7 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     apiBaseUrl: "http://house.test/api/v1",
     getAccessRole: () => "owner",
     getParticipantAvailable: () => true,
+    getHiddenResidentIds: () => hiddenResidentIds,
   });
 
   return {
@@ -342,6 +348,19 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     },
   };
 }
+
+test("the owner People drawer omits residents hidden from the owner sidebar", async t => {
+  const fixture = makeWorkspace({ hiddenResidentIds: ["resident-2"] });
+  t.after(fixture.restore);
+  fixture.workspace.setRoute("room", true, "room-1");
+  await drainUiTasks();
+
+  const people = fixture.root.querySelector("#houseSpacePeopleList");
+  assert.ok(findByText(people, "STRONG", "Resident One"),
+    "a resident who remains sidebar-visible is still listed");
+  assert.equal(findByText(people, "STRONG", "Resident Two"), null,
+    "a resident hidden from the owner sidebar is omitted from the new People drawer");
+});
 
 test("linked owner participant accepts a room-conversation invitation from an Invite Only space", async t => {
   const fixture = makeWorkspace();

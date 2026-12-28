@@ -44,6 +44,7 @@ export function mountCommonRoomWorkspace({
   apiBaseUrl = window.location.origin + "/api/v1",
   getAccessRole = () => null,
   getParticipantAvailable = () => getAccessRole() === "user",
+  getHiddenResidentIds = () => [],
   onLeaveRoom = () => {},
   onRoomAccessLost = () => {},
   onRoomUpdated = () => {},
@@ -79,6 +80,23 @@ export function mountCommonRoomWorkspace({
   let threadParticipantAction = false;
   let threadParticipantPanel = null;
   let conversationInvitationDialog = null;
+  let creatingConversation = false;
+
+  function isResidentSidebarVisible(residentId) {
+    if (getAccessRole() !== "owner") return true;
+    const hiddenIds = getHiddenResidentIds();
+    return Array.isArray(hiddenIds) && !hiddenIds.includes(residentId);
+  }
+
+  function getResidentVisibilitySignature() {
+    if (getAccessRole() !== "owner") return "all";
+    const hiddenIds = getHiddenResidentIds();
+    return Array.isArray(hiddenIds)
+      ? "owner:" + hiddenIds.slice().sort().join("\\u0000")
+      : "owner:loading";
+  }
+
+  let residentVisibilitySignature = getResidentVisibilitySignature();
   let conversationInvitationAction = false;
   let participantLoadGeneration = 0;
   let loadGeneration = 0;
@@ -215,7 +233,10 @@ export function mountCommonRoomWorkspace({
   }
 
   function residentMembers() {
-    return members.filter(member => member.member_kind === "resident" && member.resident?.id);
+    return members.filter(member =>
+      member.member_kind === "resident" &&
+      member.resident?.id &&
+      isResidentSidebarVisible(member.member_id));
   }
 
   function humanMembers() {
@@ -322,7 +343,9 @@ export function mountCommonRoomWorkspace({
     placeholder.selected = true;
     select.append(placeholder);
     const people = Array.isArray(data.invitees) ? data.invitees : [];
-    const residents = Array.isArray(data.resident_invitees) ? data.resident_invitees : [];
+    const residents = Array.isArray(data.resident_invitees)
+      ? data.resident_invitees.filter(resident => isResidentSidebarVisible(resident?.id))
+      : [];
     const invitees = [
       ...people.map(user => ({
         kind: "user",
@@ -362,7 +385,9 @@ export function mountCommonRoomWorkspace({
     }
     section.append(inviteForm);
 
-    const pending = Array.isArray(data.pending_invitations) ? data.pending_invitations : [];
+    const pending = (Array.isArray(data.pending_invitations) ? data.pending_invitations : [])
+      .filter(invitation => invitation.invitee_kind !== "resident" ||
+        isResidentSidebarVisible(invitation.invitee_id));
     const pendingSection = el("div", "house-room-pending-invitations");
     pendingSection.append(el("h4", "house-room-management-subtitle", "Pending invitations · " + pending.length));
     if (!pending.length) {
@@ -802,7 +827,7 @@ export function mountCommonRoomWorkspace({
       top.append(el("strong", "", title));
       if (conversation.is_primary) top.append(el("span", "house-room-primary-badge", "PRIMARY"));
       const bottom = el("span", "house-room-conversation-meta");
-      const resident = members.find(member => member.member_kind === "resident" && member.member_id === conversation.resident_id);
+      const resident = residentMembers().find(member => member.member_id === conversation.resident_id);
       bottom.textContent = (resident ? memberName(resident) : "House conversation") +
         (Number(conversation.unread_count) > 0 ? " · " + conversation.unread_count + " unread" : "");
       button.append(top, bottom);
@@ -813,6 +838,7 @@ export function mountCommonRoomWorkspace({
   }
 
   function renderEmptyMain(title, detail, actionLabel = null, action = null) {
+    creatingConversation = false;
     mainContent.replaceChildren();
     const panel = el("div", "house-room-empty-state");
     panel.append(el("span", "house-space-welcome-mark", "⌂"));
@@ -829,6 +855,7 @@ export function mountCommonRoomWorkspace({
   }
 
   function renderLoading() {
+    creatingConversation = false;
     if (conversationList) conversationList.replaceChildren(el("p", "house-room-empty", "Loading conversations…"));
     renderEmptyMain(
       currentRoute === "room" ? "Opening invite-only space…" : "Opening the Common Room…",
@@ -850,6 +877,7 @@ export function mountCommonRoomWorkspace({
 
   function renderCreateForm() {
     if (!mainContent || !room) return;
+    creatingConversation = true;
     const role = getAccessRole();
     const ownerManagedCommonRoomCreation = role === "owner" && !getParticipantAvailable();
     const isCommonRoom = currentRoute === "common-room";
@@ -1026,7 +1054,9 @@ export function mountCommonRoomWorkspace({
     }
 
     const visibleParticipants = threadParticipants.filter(participant =>
-      ["accepted", "pending"].includes(participant.status));
+      ["accepted", "pending"].includes(participant.status) &&
+      (participant.participant_kind !== "resident" ||
+        isResidentSidebarVisible(participant.participant_id)));
     const roster = el("ul", "house-room-thread-participant-list");
     for (const participant of visibleParticipants) {
       const item = el("li", "house-room-thread-participant-item");
@@ -1179,12 +1209,13 @@ export function mountCommonRoomWorkspace({
   }
 
   function renderThreadShell(conversation) {
+    creatingConversation = false;
     mainContent.replaceChildren();
     const thread = el("section", "house-room-thread");
     const header = el("header", "house-room-thread-heading");
     const title = conversation.title || conversation.summary || "Conversation";
     header.append(el("h2", "", title));
-    const resident = members.find(member => member.member_kind === "resident" && member.member_id === conversation.resident_id);
+    const resident = residentMembers().find(member => member.member_id === conversation.resident_id);
     header.append(el("p", "", "With " + (resident ? memberName(resident) : "a House resident") +
       (conversation.is_primary ? " · Primary conversation" : "")));
     if (conversation.is_archived) header.append(el("span", "house-room-archived", "Archived · read only"));
@@ -1557,6 +1588,20 @@ export function mountCommonRoomWorkspace({
     }
   }
 
+  function refreshResidentVisibility() {
+    const nextSignature = getResidentVisibilitySignature();
+    if (nextSignature === residentVisibilitySignature) return;
+    residentVisibilitySignature = nextSignature;
+    if (!visible) return;
+    renderPeople();
+    renderConversationList();
+    const activeConversation = conversations.find(item => item.id === activeConversationId);
+    if (activeConversation && threadParticipantPanel) {
+      renderThreadParticipants(activeConversation);
+    }
+    if (creatingConversation) renderCreateForm();
+  }
+
   async function refresh() {
     if (visible && ["common-room", "room"].includes(currentRoute)) await loadRoom();
   }
@@ -1630,5 +1675,5 @@ export function mountCommonRoomWorkspace({
     startPolling();
   }
 
-  return { setRoute, refresh };
+  return { setRoute, refresh, refreshResidentVisibility };
 }
