@@ -1426,16 +1426,14 @@ export function mountCommonRoomWorkspace({
       list.querySelectorAll(".house-room-message[data-message-id]"),
       item => item.dataset.messageId,
     ));
-    const fragment = document.createDocumentFragment();
     let appended = 0;
     for (const message of messages) {
       if (message?.id && existingIds.has(message.id)) continue;
       const article = createRoomMessageElement(message);
-      fragment.append(article);
+      list.append(article);
       if (message?.id) existingIds.add(message.id);
       appended += 1;
     }
-    if (appended) list.append(fragment);
     if (appended && wasAtBottom) list.scrollTop = list.scrollHeight;
   }
 
