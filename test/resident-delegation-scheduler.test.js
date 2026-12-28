@@ -127,15 +127,19 @@ test('scheduler reconciles and completes resident delegation across restart with
   const api = {
     async runAgencyCycle(residentId, _body, options) {
       const workItem = options.work_item;
-      dispatches.push({ resident_id: residentId, work_item_id: workItem.id, phase: workItem.payload?.phase });
+      dispatches.push({ resident_id: residentId, work_item_id: workItem.id, type: workItem.type, phase: workItem.payload?.phase });
 
-      if (residentId === recipient.id && workItem.payload?.phase === 'request') {
+      // The scheduler may also resume ordinary self-directed work after an
+      // explicit wake. It is independent of delegation authorization.
+      if (workItem.type === 'self_directed') {
+        // No delegation side effect; this slice only verifies the separate gate.
+      } else if (residentId === recipient.id && workItem.type === 'resident_delegation' && workItem.payload?.phase === 'request') {
         await executeCollaboration(
           executor, recipient, recipientConversation.id, 'accept',
           { delegation_id: delegation.id, response: 'I can complete this bounded review.' },
           'recipient-accept-turn', 'recipient-accept-call',
         );
-      } else if (residentId === recipient.id && workItem.payload?.phase === 'continue') {
+      } else if (residentId === recipient.id && workItem.type === 'resident_delegation' && workItem.payload?.phase === 'continue') {
         if (!progressRecorded) {
           await executeCollaboration(
             executor, recipient, recipientConversation.id, 'update_progress',
@@ -155,11 +159,11 @@ test('scheduler reconciles and completes resident delegation across restart with
             'recipient-result-turn', 'recipient-result-call',
           );
         }
-      } else if (residentId === requester.id && workItem.payload?.phase === 'update') {
+      } else if (residentId === requester.id && workItem.type === 'resident_delegation' && workItem.payload?.phase === 'update') {
         const current = service.inspect(requester.id, delegation.id);
         requesterUpdates.push({ work_item_id: workItem.id, status: current.status });
       } else {
-        assert.fail(`Unexpected delegation dispatch: ${residentId} / ${workItem.payload?.phase}`);
+        assert.fail(`Unexpected scheduler dispatch: ${residentId} / ${workItem.type} / ${workItem.payload?.phase}`);
       }
 
       return {
@@ -215,19 +219,21 @@ test('scheduler reconciles and completes resident delegation across restart with
     await workStack.setMode(recipient.id, 'awake', 'external_house_event');
     storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', false);
     await scheduler.tick();
-    assert.equal(dispatches.length, 0, 'a queued delegation is held when its grant is revoked');
+    const delegationDispatches = () => dispatches.filter(item => item.type === 'resident_delegation');
+    assert.equal(delegationDispatches().length, 0,
+      'a queued delegation is held when its grant is revoked even if unrelated self-directed work is admitted');
     assert.equal(workStack.list(recipient.id).items.find(item => item.id === requestItems[0].id).status, 'pending');
 
     storage.setResidentCapabilityEnabled(recipient.id, 'house_resident_collaboration', true);
     await scheduler.tick();
-    assert.equal(dispatches.length, 1);
-    assert.equal(dispatches[0].resident_id, recipient.id);
-    assert.equal(dispatches[0].phase, 'request');
+    assert.equal(delegationDispatches().length, 1);
+    assert.equal(delegationDispatches()[0].resident_id, recipient.id);
+    assert.equal(delegationDispatches()[0].phase, 'request');
     assert.equal(service.inspect(recipient.id, delegation.id).status, 'accepted');
 
     await scheduler.tick();
-    assert.equal(dispatches.length, 2);
-    assert.equal(dispatches[1].phase, 'continue');
+    assert.equal(delegationDispatches().length, 2);
+    assert.equal(delegationDispatches()[1].phase, 'continue');
     assert.equal(service.inspect(recipient.id, delegation.id).status, 'in_progress');
     const requesterAfterProgress = workStack.list(requester.id);
     assert.equal(requesterAfterProgress.mode, 'asleep');
@@ -241,8 +247,8 @@ test('scheduler reconciles and completes resident delegation across restart with
     assert.equal(progressNotices[0].status, 'pending');
 
     await scheduler.tick();
-    assert.equal(dispatches.length, 3);
-    assert.equal(dispatches[2].phase, 'continue');
+    assert.equal(delegationDispatches().length, 3);
+    assert.equal(delegationDispatches()[2].phase, 'continue');
     const returned = service.inspect(requester.id, delegation.id);
     assert.equal(returned.status, 'returned');
     assert.equal(returned.outcome, 'completed');
@@ -262,19 +268,19 @@ test('scheduler reconciles and completes resident delegation across restart with
     );
     assert.equal(updateItems.length, 2, 'progress and final result each create one versioned update');
     assert.ok(updateItems.every(item => item.status === 'pending'));
-    assert.equal(dispatches.length, 3, 'the requester is not woken by a delegation update');
+    assert.equal(delegationDispatches().length, 3, 'the requester is not woken by a delegation update');
 
     await workStack.setMode(requester.id, 'awake', 'external_house_event');
     await scheduler.tick();
-    assert.equal(dispatches.length, 4);
-    assert.equal(dispatches[3].resident_id, requester.id);
-    assert.equal(dispatches[3].phase, 'update');
+    assert.equal(delegationDispatches().length, 4);
+    assert.equal(delegationDispatches()[3].resident_id, requester.id);
+    assert.equal(delegationDispatches()[3].phase, 'update');
     assert.equal(requesterUpdates[0].status, 'returned');
 
     await scheduler.tick();
-    assert.equal(dispatches.length, 5);
-    assert.equal(dispatches[4].resident_id, requester.id);
-    assert.equal(dispatches[4].phase, 'update');
+    assert.equal(delegationDispatches().length, 5);
+    assert.equal(delegationDispatches()[4].resident_id, requester.id);
+    assert.equal(delegationDispatches()[4].phase, 'update');
     assert.equal(requesterUpdates[1].status, 'returned');
 
     const finalRecipientRecord = service.inspect(recipient.id, delegation.id);
