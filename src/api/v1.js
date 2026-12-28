@@ -7037,11 +7037,20 @@ export class HouseAPI {
     // to the conversation's lead resident. Followed residents decide whether
     // and when to contribute through the normal autonomy attention pipeline.
     if (role === 'user' && conversation.room_id && conversation.kind === 'chat' &&
-        actor?.kind === 'user') {
-      if (!this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
+        ['user', 'owner'].includes(actor?.kind)) {
+      if (actor.kind === 'user' &&
+          !this.storage.isHouseUserAuthorizedForConversation(actor.subjectId, conversation_id)) {
         return ApiResponseSchema.parse({
           success: false,
           error: 'Conversation access is not available to this user',
+          timestamp,
+        });
+      }
+      if (actor.kind === 'owner' &&
+          !this.storage.isCanonicalHouseRoom(conversation.room_id)) {
+        return ApiResponseSchema.parse({
+          success: false,
+          error: 'Owner access is limited to the canonical House room',
           timestamp,
         });
       }
@@ -7078,12 +7087,18 @@ export class HouseAPI {
           byte_size: attachment.data.length,
           delivery: 'persistent',
         })) } : {}),
-        source: 'human_user',
-        sender: {
-          kind: 'user',
-          id: actor.subjectId,
-          display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User',
-        },
+        source: actor.kind === 'owner' ? 'house_owner' : 'human_user',
+        sender: actor.kind === 'owner'
+          ? {
+            kind: 'owner',
+            id: actor.subjectId || 'house-owner',
+            display_name: 'House owner',
+          }
+          : {
+            kind: 'user',
+            id: actor.subjectId,
+            display_name: this.storage.getHouseUser(actor.subjectId)?.display_name || 'User',
+          },
         created_at: timestamp,
       };
 
