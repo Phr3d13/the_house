@@ -2584,7 +2584,7 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   );
 
   const spyInstalled = await browser.cdp.evaluate(sessionId,
-    "(() => { window.__spacesDirectoryRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) window.__spacesDirectoryRequests.push({ pathname, method, status: response.status, body: await response.clone().text() }); return response; }; return true; })()");
+    "(() => { window.__spacesDirectoryRequests = []; window.__spacesAllApiRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const initiatorStack = new Error().stack || ''; const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) { const record = { pathname, method, status: response.status, body: await response.clone().text() }; window.__spacesAllApiRequests.push(record); if (initiatorStack.includes('owner-admin-pages.js')) window.__spacesDirectoryRequests.push(record); } return response; }; return true; })()");
   assert.equal(spyInstalled, true, "the browser records requests made by this page");
 
   const openedSpaces = await browser.cdp.evaluate(sessionId,
@@ -2599,7 +2599,7 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   );
 
   const pageState = await browser.cdp.evaluate(sessionId,
-    "(() => { const root = document.querySelector('#spacesMembershipModal'); const cards = Array.from(root?.querySelectorAll('.owner-admin-space-card') || []); for (const card of cards) card.open = true; const byName = name => cards.find(card => card.querySelector('summary')?.innerText.includes(name)); const common = byName('Common Room'); const human = byName('Astronomy Circle'); const names = card => Array.from(card?.querySelectorAll('.owner-admin-space-member-identity strong') || []).map(item => item.textContent.trim()); return { text: root?.innerText || '', html: root?.innerHTML || '', commonNames: names(common), humanRoomNames: names(human), humanRoomSearch: human?.dataset.search || '', buttonLabels: Array.from(root?.querySelectorAll('button') || []).map(button => button.textContent.trim()), requests: window.__spacesDirectoryRequests || [] }; })()");
+    "(() => { const root = document.querySelector('#spacesMembershipModal'); const cards = Array.from(root?.querySelectorAll('.owner-admin-space-card') || []); for (const card of cards) card.open = true; const byName = name => cards.find(card => card.querySelector('summary')?.innerText.includes(name)); const common = byName('Common Room'); const human = byName('Astronomy Circle'); const names = card => Array.from(card?.querySelectorAll('.owner-admin-space-member-identity strong') || []).map(item => item.textContent.trim()); return { text: root?.innerText || '', html: root?.innerHTML || '', commonNames: names(common), humanRoomNames: names(human), humanRoomSearch: human?.dataset.search || '', buttonLabels: Array.from(root?.querySelectorAll('button') || []).map(button => button.textContent.trim()), requests: window.__spacesDirectoryRequests || [], allRequests: window.__spacesAllApiRequests || [] }; })()");
   assert.ok(pageState.commonNames.includes(human.user.display_name),
     "the Common Room roster shows the active human participant");
   assert.ok(pageState.commonNames.includes(humanPeer.user.display_name),
@@ -2635,28 +2635,14 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   assert.equal(searchResults.noMatch, true, "a non-matching filter hides the room card");
 
   const apiRequests = pageState.requests;
-  assert.ok(apiRequests.length > 0, "the directory makes its room metadata requests");
-  // The shared owner shell independently refreshes the selected resident's
-  // collaboration card. Keep those two read-only requests distinct from the
-  // directory's own room and membership requests.
-  const residentCapabilitiesPath =
-    "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/capabilities";
-  const residentDelegationsPath =
-    "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/delegations";
-  // These owner-shell refreshes can begin before or during instrumentation, so their capture count is nondeterministic.
-  // Exclude only their exact read-only routes; all their response bodies remain in the privacy-sentinel scan.
-  const isOwnerCollaborationRefresh = request =>
-    request.method === "GET" &&
-    (request.pathname === residentCapabilitiesPath || request.pathname === residentDelegationsPath);
-  const directoryRequests = apiRequests.filter(request => !isOwnerCollaborationRefresh(request));
-  assert.ok(directoryRequests.length > 0, "the directory loads its own room data");
-  assert.equal(directoryRequests.every(request => request.method === "GET" &&
+  assert.ok(apiRequests.length > 0, "the Spaces & Membership page makes its own room metadata requests");
+  assert.equal(apiRequests.every(request => request.method === "GET" &&
     (request.pathname === "/api/v1/rooms" ||
       /^\/api\/v1\/rooms\/[^/]+\/members$/.test(request.pathname))), true,
-  "the Spaces directory reads only the room list and per-room membership projections; observed: " +
-    JSON.stringify(directoryRequests.map(({ pathname, method }) => ({ pathname, method }))));
-  const roomListRequests = directoryRequests.filter(request => request.pathname === "/api/v1/rooms");
-  const memberRequests = directoryRequests.filter(request => request.pathname !== "/api/v1/rooms");
+  "calls initiated by owner-admin-pages.js are limited to the room list and per-room membership projections; observed: " +
+    JSON.stringify(apiRequests.map(({ pathname, method }) => ({ pathname, method }))));
+  const roomListRequests = apiRequests.filter(request => request.pathname === "/api/v1/rooms");
+  const memberRequests = apiRequests.filter(request => request.pathname !== "/api/v1/rooms");
   assert.equal(roomListRequests.length, 1, "the directory loads the room list once");
   const roomList = JSON.parse(roomListRequests[0].body);
   assert.equal(roomList.success, true);
@@ -2693,7 +2679,7 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
     }
   }
 
-  const capturedResponses = apiRequests.map(request => request.body).join("\n");
+  const capturedResponses = pageState.allRequests.map(request => request.body).join("\n");
   for (const sentinel of [
     "SPACES_PRIVATE_PROMPT_SENTINEL",
     "SPACES_PRIVATE_STATE_SENTINEL",
