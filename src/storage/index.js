@@ -9489,7 +9489,10 @@ export class DatabaseStorage {
         throw Object.assign(new Error('Every canonical House issue transition in the review range must be accounted for before advancing'), { code: 'REVIEW_CHECKPOINT_INCOMPLETE' });
       }
 
-      if (current.revision === 0) {
+      const checkpointExists = this.db.prepare(
+        'SELECT 1 AS present FROM house_role_review_checkpoints WHERE role_id = :role_id',
+      ).get({ ':role_id': roleId });
+      if (!checkpointExists) {
         this.db.prepare(`
           INSERT INTO house_role_review_checkpoints
             (role_id, reviewed_through_cursor, reviewed_through_event_id, scan_through_cursor, revision, updated_by_resident_id)
@@ -9498,6 +9501,8 @@ export class DatabaseStorage {
           ':role_id': roleId, ':cursor': cursor, ':event_id': eventId, ':reviewer_id': reviewerResidentId,
         });
       } else {
+        // A system scan may already have created a row at revision zero.
+        // Advance that row rather than attempting a duplicate first insert.
         const updated = this.db.prepare(`
           UPDATE house_role_review_checkpoints
           SET reviewed_through_cursor = :cursor,
