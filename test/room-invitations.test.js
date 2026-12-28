@@ -1715,7 +1715,8 @@ test('resident conversation follows preserve the acceptance history boundary and
   );
   assert.equal(followed.success, true);
   assert.equal(followed.data.following, true);
-  assert.equal(followed.data.changed, true);
+  assert.equal(followed.data.changed, false,
+    'accepting the invitation already starts following; an explicit follow is idempotent');
   const follows = await server.toolExecutor.executeResidentCapability(
     reader.id, capability, { action: 'list_follows' }, principal,
   );
