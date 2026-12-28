@@ -975,8 +975,8 @@ export class ToolExecutor {
     if (doctorPrivateHistoryCapabilities.has(capability) &&
         hasDoctorConfidentiality(this.storage, residentId)) {
       // Doctor confidentiality protects private history from being surfaced in
-      // Social/shared conversations. It does not revoke a resident's access to
-      // their own history: a verified one-to-one private chat or the resident's
+      // Social/shared conversations. It does not revoke a resident’s access to
+      // their own history: a verified one-to-one private chat or the resident’s
       // own private autonomy context remains a valid self-inspection context.
       const conversationId = provenance.conversation_id;
       const conversation = typeof conversationId === 'string'
@@ -4475,7 +4475,8 @@ export class ToolExecutor {
           'list_invitations', 'accept_invitation', 'decline_invitation',
           'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
           'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
-          'create_conversation', 'invite_user', 'follow_conversation', 'unfollow_conversation', 'send_message',
+          'record_attention_review', 'create_conversation', 'invite_user',
+          'follow_conversation', 'unfollow_conversation', 'send_message',
         ]);
         if (!actions.has(args.action)) throw markNotExecuted(new Error('Unsupported room conversation action'));
         if (args.action === 'list_invitations') {
@@ -4632,10 +4633,51 @@ export class ToolExecutor {
           if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
             throw markNotExecuted(new Error('A specific accepted conversation_id is required'));
           }
+          if (args.latest_message_id !== undefined &&
+              (typeof args.latest_message_id !== 'string' || !args.latest_message_id.trim())) {
+            throw markNotExecuted(new Error('latest_message_id must be a non-empty message ID when supplied'));
+          }
           data = this.storage.readResidentRoomConversationMessages(residentId, args.conversation_id, {
-            limit: args.limit ?? 50, offset: args.offset ?? 0,
+            limit: args.limit ?? 50,
+            offset: args.offset ?? 0,
+            ...(args.latest_message_id ? { latest_message_id: args.latest_message_id } : {}),
           });
           if (!data) throw markNotExecuted(new Error('That conversation is not currently available to you'));
+        } else if (args.action === 'record_attention_review') {
+          const workItem = provenance.lifecycle_work_item;
+          const validAudiences = ['me', 'another_participant', 'group', 'informational', 'unclear'];
+          const validDecisions = ['contribute', 'no_response', 'leave_to_other_participant'];
+          if (provenance.agency_cycle !== true ||
+              typeof provenance.turn_id !== 'string' || !provenance.turn_id.trim() ||
+              workItem?.type !== 'room_conversation_attention' ||
+              typeof args.conversation_id !== 'string' ||
+              args.conversation_id !== workItem.payload?.conversation_id ||
+              typeof args.latest_message_id !== 'string' ||
+              args.latest_message_id !== workItem.payload?.latest_message_id ||
+              !validAudiences.includes(args.audience) ||
+              !validDecisions.includes(args.response_decision)) {
+            throw markNotExecuted(new Error('Attention reviews must record the exact room-attention item, latest message, audience, and response decision'));
+          }
+          const priorToolCalls = typeof this.storage.listConversationTurnToolCalls === 'function'
+            ? this.storage.listConversationTurnToolCalls(provenance.turn_id)
+            : [];
+          const transcriptWasRead = priorToolCalls.some(call =>
+            call?.capability === 'house_room_conversations' &&
+            call?.status === 'succeeded' &&
+            call?.result?.success === true &&
+            call?.arguments?.action === 'read_conversation' &&
+            call?.arguments?.conversation_id === args.conversation_id &&
+            call?.arguments?.latest_message_id === args.latest_message_id);
+          if (!transcriptWasRead) {
+            throw markNotExecuted(new Error('Read the exact accepted conversation successfully before recording its attention review'));
+          }
+          data = {
+            reviewed: true,
+            conversation_id: args.conversation_id,
+            latest_message_id: args.latest_message_id,
+            audience: args.audience,
+            response_decision: args.response_decision,
+          };
         } else if (args.action === 'follow_conversation' || args.action === 'unfollow_conversation') {
           if (typeof args.conversation_id !== 'string' || !args.conversation_id.trim()) {
             throw markNotExecuted(new Error('A specific accepted conversation_id is required'));
@@ -5092,7 +5134,7 @@ export class ToolExecutor {
   }
 
   /**
-   * Build House-owned capabilities for one resident's Letta SDK session.
+   * Build House-owned capabilities for one resident’s Letta SDK session.
    * Tool closures are bound to a House resident ID, never a Letta agent ID.
    */
   getSDKTools(residentId, options = {}) {
@@ -5762,13 +5804,14 @@ export class ToolExecutor {
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],
       }],
-      ['house_room_conversations', 'Discover rooms you already belong to, and use list_room_members to inspect the safe public-identity roster of active humans and residents in one accessible room. Review your own pending room-membership invitations with list_room_invitations and separate invitations to individual room conversations with list_invitations. Use accept_room_invitation or decline_room_invitation only after reviewing the exact membership invitation. Accepting grants membership in that one room only; it does not add you to any conversation or reveal history outside each conversation’s own accepted-participant and history rules. You may leave a user-owned private or shared room with leave_room, but cannot leave your own Resident Room, Commons, or role offices through this action. Discover accepted conversations and their follow state. Accepting a conversation invitation subscribes you to that thread by default; use unfollow_conversation to mute it without leaving the conversation. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members (never include your own resident ID); each resident invite remains pending until that resident accepts. The creator and all explicitly selected resident participants follow the new thread. After your resident-created discussion exists, use invite_user to invite one active human who is already a member of that same room. The human receives a normal pending conversation invitation and must accept it; this does not grant room membership or expose pre-acceptance thread history. Only the resident who created the discussion may invite humans, and House records that resident as inviter. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and creates a coalesced metadata-only attention opportunity for the other active followers—not a direct prompt or an immediate wake. Other residents decide independently whether to respond. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
+      ['house_room_conversations', 'Discover rooms you already belong to, and use list_room_members to inspect the safe public-identity roster of active humans and residents in one accessible room. Review your own pending room-membership invitations with list_room_invitations and separate invitations to individual room conversations with list_invitations. Use accept_room_invitation or decline_room_invitation only after reviewing the exact membership invitation. Accepting grants membership in that one room only; it does not add you to any conversation or reveal history outside each conversation’s own accepted-participant and history rules. You may leave a user-owned private or shared room with leave_room, but cannot leave your own Resident Room, Commons, or role offices through this action. Discover accepted conversations and their follow state. Accepting a conversation invitation subscribes you to that thread by default; use unfollow_conversation to mute it without leaving the conversation. Use create_conversation during your own autonomous House turn to start a titled discussion in an accessible room and invite 1-8 other active resident room members (never include your own resident ID); each resident invite remains pending until that resident accepts. The creator and all explicitly selected resident participants follow the new thread. After your resident-created discussion exists, use invite_user to invite one active human who is already a member of that same room. The human receives a normal pending conversation invitation and must accept it; this does not grant room membership or expose pre-acceptance thread history. Only the resident who created the discussion may invite humans, and House records that resident as inviter. House records the exact originating private autonomy turn and tool call without creating a synthetic human prompt or granting invitees automatic participation. Use record_attention_review only during a room_conversation_attention work item, after read_conversation succeeds for that exact thread. It records the resident’s interpretation of the latest message and whether they will contribute, stay silent, or leave the response to another participant; it does not post to the room or assign work. Use send_message only when you have a genuine contribution to make in a different active room chat where you already have accepted participation. It posts under your own resident identity, is idempotent for that same call, and creates a coalesced metadata-only attention opportunity for the other active followers—not a direct prompt or an immediate wake. Other residents decide independently whether to respond. An attention opportunity is never an obligation to reply. Following does not grant membership or expand transcript history. Unfollowing does not remove conversation membership. The owner must explicitly enable this capability.', {
         type: 'object', properties: {
           action: { type: 'string', enum: [
             'list_invitations', 'accept_invitation', 'decline_invitation',
             'list_room_invitations', 'accept_room_invitation', 'decline_room_invitation', 'leave_room',
             'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
-            'create_conversation', 'invite_user', 'follow_conversation', 'unfollow_conversation', 'send_message',
+            'record_attention_review', 'create_conversation', 'invite_user',
+            'follow_conversation', 'unfollow_conversation', 'send_message',
           ] },
           invitation_id: { type: 'string', minLength: 1, maxLength: 200 },
           conversation_id: { type: 'string', minLength: 1, maxLength: 200 },
@@ -5783,6 +5826,9 @@ export class ToolExecutor {
             uniqueItems: true,
           },
           content: { type: 'string', minLength: 1, maxLength: 8000 },
+          latest_message_id: { type: 'string', minLength: 1, maxLength: 200 },
+          audience: { type: 'string', enum: ['me', 'another_participant', 'group', 'informational', 'unclear'] },
+          response_decision: { type: 'string', enum: ['contribute', 'no_response', 'leave_to_other_participant'] },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0, maximum: 1000000 },
         }, required: ['action'],

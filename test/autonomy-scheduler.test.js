@@ -5803,6 +5803,29 @@ test('room attention queues during active autonomy and is reviewed after a coale
       return structuredClone(settings);
     },
     isResidentCapabilityEnabled: (_id, capability) => capability === 'house_room_conversations',
+    listConversationTurnToolCalls: turnId => turnId === 'room-attention-reviewed-turn'
+      ? [{
+          capability: 'house_room_conversations',
+          arguments: {
+            action: 'read_conversation',
+            conversation_id: candidate.conversation_id,
+            latest_message_id: candidate.latest_message_id,
+          },
+          status: 'succeeded',
+          result: { success: true, data: { _house_journal_truncated: true } },
+        }, {
+          capability: 'house_room_conversations',
+          arguments: {
+            action: 'record_attention_review',
+            conversation_id: candidate.conversation_id,
+            latest_message_id: candidate.latest_message_id,
+            audience: 'group',
+            response_decision: 'no_response',
+          },
+          status: 'succeeded',
+          result: { success: true, data: { reviewed: true } },
+        }]
+      : [],
     listPendingRoomConversationAttention: () => attentionAvailable &&
       candidate.generation > candidate.queued_generation ? [structuredClone(candidate)] : [],
     getRoomConversationAttentionCandidate: (_id, followId, generation) =>
@@ -5842,7 +5865,12 @@ test('room attention queues during active autonomy and is reviewed after a coale
           signalActiveSlice();
           await activeSliceGate;
         }
-        return { success: true, data: { status: 'completed' } };
+        return options.work_item.type === 'room_conversation_attention'
+          ? {
+              success: true,
+              data: { status: 'completed', turn: { id: 'room-attention-reviewed-turn' } },
+            }
+          : { success: true, data: { status: 'completed' } };
       },
     },
   });
@@ -5882,10 +5910,21 @@ test('room attention queues during active autonomy and is reviewed after a coale
   assert.equal(dispatched[0].type, 'self_directed');
   assert.equal(dispatched[1].type, 'room_conversation_attention');
   assert.equal(dispatched[1].payload.conversation_id, candidate.conversation_id);
-  assert.equal(
-    stack.list(residentId).items.find(item => item.type === 'room_conversation_attention')?.status,
-    'completed',
-  );
+  const settledAttention = stack.list(residentId).items.find(item =>
+    item.type === 'room_conversation_attention');
+  assert.equal(settledAttention?.status, 'completed');
+  assert.deepEqual(settledAttention?.result?.room_attention_review, {
+    outcome: 'reviewed_no_contribution',
+    transcript_read: true,
+    transcript_reviewed: true,
+    contribution_recorded: false,
+    audience: 'group',
+    response_decision: 'no_response',
+    cycle_status: 'completed',
+    turn_id: 'room-attention-reviewed-turn',
+    tool_journal_available: true,
+    conversation_id: candidate.conversation_id,
+  }, 'completed attention records the resident’s explicit review decision separately from a room reply');
 });
 
 test('Steward catch-up remembers a scan through a journal with no issue events', async () => {

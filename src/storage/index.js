@@ -3115,22 +3115,29 @@ export class DatabaseStorage {
         AND participant_kind = 'resident' AND participant_id = :resident_id
         AND status = 'accepted'
     `).get({ ':conversation_id': conversationId, ':resident_id': residentId });
-    if (participant && participant.joined_after_sequence !== null &&
-        participant.joined_after_sequence !== undefined) {
-      afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
-    } else {
-      let joinedAt = participant?.joined_at || conversation.created_at;
-      if (!participant) {
-        const assignment = this.db.prepare(`
-          SELECT assignment.assigned_at
-          FROM house_role_assignments assignment
-          JOIN house_role_offices office ON office.role_id = assignment.role_id
-          WHERE assignment.resident_id = :resident_id
-            AND assignment.ended_at IS NULL AND office.room_id = :room_id
-          ORDER BY datetime(assignment.assigned_at) DESC LIMIT 1
-        `).get({ ':resident_id': residentId, ':room_id': conversation.room_id });
-        joinedAt = assignment?.assigned_at || conversation.created_at;
+    if (participant) {
+      // Accepted participants created with a conversation may have no explicit
+      // joined_after_sequence. Treat that as the start of the thread rather
+      // than deriving a boundary from joined_at: SQLite stores joined_at and
+      // message timestamps at second resolution, which can hide messages
+      // posted later in that same second. Later invitees have an explicit
+      // sequence boundary persisted when they accept.
+      if (participant.joined_after_sequence !== null &&
+          participant.joined_after_sequence !== undefined) {
+        afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
       }
+    } else {
+      // Role-office holders may have implicit conversation access without an
+      // explicit participant row. Preserve their assignment-time history gate.
+      const assignment = this.db.prepare(`
+        SELECT assignment.assigned_at
+        FROM house_role_assignments assignment
+        JOIN house_role_offices office ON office.role_id = assignment.role_id
+        WHERE assignment.resident_id = :resident_id
+          AND assignment.ended_at IS NULL AND office.room_id = :room_id
+        ORDER BY datetime(assignment.assigned_at) DESC LIMIT 1
+      `).get({ ':resident_id': residentId, ':room_id': conversation.room_id });
+      const joinedAt = assignment?.assigned_at || conversation.created_at;
       if (joinedAt) {
         afterSequence = Number(this.db.prepare(`
           SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
@@ -3147,8 +3154,27 @@ export class DatabaseStorage {
       afterSequence = Math.max(afterSequence, roomHistory.after_sequence);
     }
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
-    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
-    const messages = this.db.prepare(`
+    const anchoredMessageId = typeof options.latest_message_id === 'string' &&
+      options.latest_message_id.trim() ? options.latest_message_id.trim() : null;
+    const offset = anchoredMessageId ? 0 : Math.max(Number.parseInt(options.offset, 10) || 0, 0);
+    let throughSequence = null;
+    if (anchoredMessageId) {
+      const anchor = this.db.prepare(`
+        SELECT sequence.sequence
+        FROM conversation_messages message
+        JOIN house_conversation_message_sequences sequence ON sequence.message_id = message.id
+        WHERE message.id = :message_id AND message.conversation_id = :conversation_id
+          AND message.role IN ('user', 'assistant')
+      `).get({ ':message_id': anchoredMessageId, ':conversation_id': conversationId });
+      if (!anchor || Number(anchor.sequence) <= afterSequence) return null;
+      throughSequence = Number(anchor.sequence);
+    }
+    // Attention reviews need the newest context ending at the message that
+    // triggered them. Ordinary transcript reads retain their historical
+    // oldest-first paging behavior.
+    const sequenceCeiling = throughSequence === null ? '' : 'AND sequence.sequence <= :through_sequence';
+    const sequenceOrder = throughSequence === null ? 'ASC' : 'DESC';
+    const query = `
       SELECT message.id, message.role, message.content,
         datetime(message.created_at) AS created_at, sequence.sequence
       FROM conversation_messages message
@@ -3156,17 +3182,26 @@ export class DatabaseStorage {
       WHERE message.conversation_id = :conversation_id
         AND message.role IN ('user', 'assistant')
         AND sequence.sequence > :after_sequence
+        ${sequenceCeiling}
         AND NOT (CASE WHEN json_valid(message.metadata) THEN
           (COALESCE(json_extract(message.metadata, '$.dreaming_lifecycle'), 0) = 1 OR
            (json_extract(message.metadata, '$.source') = 'house-snapshot' AND
             COALESCE(json_extract(message.metadata, '$.snapshot_lifecycle'), 0) = 1))
           ELSE 0 END)
-      ORDER BY sequence.sequence ASC LIMIT :limit OFFSET :offset
-    `).all({
+      ORDER BY sequence.sequence ${sequenceOrder} LIMIT :limit OFFSET :offset
+    `;
+    const messages = this.db.prepare(query).all({
       ':conversation_id': conversationId, ':after_sequence': afterSequence,
+      ...(throughSequence === null ? {} : { ':through_sequence': throughSequence }),
       ':limit': limit, ':offset': offset,
     }).map(({ sequence: _sequence, ...message }) => message);
-    return { conversation_id: conversationId, room_id: conversation.room_id, after_sequence: afterSequence, messages };
+    if (throughSequence !== null) messages.reverse();
+    return {
+      conversation_id: conversationId, room_id: conversation.room_id,
+      after_sequence: afterSequence,
+      ...(anchoredMessageId ? { latest_message_id: anchoredMessageId } : {}),
+      messages,
+    };
   }
 
   listPendingRoomConversationAttention(residentId, options = {}) {
