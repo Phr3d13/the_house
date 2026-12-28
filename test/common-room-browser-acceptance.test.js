@@ -2636,13 +2636,26 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
 
   const apiRequests = pageState.requests;
   assert.ok(apiRequests.length > 0, "the directory makes its room metadata requests");
-  assert.equal(apiRequests.every(request => request.method === "GET" &&
+  // The shared owner shell independently refreshes the selected resident's
+  // collaboration card. Keep those two read-only requests distinct from the
+  // directory's own room and membership requests.
+  const isOwnerCollaborationRefresh = request =>
+    request.method === "GET" && (
+      request.pathname === "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/capabilities" ||
+      request.pathname === "/api/v1/residents/" + encodeURIComponent(activeResident.id) + "/delegations"
+    );
+  const shellCollaborationRequests = apiRequests.filter(isOwnerCollaborationRefresh);
+  assert.equal(shellCollaborationRequests.length, 2,
+    "the owner shell's independent resident collaboration refresh makes its two known GET requests");
+  const directoryRequests = apiRequests.filter(request => !isOwnerCollaborationRefresh(request));
+  assert.ok(directoryRequests.length > 0, "the directory loads its own room data");
+  assert.equal(directoryRequests.every(request => request.method === "GET" &&
     (request.pathname === "/api/v1/rooms" ||
       /^\/api\/v1\/rooms\/[^/]+\/members$/.test(request.pathname))), true,
-  "the page reads only the room directory and per-room membership projections; observed: " +
-    JSON.stringify(apiRequests.map(({ pathname, method }) => ({ pathname, method }))));
-  const roomListRequests = apiRequests.filter(request => request.pathname === "/api/v1/rooms");
-  const memberRequests = apiRequests.filter(request => request.pathname !== "/api/v1/rooms");
+  "the Spaces directory reads only the room list and per-room membership projections; observed: " +
+    JSON.stringify(directoryRequests.map(({ pathname, method }) => ({ pathname, method }))));
+  const roomListRequests = directoryRequests.filter(request => request.pathname === "/api/v1/rooms");
+  const memberRequests = directoryRequests.filter(request => request.pathname !== "/api/v1/rooms");
   assert.equal(roomListRequests.length, 1, "the directory loads the room list once");
   const roomList = JSON.parse(roomListRequests[0].body);
   assert.equal(roomList.success, true);
