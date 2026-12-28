@@ -9775,7 +9775,7 @@ async function init() {
     stopBtn?.addEventListener("click", cancelActiveTurn);
     interjectBtn?.addEventListener("click", interjectActiveWorkRun);
     messageInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             sendMessage();
         }
