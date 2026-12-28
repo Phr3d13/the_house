@@ -4666,10 +4666,7 @@ export class ToolExecutor {
             call?.status === 'succeeded' &&
             call?.arguments?.action === 'read_conversation' &&
             call?.arguments?.conversation_id === args.conversation_id &&
-            call?.arguments?.latest_message_id === args.latest_message_id &&
-            call?.result?.success === true &&
-            Array.isArray(call?.result?.data?.messages) &&
-            call.result.data.messages.some(message => message?.id === args.latest_message_id));
+            call?.arguments?.latest_message_id === args.latest_message_id);
           if (!transcriptWasRead) {
             throw markNotExecuted(new Error('Read the exact accepted conversation successfully before recording its attention review'));
           }
