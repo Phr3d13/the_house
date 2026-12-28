@@ -562,8 +562,12 @@ test('work-run slice-timeout migration preserves existing checkpoints and upgrad
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the latest invitation-ID migration marker before rewinding the
-  // linked owner identity marker, so initialization replays the full schema chain.
+  // Rewind the newest Steward scan migration before earlier durable migrations.
+  const stewardIssueScanMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.75.0'
+  );
+  storage.db.exec(stewardIssueScanMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.75.0');
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.74.0');
   // Rewind the linked owner identity marker first. Its down migration retains
   // the reserved actor and guards; the migration can be replayed safely.
@@ -1185,8 +1189,12 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   });
   storage.updateWorkRun(run.id, { last_checkpoint_id: checkpoint.id });
 
-  // Rewind the latest invitation-ID migration marker before rewinding the
-  // linked owner identity marker, so initialization replays the full schema chain.
+  // Rewind the newest Steward scan migration before earlier durable migrations.
+  const stewardIssueScanMigration = DATABASE_MIGRATIONS.find(
+    migration => migration.version === '1.75.0'
+  );
+  storage.db.exec(stewardIssueScanMigration.down);
+  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.75.0');
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.74.0');
   // Rewind the linked owner identity marker first. Its down migration retains
   // the reserved actor and guards; the migration can be replayed safely.
