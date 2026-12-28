@@ -177,6 +177,7 @@ const READ_ONLY_CAPABILITY_ACTIONS = new Map([
   ['house_room_conversations', new Set([
     'list_invitations', 'list_room_invitations',
     'list_rooms', 'list_room_members', 'list_conversations', 'list_follows', 'read_conversation',
+    'record_attention_review',
   ])],
 ]);
 
