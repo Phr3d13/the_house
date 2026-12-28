@@ -5582,7 +5582,7 @@ export class DatabaseStorage {
     }
     let metadata = message.metadata || {};
     if (typeof metadata === 'string') metadata = JSON.parse(metadata);
-    if (metadata?.sender?.kind !== 'user' ||
+    if (!['user', 'owner'].includes(metadata?.sender?.kind) ||
         typeof metadata.sender.id !== 'string' || !metadata.sender.id.trim()) {
       throw new TypeError('A room post must have an authenticated human sender');
     }
@@ -5612,7 +5612,7 @@ export class DatabaseStorage {
           });
         if (existing.conversation_id !== conversation_id || existing.role !== 'user' ||
             existing.content !== message.content ||
-            existing.metadata?.sender?.kind !== 'user' ||
+            existing.metadata?.sender?.kind !== metadata.sender.kind ||
             existing.metadata?.sender?.id !== metadata.sender.id ||
             !sameAttachments) {
           throw new Error('Idempotency key was already used for a different room message');
