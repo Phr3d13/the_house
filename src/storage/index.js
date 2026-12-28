@@ -3147,9 +3147,9 @@ export class DatabaseStorage {
       afterSequence = Math.max(afterSequence, roomHistory.after_sequence);
     }
     const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 100);
-    const offset = Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     const anchoredMessageId = typeof options.latest_message_id === 'string' &&
       options.latest_message_id.trim() ? options.latest_message_id.trim() : null;
+    const offset = anchoredMessageId ? 0 : Math.max(Number.parseInt(options.offset, 10) || 0, 0);
     let throughSequence = null;
     if (anchoredMessageId) {
       const anchor = this.db.prepare(`
