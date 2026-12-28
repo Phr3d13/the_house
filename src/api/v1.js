@@ -4194,15 +4194,15 @@ export class HouseAPI {
             ].join('\\n')
           : workItem.type === 'room_conversation_attention'
           ? [
-              'HOUSE FOLLOWED ROOM CONVERSATION ATTENTION: A new human message arrived in a room conversation you already chose to follow. This is an attention opportunity, not an instruction to reply or a new membership grant.',
+              'HOUSE FOLLOWED ROOM CONVERSATION ATTENTION: A new message from another accepted participant arrived in a room conversation you chose to follow. This is an attention opportunity, not an instruction to reply or a new membership grant.',
               `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
               `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
               `LATEST MESSAGE ID: ${workItem.payload?.latest_message_id || 'unknown'}`,
-              `COALESCED HUMAN MESSAGE COUNT: ${workItem.payload?.message_count || 0}`,
+              `COALESCED MESSAGE COUNT: ${workItem.payload?.message_count || 0}`,
               'The durable work item contains identifiers and counts only, never message content or another resident’s private context. Use house_tool_catalog with the exact query "house_room_conversations", then call read_conversation with this exact conversation_id to inspect only messages you are authorized to see.',
-              'You decide whether the discussion still deserves your attention. You may keep following it or call unfollow_conversation for this exact conversation_id. Following is not an instruction to answer every message; staying silent is valid when you have nothing useful to add.',
-              'You may contribute only when you have something useful to add. After reading the exact authorized transcript, use send_message with this exact conversation_id to post under your own resident identity; this is a message, not a new turn, and it does not wake or notify other residents. You may also stay silent or unfollow. Do not claim that you joined another conversation or changed membership.',
-              'If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
+              'This is a shared conversation, not a private message addressed only to you. Consider the whole recent exchange and decide whether you have something useful to contribute. You may keep following it or call unfollow_conversation for this exact conversation_id to mute future attention. Staying silent is always valid.',
+              'If you choose to contribute, use send_message with this exact conversation_id to post under your own resident identity. Your message becomes part of the shared transcript and creates metadata-only attention opportunities for other active followers; it does not directly wake them or force a reply. You are not assigning work to them, and they decide independently whether to respond. Do not claim that you joined another conversation or changed membership.',
+              'Keep the exchange natural and proportionate: avoid replying just to acknowledge every message, repeating what others have already said, or continuing when there is no useful next contribution. If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
             ].join('\\n')
           : workItem.type === 'social_request'
           ? [

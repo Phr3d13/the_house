@@ -5640,3 +5640,95 @@ test('Steward catch-up pages past unrelated runtime events to find older issue t
   assert.equal(review.status, 'pending');
   await scheduler.stop();
 });
+
+
+test('followed room attention remains pending while owner-paused and dispatches through normal autonomy after resume', async () => {
+  const clock = fakeClock('2026-12-28T12:00:00.000Z');
+  const residentId = 'resident-room-attention-pause';
+  let settings = {
+    enabled: true,
+    interval_minutes: 60,
+    timeout_ms: 60000,
+    next_wake_at: '2026-12-28T11:59:00.000Z',
+    lifecycle: {
+      version: 1,
+      mode: 'awake',
+      phase: 'considering',
+      reason: 'startup',
+      owner_paused: true,
+      system_paused: false,
+      desires: [],
+      intentions: [],
+      items: [],
+    },
+  };
+  const candidate = {
+    follow_id: 'follow-room-attention-pause',
+    conversation_id: 'conversation-room-attention-pause',
+    room_id: 'room-room-attention-pause',
+    generation: 1,
+    queued_generation: 0,
+    latest_message_id: 'message-room-attention-pause',
+    latest_message_sequence: 1,
+    message_count: 1,
+  };
+  const storage = {
+    listResidents: () => [{ id: residentId, status: 'active' }],
+    getResidentAutonomySettings: () => structuredClone(settings),
+    updateResidentAutonomySettings: (_id, value) => {
+      settings = structuredClone(value);
+      return structuredClone(settings);
+    },
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_room_conversations',
+    listPendingRoomConversationAttention: () =>
+      candidate.generation > candidate.queued_generation ? [structuredClone(candidate)] : [],
+    getRoomConversationAttentionCandidate: (_id, followId, generation) =>
+      candidate.follow_id === followId &&
+      candidate.generation === generation &&
+      candidate.queued_generation >= generation
+        ? structuredClone(candidate) : null,
+    markRoomConversationAttentionQueued: (followId, generation) => {
+      if (candidate.follow_id !== followId || candidate.generation !== generation ||
+          candidate.queued_generation >= generation) return false;
+      candidate.queued_generation = generation;
+      candidate.message_count = 0;
+      return true;
+    },
+  };
+  const stack = new ResidentWorkStack({ storage, now: clock.now });
+  const dispatched = [];
+  const scheduler = new AutonomyScheduler({
+    storage,
+    workStack: stack,
+    now: clock.now,
+    api: {
+      async runAgencyCycle(_id, _body, options) {
+        dispatched.push(options.work_item);
+        return { success: true, data: { status: 'completed' } };
+      },
+    },
+  });
+
+  scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
+  await scheduler.tick();
+  assert.equal(dispatched.length, 0,
+    'room messages must not bypass the owner pause or start inference');
+  assert.equal(candidate.queued_generation, 0,
+    'attention remains durable and unqueued while the resident is paused');
+  assert.equal(stack.list(residentId).items.length, 0);
+
+  await stack.setOwnerPaused(residentId, false);
+  assert.equal(scheduler.wakeResident(residentId, { externalEvent: true }), true);
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, 'room_conversation_attention');
+  assert.equal(dispatched[0].payload.conversation_id, candidate.conversation_id);
+  assert.equal(candidate.queued_generation, 1);
+  assert.equal(
+    stack.list(residentId).items.find(item => item.type === 'room_conversation_attention')?.status,
+    'completed',
+  );
+});
