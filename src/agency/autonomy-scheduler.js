@@ -1361,6 +1361,7 @@ export class AutonomyScheduler {
       : [];
     const transcriptRead = successfulRoomActions.some(call =>
       call.arguments?.action === 'read_conversation' &&
+      call.result?.success === true &&
       call.arguments?.latest_message_id === workItem?.payload?.latest_message_id);
     const reviewRecord = successfulRoomActions.find(call =>
       call.arguments?.action === 'record_attention_review' &&
