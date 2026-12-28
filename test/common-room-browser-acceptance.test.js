@@ -2639,7 +2639,8 @@ test("real Chromium lets the owner inspect mixed Space membership without privat
   assert.equal(apiRequests.every(request => request.method === "GET" &&
     (request.pathname === "/api/v1/rooms" ||
       /^\/api\/v1\/rooms\/[^/]+\/members$/.test(request.pathname))), true,
-  "the page reads only the room directory and per-room membership projections");
+  "the page reads only the room directory and per-room membership projections; observed: " +
+    JSON.stringify(apiRequests.map(({ pathname, method }) => ({ pathname, method }))),
   const roomListRequests = apiRequests.filter(request => request.pathname === "/api/v1/rooms");
   const memberRequests = apiRequests.filter(request => request.pathname !== "/api/v1/rooms");
   assert.equal(roomListRequests.length, 1, "the directory loads the room list once");
