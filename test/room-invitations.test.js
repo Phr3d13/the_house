@@ -1858,7 +1858,7 @@ test('human room posts are stored without resident turns and notify followed aut
   const created = await fetch(baseUrl + '/api/v1/rooms/' + room.id + '/conversations', {
     method: 'POST', headers, body: JSON.stringify({
       resident_id: host.id,
-      participant_resident_ids: [peer.id],
+      resident_ids: [peer.id],
       title: 'Autonomy decides',
     }),
   });
@@ -2502,7 +2502,7 @@ test('residents can start attributed room discussions and invite room members by
     'conversation acceptance does not change room membership');
   assert.equal(server.storage.listResidentRoomConversationFollows(invitee.id).some(
     item => item.conversation_id === conversation.id,
-  ), false, 'acceptance does not silently opt the invitee into following');
+  ), true, 'acceptance starts following the shared thread by default');
 
   const creatorFollows = await server.toolExecutor.executeResidentCapability(
     creator.id, capability, { action: 'list_follows' }, principal,
