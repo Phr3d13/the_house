@@ -261,12 +261,17 @@ async function startIsolatedServer(t, serverOptions = {}) {
     ...serverOptions,
   });
   server.port = 0;
-  server.initialize = async function initializeForBrowserTest() {
-    await this.storage.initialize();
-    this.storage.setServerInstance(this);
-    this.toolExecutor.setStorage(this.storage);
-    this.isInitialized = true;
-  };
+  // Most browser acceptance tests need only the HTTP/UI shell and use this
+  // lightweight initializer. Tests that inject a runtime must exercise the
+  // real House startup path so the adapter is initialized and attached to API.
+  if (!serverOptions.runtimeAdapter) {
+    server.initialize = async function initializeForBrowserTest() {
+      await this.storage.initialize();
+      this.storage.setServerInstance(this);
+      this.toolExecutor.setStorage(this.storage);
+      this.isInitialized = true;
+    };
+  }
   await server.start();
   const baseUrl = `http://127.0.0.1:${server.server.address().port}`;
   t.after(async () => {
