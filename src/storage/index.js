@@ -3115,22 +3115,29 @@ export class DatabaseStorage {
         AND participant_kind = 'resident' AND participant_id = :resident_id
         AND status = 'accepted'
     `).get({ ':conversation_id': conversationId, ':resident_id': residentId });
-    if (participant && participant.joined_after_sequence !== null &&
-        participant.joined_after_sequence !== undefined) {
-      afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
-    } else {
-      let joinedAt = participant?.joined_at || conversation.created_at;
-      if (!participant) {
-        const assignment = this.db.prepare(`
-          SELECT assignment.assigned_at
-          FROM house_role_assignments assignment
-          JOIN house_role_offices office ON office.role_id = assignment.role_id
-          WHERE assignment.resident_id = :resident_id
-            AND assignment.ended_at IS NULL AND office.room_id = :room_id
-          ORDER BY datetime(assignment.assigned_at) DESC LIMIT 1
-        `).get({ ':resident_id': residentId, ':room_id': conversation.room_id });
-        joinedAt = assignment?.assigned_at || conversation.created_at;
+    if (participant) {
+      // Accepted participants created with a conversation may have no explicit
+      // joined_after_sequence. Treat that as the start of the thread rather
+      // than deriving a boundary from joined_at: SQLite stores joined_at and
+      // message timestamps at second resolution, which can hide messages
+      // posted later in that same second. Later invitees have an explicit
+      // sequence boundary persisted when they accept.
+      if (participant.joined_after_sequence !== null &&
+          participant.joined_after_sequence !== undefined) {
+        afterSequence = Math.max(afterSequence, Number(participant.joined_after_sequence) || 0);
       }
+    } else {
+      // Role-office holders may have implicit conversation access without an
+      // explicit participant row. Preserve their assignment-time history gate.
+      const assignment = this.db.prepare(`
+        SELECT assignment.assigned_at
+        FROM house_role_assignments assignment
+        JOIN house_role_offices office ON office.role_id = assignment.role_id
+        WHERE assignment.resident_id = :resident_id
+          AND assignment.ended_at IS NULL AND office.room_id = :room_id
+        ORDER BY datetime(assignment.assigned_at) DESC LIMIT 1
+      `).get({ ':resident_id': residentId, ':room_id': conversation.room_id });
+      const joinedAt = assignment?.assigned_at || conversation.created_at;
       if (joinedAt) {
         afterSequence = Number(this.db.prepare(`
           SELECT COALESCE(MAX(sequence.sequence), 0) AS sequence
