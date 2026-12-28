@@ -1340,6 +1340,51 @@ export class AutonomyScheduler {
     return { ...candidate, capability: 'house_room_conversations' };
   }
 
+  #getRoomConversationAttentionReviewOutcome(workItem, result, cycleStatus) {
+    const conversationId = workItem?.payload?.conversation_id || null;
+    const turnId = result?.data?.turn?.id || null;
+    let toolCalls = null;
+    if (typeof turnId === 'string' && turnId &&
+        typeof this.storage.listConversationTurnToolCalls === 'function') {
+      try {
+        toolCalls = this.storage.listConversationTurnToolCalls(turnId);
+      } catch {
+        // The work outcome must never be upgraded based on an unavailable journal.
+        toolCalls = null;
+      }
+    }
+    const successfulRoomActions = Array.isArray(toolCalls)
+      ? toolCalls.filter(call =>
+          call?.capability === 'house_room_conversations' &&
+          call?.status === 'succeeded' &&
+          call?.arguments?.conversation_id === conversationId)
+      : [];
+    const transcriptReviewed = successfulRoomActions.some(call =>
+      call.arguments?.action === 'read_conversation');
+    const contribution = successfulRoomActions.find(call =>
+      call.arguments?.action === 'send_message') || null;
+    const outcome = contribution
+      ? 'contributed'
+      : transcriptReviewed && cycleStatus === 'completed'
+        ? 'reviewed_no_contribution'
+        : transcriptReviewed
+          ? 'reviewed_but_interrupted'
+          : ['failed', 'cancelled'].includes(cycleStatus)
+            ? 'processing_failed_before_review'
+            : 'review_not_confirmed';
+    return {
+      outcome,
+      transcript_reviewed: transcriptReviewed,
+      contribution_recorded: Boolean(contribution),
+      cycle_status: cycleStatus,
+      turn_id: typeof turnId === 'string' ? turnId : null,
+      tool_journal_available: Array.isArray(toolCalls),
+      conversation_id: conversationId,
+      ...(contribution?.result?.data?.message?.id
+        ? { contribution_message_id: contribution.result.data.message.id } : {}),
+    };
+  }
+
   #scheduleRoomConversationAttentionReview(residentId, availableAt) {
     if (!this.isRunning || this.isStopping || typeof residentId !== 'string' || !residentId) return;
     const dueAt = Date.parse(availableAt || '');
@@ -3082,6 +3127,9 @@ export class AutonomyScheduler {
         const retryAt = retryScheduled
           ? new Date(this.now().getTime() + retryDelayMs).toISOString()
           : null;
+        const roomAttentionReview = workItem.type === 'room_conversation_attention'
+          ? this.#getRoomConversationAttentionReviewOutcome(workItem, result, cycleStatus)
+          : null;
         const settlement = await this.workStack.settle(resident.id, workItem.id, workItem.lease_id,
           workItemNeedsReview ? 'pending' :
             cycleStatus === 'completed' ? 'completed' :
@@ -3094,6 +3142,7 @@ export class AutonomyScheduler {
             ...(yieldedForHuman ? { checkpoint_status: 'yielded' } : {}),
             error_code: result?.data?.error_code || null,
             dispatch_state: result?.data?.dispatch_state || null,
+            ...(roomAttentionReview ? { room_attention_review: roomAttentionReview } : {}),
             ...(yieldedForHuman && result?.data?.yield_checkpoint?.next_action
               ? { next_action: result.data.yield_checkpoint.next_action } : {}),
             ...(yieldedForHuman && Array.isArray(result?.data?.yield_checkpoint?.completed_steps)
