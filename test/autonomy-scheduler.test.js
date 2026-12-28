@@ -5732,3 +5732,72 @@ test('followed room attention remains pending while owner-paused and dispatches 
     'completed',
   );
 });
+
+
+test('Steward catch-up remembers a scan through a journal with no issue events', async () => {
+  const clock = fakeClock('2026-12-28T12:00:00.000Z');
+  const resident = { id: 'steward-empty-scan-resident', status: 'active' };
+  const role = {
+    id: 'steward-empty-scan-role',
+    slug: 'house-steward',
+    status: 'active',
+    current_assignment: { resident_id: resident.id },
+  };
+  let checkpoint = {
+    role_id: role.id,
+    reviewed_through_cursor: 0,
+    reviewed_through_event_id: null,
+    scan_through_cursor: 0,
+    revision: 0,
+  };
+  const queryCursors = [];
+  const advancedCursors = [];
+  const latestCursor = 50_000;
+  const storage = {
+    listResidents: () => [],
+    listRoles: () => [role],
+    getRole: id => id === role.id ? role : null,
+    getResident: id => id === resident.id ? resident : null,
+    isResidentCapabilityEnabled: (_id, capability) => capability === 'house_steward',
+    getRoleReviewCheckpoint: () => structuredClone(checkpoint),
+    getHouseRuntimeEventBounds: () => ({ oldest_cursor: 1, latest_cursor: latestCursor }),
+    listHouseIssueRuntimeEventsAfter: cursor => {
+      queryCursors.push(cursor);
+      return [];
+    },
+    advanceRoleReviewScanCursor: (_roleId, cursor) => {
+      advancedCursors.push(cursor);
+      checkpoint = { ...checkpoint, scan_through_cursor: Math.max(checkpoint.scan_through_cursor, cursor) };
+      return structuredClone(checkpoint);
+    },
+  };
+  const scheduler = new AutonomyScheduler({
+    storage,
+    api: {
+      issueManager: {
+        getSnapshot: () => ({
+          status: 'managing',
+          journal_available: true,
+          history_complete: true,
+          issues: [],
+          recently_resolved: [],
+        }),
+      },
+    },
+    now: clock.now,
+    setIntervalFn: () => null,
+    clearIntervalFn: () => {},
+  });
+
+  scheduler.start();
+  await scheduler.tick();
+  await scheduler.tick();
+  await scheduler.stop();
+
+  assert.deepEqual(queryCursors, [0, latestCursor],
+    'the second scheduler sweep starts at the persisted scan position');
+  assert.deepEqual(advancedCursors, [latestCursor],
+    'the scan position is written once and never changes the reviewed checkpoint');
+  assert.equal(checkpoint.reviewed_through_cursor, 0);
+  assert.equal(checkpoint.scan_through_cursor, latestCursor);
+});

@@ -1627,20 +1627,30 @@ export class AutonomyScheduler {
     if (!snapshot || snapshot.journal_available !== true || snapshot.history_complete !== true ||
         typeof this.storage.getRoleReviewCheckpoint !== 'function' ||
         typeof this.storage.getHouseRuntimeEventBounds !== 'function' ||
-        typeof this.storage.listHouseRuntimeEventsAfter !== 'function') return 0;
+        (typeof this.storage.listHouseIssueRuntimeEventsAfter !== 'function' &&
+          typeof this.storage.listHouseRuntimeEventsAfter !== 'function')) return 0;
+    const hasIndexedIssueLookup =
+      typeof this.storage.listHouseIssueRuntimeEventsAfter === 'function';
 
     let queued = 0;
     for (const { role, residentId } of this.#listCurrentStewardRoles()) {
       const checkpoint = this.storage.getRoleReviewCheckpoint(role.id);
       if (!checkpoint) continue;
       const bounds = this.storage.getHouseRuntimeEventBounds();
-      const historyGap = checkpoint.reviewed_through_cursor > bounds.latest_cursor ||
+      const scanThroughCursor = Math.max(
+        checkpoint.reviewed_through_cursor,
+        Number.isSafeInteger(checkpoint.scan_through_cursor)
+          ? checkpoint.scan_through_cursor
+          : checkpoint.reviewed_through_cursor,
+      );
+      const historyGap = scanThroughCursor > bounds.latest_cursor ||
         (bounds.oldest_cursor !== null &&
-          checkpoint.reviewed_through_cursor < bounds.oldest_cursor - 1);
+          scanThroughCursor < bounds.oldest_cursor - 1);
       if (historyGap) {
         houseDebug.log('steward', 'issue_review_catchup_history_gap', {
           role_id: role.id,
           reviewed_through_cursor: checkpoint.reviewed_through_cursor,
+          scan_through_cursor: scanThroughCursor,
           oldest_cursor: bounds.oldest_cursor,
           latest_cursor: bounds.latest_cursor,
         });
@@ -1648,31 +1658,71 @@ export class AutonomyScheduler {
       }
 
       // The in-memory issue projection intentionally retains only a bounded
-      // number of resolved incidents. Catch-up must use the canonical event
-      // journal instead, or an unappointed Steward could permanently miss
-      // older resolved incidents when it later becomes eligible.
-      // Runtime journal pages also contain conversation, turn, and lifecycle
-      // events. Walk past non-issue pages instead of letting a busy House
-      // permanently hide the next issue transition from an absent Steward.
-      let cursor = checkpoint.reviewed_through_cursor;
+      // number of resolved incidents. Catch-up uses the canonical event
+      // journal, but queries only its indexed issue-event subset.
+      // A separate system scan cursor remembers journal ranges that contain
+      // no issue transitions. It never advances over an issue event; that
+      // range remains anchored until the Steward's reviewed checkpoint moves.
       let latestIssueEvent = null;
-      for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
-        const events = this.storage.listHouseRuntimeEventsAfter(cursor, 5000);
-        if (!Array.isArray(events) || events.length === 0) break;
-        latestIssueEvent = events.filter(event =>
-          STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
-          event?.scope === 'owner' &&
-          event?.source?.kind === 'house' &&
-          event?.source?.component === 'issue_manager' &&
-          typeof event.event_id === 'string' &&
-          Number.isSafeInteger(event.stream_cursor) &&
-          event.stream_cursor > cursor
-        ).at(-1) || null;
-        if (latestIssueEvent) break;
-        const nextCursor = Number(events.at(-1)?.stream_cursor);
-        if (!Number.isSafeInteger(nextCursor) || nextCursor <= cursor) break;
-        cursor = nextCursor;
-        if (cursor >= bounds.latest_cursor || events.length < 5000) break;
+      if (hasIndexedIssueLookup) {
+        const events = this.storage.listHouseIssueRuntimeEventsAfter(scanThroughCursor, 5000);
+        if (Array.isArray(events)) {
+          latestIssueEvent = events.filter(event =>
+            STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
+            event?.scope === 'owner' &&
+            event?.source?.kind === 'house' &&
+            event?.source?.component === 'issue_manager' &&
+            typeof event.event_id === 'string' &&
+            Number.isSafeInteger(event.stream_cursor) &&
+            event.stream_cursor > scanThroughCursor
+          ).at(-1) || null;
+          if (events.length === 0 && bounds.latest_cursor > scanThroughCursor &&
+              typeof this.storage.advanceRoleReviewScanCursor === 'function') {
+            try {
+              this.storage.advanceRoleReviewScanCursor(role.id, bounds.latest_cursor);
+            } catch (error) {
+              houseDebug.log('steward', 'issue_review_scan_cursor_advance_failed', {
+                role_id: role.id,
+                scan_through_cursor: bounds.latest_cursor,
+                error: error?.message || String(error),
+              });
+            }
+          }
+        }
+      } else {
+        // Compatibility path for storage adapters that predate the indexed
+        // issue lookup. Production DatabaseStorage uses the indexed path above.
+        let cursor = scanThroughCursor;
+        for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+          const events = this.storage.listHouseRuntimeEventsAfter(cursor, 5000);
+          if (!Array.isArray(events) || events.length === 0) break;
+          latestIssueEvent = events.filter(event =>
+            STEWARD_ISSUE_EVENT_TYPES.has(event?.type) &&
+            event?.scope === 'owner' &&
+            event?.source?.kind === 'house' &&
+            event?.source?.component === 'issue_manager' &&
+            typeof event.event_id === 'string' &&
+            Number.isSafeInteger(event.stream_cursor) &&
+            event.stream_cursor > cursor
+          ).at(-1) || null;
+          if (latestIssueEvent) break;
+          const nextCursor = Number(events.at(-1)?.stream_cursor);
+          if (!Number.isSafeInteger(nextCursor) || nextCursor <= cursor) break;
+          cursor = nextCursor;
+          if (cursor >= bounds.latest_cursor || events.length < 5000) break;
+        }
+        if (!latestIssueEvent && cursor > scanThroughCursor &&
+            typeof this.storage.advanceRoleReviewScanCursor === 'function') {
+          try {
+            this.storage.advanceRoleReviewScanCursor(role.id, cursor);
+          } catch (error) {
+            houseDebug.log('steward', 'issue_review_scan_cursor_advance_failed', {
+              role_id: role.id,
+              scan_through_cursor: cursor,
+              error: error?.message || String(error),
+            });
+          }
+        }
       }
       // Catch up on every canonical issue transition, including ordinary
       // evidence refreshes that do not cross an escalation threshold. A role

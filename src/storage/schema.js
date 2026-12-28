@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.74.0';
+export const SCHEMA_VERSION = '1.75.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3505,6 +3505,34 @@ export const DATABASE_MIGRATIONS = [
     down: `
       -- Stable invitation IDs are durable identity receipts and are retained
       -- when rolling back code that no longer reads them.
+    `,
+  },
+
+  {
+    version: '1.75.0',
+    transactional: true,
+    up: `
+      -- The Steward's system catch-up scan is distinct from the resident's
+      -- reviewed-through checkpoint. A scan cursor may advance only across
+      -- journal ranges that contain no canonical House issue transitions.
+      ALTER TABLE house_role_review_checkpoints
+        ADD COLUMN scan_through_cursor INTEGER NOT NULL DEFAULT 0
+        CHECK(scan_through_cursor >= 0);
+      UPDATE house_role_review_checkpoints
+      SET scan_through_cursor = reviewed_through_cursor;
+
+      -- Keep Steward catch-up from walking unrelated turn, conversation, and
+      -- lifecycle records on every scheduler sweep.
+      CREATE INDEX idx_house_runtime_events_issue_cursor
+        ON house_runtime_events(event_type, cursor)
+        WHERE event_scope = 'runtime'
+          AND event_type IN (
+            'house.issue.opened', 'house.issue.updated', 'house.issue.resolved'
+          );
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_runtime_events_issue_cursor;
+      ALTER TABLE house_role_review_checkpoints DROP COLUMN scan_through_cursor;
     `,
   },
 ];
