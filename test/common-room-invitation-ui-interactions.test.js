@@ -198,13 +198,27 @@ function findByText(root, tagName, text) {
   return null;
 }
 
+function findByTag(root, tagName) {
+  if (root.tagName === tagName) return root;
+  for (const child of root.children) {
+    const match = findByTag(child, tagName);
+    if (match) return match;
+  }
+  return null;
+}
+
 async function drainUiTasks() {
   for (let index = 0; index < 8; index += 1) {
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 }
 
-function makeWorkspace({ decision = "accept", showConversation = false, messages = [] } = {}) {
+function makeWorkspace({
+  decision = "accept",
+  showConversation = false,
+  messages = [],
+  deferMessageSend = false,
+} = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   const documentRef = new FakeDocument();
@@ -280,6 +294,11 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     },
   ];
   const calls = [];
+  let transcriptMessages = [...messages];
+  let releaseMessageSend = null;
+  const messageSendGate = deferMessageSend
+    ? new Promise(resolve => { releaseMessageSend = resolve; })
+    : null;
   let roomConversationReads = 0;
   const request = async (url, init = {}) => {
     const parsed = new URL(url);
@@ -312,7 +331,26 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     } else if (method === "GET" && path === "/conversations/conversation-1/participants") {
       data = [];
     } else if (method === "GET" && path === "/conversations/conversation-1/state?limit=100") {
-      data = { messages };
+      data = { messages: transcriptMessages };
+    } else if (method === "POST" && path === "/conversations/conversation-1/messages") {
+      if (messageSendGate) await messageSendGate;
+      const submitted = JSON.parse(init.body);
+      const saved = {
+        id: submitted.id,
+        role: "user",
+        content: submitted.content,
+        metadata: {
+          sender: { kind: "owner", id: "house-owner", display_name: "House owner" },
+        },
+        created_at: new Date().toISOString(),
+      };
+      transcriptMessages.push(saved);
+      data = {
+        turn: { id: "turn-1", status: "completed" },
+        user_message: saved,
+        assistant_message: null,
+        status: "completed",
+      };
     } else {
       throw new Error("Unexpected UI request: " + method + " " + path);
     }
@@ -336,6 +374,7 @@ function makeWorkspace({ decision = "accept", showConversation = false, messages
     root,
     calls,
     workspace,
+    releaseMessageSend: () => releaseMessageSend?.(),
     restore() {
       globalThis.document = previousDocument;
       globalThis.window = previousWindow;
