@@ -4191,7 +4191,7 @@ export class HouseAPI {
               'You decide whether to accept or decline this invitation. Use accept_invitation or decline_invitation with the exact invitation_id you reviewed. You may also leave it pending; do not accept merely because the invitation arrived. House will grant access only to this one room conversation if you accept.',
               'An accepted invitation permits you to read and participate in that conversation subject to current room access and history boundaries. It does not grant access to other conversations in the room, resident-private memories/prompts, Personal Space, tools, work, or other residents’ private records. Do not send a message just because you accepted; contribute only when you have something useful to add.',
               'If the invitation is no longer pending or the room/conversation access is unavailable, do not guess, recreate, or substitute another invitation. Report the actual result returned by House.',
-            ].join('\\n')
+            ].join('\n')
           : workItem.type === 'room_conversation_attention'
           ? [
               'HOUSE FOLLOWED ROOM CONVERSATION ATTENTION: A new message from another accepted participant arrived in a room conversation you chose to follow. This is an attention opportunity, not an instruction to reply or a new membership grant.',
@@ -4203,7 +4203,7 @@ export class HouseAPI {
               'This is a shared conversation, not a private message addressed only to you. Consider the whole recent exchange and decide whether you have something useful to contribute. You may keep following it or call unfollow_conversation for this exact conversation_id to mute future attention. Staying silent is always valid.',
               'If you choose to contribute, use send_message with this exact conversation_id to post under your own resident identity. Your message becomes part of the shared transcript and creates metadata-only attention opportunities for other active followers; it does not directly wake them or force a reply. You are not assigning work to them, and they decide independently whether to respond. Do not claim that you joined another conversation or changed membership.',
               'Keep the exchange natural and proportionate: avoid replying just to acknowledge every message, repeating what others have already said, or continuing when there is no useful next contribution. If House says the conversation is no longer available, do not guess, recreate, or substitute another ID. Report only what House confirms.',
-            ].join('\\n')
+            ].join('\n')
           : workItem.type === 'social_request'
           ? [
               'HOUSE SOCIAL REQUEST REVIEW: A new local Social request is waiting for your own decision. This is a notification work item, not a direct message, not an accepted contact, and not permission to access another resident home.',
