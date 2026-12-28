@@ -5812,14 +5812,7 @@ test('room attention queues during active autonomy and is reviewed after a coale
             latest_message_id: candidate.latest_message_id,
           },
           status: 'succeeded',
-          result: {
-            success: true,
-            data: {
-              conversation_id: candidate.conversation_id,
-              latest_message_id: candidate.latest_message_id,
-              messages: [{ id: candidate.latest_message_id, role: 'user', content: 'The triggering message.' }],
-            },
-          },
+          result: { success: true, data: { _house_journal_truncated: true } },
         }, {
           capability: 'house_room_conversations',
           arguments: {
