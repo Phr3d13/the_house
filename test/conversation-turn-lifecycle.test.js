@@ -19,6 +19,53 @@ async function createFixture(t) {
   return storage;
 }
 
+test('room conversation attention work prompts contain real line breaks', async t => {
+  const storage = await createFixture(t);
+  const prompts = [];
+  const runtime = {
+    isInitialized: true,
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async executeTurn(request) {
+      prompts.push(request.input.content);
+      return { content: 'There is nothing useful for me to add right now.' };
+    },
+  };
+  const api = new HouseAPI(storage, {
+    runtime,
+    turnCoordinator: {
+      async runTurn(_request, operation) {
+        return operation({});
+      },
+    },
+  });
+  const result = await api.runAgencyCycle('resident-turn-test', {}, {
+    idempotency_key: 'room-attention-prompt-newlines',
+    source: 'autonomy',
+    wake_reason: 'work:room_conversation_attention',
+    work_item: {
+      id: 'room-conversation-attention:follow-test:1',
+      type: 'room_conversation_attention',
+      payload: {
+        candidate_id: 'follow-test',
+        generation: 1,
+        conversation_id: 'room-conversation-test',
+        room_id: 'room-test',
+        latest_message_id: 'room-message-test',
+        message_count: 2,
+      },
+    },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(prompts.length, 1);
+  assert.ok(prompts[0].includes(
+    'CONVERSATION ID: room-conversation-test\nROOM ID: room-test',
+  ), 'room attention fields should be separated by actual line breaks');
+  assert.doesNotMatch(prompts[0], /CONVERSATION ID: room-conversation-test\\nROOM ID: room-test/,
+    'literal backslash-n sequences must not reach the resident prompt');
+});
+
 test('conversation turn persistence is atomic, idempotent, and terminally recorded', async (t) => {
   const storage = await createFixture(t);
   const input = {
