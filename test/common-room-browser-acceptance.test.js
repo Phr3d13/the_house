@@ -253,11 +253,12 @@ async function inviteRoomMember(baseUrl, headers, roomId, userId) {
   });
 }
 
-async function startIsolatedServer(t) {
+async function startIsolatedServer(t, serverOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "house-room-browser-e2e-"));
   const server = new HouseServer({
     dataDir: directory,
     ownerApiKey: TEST_OWNER_API_KEY,
+    ...serverOptions,
   });
   server.port = 0;
   server.initialize = async function initializeForBrowserTest() {
@@ -1642,15 +1643,15 @@ test("real Chromium lets a human invite a room resident into one conversation wi
 test("real Chromium hands off to Legacy Chat & Work without breaking resident chat or history", {
   timeout: 90000,
 }, async t => {
-  const { server, baseUrl } = await startIsolatedServer(t);
   // Keep this as a real House turn path while replacing only inference with a
-  // deterministic in-process adapter. The browser still submits through the
-  // legacy composer and the normal authenticated conversation API.
+  // deterministic in-process adapter. House initializes and owns the adapter
+  // through its normal server lifecycle; the browser still uses the legacy
+  // composer and authenticated conversation API.
   const runtime = {
     contractVersion: 1,
     adapterId: "legacy-browser-acceptance",
     runtimeId: "legacy-browser-acceptance",
-    isInitialized: true,
+    isInitialized: false,
     activeSessions: new Map(),
     async initialize() { this.isInitialized = true; },
     async provisionResident(resident) {
@@ -1660,7 +1661,7 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     },
     async restoreResident(residentId) {
       const session = Object.freeze({ resident_id: residentId });
-      this.activeSessions.set(residentId, session);
+      this.activeSessions.set(residentId, Object.freeze({ resident_id: residentId }));
       return { association: Object.freeze({}) };
     },
     async executeTurn(request) {
@@ -1680,8 +1681,7 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
       this.isInitialized = false;
     },
   };
-  server.runtime = runtime;
-  server.api.runtime = runtime;
+  const { server, baseUrl } = await startIsolatedServer(t, { runtimeAdapter: runtime });
   const resident = server.storage.createResident({
     id: "legacy-browser-workspace-resident",
     name: "Legacy Workspace Resident",
