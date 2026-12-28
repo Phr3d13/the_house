@@ -2461,3 +2461,238 @@ test("real Chromium lets the owner connect and scan a House Library folder and g
   assert.equal(readerCapability?.enabled, true,
     "the owner UI updates the resident capability through the House API");
 });
+
+
+test("real Chromium lets the owner inspect mixed Space membership without private content or membership overrides", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const human = createUser(server, "Spaces Directory Human");
+  const humanPeer = createUser(server, "Spaces Directory Peer");
+  const activeResident = server.storage.createResident({
+    id: "browser-spaces-directory-active-resident",
+    name: "Spaces Directory Resident",
+    system_prompt: "SPACES_PRIVATE_PROMPT_SENTINEL",
+    state: { private_marker: "SPACES_PRIVATE_STATE_SENTINEL" },
+  });
+  const inactiveResident = server.storage.createResident({
+    id: "browser-spaces-directory-inactive-resident",
+    name: "Spaces Directory Inactive Resident",
+    system_prompt: "Inactive resident private prompt.",
+    state: {},
+  });
+  server.storage.deactivateResident(inactiveResident.id, "Excluded from the active House roster.");
+  assert.equal(server.storage.getResident(inactiveResident.id).status, "deactivated");
+
+  const commonRoom = server.storage.getCanonicalRoom("common", "house", "house-owner");
+  const residentHome = server.storage.getCanonicalRoom("resident_home", "resident", activeResident.id);
+  assert.ok(commonRoom, "the canonical Common Room exists");
+  assert.ok(residentHome, "creating a resident provisions its Personal Space");
+
+  const humanRoom = server.storage.createRoom({
+    id: "browser-spaces-directory-human-room",
+    name: "Astronomy Circle",
+    description: "Public room metadata for directory search.",
+    type: "private",
+    owner_kind: "user",
+    owner_id: human.user.id,
+  });
+  assert.ok(humanRoom);
+  assert.ok(server.storage.addRoomMemberForActor(
+    humanRoom.id, "user", humanPeer.user.id, "member", "from_acceptance",
+  ));
+  assert.ok(server.storage.addRoomMemberForActor(
+    humanRoom.id, "resident", activeResident.id, "member", "from_acceptance",
+  ));
+
+  const privateConversation = server.storage.createConversation({
+    resident_id: activeResident.id,
+    room_id: humanRoom.id,
+    title: "SPACES_PRIVATE_CONVERSATION_TITLE_SENTINEL",
+    summary: "SPACES_PRIVATE_CONVERSATION_SUMMARY_SENTINEL",
+    created_by_user_id: human.user.id,
+  });
+  server.storage.createConversationMessage({
+    conversation_id: privateConversation.id,
+    role: "assistant",
+    content: "SPACES_PRIVATE_CONVERSATION_BODY_SENTINEL",
+  });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: baseUrl + "/?house_space=common-room",
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in owner login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId,
+    "(() => { const input = document.querySelector('#ownerApiKey'); const submit = document.querySelector('#ownerLoginSubmit'); if (!input || !submit) return false; input.value = " +
+    JSON.stringify(TEST_OWNER_API_KEY) +
+    "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(loginSubmitted, true, "the real owner login form accepts the owner API key");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const rail = document.querySelector('#houseAdminRail'); return modal && getComputedStyle(modal).display === 'none' && rail && !rail.hidden; })()",
+    "the authenticated owner administration rail",
+  );
+
+  const openedAdminMenu = await browser.cdp.evaluate(sessionId,
+    "(() => { const button = document.querySelector('#houseAdminMenuButton'); if (!button || button.hidden) return false; button.click(); return true; })()");
+  assert.equal(openedAdminMenu, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false'; })()",
+    "the owner administration menu",
+  );
+
+  const openedHouseCategory = await browser.cdp.evaluate(sessionId,
+    "(() => { const tab = document.querySelector('#houseMenuCategoryTab'); if (!tab || tab.hidden) return false; tab.click(); return true; })()");
+  assert.equal(openedHouseCategory, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#houseMenuPanel')?.hidden === false",
+    "the House administration category",
+  );
+
+  const spyInstalled = await browser.cdp.evaluate(sessionId,
+    "(() => { window.__spacesDirectoryRequests = []; const originalFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { const rawUrl = typeof input === 'string' ? input : input?.url; const pathname = new URL(String(rawUrl || ''), window.location.href).pathname; const method = String(init.method || input?.method || 'GET').toUpperCase(); const response = await originalFetch(input, init); if (pathname.startsWith('/api/v1/')) window.__spacesDirectoryRequests.push({ pathname, method, status: response.status, body: await response.clone().text() }); return response; }; return true; })()");
+  assert.equal(spyInstalled, true, "the browser records requests made by this page");
+
+  const openedSpaces = await browser.cdp.evaluate(sessionId,
+    "(() => { const button = document.querySelector('#spacesMembershipBtn'); if (!button || button.hidden || button.closest('[hidden]')) return false; button.click(); return true; })()");
+  assert.equal(openedSpaces, true, "Spaces & Membership is reachable in the owner House menu");
+
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#spacesMembershipModal'); const status = root?.querySelector('.owner-admin-page-status'); return root && !root.classList.contains('hidden') && status?.innerText.includes('Loaded ') && root.querySelectorAll('.owner-admin-space-card').length > 0; })()",
+    "the owner Spaces & Membership directory finishing its room and membership loads",
+  );
+
+  const pageState = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#spacesMembershipModal'); const cards = Array.from(root?.querySelectorAll('.owner-admin-space-card') || []); for (const card of cards) card.open = true; const byName = name => cards.find(card => card.querySelector('summary')?.innerText.includes(name)); const common = byName('Common Room'); const human = byName('Astronomy Circle'); const names = card => Array.from(card?.querySelectorAll('.owner-admin-space-member-identity strong') || []).map(item => item.textContent.trim()); return { text: root?.innerText || '', html: root?.innerHTML || '', commonNames: names(common), humanRoomNames: names(human), humanRoomSearch: human?.dataset.search || '', buttonLabels: Array.from(root?.querySelectorAll('button') || []).map(button => button.textContent.trim()), requests: window.__spacesDirectoryRequests || [] }; })()");
+  assert.ok(pageState.commonNames.includes(human.user.display_name),
+    "the Common Room roster shows the active human participant");
+  assert.ok(pageState.commonNames.includes(humanPeer.user.display_name),
+    "the Common Room roster shows the second active human participant");
+  assert.ok(pageState.commonNames.includes(activeResident.name),
+    "the Common Room roster shows the active resident");
+  assert.equal(pageState.commonNames.includes(inactiveResident.name), false,
+    "deactivated residents are excluded from the Common Room roster");
+
+  assert.ok(pageState.humanRoomNames.includes(human.user.display_name),
+    "the private user-owned room shows its human owner");
+  assert.ok(pageState.humanRoomNames.includes(humanPeer.user.display_name),
+    "the private user-owned room shows its other human member");
+  assert.ok(pageState.humanRoomNames.includes(activeResident.name),
+    "the private user-owned room shows its resident member");
+
+  assert.ok(pageState.text.includes("read-only"),
+    "the page explains that this is a read-only directory");
+  assert.ok(pageState.text.includes("does not add owner invite"),
+    "the page makes clear that owner-side invitation and removal controls are not provided");
+  assert.equal(pageState.buttonLabels.some(label => /invite|accept|remove|kick|add member|remove member/i.test(label)), false,
+    "the owner directory exposes no invitation or membership-override buttons");
+
+  const searchResults = await browser.cdp.evaluate(sessionId,
+    "(() => { const root = document.querySelector('#spacesMembershipModal'); const search = root?.querySelector('input[type=search]'); const card = Array.from(root?.querySelectorAll('.owner-admin-space-card') || []).find(item => item.querySelector('summary')?.innerText.includes('Astronomy Circle')); if (!search || !card) return null; const check = query => { search.value = query; search.dispatchEvent(new Event('input', { bubbles: true })); return !card.hidden; }; const byName = check('Astronomy Circle'); const byType = check('private'); const byOwner = check(" +
+    JSON.stringify(human.user.id) +
+    "); const byMember = check('Spaces Directory Resident'); const noMatch = !check('spaces-directory-no-such-room'); search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); return { byName, byType, byOwner, byMember, noMatch }; })()");
+  assert.ok(searchResults, "the room directory exposes its filter input");
+  assert.equal(searchResults.byName, true, "search matches room names");
+  assert.equal(searchResults.byType, true, "search matches room type");
+  assert.equal(searchResults.byOwner, true, "search matches room owner metadata");
+  assert.equal(searchResults.byMember, true, "search matches public member names");
+  assert.equal(searchResults.noMatch, true, "a non-matching filter hides the room card");
+
+  const apiRequests = pageState.requests;
+  assert.ok(apiRequests.length > 0, "the directory makes its room metadata requests");
+  assert.equal(apiRequests.every(request => request.method === "GET" &&
+    (request.pathname === "/api/v1/rooms" ||
+      /^\\/api\\/v1\\/rooms\\/[^/]+\\/members$/.test(request.pathname))), true,
+  "the page reads only the room directory and per-room membership projections");
+  const roomListRequests = apiRequests.filter(request => request.pathname === "/api/v1/rooms");
+  const memberRequests = apiRequests.filter(request => request.pathname !== "/api/v1/rooms");
+  assert.equal(roomListRequests.length, 1, "the directory loads the room list once");
+  const roomList = JSON.parse(roomListRequests[0].body);
+  assert.equal(roomList.success, true);
+  assert.ok(Array.isArray(roomList.data));
+  assert.equal(memberRequests.length, roomList.data.length,
+    "the directory requests one membership projection for each listed room");
+
+  const commonMemberRequest = memberRequests.find(request =>
+    request.pathname === "/api/v1/rooms/" + commonRoom.id + "/members");
+  const humanRoomMemberRequest = memberRequests.find(request =>
+    request.pathname === "/api/v1/rooms/" + humanRoom.id + "/members");
+  assert.ok(commonMemberRequest, "the directory loads Common Room's public membership projection");
+  assert.ok(humanRoomMemberRequest, "the directory loads the human-owned room's public membership projection");
+  const commonRoster = JSON.parse(commonMemberRequest.body).data;
+  const humanRoomRoster = JSON.parse(humanRoomMemberRequest.body).data;
+  assert.ok(commonRoster.some(member => member.member_kind === "user" &&
+    member.user?.display_name === human.user.display_name));
+  assert.ok(commonRoster.some(member => member.member_kind === "resident" &&
+    member.resident?.name === activeResident.name));
+  assert.equal(commonRoster.some(member => member.member_kind === "resident" &&
+    member.resident?.name === inactiveResident.name), false);
+
+  for (const member of [...commonRoster, ...humanRoomRoster]) {
+    assert.equal(Object.hasOwn(member, "system_prompt"), false);
+    assert.equal(Object.hasOwn(member, "state"), false);
+    assert.equal(Object.hasOwn(member, "runtime_info"), false);
+    if (member.user) {
+      assert.deepEqual(Object.keys(member.user).sort(), ["display_name", "id"],
+        "human membership contains only public identity fields");
+    }
+    if (member.resident) {
+      assert.deepEqual(Object.keys(member.resident).sort(), ["id", "name"],
+        "resident membership contains only public identity fields");
+    }
+  }
+
+  const capturedResponses = apiRequests.map(request => request.body).join("\n");
+  for (const sentinel of [
+    "SPACES_PRIVATE_PROMPT_SENTINEL",
+    "SPACES_PRIVATE_STATE_SENTINEL",
+    "SPACES_PRIVATE_CONVERSATION_TITLE_SENTINEL",
+    "SPACES_PRIVATE_CONVERSATION_SUMMARY_SENTINEL",
+    "SPACES_PRIVATE_CONVERSATION_BODY_SENTINEL",
+    human.key,
+    humanPeer.key,
+  ]) {
+    assert.equal(pageState.text.includes(sentinel), false,
+      "private data is absent from the owner directory: " + sentinel);
+    assert.equal(pageState.html.includes(sentinel), false,
+      "private data is absent from the owner directory DOM: " + sentinel);
+    assert.equal(capturedResponses.includes(sentinel), false,
+      "private data is absent from the directory API responses: " + sentinel);
+  }
+});
