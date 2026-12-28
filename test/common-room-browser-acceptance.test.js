@@ -1651,12 +1651,17 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
     adapterId: "legacy-browser-acceptance",
     runtimeId: "legacy-browser-acceptance",
     isInitialized: true,
+    activeSessions: new Map(),
     async initialize() { this.isInitialized = true; },
     async provisionResident(resident) {
-      return { resident_id: resident.id, runtime_id: this.runtimeId };
+      const session = Object.freeze({ resident_id: resident.id });
+      this.activeSessions.set(resident.id, session);
+      return { association: Object.freeze({}) };
     },
-    async restoreResident(resident) {
-      return { resident_id: resident.id, runtime_id: this.runtimeId };
+    async restoreResident(residentId) {
+      const session = Object.freeze({ resident_id: residentId });
+      this.activeSessions.set(residentId, session);
+      return { association: Object.freeze({}) };
     },
     async executeTurn(request) {
       await request.options.onRuntimeDispatchStarted?.({
@@ -1669,8 +1674,11 @@ test("real Chromium hands off to Legacy Chat & Work without breaking resident ch
       });
       return { content: "LEGACY_CHAT_WORK_RESPONSE: " + request.input.content };
     },
-    async deleteResident() {},
-    async stop() { this.isInitialized = false; },
+    async deleteResident(residentId) { this.activeSessions.delete(residentId); },
+    async stop() {
+      this.activeSessions.clear();
+      this.isInitialized = false;
+    },
   };
   server.runtime = runtime;
   server.api.runtime = runtime;
