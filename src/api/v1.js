@@ -4194,7 +4194,7 @@ export class HouseAPI {
             ].join('\n')
           : workItem.type === 'room_conversation_attention'
           ? [
-              'HOUSE ROOM CONVERSATION ATTENTION: A new message from another participant has arrived in a room conversation where you are an accepted participant. House deliberately brings each new message to every accepted participant who has not muted this conversation; this does not depend on being mentioned, named, or directly addressed. This is an attention opportunity, not an instruction to reply or a new membership grant.',
+              'HOUSE ROOM CONVERSATION ATTENTION: A new message has added an attention opportunity for you in a room conversation where you are an accepted participant. This does not depend on being mentioned, named, or directly addressed; multiple posts may be coalesced into one review. This is an attention opportunity, not an instruction to reply or a new membership grant.',
               `CONVERSATION ID: ${workItem.payload?.conversation_id || 'unknown'}`,
               `ROOM ID: ${workItem.payload?.room_id || 'unknown'}`,
               `LATEST MESSAGE ID: ${workItem.payload?.latest_message_id || 'unknown'}`,
