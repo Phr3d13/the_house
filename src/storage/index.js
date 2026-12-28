@@ -5693,6 +5693,10 @@ export class DatabaseStorage {
         FROM house_conversation_participants
         WHERE conversation_id = :conversation_id
           AND participant_kind = 'resident' AND status = 'accepted'
+        UNION
+        SELECT resident_id AS participant_id
+        FROM conversations
+        WHERE id = :conversation_id AND room_id IS NOT NULL
       `).all({ ':conversation_id': conversation_id });
       const hasFollowHistory = this.db.prepare(`
         SELECT 1
