@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -2330,4 +2330,134 @@ test("real Chromium lets the owner appoint and release a resident through Roles 
     "ending the appointment does not delete or rename the resident");
   assert.equal(server.api.listResidentCapabilities(resident.id).data
     .find(item => item.capability === "house_steward")?.enabled, false);
+});
+
+
+test("real Chromium lets the owner connect and scan a House Library folder and grant a resident Reading Room access", {
+  timeout: 90000,
+}, async t => {
+  const { server, baseUrl } = await startIsolatedServer(t);
+  const resident = server.storage.createResident({
+    id: "browser-library-owner-resident",
+    name: "Library UI Resident",
+    system_prompt: "Private Library UI acceptance prompt.",
+    state: {},
+  });
+  const fixtures = await mkdtemp(join(tmpdir(), "house-library-owner-browser-"));
+  const root = join(fixtures, "collection");
+  const shelf = join(root, "Science Fiction");
+  const originalText = "A human-supplied book file. House must catalogue it without modifying the source.";
+  await mkdir(shelf, { recursive: true });
+  const textPath = join(shelf, "A Quiet Orbit.txt");
+  await writeFile(textPath, originalText, "utf8");
+  await writeFile(join(shelf, "Unsupported Manuscript.pdf"), "PDF is deliberately not catalogued.");
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const target = await browser.cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await browser.cdp.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId;
+  await browser.cdp.send("Page.enable", {}, sessionId);
+  await browser.cdp.send("Runtime.enable", {}, sessionId);
+  await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  }, sessionId);
+
+  await browser.cdp.send("Page.navigate", {
+    url: baseUrl + "/?house_space=common-room",
+  }, sessionId);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.readyState === 'complete' && Boolean(document.querySelector('#ownerLoginForm'))",
+    "the built-in owner login form",
+  );
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); return modal && getComputedStyle(modal).display !== 'none'; })()",
+    "the owner login dialog",
+  );
+
+  const loginSubmitted = await browser.cdp.evaluate(sessionId, "(() => { const input = document.querySelector('#ownerApiKey'); const submit = document.querySelector('#ownerLoginSubmit'); if (!input || !submit) return false; input.value = " + JSON.stringify(TEST_OWNER_API_KEY) + "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(loginSubmitted, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const modal = document.querySelector('#ownerLoginModal'); const rail = document.querySelector('#houseAdminRail'); return modal && getComputedStyle(modal).display === 'none' && rail && !rail.hidden; })()",
+    "the authenticated owner administration rail",
+  );
+
+  const openedMenu = await browser.cdp.evaluate(sessionId, "(() => { const button = document.querySelector('#houseAdminMenuButton'); if (!button || button.hidden) return false; button.click(); return true; })()");
+  assert.equal(openedMenu, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const menu = document.querySelector('#sidebarMenu'); return menu && !menu.hidden && menu.getAttribute('aria-hidden') === 'false'; })()",
+    "the owner administration menu",
+  );
+
+  const openedOperations = await browser.cdp.evaluate(sessionId, "(() => { const tab = document.querySelector('#operationsMenuCategoryTab'); if (!tab || tab.hidden) return false; tab.click(); return true; })()");
+  assert.equal(openedOperations, true);
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#operationsMenuPanel')?.hidden === false",
+    "the Operations category",
+  );
+
+  const openedLibrary = await browser.cdp.evaluate(sessionId, "(() => { const button = document.querySelector('#houseLibraryBtn'); if (!button || button.hidden || button.closest('[hidden]')) return false; button.click(); return true; })()");
+  assert.equal(openedLibrary, true, "House Library is reachable from the owner Operations menu");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#houseLibraryModal'); return root && !root.classList.contains('hidden') && root.innerText.includes('Library source folder'); })()",
+    "the owner House Library page",
+  );
+
+  const savedSource = await browser.cdp.evaluate(sessionId, "(() => { const root = document.querySelector('#houseLibraryModal'); const input = root?.querySelector('input[name=\"library-root\"]'); const form = input?.closest('form'); const submit = form?.querySelector('button[type=\"submit\"]'); if (!input || !form || !submit) return false; input.value = " + JSON.stringify(root) + "; input.dispatchEvent(new Event('input', { bubbles: true })); submit.click(); return true; })()");
+  assert.equal(savedSource, true, "the owner can submit a source folder through the page");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "document.querySelector('#houseLibraryModal [role=\"status\"]')?.innerText.includes('Library source folder saved')",
+    "the Library source folder being saved",
+  );
+
+  const scanned = await browser.cdp.evaluate(sessionId, "(() => { const root = document.querySelector('#houseLibraryModal'); const button = Array.from(root?.querySelectorAll('button') || []).find(item => item.textContent.trim() === 'Scan now'); if (!button || button.disabled) return false; button.click(); return true; })()");
+  assert.equal(scanned, true, "the owner can start a read-only catalogue scan");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#houseLibraryModal'); const text = root?.innerText || ''; return text.includes('A Quiet Orbit') && text.includes('TXT') && text.includes('Present') && text.includes('Scan complete'); })()",
+    "the scanned TXT book appearing in the owner catalogue",
+  );
+
+  const catalogue = await browser.cdp.evaluate(sessionId, "(() => { const root = document.querySelector('#houseLibraryModal'); return { text: root?.innerText || '', paths: Array.from(root?.querySelectorAll('.owner-admin-assignment-row') || []).map(row => row.innerText) }; })()");
+  assert.equal(catalogue.text.includes("Unsupported Manuscript.pdf"), false,
+    "unsupported PDFs are not added to the Library catalogue");
+  assert.ok(catalogue.paths.some(row => row.includes("A Quiet Orbit")),
+    "the supported book appears as a catalogue entry");
+  assert.equal(await readFile(textPath, "utf8"), originalText,
+    "scanning leaves the user-supplied source file unchanged");
+
+  const enabled = await browser.cdp.evaluate(sessionId, "(() => { const root = document.querySelector('#houseLibraryModal'); const section = Array.from(root?.querySelectorAll('.owner-admin-section') || []).find(item => item.querySelector('h3')?.textContent.trim() === 'Reading Room access'); const row = Array.from(section?.querySelectorAll('.owner-admin-assignment-row') || []).find(item => item.innerText.includes('Library UI Resident')); const button = Array.from(row?.querySelectorAll('button') || []).find(item => item.textContent.trim() === 'Enable Reading Room'); if (!button || button.disabled) return false; button.click(); return true; })()");
+  assert.equal(enabled, true, "the owner can enable the resident's separate Reading Room grant");
+  await waitForBrowser(
+    browser.cdp,
+    sessionId,
+    "(() => { const root = document.querySelector('#houseLibraryModal'); const section = Array.from(root?.querySelectorAll('.owner-admin-section') || []).find(item => item.querySelector('h3')?.textContent.trim() === 'Reading Room access'); const row = Array.from(section?.querySelectorAll('.owner-admin-assignment-row') || []).find(item => item.innerText.includes('Library UI Resident')); return row?.innerText.includes('Reader capability enabled') && Array.from(row.querySelectorAll('button')).some(button => button.textContent.trim() === 'Disable Reading Room'); })()",
+    "the resident's Reading Room capability update in the owner page",
+  );
+  const readerCapability = server.api.listResidentCapabilities(resident.id).data
+    .find(item => item.capability === "house_library_reader");
+  assert.equal(readerCapability?.enabled, true,
+    "the owner UI updates the resident capability through the House API");
 });
