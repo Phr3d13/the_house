@@ -1802,14 +1802,14 @@ test('followed room attention coalesces human messages and respects explicit unf
   sendTurn('follow-attention-message-2');
   let candidates = server.storage.listPendingRoomConversationAttention(reader.id);
   assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].follow_id, followed.data.follow_id);
+  assert.equal(candidates[0].follow_id, followed.follow_id);
   assert.equal(candidates[0].generation, 2);
   assert.equal(candidates[0].message_count, 2);
   assert.equal(candidates[0].latest_message_id, 'follow-attention-message-2');
   assert.doesNotMatch(JSON.stringify(candidates), /PRIVATE_MESSAGE_BODY|PRIVATE_READER_STATE/);
 
   assert.equal(server.storage.markRoomConversationAttentionQueued(
-    followed.data.follow_id, candidates[0].generation,
+    followed.follow_id, candidates[0].generation,
   ), true);
   sendTurn('follow-attention-message-3');
   candidates = server.storage.listPendingRoomConversationAttention(reader.id);
@@ -1828,7 +1828,7 @@ test('followed room attention coalesces human messages and respects explicit unf
   assert.equal(server.storage.isResidentAuthorizedForConversation(reader.id, conversation.id), true);
   const refollowed = server.storage.followRoomConversation(reader.id, conversation.id);
   assert.equal(refollowed.following, true);
-  assert.notEqual(refollowed.follow_id, followed.data.follow_id);
+  assert.notEqual(refollowed.follow_id, followed.follow_id);
   assert.equal(server.storage.listPendingRoomConversationAttention(reader.id).length, 0);
 });
 
@@ -1939,7 +1939,7 @@ test('human room posts are stored without resident turns and notify followed aut
 
   const pending = server.storage.listPendingRoomConversationAttention(reader.id);
   assert.equal(pending.length, 1);
-  assert.equal(pending[0].follow_id, followed.data.follow_id);
+  assert.equal(pending[0].follow_id, followed.follow_id);
   assert.equal(pending[0].generation, 1);
   assert.equal(pending[0].message_count, 1);
 
