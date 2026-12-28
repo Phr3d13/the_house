@@ -334,7 +334,7 @@ export class DatabaseStorage {
 
       // Acquire the exclusive House database lease before changing the
       // persistent journal mode. If another SQLite reader temporarily prevents
-      // the switch, retain SQLite's safe existing rollback-journal mode and
+      // the switch, retain SQLite's existing safe journal mode and
       // report the fallback rather than making House unavailable.
       try {
         const result = this.db.prepare('PRAGMA journal_mode = TRUNCATE').get();
