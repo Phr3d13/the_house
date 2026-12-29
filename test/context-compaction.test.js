@@ -70,6 +70,30 @@ test('context compaction replaces old completed tool exchanges and preserves rec
     message.content.includes('house_workspace_read') && message.content.includes('untrusted data')));
 });
 
+test('context-overflow compaction coalesces consecutive assistant history summaries', () => {
+  const messages = [
+    { role: 'system', content: 'Resident identity and House safety policy.' },
+    { role: 'user', content: 'Review the completed tool work and continue.' },
+    ...toolExchange('call-1', 'house_web_read', { content: 'first result '.repeat(500) }),
+    ...toolExchange('call-2', 'house_web_read', { content: 'second result '.repeat(500) }),
+  ];
+
+  const result = compactCompletedToolHistory(messages, {
+    maxChars: 1000,
+    preserveRecentMessages: 0,
+  });
+
+  assert.equal(result.changed, true);
+  assert.equal(result.compacted_groups, 2);
+  assert.equal(result.messages.at(-1).role, 'assistant');
+  assert.notEqual(result.messages.at(-2).role, 'assistant',
+    'multiple compacted terminal tool exchanges must not leave consecutive assistant messages');
+  const summary = result.messages.at(-1).content;
+  assert.equal((summary.match(/Historical result reference for house_web_read/g) || []).length, 2,
+    'both tool results remain represented in the coalesced history');
+  assert.equal(result.after_chars, estimateContextMessageChars(result.messages));
+});
+
 test('context compaction does nothing below the configured threshold', () => {
   const messages = [
     { role: 'system', content: 'Policy.' },
