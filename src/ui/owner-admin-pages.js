@@ -68,7 +68,7 @@ function statusState(value) {
     return "neutral";
 }
 
-export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
+export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole, getParticipantAvailable, onOpenReadingRoom }) {
     const stewardshipRoot = byId("ownerStewardshipModal");
     const rolesRoot = byId("rolesOfficesModal");
     const libraryRoot = byId("houseLibraryModal");
@@ -1828,6 +1828,21 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         );
         const actions = node("div", "owner-admin-header-actions");
         actions.append(button("Refresh", "btn btn-secondary", () => void loadLibrary()));
+        if (libraryData?.configured) {
+            const canOpenReader = getParticipantAvailable?.() === true &&
+                typeof onOpenReadingRoom === "function";
+            actions.append(button("Open Reading Room", "btn btn-secondary", () => {
+                if (!canOpenReader) return;
+                libraryRoot.classList.add("hidden");
+                onOpenReadingRoom();
+            }, {
+                "aria-label": "Open the House Library Reading Room as the linked human participant",
+                ...(canOpenReader ? {} : {
+                    disabled: "disabled",
+                    title: "Link the owner's human participant identity before reading.",
+                }),
+            }));
+        }
         actions.append(button("×", "close-btn", () => libraryRoot.classList.add("hidden"), {
             "aria-label": "Close House Library",
         }));
