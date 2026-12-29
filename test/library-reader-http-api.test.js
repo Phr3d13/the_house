@@ -217,23 +217,32 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(residentDenied.code, 'LIBRARY_READER_USER_REQUIRED');
 
   const ownerParticipantProgress = await server.api.getLibraryReadingRoomProgress(residentOne.id, ownerParticipant);
-  assert.equal(ownerParticipantProgress.success, false);
-  assert.equal(ownerParticipantProgress.code, 'LIBRARY_READER_STATE_PRIVATE');
-  const ownerParticipantBookmarks = await server.api.getLibraryReadingRoomBookmarks(residentOne.id, ownerParticipant);
-  assert.equal(ownerParticipantBookmarks.success, false);
-  assert.equal(ownerParticipantBookmarks.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantProgress.success, true);
+  assert.deepEqual(ownerParticipantProgress.data, []);
   const ownerParticipantProgressWrite = await server.api.saveLibraryReadingRoomProgress(
     residentOne.id, { item_id: txtItem.id, position: 99 }, ownerParticipant,
   );
-  assert.equal(ownerParticipantProgressWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantProgressWrite.success, true);
+  assert.equal(ownerParticipantProgressWrite.data.user_id, 'house-owner');
+  assert.equal(ownerParticipantProgressWrite.data.position, 99);
+  const ownerParticipantBookmarks = await server.api.getLibraryReadingRoomBookmarks(residentOne.id, ownerParticipant);
+  assert.equal(ownerParticipantBookmarks.success, true);
+  assert.deepEqual(ownerParticipantBookmarks.data, []);
   const ownerParticipantBookmarkWrite = await server.api.saveLibraryReadingRoomBookmark(
-    residentOne.id, txtItem.id, { position: 99 }, ownerParticipant,
+    residentOne.id, txtItem.id, { position: 99, label: 'Owner participant place' }, ownerParticipant,
   );
-  assert.equal(ownerParticipantBookmarkWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantBookmarkWrite.success, true);
+  const ownerParticipantBookmarksAfterSave = await server.api.getLibraryReadingRoomBookmarks(
+    residentOne.id, ownerParticipant, { item_id: txtItem.id },
+  );
+  assert.equal(ownerParticipantBookmarksAfterSave.success, true);
+  assert.equal(ownerParticipantBookmarksAfterSave.data.length, 1);
+  assert.equal(ownerParticipantBookmarksAfterSave.data[0].position, 99);
   const ownerParticipantBookmarkDelete = await server.api.deleteLibraryReadingRoomBookmark(
     residentOne.id, 'not-a-bookmark', ownerParticipant,
   );
-  assert.equal(ownerParticipantBookmarkDelete.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantBookmarkDelete.success, true);
+  assert.equal(ownerParticipantBookmarkDelete.data.deleted, false);
 
   const missingResidentGrant = await request(
     baseUrl, `residents/${residentTwo.id}/reading-room`, { key: capabilityOnlyUser.key },
