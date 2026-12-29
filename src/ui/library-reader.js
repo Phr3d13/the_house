@@ -894,6 +894,7 @@ export function mountHouseLibraryWorkspace({
     overview = null;
     catalogItems = [];
     progressRecords = [];
+    requestedBook = null;
     clearReaderState();
     setContextStatus("Linked human participant required.");
     mainContent.replaceChildren(emptyState(
@@ -909,6 +910,7 @@ export function mountHouseLibraryWorkspace({
     active = false;
     busy = false;
     readerActive = false;
+    requestedBook = null;
     residents = [];
     activeResidentId = "";
     overview = null;
@@ -935,6 +937,7 @@ export function mountHouseLibraryWorkspace({
       generation += 1;
       busy = false;
       readerActive = false;
+      requestedBook = null;
       removeControls();
       residents = [];
       activeResidentId = "";
