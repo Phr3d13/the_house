@@ -39,6 +39,7 @@ const ownerAdminPages = mountOwnerAdminPages({
     request: (url, init) => apiFetch(url, init),
     getAccessRole: () => currentAccessRole,
     getParticipantAvailable: () => currentParticipantAvailable,
+    onOpenReadingRoom: () => spaceRail?.navigate("library"),
 });
 
 let ownerLoginInProgress = null;
