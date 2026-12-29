@@ -1886,8 +1886,8 @@ export class HouseServer {
         );
         const useOwnerReadingRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           participantPath === 'participant/reading-room/residents' && method === 'GET' ||
-          /^residents\/[^/]+\/reading-room(?:\/search|\/items\/[^/]+\/(?:chapters|content|cover))?$/.test(participantPath) &&
-            method === 'GET'
+          /^residents\/[^/]+\/reading-room(?:\/(?:search|progress|bookmarks(?:\/[^/]+)?|items\/[^/]+\/(?:chapters|content|cover|bookmarks)))?$/.test(participantPath) &&
+            ['GET', 'PUT', 'POST', 'DELETE'].includes(method)
         );
         const useOwnerRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           // Admin GET /rooms, /rooms/:id, and /rooms/:id/members remain on the
