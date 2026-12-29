@@ -219,7 +219,8 @@ test('owner can explicitly convert MOBI to a validated cached EPUB and read it',
   await writeFile(sourcePath, Buffer.concat([sourceBytes, Buffer.from(' changed')]));
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+    error => error.code === 'LIBRARY_SOURCE_CHANGED' &&
+      /scan the Library again/i.test(error.message),
   );
   const rescanned = await request(baseUrl, 'library/scan', { method: 'POST' });
   assert.equal(rescanned.status, 200);
