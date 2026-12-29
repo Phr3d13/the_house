@@ -327,7 +327,8 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE' &&
+    error => error.code === 'LIBRARY_SOURCE_CHANGED' &&
+      /scan the Library again/i.test(error.message) &&
       !error.message.includes(root),
   );
 
