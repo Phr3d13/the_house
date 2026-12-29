@@ -371,7 +371,7 @@ function coalesceCompactedAssistantHistory(messages) {
     if (canCoalesce) {
       coalesced[coalesced.length - 1] = {
         ...previous,
-        content: previous.content + '\\n\\n' + message.content,
+        content: previous.content + '\n\n' + message.content,
       };
     } else {
       coalesced.push(message);
