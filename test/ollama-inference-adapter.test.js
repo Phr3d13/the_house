@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OllamaInferenceAdapter, mapOllamaInferenceOptions } from '../src/inference/ollama-adapter.js';
+import { compactCompletedToolHistory } from '../src/runtime/context-compaction.js';
 import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { ModelResidencyManager } from '../src/inference/model-residency-manager.js';
@@ -54,6 +55,54 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   assert.equal(result.events[2].data.total_tokens, 15);
   assert.equal(Number.isFinite(result.events[2].data.time_to_first_content_ms), true);
   assert.equal(result.events[2].data.duration_ms, undefined);
+});
+
+test('Ollama receives a valid terminal message sequence after context-overflow compaction', async () => {
+  const toolExchange = (id, result) => [
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id, name: 'house_web_read', arguments: { url: 'https://example.test' } }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: id,
+      name: 'house_web_read',
+      content: JSON.stringify({ success: true, data: { content: result } }),
+    },
+  ];
+  const compaction = compactCompletedToolHistory([
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Review the completed research and answer.' },
+    ...toolExchange('read-1', 'first result '.repeat(500)),
+    ...toolExchange('read-2', 'second result '.repeat(500)),
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(compaction.compacted_groups, 2);
+
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Recovered.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await broker.execute(request({ messages: compaction.messages }));
+
+  assert.equal(body.messages.at(-1).role, 'assistant');
+  assert.notEqual(body.messages.at(-2).role, 'assistant',
+    'the actual /api/chat payload must not end with multiple assistant messages');
+  assert.equal(body.messages.filter(message => message.role === 'assistant').length, 1);
+  assert.equal((body.messages.at(-1).content.match(/Historical result reference for house_web_read/g) || []).length, 2,
+    'the payload retains both compacted tool-result summaries');
 });
 
 test('Ollama recovers an unadvertised Qwen House tool call for House authorization', async () => {
