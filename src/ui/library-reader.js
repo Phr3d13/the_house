@@ -18,6 +18,16 @@ function positionLabel(position) {
   return value.toLocaleString() + " character" + (value === 1 ? "" : "s");
 }
 
+/**
+ * The API helper unwraps the outer response. Ordinary /residents returns a
+ * paginated object, while the linked-owner Reading Room selector returns
+ * its eligible resident rows directly as an array.
+ */
+export function normalizeLibraryReaderResidents(payload) {
+  if (Array.isArray(payload)) return payload;
+  return Array.isArray(payload?.data) ? payload.data : [];
+}
+
 export function mountHouseLibraryWorkspace({
   root = document.getElementById("houseSpaceShell"),
   request = (url, init) => fetch(url, init),
@@ -850,7 +860,7 @@ export function mountHouseLibraryWorkspace({
         ? await api("/participant/reading-room/residents")
         : await api("/residents");
       if (!active || current !== generation) return;
-      residents = Array.isArray(data?.data) ? data.data : [];
+      residents = normalizeLibraryReaderResidents(data);
       residents = residents.filter(resident => resident?.id);
       buildControls();
       renderResidents();
