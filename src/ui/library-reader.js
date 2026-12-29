@@ -136,15 +136,12 @@ export function mountHouseLibraryWorkspace({
   function buildControls() {
     if (residentSelect) return;
     if (contextTitle) contextTitle.textContent = "Library";
-    if (contextLabel) contextLabel.textContent = participantReaderMode ? "LIBRARY SOURCE" : "READING AS";
+    if (contextLabel) contextLabel.textContent = "HUMAN READING";
     hideConversationList();
 
-    const residentLabel = make("label", "house-library-control-label",
-      participantReaderMode ? "Browse a shared Library" : "Reading as");
+    const residentLabel = make("label", "house-library-control-label", "Library access through");
     residentSelect = make("select", "house-library-select");
-    residentSelect.setAttribute("aria-label", participantReaderMode
-      ? "Choose a resident Library shared for human reading"
-      : "Choose which shared resident's Reading Room to enter");
+    residentSelect.setAttribute("aria-label", "Choose which resident's Library access grant to use");
     residentSelect.addEventListener("change", () => {
       const nextId = residentSelect.value;
       if (!nextId || nextId === activeResidentId) return;
@@ -160,9 +157,7 @@ export function mountHouseLibraryWorkspace({
       renderCatalog();
       setContextStatus("Checking the selected Library…");
       mainContent.replaceChildren(emptyState("Opening Library…",
-        participantReaderMode
-          ? "House is checking the resident's explicitly enabled Library-reader capability."
-          : "House is checking the current resident access grant and Library-reader capability."));
+        "House is checking the Library access shared through this resident."));
       void loadResidentLibrary();
     });
     residentLabel.append(residentSelect);
@@ -411,7 +406,7 @@ export function mountHouseLibraryWorkspace({
     const resume = progressRecords.filter(record => catalogItems.some(item => item.id === record.item_id));
     const section = emptyState(
       "Find your next read",
-      "Choose a book from the catalog, search by title or author, or resume something you've already started. Reading progress and bookmarks stay private to the resident you select above.",
+      "Choose a book from the catalog, search by title or author, or resume something you've already started. The selected resident only grants access to the shared Library; your progress and bookmarks stay private to your human account.",
       null, null, "HOUSE LIBRARY / READING ROOM",
     );
     if (resume.length) {
@@ -471,7 +466,7 @@ export function mountHouseLibraryWorkspace({
       }
       page.append(actions);
     }
-    const bookmarks = participantReaderMode ? null : renderBookmarkSection(false);
+    const bookmarks = renderBookmarkSection(false);
     if (bookmarks) page.append(bookmarks);
     mainContent.append(page);
   }
@@ -494,7 +489,6 @@ export function mountHouseLibraryWorkspace({
   }
 
   function renderBookmarkSection(inReader = true) {
-    if (participantReaderMode) return null;
     const section = make("section", "house-library-bookmarks");
     const heading = make("div", "house-library-section-heading");
     heading.append(make("h3", "", "Bookmarks"));
@@ -532,18 +526,14 @@ export function mountHouseLibraryWorkspace({
     renderCatalog();
     setContextStatus("Opening " + (item.title || "book") + "…");
     mainContent.replaceChildren(emptyState("Opening book…",
-      participantReaderMode
-        ? "Loading Library text. Resident reading progress and bookmarks remain private."
-        : "Loading your reading progress and saved bookmarks."));
+      "Loading your personal reading progress and saved bookmarks. The selected resident is only the Library access grant."));
     const current = ++itemGeneration;
     const residentId = activeResidentId;
     const base = "/residents/" + encodeURIComponent(residentId) + "/reading-room";
     try {
       const [progressResult, bookmarkResult, chaptersResult] = await Promise.all([
-        participantReaderMode ? Promise.resolve(null)
-          : api(base + "/progress?item_id=" + encodeURIComponent(item.id)),
-        participantReaderMode ? Promise.resolve([])
-          : api(base + "/bookmarks?item_id=" + encodeURIComponent(item.id)),
+        api(base + "/progress?item_id=" + encodeURIComponent(item.id)),
+        api(base + "/bookmarks?item_id=" + encodeURIComponent(item.id)),
         item.readable_format === "epub"
           ? api(base + "/items/" + encodeURIComponent(item.id) + "/chapters").catch(() => null)
           : Promise.resolve(null),
@@ -563,9 +553,7 @@ export function mountHouseLibraryWorkspace({
       if (!active || current !== itemGeneration) return;
       mainContent.replaceChildren(emptyState(
         "This book could not be opened",
-        error.message || (participantReaderMode
-          ? "House could not open this shared Library item."
-          : "House could not load your private reading state for this resident."),
+        error.message || "House could not open this Library item or load your personal reading state.",
         "Try again", () => void openItem(item, { resume }),
       ));
       setContextStatus("Book unavailable.", "error");
@@ -600,28 +588,24 @@ export function mountHouseLibraryWorkspace({
     const actions = make("div", "house-library-reader-actions");
     let save = null;
     let bookmark = null;
-    if (!participantReaderMode) {
-      save = make("button", "house-library-button house-library-primary", "Save my place");
-      save.type = "button";
-      save.addEventListener("click", () => void saveProgress());
-      bookmark = make("button", "house-library-button", "Bookmark my place");
-      bookmark.type = "button";
-      bookmark.addEventListener("click", () => void addBookmark());
-      actions.append(save, bookmark);
-      page.append(actions);
-    }
+    save = make("button", "house-library-button house-library-primary", "Save my place");
+    save.type = "button";
+    save.addEventListener("click", () => void saveProgress());
+    bookmark = make("button", "house-library-button", "Bookmark my place");
+    bookmark.type = "button";
+    bookmark.addEventListener("click", () => void addBookmark());
+    actions.append(save, bookmark);
+    page.append(actions);
     const status = make("p", "house-library-reader-status");
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    if (participantReaderMode) {
-      status.textContent = "Human participant reading mode · resident progress and bookmarks remain private.";
-    }
+    status.textContent = "Human reading · your progress and bookmarks are saved to your House account.";
     const next = make("button", "house-library-button house-library-next", "Load next section");
     next.type = "button";
     next.hidden = readerDone;
     next.addEventListener("click", () => void loadChunk(readerNextOffset, true));
     page.append(status, next);
-    const bookmarks = participantReaderMode ? null : renderBookmarkSection(true);
+    const bookmarks = renderBookmarkSection(true);
     if (bookmarks) page.append(bookmarks);
     mainContent.append(page);
     return { status, next, save, bookmark };
@@ -694,7 +678,7 @@ export function mountHouseLibraryWorkspace({
   }
 
   async function saveProgress() {
-    if (participantReaderMode || !selectedItem || !currentChunk || busy) return;
+    if (!selectedItem || !currentChunk || busy) return;
     const currentGeneration = generation;
     const currentItemId = selectedItem.id;
     const residentId = activeResidentId;
@@ -723,7 +707,7 @@ export function mountHouseLibraryWorkspace({
   }
 
   async function addBookmark() {
-    if (participantReaderMode || !selectedItem || !currentChunk || busy) return;
+    if (!selectedItem || !currentChunk || busy) return;
     const currentGeneration = generation;
     const currentItemId = selectedItem.id;
     const residentId = activeResidentId;
@@ -760,7 +744,7 @@ export function mountHouseLibraryWorkspace({
   }
 
   async function deleteBookmark(bookmark) {
-    if (participantReaderMode || !bookmark?.id || busy) return;
+    if (!bookmark?.id || busy) return;
     const currentGeneration = generation;
     const currentItemId = selectedItem?.id;
     const residentId = activeResidentId;
@@ -796,8 +780,7 @@ export function mountHouseLibraryWorkspace({
     try {
       const [data, progress] = await Promise.all([
         api("/residents/" + encodeURIComponent(residentId) + "/reading-room?limit=100&offset=0"),
-        participantReaderMode ? Promise.resolve([])
-          : api("/residents/" + encodeURIComponent(residentId) + "/reading-room/progress?limit=100&offset=0"),
+        api("/residents/" + encodeURIComponent(residentId) + "/reading-room/progress?limit=100&offset=0"),
       ]);
       if (!active || current !== generation || residentId !== activeResidentId) return;
       overview = data;
@@ -964,8 +947,8 @@ export function mountHouseLibraryWorkspace({
     if (contextTitle) contextTitle.textContent = "Library";
     if (mainTitle) mainTitle.textContent = "Library";
     if (mainSummary) mainSummary.textContent = participantReaderMode
-      ? "Browse Libraries shared for human reading. Resident reading progress and bookmarks remain private."
-      : "Browse House Library materials shared with this human House account.";
+      ? "Browse House Library using a resident's Reading Room grant. Your progress and bookmarks belong to your human participant account."
+      : "Browse House Library materials shared with your human account. Your progress and bookmarks belong to you, not a resident.";
     if (accessRole === "owner" && participantReaderMode) {
       buildControls();
       void loadResidents();
