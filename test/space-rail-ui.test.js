@@ -8,6 +8,7 @@ import {
   buildSpaceRailRouteUrl,
   resolveSpaceRailReturnDestination,
 } from "../src/ui/space-rail.js";
+import { normalizeLibraryReaderResidents } from "../src/ui/library-reader.js";
 import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
 import { createUserApiKey } from "../src/security/user-api-key.js";
 
@@ -379,6 +380,14 @@ test("Connected Common Room and Direct Messages destinations do not advertise pl
   assert.ok(!railSource.includes("Private conversations will appear here when Direct Messages are connected"));
   assert.ok(client.includes("mountCommonRoomWorkspace"));
   assert.ok(client.includes("new HouseSocialWorkspace"));
+});
+
+test("Library reader accepts owner-participant arrays and ordinary paginated resident payloads", () => {
+  const ownerResidents = [{ id: "reader-resident", name: "Reader" }];
+  const userResidents = [{ id: "shared-resident", name: "Shared" }];
+  assert.deepEqual(normalizeLibraryReaderResidents(ownerResidents), ownerResidents);
+  assert.deepEqual(normalizeLibraryReaderResidents({ data: userResidents }), userResidents);
+  assert.deepEqual(normalizeLibraryReaderResidents({ data: null }), []);
 });
 
 test("Library Space supports the linked human participant without exposing resident reading state", () => {
