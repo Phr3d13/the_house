@@ -1756,7 +1756,7 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole, getPa
         const section = node("section", "owner-admin-section");
         section.append(node("h3", "", "Reading Room access"));
         section.append(node("p", "owner-admin-muted",
-            "Enable each resident's side of Reading Room permission to browse the Library and read TXT or EPUB books. A House user must also have that resident explicitly granted under People & Memory → Manage Users; this setting alone does not grant the human account access. MOBI files may appear in the catalogue, but MOBI content is not supported by the Reading Room. This permission is independent of role appointments and the Librarian catalogue-curation capability. Revoking it does not erase private reading progress or bookmarks."));
+            "Enable each resident's Reading Room permission to make the shared Library available for human reading. Ordinary House user accounts also need that resident explicitly granted under People & Memory → Manage Users. The linked owner human participant does not need that extra user grant; the resident's Reading Room permission is still required. MOBI files may appear in the catalogue, but MOBI content is not supported by the Reading Room. This permission is independent of role appointments and the Librarian catalogue-curation capability. Revoking it does not erase private reading progress or bookmarks."));
         if (readerAccessLoading && !Array.isArray(readerResidents)) {
             section.append(emptyState("Loading resident access…", "House is retrieving each resident’s Reading Room grant."));
             return section;
