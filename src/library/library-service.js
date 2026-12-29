@@ -432,7 +432,7 @@ export class LibraryService {
     try {
       const canonicalRoot = await this.#validateRoot(source.root_path);
       if (canonicalRoot !== source.root_path) {
-        throw new Error('The configured Library root changed');
+        throw Object.assign(new Error('The configured Library root changed'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       this.#assertNoWorkspaceShareOverlap(canonicalRoot);
       const rootRealPath = await fs.realpath(canonicalRoot);
@@ -440,7 +440,7 @@ export class LibraryService {
       if (!segments.length || segments.some(segment =>
         !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
         segment.startsWith('.'))) {
-        throw new Error('The catalog source path is invalid');
+        throw Object.assign(new Error('The catalog source path is invalid'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       let absolutePath = canonicalRoot;
       let expectedStat = null;
@@ -450,10 +450,10 @@ export class LibraryService {
         const stat = await fs.lstat(absolutePath);
         if (stat.isSymbolicLink() ||
             (index < segments.length - 1 ? !stat.isDirectory() : !stat.isFile())) {
-          throw new Error('The catalog source is no longer a regular file');
+          throw Object.assign(new Error('The catalog source is no longer a regular file'), { code: 'LIBRARY_SOURCE_CHANGED' });
         }
         const realPath = await fs.realpath(absolutePath);
-        if (!isWithin(rootRealPath, realPath)) throw new Error('The catalog source escaped its selected root');
+        if (!isWithin(rootRealPath, realPath)) throw Object.assign(new Error('The catalog source escaped its selected root'), { code: 'LIBRARY_SOURCE_CHANGED' });
         if (index === segments.length - 1) {
           expectedStat = stat;
           resolvedPath = realPath;
@@ -461,13 +461,13 @@ export class LibraryService {
       }
       if (!expectedStat || expectedStat.size !== item.size_bytes ||
           expectedStat.size > maxBytes) {
-        throw new Error('The catalog source changed after the last scan');
+        throw Object.assign(new Error('The catalog source changed after the last scan'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
       handle = await fs.open(absolutePath, flags);
       const openedStat = await handle.stat();
       if (!openedStat.isFile() || !sameFile(expectedStat, openedStat)) {
-        throw new Error('The catalog source changed while opening');
+        throw Object.assign(new Error('The catalog source changed while opening'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       const boundedBuffer = Buffer.alloc(expectedStat.size + 1);
       let bytesRead = 0;
@@ -479,7 +479,7 @@ export class LibraryService {
         bytesRead += result.bytesRead;
       }
       if (bytesRead !== expectedStat.size) {
-        throw new Error('The catalog source size changed while reading');
+        throw Object.assign(new Error('The catalog source size changed while reading'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       const bytes = boundedBuffer.subarray(0, bytesRead);
       const afterStat = await fs.lstat(absolutePath);
@@ -487,7 +487,7 @@ export class LibraryService {
       if (afterStat.isSymbolicLink() || !sameFile(expectedStat, afterStat) ||
           afterRealPath !== resolvedPath || bytes.length !== item.size_bytes ||
           createHash('sha256').update(bytes).digest('hex') !== item.source_fingerprint) {
-        throw new Error('The catalog source changed while reading');
+        throw Object.assign(new Error('The catalog source changed while reading'), { code: 'LIBRARY_SOURCE_CHANGED' });
       }
       return bytes;
     } finally {
@@ -802,12 +802,19 @@ export class LibraryService {
       if (error instanceof TypeError || error instanceof RangeError) throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
         ? error.code
-        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
-      throw Object.assign(new Error(
-        code === 'LIBRARY_ITEM_NOT_FOUND'
-          ? 'The requested Library item is no longer available'
-          : 'House could not safely verify and read this Library text item',
-      ), { code });
+        : ['LIBRARY_SOURCE_CHANGED', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'].includes(error?.code)
+          ? error.code
+          : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      const message = code === 'LIBRARY_ITEM_NOT_FOUND'
+        ? 'The requested Library item is no longer available'
+        : code === 'LIBRARY_SOURCE_CHANGED'
+          ? 'The Library source changed after its last scan. Scan the Library again before reading this item.'
+          : code === 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'
+            ? 'The Library root overlaps a registered shared directory and cannot be safely read.'
+            : code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+              ? 'The Library source is inside protected House storage and cannot be read.'
+              : 'House could not safely verify the Library source file. Check that it is available and readable.';
+      throw Object.assign(new Error(message), { code });
     }
   }
 
@@ -846,15 +853,23 @@ export class LibraryService {
         content_trust: 'untrusted_library_text',
       };
     } catch (error) {
-      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      if (error instanceof TypeError || error instanceof RangeError ||
+          error?.code === 'LIBRARY_EPUB_INVALID') throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
         ? error.code
-        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
-      throw Object.assign(new Error(
-        code === 'LIBRARY_ITEM_NOT_FOUND'
-          ? 'The requested Library EPUB is no longer available'
-          : 'House could not safely verify, unpack, and inspect this EPUB item',
-      ), { code });
+        : ['LIBRARY_SOURCE_CHANGED', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'].includes(error?.code)
+          ? error.code
+          : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      const message = code === 'LIBRARY_ITEM_NOT_FOUND'
+        ? 'The requested Library EPUB is no longer available'
+        : code === 'LIBRARY_SOURCE_CHANGED'
+          ? 'The Library source changed after its last scan. Scan the Library again before reading this EPUB.'
+          : code === 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'
+            ? 'The Library root overlaps a registered shared directory and cannot be safely read.'
+            : code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+              ? 'The Library source is inside protected House storage and cannot be read.'
+              : 'House could not safely verify the Library source file. Check that it is available and readable.';
+      throw Object.assign(new Error(message), { code });
     }
   }
 
@@ -897,15 +912,23 @@ export class LibraryService {
         content_trust: 'untrusted_library_text',
       };
     } catch (error) {
-      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      if (error instanceof TypeError || error instanceof RangeError ||
+          error?.code === 'LIBRARY_EPUB_INVALID') throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
         ? error.code
-        : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
-      throw Object.assign(new Error(
-        code === 'LIBRARY_ITEM_NOT_FOUND'
-          ? 'The requested Library EPUB is no longer available'
-          : 'House could not safely verify, unpack, and read this EPUB item',
-      ), { code });
+        : ['LIBRARY_SOURCE_CHANGED', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'].includes(error?.code)
+          ? error.code
+          : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
+      const message = code === 'LIBRARY_ITEM_NOT_FOUND'
+        ? 'The requested Library EPUB is no longer available'
+        : code === 'LIBRARY_SOURCE_CHANGED'
+          ? 'The Library source changed after its last scan. Scan the Library again before reading this EPUB.'
+          : code === 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY'
+            ? 'The Library root overlaps a registered shared directory and cannot be safely read.'
+            : code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
+              ? 'The Library source is inside protected House storage and cannot be read.'
+              : 'House could not safely verify the Library source file. Check that it is available and readable.';
+      throw Object.assign(new Error(message), { code });
     }
   }
 
@@ -941,6 +964,45 @@ export class LibraryService {
   deleteReaderBookmark(residentId, bookmarkId) {
     return this.storage.deleteLibraryBookmark(
       residentId, bookmarkId, this.#configuredSource().root_path,
+    );
+  }
+
+  
+  getUserReaderProgress(userId, itemId) {
+    return this.storage.getUserLibraryReadingProgress(
+      userId, itemId, this.#configuredSource().root_path,
+    );
+  }
+
+  saveUserReaderProgress(userId, itemId, position) {
+    return this.storage.setUserLibraryReadingProgress({
+      user_id: userId, item_id: itemId,
+      source_root: this.#configuredSource().root_path, position,
+    });
+  }
+
+  listUserReaderProgress(userId, { limit = 50, offset = 0 } = {}) {
+    return this.storage.listUserLibraryReadingProgress(userId, {
+      source_root: this.#configuredSource().root_path, limit, offset,
+    });
+  }
+
+  listUserReaderBookmarks(userId, { itemId = null, limit = 50, offset = 0 } = {}) {
+    return this.storage.listUserLibraryBookmarks(userId, {
+      source_root: this.#configuredSource().root_path, item_id: itemId, limit, offset,
+    });
+  }
+
+  saveUserReaderBookmark(userId, itemId, position, label = '') {
+    return this.storage.saveUserLibraryBookmark({
+      user_id: userId, item_id: itemId,
+      source_root: this.#configuredSource().root_path, position, label,
+    });
+  }
+
+  deleteUserReaderBookmark(userId, bookmarkId) {
+    return this.storage.deleteUserLibraryBookmark(
+      userId, bookmarkId, this.#configuredSource().root_path,
     );
   }
 

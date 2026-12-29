@@ -68,7 +68,7 @@ function statusState(value) {
     return "neutral";
 }
 
-export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
+export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole, getParticipantAvailable, onOpenReadingRoom }) {
     const stewardshipRoot = byId("ownerStewardshipModal");
     const rolesRoot = byId("rolesOfficesModal");
     const libraryRoot = byId("houseLibraryModal");
@@ -1828,6 +1828,21 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
         );
         const actions = node("div", "owner-admin-header-actions");
         actions.append(button("Refresh", "btn btn-secondary", () => void loadLibrary()));
+        if (libraryData?.configured) {
+            const canOpenReader = getParticipantAvailable?.() === true &&
+                typeof onOpenReadingRoom === "function";
+            actions.append(button("Open Reading Room", "btn btn-secondary", () => {
+                if (!canOpenReader) return;
+                libraryRoot.classList.add("hidden");
+                onOpenReadingRoom();
+            }, {
+                "aria-label": "Open the House Library Reading Room as the linked human participant",
+                ...(canOpenReader ? {} : {
+                    disabled: "disabled",
+                    title: "Link the owner's human participant identity before reading.",
+                }),
+            }));
+        }
         actions.append(button("×", "close-btn", () => libraryRoot.classList.add("hidden"), {
             "aria-label": "Close House Library",
         }));
@@ -2038,6 +2053,12 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                 catalog.append(emptyState("No books catalogued yet", "Run a scan after connecting your Library folder."));
             } else {
                 const list = node("div", "owner-admin-assignment-history");
+                const hasReadingAccess = getParticipantAvailable?.() === true &&
+                    typeof onOpenReadingRoom === "function" &&
+                    Array.isArray(readerResidents) &&
+                    readerResidents.some(resident =>
+                        Array.isArray(resident.enabled_capabilities) &&
+                        resident.enabled_capabilities.includes("house_library_reader"));
                 for (const item of items) {
                     const row = node("div", "owner-admin-assignment-row");
                     const title = node("div");
@@ -2051,39 +2072,59 @@ export function mountOwnerAdminPages({ apiBaseUrl, request, getAccessRole }) {
                         badge(item.availability === "present" ? "Present" : "Missing",
                             item.availability === "present" ? "good" : "muted")
                     );
+                    const actions = node("div", "owner-admin-header-actions");
+                    let hasActions = false;
                     if (item.format === "mobi") {
                         const conversionState = item.conversion_status || "pending";
                         metadata.append(badge("Conversion: " + titleCase(conversionState),
                             conversionState === "ready" ? "good" : conversionState === "failed" ? "danger" : "muted"));
                         if (item.availability === "present" && libraryData.converter?.available) {
-                            const actions = node("div", "owner-admin-header-actions");
                             const convert = button(
                                 conversionState === "ready" ? "Rebuild EPUB" : "Convert to EPUB",
                                 "btn btn-secondary", async event => {
-                                const actionButton = event.currentTarget;
-                                actionButton.disabled = true;
-                                setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
-                                try {
-                                    await api("/library/items/" + encodeURIComponent(item.id) + "/convert", {
-                                        method: "POST",
-                                        body: "{}",
-                                    });
-                                    await loadLibraryCataloguePage(0);
-                                    renderLibrary();
-                                    setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
-                                } catch (error) {
-                                    actionButton.disabled = false;
-                                    setLibraryStatus("MOBI conversion failed: " + error.message, "error");
-                                }
-                            });
+                                    const actionButton = event.currentTarget;
+                                    actionButton.disabled = true;
+                                    setLibraryStatus("Converting the selected MOBI to a private EPUB derivative…");
+                                    try {
+                                        await api("/library/items/" + encodeURIComponent(item.id) + "/convert", {
+                                            method: "POST",
+                                            body: "{}",
+                                        });
+                                        await loadLibraryCataloguePage(0);
+                                        renderLibrary();
+                                        setLibraryStatus("MOBI conversion completed. The original source remains unchanged.");
+                                    } catch (error) {
+                                        actionButton.disabled = false;
+                                        setLibraryStatus("MOBI conversion failed: " + error.message, "error");
+                                    }
+                                });
                             actions.append(convert);
-                            row.append(title, metadata, actions);
-                        } else {
-                            row.append(title, metadata);
+                            hasActions = true;
                         }
-                    } else {
-                        row.append(title, metadata);
                     }
+                    const readable = item.availability === "present" &&
+                        (item.format === "epub" || item.format === "txt" ||
+                            (item.format === "mobi" && item.conversion_status === "ready"));
+                    if (readable) {
+                        const reason = getParticipantAvailable?.() !== true
+                            ? "Link the owner's human participant identity before reading."
+                            : "Enable Reading Room access for at least one resident to grant access to the shared Library.";
+                        const read = button("Read", "btn btn-secondary", () => {
+                            if (!hasReadingAccess) return;
+                            libraryRoot.classList.add("hidden");
+                            onOpenReadingRoom({
+                                ...item,
+                                readable_format: item.format === "mobi" ? "epub" : item.format,
+                            });
+                        }, {
+                            "aria-label": "Read " + (item.title || "this book") + " as the linked human participant",
+                            ...(hasReadingAccess ? {} : { disabled: "disabled", title: reason }),
+                        });
+                        actions.append(read);
+                        hasActions = true;
+                    }
+                    row.append(title, metadata);
+                    if (hasActions) row.append(actions);
                     list.append(row);
                 }
                 catalog.append(list);

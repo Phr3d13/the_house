@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.75.0';
+export const SCHEMA_VERSION = '1.76.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3535,6 +3535,47 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_role_review_checkpoints DROP COLUMN scan_through_cursor;
     `,
   },
+  {
+    version: '1.76.0',
+    transactional: true,
+    up: `
+      -- Human Reading Room state belongs to the authenticated House user,
+      -- including the linked owner-participant identity. It is deliberately
+      -- separate from resident-private reading state and cascades with the
+      -- human account, not with whichever resident granted Library access.
+      CREATE TABLE house_library_user_reading_progress (
+        user_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 1000000000),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(user_id, item_id),
+        FOREIGN KEY (user_id) REFERENCES house_users(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES house_library_items(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_house_library_user_reading_progress_recent
+        ON house_library_user_reading_progress(user_id, updated_at DESC, item_id);
+
+      CREATE TABLE house_library_user_bookmarks (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 1000000000),
+        label TEXT NOT NULL DEFAULT '' CHECK(length(label) <= 250),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES house_users(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES house_library_items(id) ON DELETE CASCADE,
+        UNIQUE(user_id, item_id, position, label)
+      );
+      CREATE INDEX idx_house_library_user_bookmarks_item_recent
+        ON house_library_user_bookmarks(user_id, item_id, created_at, id);
+    `,
+    down: `
+      DROP INDEX IF EXISTS idx_house_library_user_bookmarks_item_recent;
+      DROP TABLE IF EXISTS house_library_user_bookmarks;
+      DROP INDEX IF EXISTS idx_house_library_user_reading_progress_recent;
+      DROP TABLE IF EXISTS house_library_user_reading_progress;
+    `,
+  },
 ];
 
 export const INITIAL_DATA = [
@@ -3544,4 +3585,7 @@ export const INITIAL_DATA = [
       version: '1.58.0',
     },
   },
+
+
+
 ];

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
+import { createOwnerParticipantPrincipal, createUserPrincipal } from '../src/security/authorization.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-library-server-'));
@@ -326,7 +327,8 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE' &&
+    error => error.code === 'LIBRARY_SOURCE_CHANGED' &&
+      /scan the Library again/i.test(error.message) &&
       !error.message.includes(root),
   );
 
@@ -346,3 +348,96 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.ok(previousRoot !== replacementRoot);
 });
 
+
+
+test('human Reading Room progress and bookmarks belong to the House user, not the resident access grant', async t => {
+  const { server } = await startIsolatedServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-library-human-reader-'));
+  const root = join(fixtures, 'collection');
+  await mkdir(root);
+  const text = 'A human reader keeps their own place.';
+  await writeFile(join(root, 'Human Reading.txt'), text, 'utf8');
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  await server.libraryService.configureSource({ path: root });
+  await server.libraryService.scan();
+  const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+  const resident = server.storage.createResident({
+    id: 'library-access-resident',
+    name: 'Library Access Resident',
+    system_prompt: 'Test resident',
+    state: {},
+  });
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_library_reader', true);
+
+  const readerOne = createUser(server, 'human-reader-one');
+  const readerTwo = createUser(server, 'human-reader-two');
+  server.storage.grantHouseUserResidentAccess(readerOne.user.id, resident.id);
+  server.storage.grantHouseUserResidentAccess(readerTwo.user.id, resident.id);
+  const principalOne = createUserPrincipal(readerOne.user.id);
+  const principalTwo = createUserPrincipal(readerTwo.user.id);
+
+  const initial = await server.api.getLibraryReadingRoomProgress(
+    resident.id, principalOne, { item_id: item.id },
+  );
+  assert.equal(initial.success, true);
+  assert.equal(initial.data, null);
+
+  const saved = await server.api.saveLibraryReadingRoomProgress(
+    resident.id, { item_id: item.id, position: 12 }, principalOne,
+  );
+  assert.equal(saved.success, true);
+  assert.equal(saved.data.user_id, readerOne.user.id);
+  assert.equal(saved.data.position, 12);
+
+  const isolated = await server.api.getLibraryReadingRoomProgress(
+    resident.id, principalTwo, { item_id: item.id },
+  );
+  assert.equal(isolated.success, true);
+  assert.equal(isolated.data, null);
+  assert.equal(server.libraryService.getReaderProgress(resident.id, item.id), null);
+
+  const bookmark = await server.api.saveLibraryReadingRoomBookmark(
+    resident.id, item.id,
+    { position: 12, label: 'My place' },
+    principalOne,
+  );
+  assert.equal(bookmark.success, true);
+  assert.equal(bookmark.data.user_id, undefined);
+  assert.equal(bookmark.data.position, 12);
+  const readerOneBookmarks = await server.api.getLibraryReadingRoomBookmarks(
+    resident.id, principalOne, { item_id: item.id },
+  );
+  assert.equal(readerOneBookmarks.success, true);
+  assert.equal(readerOneBookmarks.data.length, 1);
+  const readerTwoBookmarks = await server.api.getLibraryReadingRoomBookmarks(
+    resident.id, principalTwo, { item_id: item.id },
+  );
+  assert.equal(readerTwoBookmarks.success, true);
+  assert.equal(readerTwoBookmarks.data.length, 0);
+
+  const removed = await server.api.deleteLibraryReadingRoomBookmark(
+    resident.id, bookmark.data.id, principalTwo,
+  );
+  assert.equal(removed.success, true);
+  assert.equal(removed.data.deleted, false);
+
+  // The linked owner participant is the same human user identity for reading
+  // state, even while its API principal remains distinct from owner admin.
+  const ownerParticipant = createOwnerParticipantPrincipal();
+  const ownerBookmark = await server.api.saveLibraryReadingRoomBookmark(
+    resident.id, item.id,
+    { position: 20, label: 'Owner participant place' },
+    ownerParticipant,
+  );
+  assert.equal(ownerBookmark.success, true);
+  const ownerProgress = await server.api.saveLibraryReadingRoomProgress(
+    resident.id, { item_id: item.id, position: 21 }, ownerParticipant,
+  );
+  assert.equal(ownerProgress.success, true);
+  assert.equal(ownerProgress.data.user_id, 'house-owner');
+  assert.equal(
+    server.libraryService.getUserReaderProgress('house-owner', item.id).position,
+    21,
+  );
+});

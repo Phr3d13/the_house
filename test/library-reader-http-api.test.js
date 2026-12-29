@@ -217,23 +217,32 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(residentDenied.code, 'LIBRARY_READER_USER_REQUIRED');
 
   const ownerParticipantProgress = await server.api.getLibraryReadingRoomProgress(residentOne.id, ownerParticipant);
-  assert.equal(ownerParticipantProgress.success, false);
-  assert.equal(ownerParticipantProgress.code, 'LIBRARY_READER_STATE_PRIVATE');
-  const ownerParticipantBookmarks = await server.api.getLibraryReadingRoomBookmarks(residentOne.id, ownerParticipant);
-  assert.equal(ownerParticipantBookmarks.success, false);
-  assert.equal(ownerParticipantBookmarks.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantProgress.success, true);
+  assert.deepEqual(ownerParticipantProgress.data, []);
   const ownerParticipantProgressWrite = await server.api.saveLibraryReadingRoomProgress(
     residentOne.id, { item_id: txtItem.id, position: 99 }, ownerParticipant,
   );
-  assert.equal(ownerParticipantProgressWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantProgressWrite.success, true);
+  assert.equal(ownerParticipantProgressWrite.data.user_id, 'house-owner');
+  assert.equal(ownerParticipantProgressWrite.data.position, 99);
+  const ownerParticipantBookmarks = await server.api.getLibraryReadingRoomBookmarks(residentOne.id, ownerParticipant);
+  assert.equal(ownerParticipantBookmarks.success, true);
+  assert.deepEqual(ownerParticipantBookmarks.data, []);
   const ownerParticipantBookmarkWrite = await server.api.saveLibraryReadingRoomBookmark(
-    residentOne.id, txtItem.id, { position: 99 }, ownerParticipant,
+    residentOne.id, txtItem.id, { position: 99, label: 'Owner participant place' }, ownerParticipant,
   );
-  assert.equal(ownerParticipantBookmarkWrite.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantBookmarkWrite.success, true);
+  const ownerParticipantBookmarksAfterSave = await server.api.getLibraryReadingRoomBookmarks(
+    residentOne.id, ownerParticipant, { item_id: txtItem.id },
+  );
+  assert.equal(ownerParticipantBookmarksAfterSave.success, true);
+  assert.equal(ownerParticipantBookmarksAfterSave.data.length, 1);
+  assert.equal(ownerParticipantBookmarksAfterSave.data[0].position, 99);
   const ownerParticipantBookmarkDelete = await server.api.deleteLibraryReadingRoomBookmark(
     residentOne.id, 'not-a-bookmark', ownerParticipant,
   );
-  assert.equal(ownerParticipantBookmarkDelete.code, 'LIBRARY_READER_STATE_PRIVATE');
+  assert.equal(ownerParticipantBookmarkDelete.success, true);
+  assert.equal(ownerParticipantBookmarkDelete.data.deleted, false);
 
   const missingResidentGrant = await request(
     baseUrl, `residents/${residentTwo.id}/reading-room`, { key: capabilityOnlyUser.key },
@@ -322,8 +331,8 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(bookmarkWrite.status, 200);
   const bookmarkId = bookmarkWrite.body.data.id;
 
-  // The linked owner participant may read the current catalog and book text,
-  // but all resident reading state remains denied to the owner Admin route.
+  // The linked owner participant reads and saves state under house-owner,
+  // without seeing or deleting another human's progress or bookmarks.
   for (const route of [
     { path: rootPath + '/search?q=Quiet' },
     { path: rootPath + '/items/' + txtItem.id + '/content?offset=0&limit=5' },
@@ -339,23 +348,47 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(participantCover.status, 200);
   assert.equal(participantCover.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await participantCover.arrayBuffer()), samplePng());
-  const ownerOnlyRoutes = [
-    { path: rootPath + '/progress' },
-    { path: rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id) },
-    { path: rootPath + '/progress', method: 'PUT', body: { item_id: txtItem.id, position: 99 } },
-    { path: rootPath + '/bookmarks' },
-    { path: rootPath + '/items/' + txtItem.id + '/bookmarks', method: 'POST', body: { position: 21 } },
-    { path: rootPath + '/bookmarks/' + bookmarkId, method: 'DELETE' },
-  ];
-  for (const route of ownerOnlyRoutes) {
-    const denied = await request(baseUrl, route.path, {
-      method: route.method || 'GET',
-      key: TEST_OWNER_API_KEY,
-      body: route.body,
-    });
-    assert.equal(denied.status, 403, route.method + ' ' + route.path);
-    assert.equal(denied.body.code, 'LIBRARY_READER_USER_REQUIRED', route.method + ' ' + route.path);
-  }
+
+  const participantProgress = await request(baseUrl, rootPath + '/progress', { key: TEST_OWNER_API_KEY });
+  assert.equal(participantProgress.status, 200);
+  assert.equal(participantProgress.body.data.length, 1);
+  assert.equal(participantProgress.body.data[0].position, 99);
+  const participantItemProgress = await request(
+    baseUrl, rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id), { key: TEST_OWNER_API_KEY },
+  );
+  assert.equal(participantItemProgress.status, 200);
+  assert.equal(participantItemProgress.body.data.user_id, 'house-owner');
+  assert.equal(participantItemProgress.body.data.position, 99);
+  const participantProgressWrite = await request(baseUrl, rootPath + '/progress', {
+    method: 'PUT', key: TEST_OWNER_API_KEY, body: { item_id: txtItem.id, position: 99 },
+  });
+  assert.equal(participantProgressWrite.status, 200);
+  assert.equal(participantProgressWrite.body.data.user_id, 'house-owner');
+  assert.equal(participantProgressWrite.body.data.position, 99);
+
+  const participantBookmarks = await request(baseUrl, rootPath + '/bookmarks', { key: TEST_OWNER_API_KEY });
+  assert.equal(participantBookmarks.status, 200);
+  assert.equal(participantBookmarks.body.data.length, 1);
+  assert.equal(participantBookmarks.body.data[0].position, 99);
+  assert.equal(participantBookmarks.body.data[0].label, 'Owner participant place');
+  const participantBookmarkWrite = await request(
+    baseUrl, rootPath + '/items/' + txtItem.id + '/bookmarks', {
+      method: 'POST', key: TEST_OWNER_API_KEY, body: { position: 99, label: 'Owner participant place' },
+    },
+  );
+  assert.equal(participantBookmarkWrite.status, 200);
+  const participantBookmarksAfterSave = await request(
+    baseUrl, rootPath + '/bookmarks?item_id=' + encodeURIComponent(txtItem.id), { key: TEST_OWNER_API_KEY },
+  );
+  assert.equal(participantBookmarksAfterSave.status, 200);
+  assert.equal(participantBookmarksAfterSave.body.data.length, 1);
+  assert.equal(participantBookmarksAfterSave.body.data[0].position, 99);
+
+  const cannotDeleteUserBookmark = await request(baseUrl, rootPath + '/bookmarks/' + bookmarkId, {
+    method: 'DELETE', key: TEST_OWNER_API_KEY,
+  });
+  assert.equal(cannotDeleteUserBookmark.status, 200);
+  assert.equal(cannotDeleteUserBookmark.body.data.deleted, false);
   const bookmarkList = await request(baseUrl, rootPath + '/bookmarks', { key: permittedUser.key });
   assert.equal(bookmarkList.status, 200);
   assert.equal(bookmarkList.body.data.length, 1);

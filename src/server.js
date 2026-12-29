@@ -1886,8 +1886,8 @@ export class HouseServer {
         );
         const useOwnerReadingRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           participantPath === 'participant/reading-room/residents' && method === 'GET' ||
-          /^residents\/[^/]+\/reading-room(?:\/search|\/items\/[^/]+\/(?:chapters|content|cover))?$/.test(participantPath) &&
-            method === 'GET'
+          /^residents\/[^/]+\/reading-room(?:\/(?:search|progress|bookmarks(?:\/[^/]+)?|items\/[^/]+\/(?:chapters|content|cover|bookmarks)))?$/.test(participantPath) &&
+            ['GET', 'PUT', 'POST', 'DELETE'].includes(method)
         );
         const useOwnerRoomParticipant = isOwnerSession && Boolean(req.houseParticipantPrincipal) && (
           // Admin GET /rooms, /rooms/:id, and /rooms/:id/members remain on the
@@ -5379,8 +5379,8 @@ export class HouseServer {
             if (['RESIDENT_NOT_FOUND', 'LIBRARY_ITEM_NOT_FOUND', 'LIBRARY_COVER_NOT_FOUND'].includes(result.code)) return 404;
             if ([
               'LIBRARY_NOT_CONFIGURED', 'LIBRARY_ROOT_CHANGED', 'LIBRARY_ROOT_INVALID',
-              'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_SOURCE_CHANGED',
-              'LIBRARY_SCAN_IN_PROGRESS', 'LIBRARY_COVER_READ_IN_PROGRESS',
+              'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH', 'LIBRARY_ROOT_OVERLAPS_SHARED_DIRECTORY',
+              'LIBRARY_SOURCE_CHANGED', 'LIBRARY_SCAN_IN_PROGRESS', 'LIBRARY_COVER_READ_IN_PROGRESS',
               'LIBRARY_ITEM_UNAVAILABLE',
             ].includes(result.code)) return 409;
             if (result.code === 'LIBRARY_UNAVAILABLE' || result.code === 'LIBRARY_COVER_CACHE_UNAVAILABLE') return 503;

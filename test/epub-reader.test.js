@@ -294,11 +294,11 @@ test('LibraryService reads verified EPUB text without changing the source file',
   await writeFile(epubPath, Buffer.concat([original, Buffer.from('changed')]));
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+    error => error.code === 'LIBRARY_SOURCE_CHANGED',
   );
   await assert.rejects(
     server.libraryService.listEpubChapters({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+    error => error.code === 'LIBRARY_SOURCE_CHANGED',
   );
 });
 
@@ -462,4 +462,45 @@ test('Library cover endpoint extracts, privately caches, and invalidates source-
   const refreshed = server.storage.getLibraryItem(root, item.id);
   assert.equal(refreshed.cover_cache_key, null);
   await assert.rejects(lstat(cachedPath), error => error.code === 'ENOENT');
+});
+
+
+test('Library returns the safe EPUB validation reason instead of hiding it behind a generic read error', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-invalid-epub-server-'));
+  const collectionDirectory = await mkdtemp(join(tmpdir(), 'house-invalid-epub-source-'));
+  const server = new HouseServer({ dataDir: directory });
+  server.port = 0;
+  server.initialize = async function initializeForInvalidEpubTest() {
+    await this.storage.initialize();
+    this.storage.setServerInstance(this);
+    this.toolExecutor.setStorage(this.storage);
+    this.isInitialized = true;
+  };
+  await server.start();
+  const root = join(collectionDirectory, 'books');
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, 'Invalid publication.epub'), Buffer.from('not a ZIP archive'));
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+    await rm(collectionDirectory, { recursive: true, force: true });
+  });
+
+  await server.libraryService.configureSource({ path: root });
+  const scan = await server.libraryService.scan();
+  assert.equal(scan.summary.epub, 1);
+  const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+
+  await assert.rejects(
+    server.libraryService.readTextItem({ itemId: item.id }),
+    error => error.code === 'LIBRARY_EPUB_INVALID' &&
+      /empty or exceeds the 64 MiB reader limit/i.test(error.message) &&
+      !error.message.includes(root),
+  );
+  await assert.rejects(
+    server.libraryService.listEpubChapters({ itemId: item.id }),
+    error => error.code === 'LIBRARY_EPUB_INVALID' &&
+      /empty or exceeds the 64 MiB reader limit/i.test(error.message) &&
+      !error.message.includes(root),
+  );
 });

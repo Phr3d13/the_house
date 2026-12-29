@@ -5643,7 +5643,7 @@ export class HouseAPI {
 
   // ==================== Authenticated resident Reading Room API ====================
 
-  #libraryReaderAccess(residentId, principal, { residentPrivateState = false } = {}) {
+  #libraryReaderAccess(residentId, principal) {
     const timestamp = new Date().toISOString();
     const isLinkedOwnerParticipant = isHousePrincipal(principal) &&
       principal.kind === 'owner-participant' && principal.subjectId === 'house-owner';
@@ -5664,19 +5664,11 @@ export class HouseAPI {
         timestamp,
       };
     }
-    if (isLinkedOwnerParticipant && residentPrivateState) {
-      return {
-        success: false,
-        code: 'LIBRARY_READER_STATE_PRIVATE',
-        error: 'Resident reading progress and bookmarks are private to that resident and are not available to the linked owner participant',
-        timestamp,
-      };
-    }
 
-    // Ordinary House users still need their explicit resident-home grant.
-    // The linked owner persona never receives that grant: its Reader-only
-    // access is limited to residents whose owner-granted Library capability
-    // is enabled, and never includes resident-private progress or bookmarks.
+    // The selected resident is an access grant for the shared Library, not
+    // the reader's identity. Human progress and bookmarks are stored under
+    // principal.subjectId, so residents cannot see or own a human's reading state.
+    // Ordinary House users still need the explicit resident-home grant.
     if (!isLinkedOwnerParticipant &&
         !this.storage.isHouseUserGrantedResident(principal.subjectId, residentId)) {
       return {
@@ -5743,8 +5735,8 @@ export class HouseAPI {
     });
   }
 
-  async #runLibraryReaderOperation(residentId, principal, operation, options = {}) {
-    const denied = this.#libraryReaderAccess(residentId, principal, options);
+  async #runLibraryReaderOperation(residentId, principal, operation) {
+    const denied = this.#libraryReaderAccess(residentId, principal);
     if (denied) return denied;
     const timestamp = new Date().toISOString();
     try {
@@ -5795,45 +5787,50 @@ export class HouseAPI {
   }
 
   getLibraryReadingRoomProgress(residentId, principal, query = {}) {
+    const userId = principal?.subjectId;
     return this.#runLibraryReaderOperation(residentId, principal, () => {
       if (query.item_id !== undefined) {
-        return this.libraryService.getReaderProgress(residentId, query.item_id);
+        return this.libraryService.getUserReaderProgress(userId, query.item_id);
       }
-      return this.libraryService.listReaderProgress(residentId, {
+      return this.libraryService.listUserReaderProgress(userId, {
         limit: query.limit === undefined ? 50 : Number(query.limit),
         offset: query.offset === undefined ? 0 : Number(query.offset),
       });
-    }, { residentPrivateState: true });
+    });
   }
 
   saveLibraryReadingRoomProgress(residentId, body = {}, principal) {
+    const userId = principal?.subjectId;
     return this.#runLibraryReaderOperation(residentId, principal, () =>
-      this.libraryService.saveReaderProgress(residentId, body.item_id, body.position),
-    { residentPrivateState: true });
+      this.libraryService.saveUserReaderProgress(userId, body.item_id, body.position),
+    );
   }
 
   getLibraryReadingRoomBookmarks(residentId, principal, query = {}) {
+    const userId = principal?.subjectId;
     return this.#runLibraryReaderOperation(residentId, principal, () =>
-      this.libraryService.listReaderBookmarks(residentId, {
+      this.libraryService.listUserReaderBookmarks(userId, {
         itemId: query.item_id ?? null,
         limit: query.limit === undefined ? 50 : Number(query.limit),
         offset: query.offset === undefined ? 0 : Number(query.offset),
       }),
-    { residentPrivateState: true });
+    );
   }
 
   saveLibraryReadingRoomBookmark(residentId, itemId, body = {}, principal) {
+    const userId = principal?.subjectId;
     return this.#runLibraryReaderOperation(residentId, principal, () =>
-      this.libraryService.saveReaderBookmark(
-        residentId, itemId, body.position, body.label ?? '',
+      this.libraryService.saveUserReaderBookmark(
+        userId, itemId, body.position, body.label ?? '',
       ),
-    { residentPrivateState: true });
+    );
   }
 
   deleteLibraryReadingRoomBookmark(residentId, bookmarkId, principal) {
+    const userId = principal?.subjectId;
     return this.#runLibraryReaderOperation(residentId, principal, () =>
-      this.libraryService.deleteReaderBookmark(residentId, bookmarkId),
-    { residentPrivateState: true });
+      this.libraryService.deleteUserReaderBookmark(userId, bookmarkId),
+    );
   }
 
   readLibraryReadingRoomCover(residentId, itemId, principal) {
