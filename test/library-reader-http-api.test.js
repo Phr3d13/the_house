@@ -368,7 +368,9 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
 
   const participantBookmarks = await request(baseUrl, rootPath + '/bookmarks', { key: TEST_OWNER_API_KEY });
   assert.equal(participantBookmarks.status, 200);
-  assert.deepEqual(participantBookmarks.body.data, []);
+  assert.equal(participantBookmarks.body.data.length, 1);
+  assert.equal(participantBookmarks.body.data[0].position, 99);
+  assert.equal(participantBookmarks.body.data[0].label, 'Owner participant place');
   const participantBookmarkWrite = await request(
     baseUrl, rootPath + '/items/' + txtItem.id + '/bookmarks', {
       method: 'POST', key: TEST_OWNER_API_KEY, body: { position: 99, label: 'Owner participant place' },
