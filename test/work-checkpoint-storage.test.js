@@ -1201,12 +1201,6 @@ test('checkpoint schema migration preserves work-run links and adds the yielded 
   );
   storage.db.exec(humanLibraryStateMigration.down);
   storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.76.0');
-  // Rewind human-owned Library state before replaying earlier migrations.
-  const humanLibraryStateMigration = DATABASE_MIGRATIONS.find(
-    migration => migration.version === '1.76.0'
-  );
-  storage.db.exec(humanLibraryStateMigration.down);
-  storage.db.prepare('DELETE FROM schema_version WHERE version = ?').run('1.76.0');
   // Rewind the newest Steward scan migration before earlier durable migrations.
   const stewardIssueScanMigration = DATABASE_MIGRATIONS.find(
     migration => migration.version === '1.75.0'
