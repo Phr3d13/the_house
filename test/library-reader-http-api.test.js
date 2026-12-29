@@ -351,7 +351,8 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
 
   const participantProgress = await request(baseUrl, rootPath + '/progress', { key: TEST_OWNER_API_KEY });
   assert.equal(participantProgress.status, 200);
-  assert.deepEqual(participantProgress.body.data, []);
+  assert.equal(participantProgress.body.data.length, 1);
+  assert.equal(participantProgress.body.data[0].position, 99);
   const participantItemProgress = await request(
     baseUrl, rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id), { key: TEST_OWNER_API_KEY },
   );
