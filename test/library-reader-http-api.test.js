@@ -357,7 +357,8 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
     baseUrl, rootPath + '/progress?item_id=' + encodeURIComponent(txtItem.id), { key: TEST_OWNER_API_KEY },
   );
   assert.equal(participantItemProgress.status, 200);
-  assert.equal(participantItemProgress.body.data, null);
+  assert.equal(participantItemProgress.body.data.user_id, 'house-owner');
+  assert.equal(participantItemProgress.body.data.position, 99);
   const participantProgressWrite = await request(baseUrl, rootPath + '/progress', {
     method: 'PUT', key: TEST_OWNER_API_KEY, body: { item_id: txtItem.id, position: 99 },
   });
