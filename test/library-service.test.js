@@ -434,7 +434,7 @@ test('human Reading Room progress and bookmarks belong to the House user, not th
     resident.id, { item_id: item.id, position: 21 }, ownerParticipant,
   );
   assert.equal(ownerProgress.success, true);
-  assert.equal(ownerProgress.data.user_id, undefined);
+  assert.equal(ownerProgress.data.user_id, 'house-owner');
   assert.equal(
     server.libraryService.getUserReaderProgress('house-owner', item.id).position,
     21,
