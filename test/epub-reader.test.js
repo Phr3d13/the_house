@@ -294,11 +294,11 @@ test('LibraryService reads verified EPUB text without changing the source file',
   await writeFile(epubPath, Buffer.concat([original, Buffer.from('changed')]));
   await assert.rejects(
     server.libraryService.readTextItem({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+    error => error.code === 'LIBRARY_SOURCE_CHANGED',
   );
   await assert.rejects(
     server.libraryService.listEpubChapters({ itemId: item.id }),
-    error => error.code === 'LIBRARY_ITEM_UNAVAILABLE',
+    error => error.code === 'LIBRARY_SOURCE_CHANGED',
   );
 });
 
