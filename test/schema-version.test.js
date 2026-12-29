@@ -9,6 +9,17 @@ test("House schema version tracks the final migration and initial fallback marke
     'fresh databases start at the last pre-bootstrap version so the final migration runs');
 });
 
+test("schema 1.76 stores human-owned Library progress and bookmarks", () => {
+  const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.76.0");
+  assert.ok(migration, "human Library state migration exists");
+  assert.equal(migration.transactional, true);
+  assert.match(migration.up, /CREATE TABLE house_library_user_reading_progress/);
+  assert.match(migration.up, /FOREIGN KEY \(user_id\) REFERENCES house_users\(id\) ON DELETE CASCADE/);
+  assert.match(migration.up, /CREATE TABLE house_library_user_bookmarks/);
+  assert.match(migration.up, /UNIQUE\(user_id, item_id, position, label\)/);
+  assert.doesNotMatch(migration.up, /resident_id/);
+});
+
 test("schema 1.65 stores owner-supplied Library source, scan history, and catalog metadata", () => {
   const migration = DATABASE_MIGRATIONS.find(item => item?.version === "1.65.0");
   assert.ok(migration, "Library catalog migration exists");
