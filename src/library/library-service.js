@@ -846,7 +846,8 @@ export class LibraryService {
         content_trust: 'untrusted_library_text',
       };
     } catch (error) {
-      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      if (error instanceof TypeError || error instanceof RangeError ||
+          error?.code === 'LIBRARY_EPUB_INVALID') throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
         ? error.code
         : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
@@ -897,7 +898,8 @@ export class LibraryService {
         content_trust: 'untrusted_library_text',
       };
     } catch (error) {
-      if (error instanceof TypeError || error instanceof RangeError) throw error;
+      if (error instanceof TypeError || error instanceof RangeError ||
+          error?.code === 'LIBRARY_EPUB_INVALID') throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
         ? error.code
         : error?.code === 'ENOENT' ? 'LIBRARY_ITEM_NOT_FOUND' : 'LIBRARY_ITEM_UNAVAILABLE';
