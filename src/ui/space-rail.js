@@ -69,9 +69,21 @@ export function buildSpaceRailRouteUrl(locationLike, route, roomId = null) {
   return url.pathname + url.search + url.hash;
 }
 
+export function resolveSpaceRailReturnDestination(destination) {
+  const route = destination?.route;
+  const roomId = destination?.roomId;
+  if (route === "room" && typeof roomId === "string" && roomId.trim()) {
+    return { route: "room", roomId };
+  }
+  if (ROUTES.has(route) && route !== "legacy" && route !== "room") {
+    return { route, roomId: null };
+  }
+  return { route: "common-room", roomId: null };
+}
+
 export function mountSpaceRail({ root = document.getElementById("houseSpaceShell"),
   getAccessRole = () => null, onOpenAdmin = () => {}, onRouteChange = () => {} } = {}) {
-  if (!root) return { setAccessRole() {}, navigate() {}, getRoute: () => "legacy" };
+  if (!root) return { setAccessRole() {}, navigate() {}, returnToNewShell() { return false; }, getRoute: () => "legacy" };
   const admin = root.querySelector("#houseSpaceAdminButton");
   const $ = id => root.querySelector("#" + id);
   const contextEyebrow = $("houseSpaceContextEyebrow");
@@ -95,6 +107,7 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
   let participantAvailable = accessRole === "user";
   let route = readSpaceRailRoute();
   let roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
+  let lastNewDestination = resolveSpaceRailReturnDestination({ route, roomId });
   let peopleOpen = false;
 
   function closePeople({ restoreFocus = false } = {}) {
@@ -166,6 +179,9 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     if (nextRoute === "room" && (typeof nextRoomId !== "string" || !nextRoomId.trim())) return false;
     const normalizedRoomId = nextRoute === "room" ? nextRoomId : null;
     if (nextRoute === route && normalizedRoomId === roomId) return true;
+    if (nextRoute !== "legacy") {
+      lastNewDestination = resolveSpaceRailReturnDestination({ route: nextRoute, roomId: normalizedRoomId });
+    }
     route = nextRoute;
     roomId = normalizedRoomId;
     const state = { ...(window.history.state && typeof window.history.state === "object" ? window.history.state : {}), houseSpaceRoute: route, houseRoomId: roomId };
@@ -224,6 +240,9 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     const contextWasOpen = root.classList.contains("is-context-open");
     route = readSpaceRailRoute();
     roomId = route === "room" ? new URLSearchParams(window.location.search || "").get(ROOM_KEY) : null;
+    if (route !== "legacy") {
+      lastNewDestination = resolveSpaceRailReturnDestination({ route, roomId });
+    }
     closePeople();
     closeContext();
     render();
@@ -232,9 +251,16 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
       focusTarget?.focus();
     }
   });
+  function returnToNewShell() {
+    const destination = resolveSpaceRailReturnDestination(lastNewDestination);
+    return navigate(destination.route, { roomId: destination.roomId });
+  }
   function setAccessRole(role, linkedParticipantAvailable = role === "user") {
     accessRole = role === "owner" || role === "user" ? role : null;
     participantAvailable = accessRole === "user" || Boolean(linkedParticipantAvailable);
+    if (!participantAvailable && lastNewDestination.route === "direct-messages") {
+      lastNewDestination = resolveSpaceRailReturnDestination({ route: "common-room" });
+    }
     if (!participantAvailable && route === "direct-messages") {
       navigate("common-room", { replace: true, focus: false });
       return;
@@ -246,5 +272,5 @@ export function mountSpaceRail({ root = document.getElementById("houseSpaceShell
     render();
   }
   render();
-  return { setAccessRole, navigate, getRoute: () => route };
+  return { setAccessRole, navigate, returnToNewShell, getRoute: () => route };
 }
