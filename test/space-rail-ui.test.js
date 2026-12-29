@@ -562,8 +562,12 @@ test("the linked owner participant uses the existing invite-only rooms and Commo
   assert.ok(commonRoomSource.includes("{ user_id: inviteeId }") &&
     commonRoomSource.includes("{ resident_id: inviteeId }"),
     "existing threads can invite either a person or a resident through typed consent routes");
-  assert.ok(commonRoomSource.includes('"Participants · manage"'),
-    "participant management is available from the active conversation, not only its creation form");
+  assert.ok(commonRoomSource.includes('"Invite to conversation"'),
+    "the active Common Room or Invite Only conversation has an explicit invitation action");
+  assert.ok(commonRoomSource.includes('setAttribute("aria-label", "Invite people or residents to this conversation")'));
+  assert.ok(commonRoomSource.includes("participantDetails.open = true"));
+  assert.ok(commonRoomSource.includes('"Conversation participants"'),
+    "the invitation panel is clearly scoped to the selected conversation");
   assert.ok(commonRoomSource.includes('"Manage space & invitations"'),
     "space owners receive a direct invitation-management entry from the room conversation");
   assert.ok(commonRoomSource.includes('room?.owner_kind === "house"'),
