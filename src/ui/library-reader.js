@@ -817,13 +817,13 @@ export function mountHouseLibraryWorkspace({
     busy = true;
     readerActive = false;
     setContextStatus(participantReaderMode
-      ? "Loading Libraries shared for human reading…"
+      ? "Loading Library access grants…"
       : "Loading residents shared with this House account…");
     mainContent.replaceChildren(emptyState(
-      participantReaderMode ? "Loading shared Libraries…" : "Loading your Reading Rooms…",
+      "Loading House Library access…",
       participantReaderMode
-        ? "House is listing residents whose owner-granted Library-reader capability is enabled."
-        : "House is listing only residents explicitly shared with your human House account."));
+        ? "House is listing resident Reading Room grants available to your linked human participant. Reading progress and bookmarks will be saved to your participant identity."
+        : "House is listing only residents explicitly shared with your human House account. Reading progress and bookmarks will be saved to your user identity."));
     try {
       const data = participantReaderMode
         ? await api("/participant/reading-room/residents")
@@ -836,13 +836,13 @@ export function mountHouseLibraryWorkspace({
       if (!residents.length) {
         activeResidentId = "";
         setContextStatus(participantReaderMode
-          ? "No shared Library sources are available."
+          ? "No Library access grants are available."
           : "No resident access has been granted.");
         mainContent.replaceChildren(emptyState(
-          participantReaderMode ? "No Libraries are available for human reading yet" : "No Reading Rooms are available yet",
+          participantReaderMode ? "No shared House Library access is available yet" : "No Reading Room access is available yet",
           participantReaderMode
-            ? "No resident currently has the owner-granted house_library_reader capability. This mode does not open resident homes or resident-private reading progress."
-            : "This House user account has not been granted access to any residents. Ask the owner to share a resident with your House account; Library access also requires the resident's owner-granted Reading Room capability.",
+            ? "No resident currently has the owner-granted house_library_reader capability. Your reading progress and bookmarks are personal to your human participant and never use a resident identity."
+            : "This House user account has not been granted access to any residents. Ask the owner to share a resident with your House account; Library access also requires the resident's owner-granted Reading Room capability. Your reading progress and bookmarks remain personal to your account.",
         ));
         return;
       }
