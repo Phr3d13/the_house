@@ -944,6 +944,45 @@ export class LibraryService {
     );
   }
 
+  
+  getUserReaderProgress(userId, itemId) {
+    return this.storage.getUserLibraryReadingProgress(
+      userId, itemId, this.#configuredSource().root_path,
+    );
+  }
+
+  saveUserReaderProgress(userId, itemId, position) {
+    return this.storage.setUserLibraryReadingProgress({
+      user_id: userId, item_id: itemId,
+      source_root: this.#configuredSource().root_path, position,
+    });
+  }
+
+  listUserReaderProgress(userId, { limit = 50, offset = 0 } = {}) {
+    return this.storage.listUserLibraryReadingProgress(userId, {
+      source_root: this.#configuredSource().root_path, limit, offset,
+    });
+  }
+
+  listUserReaderBookmarks(userId, { itemId = null, limit = 50, offset = 0 } = {}) {
+    return this.storage.listUserLibraryBookmarks(userId, {
+      source_root: this.#configuredSource().root_path, item_id: itemId, limit, offset,
+    });
+  }
+
+  saveUserReaderBookmark(userId, itemId, position, label = '') {
+    return this.storage.saveUserLibraryBookmark({
+      user_id: userId, item_id: itemId,
+      source_root: this.#configuredSource().root_path, position, label,
+    });
+  }
+
+  deleteUserReaderBookmark(userId, bookmarkId) {
+    return this.storage.deleteUserLibraryBookmark(
+      userId, bookmarkId, this.#configuredSource().root_path,
+    );
+  }
+
   inspectCatalogItem(itemId) {
     const source = this.#configuredSource();
     const item = this.storage.getLibraryItem(source.root_path, itemId);
