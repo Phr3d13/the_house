@@ -13,13 +13,13 @@ import { TextDecoder } from 'node:util';
 import { validateSharedDirectoryPath } from '../tool/directory-access.js';
 import { extractEpubCover, extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
 import { MobiConverter } from './mobi-converter.js';
+import { MAX_LIBRARY_SCAN_ENTRIES, MAX_LIBRARY_SCAN_ITEMS } from './limits.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
   '.txt': 'txt',
   '.mobi': 'mobi',
 });
-const MAX_SCAN_ENTRIES = 50_000;
 const MAX_SCAN_DEPTH = 32;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const MAX_EMBEDDED_EPUB_METADATA_BYTES = 64 * 1024 * 1024;
@@ -169,7 +169,7 @@ export class LibraryService {
   constructor({
     storage,
     protectedPaths = [],
-    maxEntries = MAX_SCAN_ENTRIES,
+    maxEntries = MAX_LIBRARY_SCAN_ENTRIES,
     maxDepth = MAX_SCAN_DEPTH,
     maxFileBytes = MAX_FILE_BYTES,
     now = () => Date.now(),
@@ -178,7 +178,7 @@ export class LibraryService {
     converter = null,
   } = {}) {
     if (!storage) throw new TypeError('LibraryService requires House storage');
-    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > MAX_SCAN_ENTRIES) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > MAX_LIBRARY_SCAN_ENTRIES) {
       throw new TypeError('Library maxEntries is invalid');
     }
     if (!Number.isSafeInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_SCAN_DEPTH) {
@@ -1284,6 +1284,11 @@ export class LibraryService {
             } else {
               summary.epub_metadata_unavailable += 1;
             }
+          }
+          if (items.length >= MAX_LIBRARY_SCAN_ITEMS) {
+            throw Object.assign(new Error(
+              'The Library folder exceeds the maximum catalog item count',
+            ), { code: 'LIBRARY_SCAN_LIMIT_REACHED' });
           }
           items.push({
             source_relative_path: relativePath,

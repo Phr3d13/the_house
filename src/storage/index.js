@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { SCHEMA_VERSION, DATABASE_MIGRATIONS, INITIAL_DATA } from './schema.js';
 import { createPairedBackup } from './paired-backups.js';
+import { MAX_LIBRARY_SCAN_ITEMS } from '../library/limits.js';
 import { isResidentCapability, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT } from '../security/resident-capabilities.js';
 import { requiresCapabilityOutcomeReview } from '../tool/capability-recovery.js';
 import { resolveHouseTimeZone } from '../context/temporal-context.js';
@@ -1520,7 +1521,7 @@ export class DatabaseStorage {
         !['completed', 'failed'].includes(status) ||
         typeof startedAt !== 'string' || !startedAt.trim() ||
         typeof completedAt !== 'string' || !completedAt.trim() ||
-        !Array.isArray(items) || items.length > 50_000 ||
+        !Array.isArray(items) || items.length > MAX_LIBRARY_SCAN_ITEMS ||
         !summary || typeof summary !== 'object' || Array.isArray(summary)) {
       throw new TypeError('Library scan record is invalid');
     }
