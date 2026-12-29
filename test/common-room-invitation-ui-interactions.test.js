@@ -209,6 +209,7 @@ function makeWorkspace({
   showConversation = false,
   messages = [],
   hiddenResidentIds = [],
+  conversationParticipants = [],
 } = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
@@ -285,6 +286,7 @@ function makeWorkspace({
     },
   ];
   const calls = [];
+  let currentConversationParticipants = [...conversationParticipants];
   let roomConversationReads = 0;
   const request = async (url, init = {}) => {
     const parsed = new URL(url);
@@ -315,7 +317,18 @@ function makeWorkspace({
     } else if (method === "POST" && path === "/conversations/conversation-1/invitations/" + decision) {
       data = { id: invitation.id, status: decision === "accept" ? "accepted" : "declined" };
     } else if (method === "GET" && path === "/conversations/conversation-1/participants") {
-      data = [];
+      data = currentConversationParticipants;
+    } else if (method === "POST" && path === "/conversations/conversation-1/invitations") {
+      const body = JSON.parse(init.body || "{}");
+      data = { id: "conversation-invitation-1", status: "pending", ...body };
+      const participantKind = body.resident_id ? "resident" : "user";
+      const participantId = body.resident_id || body.user_id;
+      currentConversationParticipants.push({
+        participant_kind: participantKind,
+        participant_id: participantId,
+        status: "pending",
+        display_name: participantId,
+      });
     } else if (method === "GET" && path === "/conversations/conversation-1/state?limit=100") {
       data = { messages };
     } else {
@@ -360,6 +373,65 @@ test("the owner People drawer omits residents hidden from the owner sidebar", as
     "a resident who remains sidebar-visible is still listed");
   assert.equal(findByText(people, "STRONG", "Resident Two"), null,
     "a resident hidden from the owner sidebar is omitted from the new People drawer");
+});
+
+test("conversation invitation controls are visible and work in Common Room and Invite Only threads", async () => {
+  for (const route of ["common-room", "room"]) {
+    const fixture = makeWorkspace({
+      showConversation: true,
+      conversationParticipants: [
+        {
+          participant_kind: "user",
+          participant_id: "house-owner",
+          display_name: "Owner participant",
+          status: "accepted",
+          role: "owner",
+        },
+        {
+          participant_kind: "resident",
+          participant_id: "resident-1",
+          display_name: "Resident One",
+          status: "accepted",
+          role: "owner",
+        },
+      ],
+    });
+    try {
+      fixture.workspace.setRoute(route, true, route === "room" ? "room-1" : null);
+      await drainUiTasks();
+
+      const thread = fixture.root.querySelector("#houseSpaceMainContent");
+      const inviteButton = findByText(thread, "BUTTON", "Invite to conversation");
+      const participantDetails = thread.querySelector("details");
+      assert.ok(inviteButton, route + " shows an explicit conversation invitation action");
+      assert.ok(participantDetails, route + " has its conversation participant panel");
+      assert.equal(participantDetails.open, false, "the participant list starts collapsed");
+      assert.equal(
+        participantDetails.querySelector("summary")?.textContent,
+        "Conversation participants",
+        "the disclosure is clearly scoped to the selected conversation",
+      );
+      inviteButton.click();
+      assert.equal(participantDetails.open, true, route + " opens the participant panel");
+      assert.equal(inviteButton.getAttribute("aria-expanded"), "true");
+      const inviteForm = participantDetails.querySelector("form");
+      const select = inviteForm?.querySelector("select");
+      assert.ok(select, route + " exposes the invitee chooser");
+      assert.ok(select.children.some(option => option.textContent === "Person · Friend Two"));
+      assert.ok(select.children.some(option => option.textContent === "Resident · Resident Two"));
+
+      select.value = "user:user-2";
+      inviteForm.dispatchEvent({ type: "submit" });
+      await drainUiTasks();
+      assert.ok(
+        fixture.calls.some(call => call.method === "POST" &&
+          call.path === "/conversations/conversation-1/invitations"),
+        route + " sends an invitation to the selected conversation, not the whole space",
+      );
+    } finally {
+      fixture.restore();
+    }
+  }
 });
 
 test("linked owner participant accepts a room-conversation invitation from an Invite Only space", async t => {

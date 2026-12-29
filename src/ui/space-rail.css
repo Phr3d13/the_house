@@ -91,6 +91,9 @@
 .house-room-thread-invite-button:disabled{opacity:.55;cursor:wait}
 .house-room-thread-heading h2{margin:0;color:var(--house-text,#edf2f7);font-size:1.15rem;letter-spacing:-.025em}
 .house-room-thread-heading p{margin:5px 0 0;color:var(--house-muted,#9ba6b5);font-size:.72rem}
+.house-room-thread-heading-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.house-room-invite-conversation{min-height:36px}
+.house-room-thread-participants>summary{padding:3px 0;font-size:.74rem}
 .house-room-archived{display:inline-block;margin-top:8px;color:var(--house-muted,#abb5c2);font-size:.7rem}
 .house-room-messages{display:flex;flex:1 1 auto;flex-direction:column;gap:12px;min-height:0;padding:8px 2px 14px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .house-room-message{max-width:min(94%,1200px);padding:10px 13px;border:1px solid var(--house-border,#303947);border-radius:12px;background:var(--house-panel,#151c25)}

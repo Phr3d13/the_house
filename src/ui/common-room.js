@@ -1221,6 +1221,37 @@ export function mountCommonRoomWorkspace({
     header.append(el("p", "", "With " + (resident ? memberName(resident) : "a House resident") +
       (conversation.is_primary ? " · Primary conversation" : "")));
     if (conversation.is_archived) header.append(el("span", "house-room-archived", "Archived · read only"));
+    const participantDetails = el("details", "house-room-thread-participants");
+    participantDetails.id = "houseRoomConversationParticipants";
+    const participantSummary = el("summary", "", "Conversation participants");
+    participantDetails.append(participantSummary);
+    threadParticipantPanel = el("div", "house-room-thread-participant-panel");
+    threadParticipantPanel.id = "houseRoomConversationParticipantPanel";
+    participantDetails.append(threadParticipantPanel);
+    participantDetails.hidden = !isHumanParticipantSession();
+
+    const headingActions = el("div", "house-room-thread-heading-actions");
+    if (isHumanParticipantSession() && !conversation.is_archived) {
+      const inviteButton = el("button", "house-room-action-button house-room-invite-conversation",
+        "Invite to conversation");
+      inviteButton.type = "button";
+      inviteButton.title = "Invite people or residents to this conversation only";
+      inviteButton.setAttribute("aria-label", "Invite people or residents to this conversation");
+      inviteButton.setAttribute("aria-controls", "houseRoomConversationParticipantPanel");
+      inviteButton.setAttribute("aria-expanded", "false");
+      inviteButton.addEventListener("click", () => {
+        participantDetails.open = true;
+        inviteButton.setAttribute("aria-expanded", "true");
+        const select = threadParticipantPanel?.querySelector("select");
+        if (select) select.focus();
+        else participantSummary.focus();
+        participantDetails.scrollIntoView?.({ block: "nearest" });
+      });
+      participantDetails.addEventListener("toggle", () => {
+        inviteButton.setAttribute("aria-expanded", String(participantDetails.open));
+      });
+      headingActions.append(inviteButton);
+    }
     if (currentRoute === "room" && roomManager) {
       const manageSpace = el("button", "house-room-action-button house-room-manage-space",
         "Manage space & invitations");
@@ -1229,13 +1260,9 @@ export function mountCommonRoomWorkspace({
         const peopleToggle = root.querySelector("#houseSpacePeopleToggle");
         if (peopleToggle && !peopleToggle.hidden) peopleToggle.click();
       });
-      header.append(manageSpace);
+      headingActions.append(manageSpace);
     }
-    const participantDetails = el("details", "house-room-thread-participants");
-    participantDetails.append(el("summary", "", "Participants · manage"));
-    threadParticipantPanel = el("div", "house-room-thread-participant-panel");
-    participantDetails.append(threadParticipantPanel);
-    participantDetails.hidden = !isHumanParticipantSession();
+    if (headingActions.children.length) header.append(headingActions);
     const messageList = el("div", "house-room-messages");
     messageList.id = "houseRoomMessages";
     const composer = el("form", "house-room-composer");
