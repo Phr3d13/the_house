@@ -297,6 +297,9 @@ spaceRail = mountSpaceRail({
         }
     },
 });
+document.getElementById("houseOpenNewClientButton")?.addEventListener("click", () => {
+    spaceRail?.returnToNewShell();
+});
 inviteOnlySpaces = mountInviteOnlySpaces({
     root: document.getElementById("houseSpaceShell"),
     request: apiFetch,

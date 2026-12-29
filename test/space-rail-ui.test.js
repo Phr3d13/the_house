@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSpaceRailRoute, buildSpaceRailRouteUrl } from "../src/ui/space-rail.js";
+import {
+  readSpaceRailRoute,
+  buildSpaceRailRouteUrl,
+  resolveSpaceRailReturnDestination,
+} from "../src/ui/space-rail.js";
 import { HouseServer, TEST_OWNER_API_KEY } from "./helpers/server.js";
 import { createUserApiKey } from "../src/security/user-api-key.js";
 
@@ -73,6 +77,33 @@ test("Space Rail defaults to Common Room but preserves legacy query and fragment
   assert.equal(readSpaceRailRoute(new URL("https://house.test/?house_room=orphan")), "legacy");
 });
 
+test("returning from Legacy restores the last valid new-shell destination", () => {
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "common-room" }),
+    { route: "common-room", roomId: null },
+  );
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "library" }),
+    { route: "library", roomId: null },
+  );
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "room", roomId: "private-room-7" }),
+    { route: "room", roomId: "private-room-7" },
+  );
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "room", roomId: " " }),
+    { route: "common-room", roomId: null },
+  );
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "legacy" }),
+    { route: "common-room", roomId: null },
+  );
+  assert.deepEqual(
+    resolveSpaceRailReturnDestination({ route: "direct-messages" }),
+    { route: "direct-messages", roomId: null },
+  );
+});
+
 test("space routes preserve unrelated query parameters and fragments", () => {
   const url = new URL("https://house.test/?model=qwen3&house_space=common-room#details");
   assert.equal(readSpaceRailRoute(url), "common-room");
@@ -99,6 +130,18 @@ test("the Space Rail is a separate layer and leaves the legacy app mounted", () 
   assert.ok(html.includes('data-house-space-shell hidden'));
   assert.ok(client.includes('mountProductNavigation()'));
   assert.ok(client.includes("spaceRail.setAccessRole(currentAccessRole, currentParticipantAvailable)"));
+});
+
+test("the legacy server client has an accessible switch back to the new client", () => {
+  assert.match(html, /id="houseOpenNewClientButton"[^>]*aria-label="Open the new Client experience"[^>]*title="New Client"/);
+  assert.ok(html.includes("house-space-mode-button"));
+  assert.match(client, /houseOpenNewClientButton[\s\S]*?spaceRail\?\.returnToNewShell\(\)/);
+  assert.ok(mountSource.includes("function returnToNewShell()"));
+  assert.ok(mountSource.includes("lastNewDestination = resolveSpaceRailReturnDestination"));
+  assert.ok(mountSource.includes("if (nextRoute !== \"legacy\")"));
+  assert.ok(mountSource.includes("if (route !== \"legacy\")"));
+  assert.ok(mountSource.includes("returnToNewShell, getRoute"));
+  assert.match(html, /data-space-route="legacy"[^>]*title="Open legacy Chat &amp; Work"/);
 });
 
 test("the rail contains House destinations, the invite-only divider, Legacy, DMs and owner Admin", () => {
