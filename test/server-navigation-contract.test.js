@@ -353,7 +353,9 @@ test("owner Stewardship and Roles & Offices are wired into the built-in Admin me
     assert.ok(ownerAdminPages.includes("house_doctor"));
     assert.ok(ownerAdminPages.includes("Role charter and appointment history"));
     assert.ok(ownerAdminPages.includes("Reading Room access"));
-    assert.ok(ownerAdminPages.includes("read TXT or EPUB books"));
+    assert.ok(ownerAdminPages.includes("Enable each resident's Reading Room permission"));
+    assert.ok(ownerAdminPages.includes("Ordinary House user accounts also need that resident explicitly granted"));
+    assert.ok(ownerAdminPages.includes("The linked owner human participant does not need that extra user grant"));
     assert.ok(ownerAdminPages.includes("MOBI content is not supported by the Reading Room"));
     assert.ok(ownerAdminPages.includes("house_library_reader"));
     assert.ok(ownerAdminPages.includes('api("/rooms")'));
