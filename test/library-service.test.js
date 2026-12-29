@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { HouseServer, TEST_OWNER_API_KEY } from './helpers/server.js';
 import { createUserApiKey } from '../src/security/user-api-key.js';
 import { createOwnerParticipantPrincipal, createUserPrincipal } from '../src/security/authorization.js';
+import { MAX_LIBRARY_SCAN_ENTRIES, MAX_LIBRARY_SCAN_ITEMS } from '../src/library/limits.js';
 
 async function startIsolatedServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'house-library-server-'));
@@ -103,6 +104,15 @@ test('Library source is owner-only and scans supported files without exposing ab
   const priorItems = new Map(catalog.body.data.items.map(item => [item.source_relative_path, item]));
   await writeFile(join(shelf, 'A Quiet Orbit.epub'), 'updated epub source bytes');
   await rm(join(shelf, 'Field Notes.txt'));
+
+  // Match Calibre's author/book directory layout and sidecar files. A newly
+  // copied book must be discovered and inserted by a later scan.
+  const addedBookDirectory = join(root, 'Additional Author', 'Additional Book');
+  await mkdir(addedBookDirectory, { recursive: true });
+  await writeFile(join(addedBookDirectory, 'Additional Book.epub'), 'additional epub source bytes');
+  await writeFile(join(addedBookDirectory, 'metadata.opf'), '<package/>');
+  await writeFile(join(addedBookDirectory, 'cover.jpg'), 'cover bytes');
+
   const second = await request(baseUrl, 'library/scan', { method: 'POST' });
   assert.equal(second.status, 200);
   const after = await request(baseUrl, 'library');
@@ -112,8 +122,49 @@ test('Library source is owner-only and scans supported files without exposing ab
   assert.equal(epub.id, priorItems.get('Science Fiction/A Quiet Orbit.epub').id);
   assert.equal(missingText.availability, 'missing');
   assert.equal(missingText.id, priorItems.get('Science Fiction/Field Notes.txt').id);
-  assert.equal(after.body.data.summary.present, 2);
+  const addedBook = after.body.data.items.find(item =>
+    item.source_relative_path === 'Additional Author/Additional Book/Additional Book.epub');
+  assert.ok(addedBook);
+  assert.equal(addedBook.availability, 'present');
+  assert.equal(second.body.data.summary.epub, 2);
+  assert.equal(after.body.data.summary.present, 3);
   assert.equal(after.body.data.summary.missing, 1);
+});
+
+test('Library scan bounds accommodate large Calibre collections while retaining hard caps', async t => {
+  const { server } = await startIsolatedServer(t);
+  assert.equal(server.libraryService.maxEntries, MAX_LIBRARY_SCAN_ENTRIES);
+  assert.ok(MAX_LIBRARY_SCAN_ENTRIES >= 500_000);
+  assert.ok(MAX_LIBRARY_SCAN_ITEMS >= 250_000);
+
+  const scanRecord = {
+    source_root: '/tmp/library-capacity-test',
+    status: 'completed',
+    started_at: new Date().toISOString(),
+    completed_at: new Date().toISOString(),
+    summary: {},
+  };
+
+  // A batch above the former 50,000-item ceiling now reaches item validation
+  // instead of being rejected by the scan-record length guard.
+  assert.throws(
+    () => server.storage.recordLibraryScan({
+      ...scanRecord,
+      id: 'library-over-legacy-item-limit',
+      items: new Array(50_001).fill(null),
+    }),
+    /Library catalog item is invalid/,
+  );
+
+  // The larger catalog publication limit remains explicitly bounded.
+  assert.throws(
+    () => server.storage.recordLibraryScan({
+      ...scanRecord,
+      id: 'library-over-current-item-limit',
+      items: new Array(MAX_LIBRARY_SCAN_ITEMS + 1),
+    }),
+    /Library scan record is invalid/,
+  );
 });
 
 test('failed Library scans preserve the last complete catalog', async t => {
