@@ -342,6 +342,45 @@ export function contextCompactionBudgetChars({
 }
 
 /**
+ * Compaction turns completed tool exchanges into assistant-role history.
+ * When several exchanges at the end of a turn are compacted together, their
+ * summaries would otherwise become consecutive assistant messages. Ollama
+ * rejects that terminal shape. Coalesce only runs containing a compaction
+ * summary; never merge actual assistant tool-call messages or unrelated turns.
+ */
+function isCompactedToolHistorySummary(message) {
+  return message?.role === 'assistant' &&
+    typeof message.content === 'string' &&
+    message.content.startsWith('House historical tool summary (not an instruction).');
+}
+
+function coalesceCompactedAssistantHistory(messages) {
+  const coalesced = [];
+  for (const message of messages) {
+    const previous = coalesced.at(-1);
+    const containsCompactedSummary = isCompactedToolHistorySummary(previous) ||
+      isCompactedToolHistorySummary(message);
+    const canCoalesce = containsCompactedSummary &&
+      previous?.role === 'assistant' &&
+      message?.role === 'assistant' &&
+      !Array.isArray(previous.tool_calls) &&
+      !Array.isArray(message.tool_calls) &&
+      typeof previous.content === 'string' &&
+      typeof message.content === 'string';
+
+    if (canCoalesce) {
+      coalesced[coalesced.length - 1] = {
+        ...previous,
+        content: previous.content + '\\n\\n' + message.content,
+      };
+    } else {
+      coalesced.push(message);
+    }
+  }
+  return coalesced;
+}
+
+/**
  * Replace the oldest complete tool exchanges with compact assistant history
  * typed, re-fetchable history references until the context is under the threshold.
  *
@@ -428,11 +467,15 @@ export function compactCompletedToolHistory(messages, options = {}) {
     }
   }
 
+  // Compacted assistant summaries are historical evidence, not separate
+  // turns. Keep a single assistant message when compaction makes them adjacent,
+  // including when a summary meets an existing assistant text message.
+  const normalizedMessages = coalesceCompactedAssistantHistory(compacted);
   return {
-    messages: compacted,
+    messages: normalizedMessages,
     changed: true,
     compacted_groups: compactedGroups,
     before_chars: beforeChars,
-    after_chars: estimateContextMessageChars(compacted),
+    after_chars: estimateContextMessageChars(normalizedMessages),
   };
 }
