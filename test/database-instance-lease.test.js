@@ -212,9 +212,6 @@ test('pending House migrations require a verified paired database and Spaces bac
     "SELECT 1 FROM schema_version WHERE version = '1.73.0'"
   ).get());
   assert.ok(second.getDatabase().prepare(
-    "SELECT 1 FROM schema_version WHERE version = '1.76.0'"
-  ).get());
-  assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM schema_version WHERE version = '1.74.0'"
   ).get());
   assert.ok(second.getDatabase().prepare(
@@ -327,6 +324,9 @@ test('a failed paired backup blocks a pending migration and releases the startup
   ).get());
   assert.ok(second.getDatabase().prepare(
     "SELECT 1 FROM schema_version WHERE version = '1.73.0'"
+  ).get());
+  assert.ok(second.getDatabase().prepare(
+    "SELECT 1 FROM schema_version WHERE version = '1.76.0'"
   ).get());
   await second.close();
 });
