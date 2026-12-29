@@ -3535,16 +3535,6 @@ export const DATABASE_MIGRATIONS = [
       ALTER TABLE house_role_review_checkpoints DROP COLUMN scan_through_cursor;
     `,
   },
-];
-
-export const INITIAL_DATA = [
-  {
-    table: 'schema_version',
-    data: {
-      version: '1.58.0',
-    },
-  },
-
   {
     version: '1.76.0',
     transactional: true,
@@ -3586,5 +3576,16 @@ export const INITIAL_DATA = [
       DROP TABLE IF EXISTS house_library_user_reading_progress;
     `,
   },
+];
+
+export const INITIAL_DATA = [
+  {
+    table: 'schema_version',
+    data: {
+      version: '1.58.0',
+    },
+  },
+
+
 
 ];
