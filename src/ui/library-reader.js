@@ -51,6 +51,7 @@ export function mountHouseLibraryWorkspace({
   let catalogItems = [];
   let progressRecords = [];
   let selectedItem = null;
+  let requestedBook = null;
   let selectedItemProgress = null;
   let selectedBookmarks = [];
   let selectedChapters = [];
@@ -771,6 +772,7 @@ export function mountHouseLibraryWorkspace({
     const current = ++generation;
     const residentId = activeResidentId;
     busy = true;
+    let loadedLibrary = false;
     if (residentSelect) residentSelect.disabled = true;
     if (searchButton) searchButton.disabled = true;
     if (searchInput) searchInput.disabled = true;
@@ -796,6 +798,7 @@ export function mountHouseLibraryWorkspace({
       setContextStatus(catalogItems.length + (catalogItems.length === 1 ? " book" : " books") +
         (catalogHasMore ? " · more available" : ""));
       renderCatalogLanding();
+      loadedLibrary = true;
     } catch (error) {
       if (!active || current !== generation || residentId !== activeResidentId) return;
       renderAccessHelp(error);
@@ -809,7 +812,25 @@ export function mountHouseLibraryWorkspace({
         if (shelfSelect) shelfSelect.disabled = false;
         if (loadMoreButton) loadMoreButton.disabled = false;
       }
+      if (loadedLibrary && active && current === generation && requestedBook) {
+        const target = requestedBook;
+        requestedBook = null;
+        const catalogMatch = catalogItems.find(item => item.id === target.id);
+        void openItem(catalogMatch || target);
+      }
     }
+  }
+
+  function openBook(item) {
+    if (!item || typeof item.id !== "string" || !item.id) return false;
+    requestedBook = item;
+    if (active && !busy && activeResidentId) {
+      const target = requestedBook;
+      requestedBook = null;
+      const catalogMatch = catalogItems.find(entry => entry.id === target.id);
+      void openItem(catalogMatch || target);
+    }
+    return true;
   }
 
   async function loadResidents() {
@@ -973,5 +994,5 @@ export function mountHouseLibraryWorkspace({
     else if (accessRole === "owner") ownerNotice();
   }
 
-  return Object.freeze({ setRoute, setAccessRole, refresh });
+  return Object.freeze({ setRoute, setAccessRole, refresh, openBook });
 }
