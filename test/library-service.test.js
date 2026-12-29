@@ -116,8 +116,10 @@ test('Library source is owner-only and scans supported files without exposing ab
   const second = await request(baseUrl, 'library/scan', { method: 'POST' });
   assert.equal(second.status, 200);
   const after = await request(baseUrl, 'library');
-  const epub = after.body.data.items.find(item => item.format === 'epub');
-  const missingText = after.body.data.items.find(item => item.format === 'txt');
+  const epub = after.body.data.items.find(item =>
+    item.source_relative_path === 'Science Fiction/A Quiet Orbit.epub');
+  const missingText = after.body.data.items.find(item =>
+    item.source_relative_path === 'Science Fiction/Field Notes.txt');
   assert.notEqual(epub.source_fingerprint, priorItems.get('Science Fiction/A Quiet Orbit.epub').source_fingerprint);
   assert.equal(epub.id, priorItems.get('Science Fiction/A Quiet Orbit.epub').id);
   assert.equal(missingText.availability, 'missing');
