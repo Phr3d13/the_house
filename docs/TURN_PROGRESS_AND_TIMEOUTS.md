@@ -30,9 +30,17 @@ The value is milliseconds (the supported Settings range is 1 second to 24 hours)
 
 ## Native execution bounds and context compaction
 
-The native runtime allows up to **100 House capability calls** and **201 inference invocations** in one conversation turn (including vision-specialist invocations). These are runaway-loop safeguards, not time budgets.
+The native runtime does not impose a hidden total capability-call or inference-invocation ceiling by default; explicit per-turn limits remain available to callers. To prevent a single turn from disappearing into an unproductive read loop, House applies a separate default budget of **24 read-only capability operations per turn**. Exact repeated read-only calls with identical arguments reuse the first successful result rather than repeating the filesystem, database, or web operation. Once the read-only budget is spent, House stops exposing pure read tools for the remainder of that turn and instructs the resident to use the evidence already gathered, preserve a concrete next action when more work is needed, or conclude. This budget is configurable through the native runtime option `max_read_only_capability_calls` (1–1024). It does not cap authorized writes or other necessary non-read capabilities, and a larger objective can continue in separately checkpointed work slices.
 
 When textual message history exceeds **80,000 characters**, House deterministically compacts older completed assistant/tool exchanges into bounded previews. It preserves the original request and the ten most recent messages. Capability results are labelled as untrusted data, and incomplete tool-call exchanges are never compacted. This is a conservative context-growth guard, not yet semantic LLM summarization or dynamic adaptation to each model's actual context window. Very large non-tool messages can still exceed the model's usable context.
+
+## Owner requests, accepted commitments, and temporal continuity
+
+A concrete request in a verified owner's direct message is the foreground task for that conversation turn. Casual discussion, brainstorming, and suggestions are not automatically assignments; the resident may ask a necessary clarification, negotiate scope, explain a safety/capability limitation, or explicitly decline. It must not silently substitute an unrelated self-directed activity or imply acceptance and then abandon the request.
+
+When a resident explicitly accepts work that needs later slices, it records an intention with `commitment_kind: "owner_request"`. House validates that marker against the verified current owner speaker or the exact verified owner-message recovery item, then stores the source speaker, source-message timestamp, and acceptance timestamp. Later slices receive a distinct system-level active-commitment instruction. The source owner message remains historical—not a new instruction at each wake—while the accepted commitment remains current until completed, withdrawn, or explicitly abandoned with an explanation. Work-run slices are similarly identified as owner-authorized work rather than resident-owned interests.
+
+House keeps separate timestamps for the source request, the resident's acceptance, work-item creation/updates, and the current House clock. The age of a historical source message alone does not determine whether its associated commitment is still active; the latest canonical work status and next action do.
 
 ## House Long-Running Work Runs
 
