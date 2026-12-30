@@ -4085,6 +4085,7 @@ export class HouseAPI {
     const workIsAcceptedOwnerRequest = Boolean(workItem &&
       workItem.type === 'intention' &&
       workItem.payload?.origin_kind === 'accepted_owner_request');
+    const workIsOwnerMessageRecovery = workItem?.type === 'owner_message';
     const workContext = workItem ? JSON.stringify({
       id: workItem.id,
       type: workItem.type,
@@ -4102,7 +4103,9 @@ export class HouseAPI {
         ? 'HOUSE OWNER-AUTHORIZED WORK CYCLE: This is a bounded slice of an owner-authorized objective. The objective and current next action are active work, not optional resident-owned interests.'
         : workIsAcceptedOwnerRequest
           ? 'HOUSE ACCEPTED OWNER-REQUEST CONTINUATION: This bounded slice continues work you explicitly accepted in response to a verified owner request. The original exchange is historical in time; the accepted commitment remains active until completed or explicitly abandoned with an explanation.'
-          : workPolicy?.classification === 'resident_intention'
+          : workIsOwnerMessageRecovery
+            ? 'HOUSE OWNER-MESSAGE RECOVERY: This bounded cycle must process the exact historical human message that interrupted an earlier slice. The original message is not current speech; review it as the source of this current recovery item and make the requested response or follow-through decision explicit.'
+            : workPolicy?.classification === 'resident_intention'
             ? 'HOUSE RESIDENT-OWNED INTENTION CYCLE: This is one bounded opportunity to advance your own previously chosen intention.'
             : 'HOUSE RESIDENT WORK CYCLE: This is one bounded opportunity to process the current work item under its specific policy.';
     const prompt = workItem ? [
