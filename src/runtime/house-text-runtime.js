@@ -2,7 +2,7 @@
  * Minimal House-owned text resident runtime.
  *
  * This native runtime handles bounded resident turns with a default budget of
- * 48 read-only capability operations per turn. Exact repeated read-only calls
+ * 24 read-only capability operations per turn. Exact repeated read-only calls
  * can reuse their first result; after the read budget is spent, House hides
  * pure read tools and asks the resident to conclude or preserve a next action.
  * Total capability and inference limits remain separately configurable.
@@ -31,7 +31,7 @@ const INFERENCE_SEGMENT_TOKEN_LIMIT = 4096;
 const MAX_INFERENCE_SEGMENT_TOKEN_LIMIT = 8192;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
-const DEFAULT_MAX_READ_ONLY_CAPABILITY_CALLS = 48;
+const DEFAULT_MAX_READ_ONLY_CAPABILITY_CALLS = 24;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
   'length', 'max_tokens', 'max_output_tokens', 'token_limit', 'limit',
 ]);
@@ -1376,7 +1376,13 @@ export class HouseTextResidentRuntime {
     const getExposedToolDefinitions = () => [...activeToolDefinitions.values()].filter(tool => {
       const name = tool?.function?.name;
       if (!readOnlyBudgetReached || name === HOUSE_TOOL_CATALOG_NAME) return true;
-      return !isCapabilityReadOnlyInvocation({ capability: name, arguments: {} });
+      if (isCapabilityReadOnlyInvocation({ capability: name, arguments: {} })) return false;
+      const actionValues = tool?.function?.parameters?.properties?.action?.enum;
+      if (Array.isArray(actionValues) && actionValues.length > 0 &&
+          actionValues.every(action => isCapabilityReadOnlyInvocation({
+            capability: name, arguments: { action },
+          }))) return false;
+      return true;
     });
     const getLoadedCapabilityNames = () => [...activeToolDefinitions.keys()]
       .filter(name => name !== HOUSE_TOOL_CATALOG_NAME);
@@ -1981,6 +1987,9 @@ export class HouseTextResidentRuntime {
       const { ephemeral_images: ephemeralImages = [], runtime_control: ignoredRuntimeControl, ...durableCapabilityResult } = capabilityResult || {};
       const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
         !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
+      // A write or other non-read operation may change what an identical read
+      // should return later in this turn; never replay across that boundary.
+      if (!readOnlyInvocation) readOnlyCallCache.clear();
       if (readOnlyInvocation && durableCapabilityResult?.success === true &&
           !ignoredRuntimeControl && !(Array.isArray(ephemeralImages) && ephemeralImages.length)) {
         readOnlyCallCache.set(readOnlyKey, { call_id: call.id, result: capabilityResult });
