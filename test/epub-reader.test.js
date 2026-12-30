@@ -163,6 +163,28 @@ test('EPUB reader ignores linear=no spine entries and rejects external or escapi
   assert.throws(() => extractEpubText(sampleEpub({ packageDocument: remote })), /unsafe package resource path/i);
 });
 
+test('EPUB reader accepts only a bare HTML5 doctype in XHTML content documents', () => {
+  const html = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><h1>Safe doctype chapter</h1><p>Readable text.</p></body></html>';
+  const publication = extractEpubPublication(sampleEpub({ chapterOne: html }));
+  assert.equal(publication.chapters[0].title, 'Safe doctype chapter');
+  assert.match(publication.text, /Readable text\./);
+
+  const externalDtd = sampleEpub({
+    chapterOne: '<!DOCTYPE html SYSTEM "https://example.invalid/xhtml.dtd"><html><body>Unsafe external DTD</body></html>',
+  });
+  assert.throws(() => extractEpubText(externalDtd), /document types and custom entities/i);
+
+  const customEntity = sampleEpub({
+    chapterOne: '<!DOCTYPE html [<!ENTITY chapter "expanded text">]><html><body>&chapter;</body></html>',
+  });
+  assert.throws(() => extractEpubText(customEntity), /document types and custom entities/i);
+
+  const packageDoctype = sampleEpub({
+    packageDocument: '<!DOCTYPE package><package version="3.0"><manifest/><spine/></package>',
+  });
+  assert.throws(() => extractEpubText(packageDoctype), /document types and custom entities/i);
+});
+
 test('EPUB reader rejects DTDs, malformed XML, bad mimetype ordering, and archive traversal', () => {
   const dtd = sampleEpub({
     chapterOne: '<!DOCTYPE html [<!ENTITY x SYSTEM "file:///etc/passwd">]><html><body>&x;</body></html>',

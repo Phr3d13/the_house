@@ -342,10 +342,67 @@ function parseAttributes(source) {
   return attributes;
 }
 
-function parseXml(xml, handlers = {}) {
+function isXmlProlog(value) {
+  let offset = value.charCodeAt(0) === 0xfeff ? 1 : 0;
+  while (offset < value.length) {
+    if (/\s/.test(value[offset])) {
+      offset += 1;
+      continue;
+    }
+    if (value.startsWith('<?', offset)) {
+      const end = value.indexOf('?>', offset + 2);
+      if (end < 0) return false;
+      offset = end + 2;
+      continue;
+    }
+    if (value.startsWith('<!--', offset)) {
+      const end = value.indexOf('-->', offset + 4);
+      if (end < 0 || value.slice(offset + 4, end).includes('--')) return false;
+      offset = end + 3;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function stripSafeHtml5Doctype(xml) {
+  const match = /<!\s*DOCTYPE\b/i.exec(xml);
+  if (!match) return xml;
+
+  const start = match.index;
+  if (!isXmlProlog(xml.slice(0, start))) {
+    fail('EPUB XML document types and custom entities are not accepted');
+  }
+
+  let end = start + 2;
+  let quote = null;
+  for (; end < xml.length; end += 1) {
+    const character = xml[end];
+    if (quote) {
+      if (character === quote) quote = null;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      break;
+    }
+  }
+  if (end >= xml.length || quote) {
+    fail('EPUB XML document types and custom entities are not accepted');
+  }
+
+  const declaration = xml.slice(start, end + 1);
+  if (!/^<!DOCTYPE\s+html\s*>$/.test(declaration)) {
+    fail('EPUB XML document types and custom entities are not accepted');
+  }
+  return xml.slice(0, start) + xml.slice(end + 1);
+}
+
+function parseXml(xml, handlers = {}, { allowHtml5Doctype = false } = {}) {
   if (typeof xml !== 'string' || !xml || xml.length > MAX_XML_BYTES) {
     fail('EPUB XML document is empty or exceeds the 1 MiB XML limit');
   }
+  if (allowHtml5Doctype) xml = stripSafeHtml5Doctype(xml);
   if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
     fail('EPUB XML document types and custom entities are not accepted');
   }
@@ -511,7 +568,7 @@ function extractDocumentText(xml) {
         if (headingTag) headingParts.push(value);
       }
     },
-  });
+  }, { allowHtml5Doctype: true });
   if (!bodySeen) fail('EPUB content document has no body element');
   const text = output.join('')
     .replace(/\r\n?/g, '\n')
