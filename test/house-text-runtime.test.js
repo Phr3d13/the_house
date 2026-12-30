@@ -1452,6 +1452,55 @@ test('native runtime supports sequential bounded capability calls across continu
 });
 
 
+test('native runtime applies its default 24-operation read-only budget', async () => {
+  const requests = [];
+  let executions = 0;
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length <= 24) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: `default-read-${requests.length}`, name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'The read budget stopped the repeated lookup.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-default-read-budget' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-default-read-budget',
+    resident_id: 'resident-default-read-budget',
+    conversation_id: 'conversation-default-read-budget',
+    house_context: houseContext('resident-default-read-budget', 'conversation-default-read-budget'),
+    input: { role: 'user', content: 'Repeatedly inspect the current time.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: { timestamp: '2026-12-29T16:00:00.000Z' } };
+    },
+    execution_context: executionContext().context,
+  });
+  assert.equal(executions, 1, 'identical read results are reused within the turn');
+  assert.equal(requests.length, 25);
+  assert.deepEqual(requests[24].tools.map(tool => tool.function.name), []);
+  assert.ok(requests[24].messages.some(message =>
+    message.role === 'system' && message.content.includes('24-operation read-only budget')));
+  assert.equal(result.content, 'The read budget stopped the repeated lookup.');
+  await runtime.stop();
+});
+
+
 test('native runtime permits more than 100 calls when the read-only budget is explicitly raised', async () => {
   let executions = 0;
   const requests = [];
