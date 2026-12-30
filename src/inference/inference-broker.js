@@ -554,7 +554,7 @@ export class HouseInferenceBroker {
     // Vision is a specialist stage with no House tools. Tool execution stays
     // with the resident's assigned model after observations return as text.
     if (!selected) {
-      throw new Error('No installed model declaring vision capability was found within bounded provider discovery.');
+      throw new Error('No installed model declares vision capability.');
     }
     if (selected.model_id === originalModelId) {
       return Object.freeze({

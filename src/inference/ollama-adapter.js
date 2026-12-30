@@ -7,6 +7,7 @@ const MODEL_CAPABILITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MODEL_CAPABILITY_FALLBACK_TTL_MS = 5 * 60 * 1000;
 const MAX_CAPABILITY_DISCOVERY_MODELS = 32;
 const CAPABILITY_DISCOVERY_BUDGET_MS = 15_000;
+const MODEL_INSPECTION_TIMEOUT_MS = 5_000;
 const CAPABILITY_REQUEST_TIMEOUT_MS = 2_500;
 
 function normalizeCancelDrainTimeout(value) {
@@ -390,7 +391,10 @@ export class OllamaInferenceAdapter {
     }
   }
 
-  async #getModelCapabilities(model, { deadlineAt = Date.now() + 5_000 } = {}) {
+  async #getModelCapabilities(model, {
+    deadlineAt = Date.now() + MODEL_INSPECTION_TIMEOUT_MS,
+    requestTimeoutMs = MODEL_INSPECTION_TIMEOUT_MS,
+  } = {}) {
     const modelId = model?.name;
     if (typeof modelId !== 'string' || !modelId.trim()) {
       throw new TypeError('Ollama model capability inspection requires a model name');
@@ -419,7 +423,7 @@ export class OllamaInferenceAdapter {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ model: modelId, verbose: false }),
-        signal: AbortSignal.timeout(Math.max(1, Math.min(CAPABILITY_REQUEST_TIMEOUT_MS, remainingMs))),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(requestTimeoutMs, remainingMs))),
       });
       if (!response.ok) throw new Error('Ollama model inspection returned HTTP ' + response.status);
       const metadata = await response.json();
@@ -462,7 +466,7 @@ export class OllamaInferenceAdapter {
         if (typeof modelId !== 'string' || !modelId.trim()) return null;
         try {
           const capabilities = await this.#getModelCapabilities(model, {
-            deadlineAt: Date.now() + CAPABILITY_REQUEST_TIMEOUT_MS,
+            deadlineAt: Date.now() + MODEL_INSPECTION_TIMEOUT_MS,
           });
           return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
             loaded: loaded.has(modelId), capabilities };
@@ -535,7 +539,10 @@ export class OllamaInferenceAdapter {
       if (Date.now() >= deadlineAt) break;
       let capabilities;
       try {
-        capabilities = await this.#getModelCapabilities(model, { deadlineAt });
+        capabilities = await this.#getModelCapabilities(model, {
+          deadlineAt,
+          requestTimeoutMs: CAPABILITY_REQUEST_TIMEOUT_MS,
+        });
       } catch {
         if (Date.now() >= deadlineAt) break;
         continue;
