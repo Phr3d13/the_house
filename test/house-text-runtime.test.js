@@ -1452,56 +1452,7 @@ test('native runtime supports sequential bounded capability calls across continu
 });
 
 
-test('native runtime applies its default 24-operation read-only budget', async () => {
-  const requests = [];
-  let executions = 0;
-  const broker = {
-    async execute(request, options) {
-      requests.push(request);
-      options.onDispatch?.();
-      if (requests.length <= 24) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: { id: `default-read-${requests.length}`, name: 'house_datetime', arguments: {} },
-        });
-      } else {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'The read budget stopped the repeated lookup.' },
-        });
-      }
-      return { status: 'completed' };
-    },
-  };
-  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
-  await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-default-read-budget' });
-  const result = await runtime.executeTurn({
-    turn_id: 'turn-default-read-budget',
-    resident_id: 'resident-default-read-budget',
-    conversation_id: 'conversation-default-read-budget',
-    house_context: houseContext('resident-default-read-budget', 'conversation-default-read-budget'),
-    input: { role: 'user', content: 'Repeatedly inspect the current time.' },
-    available_capabilities: ['house_datetime'],
-    capability_executor: async () => {
-      executions += 1;
-      return { success: true, data: { timestamp: '2026-12-29T16:00:00.000Z' } };
-    },
-    execution_context: executionContext().context,
-  });
-  assert.equal(executions, 1, 'identical read results are reused within the turn');
-  assert.equal(requests.length, 25);
-  assert.deepEqual(requests[24].tools.map(tool => tool.function.name), []);
-  assert.ok(requests[24].messages.some(message =>
-    message.role === 'system' && message.content.includes('24-operation read-only budget')));
-  assert.equal(result.content, 'The read budget stopped the repeated lookup.');
-  await runtime.stop();
-});
-
-
-test('native runtime permits more than 100 calls when the read-only budget is explicitly raised', async () => {
+test('native runtime has no hidden 100-capability-call ceiling for a single logical turn', async () => {
   let executions = 0;
   const requests = [];
   const broker = {
@@ -1536,7 +1487,6 @@ test('native runtime permits more than 100 calls when the read-only budget is ex
     conversation_id: 'conversation-1',
     house_context: houseContext('resident-1', 'conversation-1'),
     input: { role: 'user', content: 'Complete this long multi-step task.' },
-    options: { max_read_only_capability_calls: 128 },
     available_capabilities: ['house_datetime'],
     capability_executor: async () => {
       executions += 1;
@@ -1553,7 +1503,7 @@ test('native runtime permits more than 100 calls when the read-only budget is ex
   await runtime.stop();
 });
 
-test('native runtime reuses identical read-only results and ends a turn at its read budget', async () => {
+test('native runtime performs repeated identical read-only calls independently when requested', async () => {
   const requests = [];
   let executions = 0;
   const broker = {
@@ -1570,7 +1520,7 @@ test('native runtime reuses identical read-only results and ends a turn at its r
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'content.delta', occurred_at: new Date().toISOString(),
-          data: { text: 'I used the existing evidence and completed the report.' },
+          data: { text: 'I checked both readings and completed the report.' },
         });
       }
       return { status: 'completed' };
@@ -1578,35 +1528,29 @@ test('native runtime reuses identical read-only results and ends a turn at its r
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
   await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-read-budget' });
-  const execution = executionContext();
+  await runtime.provisionResident({ id: 'resident-repeated-read' });
   const result = await runtime.executeTurn({
-    turn_id: 'turn-read-budget',
-    resident_id: 'resident-read-budget',
-    conversation_id: 'conversation-read-budget',
-    house_context: houseContext('resident-read-budget', 'conversation-read-budget'),
-    input: { role: 'user', content: 'Inspect the current time and report it.' },
-    options: { max_read_only_capability_calls: 2 },
+    turn_id: 'turn-repeated-read',
+    resident_id: 'resident-repeated-read',
+    conversation_id: 'conversation-repeated-read',
+    house_context: houseContext('resident-repeated-read', 'conversation-repeated-read'),
+    input: { role: 'user', content: 'Read the current time twice and compare the readings.' },
     available_capabilities: ['house_datetime'],
     capability_executor: async () => {
       executions += 1;
-      return { success: true, data: { timestamp: '2026-12-29T16:00:00.000Z' } };
+      return { success: true, data: { timestamp: `time-${executions}` } };
     },
-    execution_context: execution.context,
+    execution_context: executionContext().context,
   });
 
-  assert.equal(executions, 1, 'an identical second read must reuse the first successful result');
+  assert.equal(executions, 2, 'identical read-only requests can intentionally observe changing state');
   assert.equal(requests.length, 3);
-  assert.deepEqual(requests[2].tools.map(tool => tool.function.name), [],
-    'pure read-only tools are no longer exposed after the per-turn budget is spent');
-  assert.ok(requests[2].messages.some(message =>
-    message.role === 'tool' && message.content.includes('cached_read_only_replay')),
-    'the model must be told that its repeated request reused a prior read result');
-  assert.ok(requests[2].messages.some(message =>
-    message.role === 'system' && message.content.includes('HOUSE READ-ONLY OPERATION BUDGET REACHED')),
-    'the next inference must receive a clear instruction to stop read-only exploration');
-  assert.equal(result.content, 'I used the existing evidence and completed the report.');
-  assert.equal(execution.getDispatchCount(), 1);
+  assert.deepEqual(requests[2].tools.map(tool => tool.function.name), ['house_datetime']);
+  const toolResults = requests[2].messages.filter(message => message.role === 'tool');
+  assert.equal(toolResults.length, 2);
+  assert.ok(toolResults[0].content.includes('time-1'));
+  assert.ok(toolResults[1].content.includes('time-2'));
+  assert.equal(result.content, 'I checked both readings and completed the report.');
   await runtime.stop();
 });
 
