@@ -1635,6 +1635,13 @@ export class ResidentWorkStack {
                 owner_message: cleanText(input.source_context.owner_message, 6000) || null,
                 assistant_response: cleanText(input.source_context.assistant_response, 6000) || null,
                 has_images: input.source_context.has_images === true,
+                origin_kind: ['accepted_owner_request', 'resident_intention', 'owner_authorized_work_run']
+                  .includes(input.source_context.origin_kind)
+                  ? input.source_context.origin_kind : 'resident_intention',
+                accepted_at: cleanText(input.source_context.accepted_at, 40) || null,
+                source_message_created_at: cleanText(input.source_context.source_message_created_at, 40) || null,
+                source_speaker_kind: ['owner', 'user', 'resident'].includes(input.source_context.source_speaker_kind)
+                  ? input.source_context.source_speaker_kind : null,
                 work_run_id: cleanText(input.source_context.work_run_id, 200) || null,
               } : null,
           status: 'active',
