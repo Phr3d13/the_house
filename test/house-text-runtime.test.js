@@ -105,7 +105,7 @@ test('a verified owner work request is the foreground task, not an optional prop
     available_capabilities: [],
     execution_context: executionContext().context,
   });
-  assert.match(broker.calls[0].messages[0].content, /clear, concrete request to perform work is the foreground objective/);
+  assert.match(broker.calls[0].messages[0].content, /A clear request to perform specific work is the foreground objective/);
   assert.match(broker.calls[0].messages[0].content, /OWNER TASK CONTINUITY/);
   await runtime.stop();
 });
