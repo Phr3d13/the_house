@@ -1226,7 +1226,7 @@ export class HouseTextResidentRuntime {
             recovery_item_created_at: lifecycleWork.created_at || null,
             recovery_item_updated_at: lifecycleWork.updated_at || null,
           }),
-        ].join('\\n'),
+        ].join('\n'),
       }] : []),
       {
         role: 'system',
