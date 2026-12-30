@@ -1,11 +1,13 @@
 /**
  * Minimal House-owned text resident runtime.
  *
- * This native runtime handles bounded resident turns with up to one hundred
- * House-mediated capability calls and up to two hundred one inference invocations,
- * including isolated vision-specialist passes. Calls are
- * journaled and executed sequentially by House Core; every continuation is
- * separately admitted by the House inference scheduler. House Core supplies
+ * This native runtime handles bounded resident turns with a default budget of
+ * 48 read-only capability operations per turn. Exact repeated read-only calls
+ * can reuse their first result; after the read budget is spent, House hides
+ * pure read tools and asks the resident to conclude or preserve a next action.
+ * Total capability and inference limits remain separately configurable.
+ * Calls are journaled and executed sequentially by House Core; every continuation
+ * is separately admitted by the House inference scheduler. House Core supplies
  * context and owns authorization. This runtime owns no durable identity,
  * persistence, memory retrieval, or autonomy.
  */
@@ -29,6 +31,7 @@ const INFERENCE_SEGMENT_TOKEN_LIMIT = 4096;
 const MAX_INFERENCE_SEGMENT_TOKEN_LIMIT = 8192;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
 const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
+const DEFAULT_MAX_READ_ONLY_CAPABILITY_CALLS = 48;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
   'length', 'max_tokens', 'max_output_tokens', 'token_limit', 'limit',
 ]);
@@ -37,6 +40,13 @@ function isSegmentLengthFinish(result) {
   const reason = result?.terminal?.data?.finish_reason;
   return typeof reason === 'string' &&
     RETRYABLE_SEGMENT_FINISH_REASONS.has(reason.trim().toLowerCase());
+}
+
+function stableSerialize(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(stableSerialize).join(',') + ']';
+  return '{' + Object.keys(value).sort()
+    .map(key => JSON.stringify(key) + ':' + stableSerialize(value[key])).join(',') + '}';
 }
 
 function updateActiveInferenceModelPrompt(messages, model, source) {
@@ -1295,6 +1305,17 @@ export class HouseTextResidentRuntime {
       }
     }
     const options = request.options || {};
+    const configuredReadOnlyCapabilityCalls = options.max_read_only_capability_calls ??
+      DEFAULT_MAX_READ_ONLY_CAPABILITY_CALLS;
+    if (!Number.isSafeInteger(configuredReadOnlyCapabilityCalls) ||
+        configuredReadOnlyCapabilityCalls < 1 ||
+        configuredReadOnlyCapabilityCalls > 1024) {
+      throw new TypeError('House max_read_only_capability_calls must be an integer between 1 and 1024');
+    }
+    const maxReadOnlyCapabilityCalls = configuredReadOnlyCapabilityCalls;
+    let readOnlyCapabilityCalls = 0;
+    let readOnlyBudgetReached = false;
+    let readOnlyBudgetNoticeAppended = false;
     const capabilityExecutor = request.capability_executor;
     const requestedTools = Array.isArray(request.capability_tools)
       ? request.capability_tools
@@ -1331,7 +1352,11 @@ export class HouseTextResidentRuntime {
     // turn. The API has already rebuilt those schemas from current grants.
     const activeToolDefinitions = new Map(initialTools.map(tool => [tool.function.name, tool]));
     const exposedToolNames = new Set(activeToolDefinitions.keys());
-    const getExposedToolDefinitions = () => [...activeToolDefinitions.values()];
+    const getExposedToolDefinitions = () => [...activeToolDefinitions.values()].filter(tool => {
+      const name = tool?.function?.name;
+      if (!readOnlyBudgetReached || name === HOUSE_TOOL_CATALOG_NAME) return true;
+      return !isCapabilityReadOnlyInvocation({ capability: name, arguments: {} });
+    });
     const getLoadedCapabilityNames = () => [...activeToolDefinitions.keys()]
       .filter(name => name !== HOUSE_TOOL_CATALOG_NAME);
     if (initialTools.length) {
@@ -1587,6 +1612,7 @@ export class HouseTextResidentRuntime {
       return error;
     };
     const seenCallIds = new Set();
+    const readOnlyCallCache = new Map();
     const executeCapabilityCall = async (call, invocationExposedNames = exposedToolNames) => {
       if (!call || typeof call.id !== 'string' || !call.id.trim() ||
           typeof call.name !== 'string' || !call.name.trim() ||
@@ -1641,6 +1667,34 @@ export class HouseTextResidentRuntime {
           });
         }
       };
+
+      const readOnlyInvocation = !isCatalogCall &&
+        isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
+      const readOnlyKey = readOnlyInvocation
+        ? call.name + '\\0' + stableSerialize(call.arguments) : null;
+      if (readOnlyInvocation) {
+        if (readOnlyBudgetReached) {
+          const error = 'House has exhausted this turn’s read-only operation budget. Use the evidence already returned, preserve a concrete next action if more work is needed, and conclude this turn.';
+          await reportToolStep({ status: 'not_executed', error });
+          toolCalls.push(call.name);
+          return { success: false, not_executed: true, error };
+        }
+        readOnlyCapabilityCalls += 1;
+        if (readOnlyCapabilityCalls >= maxReadOnlyCapabilityCalls) {
+          readOnlyBudgetReached = true;
+        }
+        const cached = readOnlyCallCache.get(readOnlyKey);
+        if (cached) {
+          const replay = {
+            ...cached.result,
+            cached_read_only_replay: true,
+            replayed_from_call_id: cached.call_id,
+          };
+          await reportToolStep({ status: 'succeeded', result: replay });
+          toolCalls.push(call.name);
+          return replay;
+        }
+      }
 
       await reportToolStep({ status: 'requested' });
       if (isCatalogCall) {
@@ -1906,6 +1960,10 @@ export class HouseTextResidentRuntime {
       const { ephemeral_images: ephemeralImages = [], runtime_control: ignoredRuntimeControl, ...durableCapabilityResult } = capabilityResult || {};
       const capabilityMayHaveChangedHouse = durableCapabilityResult?.not_executed !== true &&
         !isCapabilityReadOnlyInvocation({ capability: call.name, arguments: call.arguments });
+      if (readOnlyInvocation && durableCapabilityResult?.success === true &&
+          !ignoredRuntimeControl && !(Array.isArray(ephemeralImages) && ephemeralImages.length)) {
+        readOnlyCallCache.set(readOnlyKey, { call_id: call.id, result: capabilityResult });
+      }
       try {
         await reportToolStep({
           status: durableCapabilityResult?.not_executed === true ? 'not_executed' :
@@ -1980,7 +2038,9 @@ export class HouseTextResidentRuntime {
         const invocationContent = [];
         // Freeze what the provider actually saw. Catalog discoveries made while
         // processing this response apply only to the next inference request.
-        const invocationExposedNames = new Set(exposedToolNames);
+        const invocationExposedNames = new Set(
+          getExposedToolDefinitions().map(tool => tool.function.name),
+        );
         const turnHasImages = messages.some(message => Array.isArray(message.images) && message.images.length > 0);
         if (turnHasImages && !residentVisionRouting && !visionHandoff) {
           visionHandoff = await this.broker.prepareVisionHandoff({
@@ -2202,6 +2262,25 @@ export class HouseTextResidentRuntime {
         // the active allocation reported by the provider (not the model's
         // advertised maximum); unknown allocations keep the conservative
         // legacy 80k-character budget.
+        if (readOnlyBudgetReached && !readOnlyBudgetNoticeAppended) {
+          messages.push({
+            role: 'system',
+            content: [
+              'HOUSE READ-ONLY OPERATION BUDGET REACHED:',
+              `This turn has used its ${maxReadOnlyCapabilityCalls}-operation read-only budget. House will no longer expose pure read-only capabilities in this turn.`,
+              'Do not retry, rediscover, rephrase, or bypass a read-only operation to continue searching. Use the evidence already returned.',
+              'You may still use a currently exposed non-read-only capability when it is necessary and independently authorized, especially to save a durable checkpoint or the next action for work that needs another slice.',
+              'Summarize concrete progress, unresolved questions, and one useful next action. Do not claim that the larger objective is complete unless the evidence establishes that.',
+            ].join(' '),
+          });
+          readOnlyBudgetNoticeAppended = true;
+          await reportEvent('turn.progress', {
+            status: 'read_only_operation_budget_reached',
+            phase: 'capability_budget',
+            read_only_capability_calls: readOnlyCapabilityCalls,
+            max_read_only_capability_calls: maxReadOnlyCapabilityCalls,
+          });
+        }
         updateActiveInferenceModelPrompt(
           messages,
           effectiveModel,
