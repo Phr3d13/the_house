@@ -539,12 +539,22 @@ export class HouseInferenceBroker {
     if (!adapter || typeof adapter.listModelsWithCapabilities !== 'function') {
       throw new Error(`Provider ${providerId} cannot discover vision-capable models`);
     }
-    const candidates = await adapter.listModelsWithCapabilities();
+    // Prefer provider-specific bounded lookup when available. Ollama can
+    // inspect the assigned/loaded candidates first and stop at the first match,
+    // avoiding a full metadata scan of a large local model store on image turns.
+    let selected;
+    if (typeof adapter.findModelWithCapability === 'function') {
+      selected = await adapter.findModelWithCapability('vision', {
+        preferredModelId: originalModelId,
+      });
+    } else {
+      const candidates = await adapter.listModelsWithCapabilities();
+      selected = candidates.find(candidate => candidate.model_id === originalModelId) || candidates[0];
+    }
     // Vision is a specialist stage with no House tools. Tool execution stays
     // with the resident's assigned model after observations return as text.
-    const selected = candidates.find(candidate => candidate.model_id === originalModelId) || candidates[0];
     if (!selected) {
-      throw new Error('No installed model declares vision capability.');
+      throw new Error('No installed model declaring vision capability was found within bounded provider discovery.');
     }
     if (selected.model_id === originalModelId) {
       return Object.freeze({

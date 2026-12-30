@@ -3,6 +3,11 @@ import { INFERENCE_ADAPTER_CONTRACT_VERSION } from './contract.js';
 
 const DEFAULT_HEADERS_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_CANCEL_DRAIN_TIMEOUT_MS = 5_000;
+const MODEL_CAPABILITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MODEL_CAPABILITY_FALLBACK_TTL_MS = 5 * 60 * 1000;
+const MAX_CAPABILITY_DISCOVERY_MODELS = 32;
+const CAPABILITY_DISCOVERY_BUDGET_MS = 15_000;
+const CAPABILITY_REQUEST_TIMEOUT_MS = 2_500;
 
 function normalizeCancelDrainTimeout(value) {
   const timeout = Number(value ?? DEFAULT_CANCEL_DRAIN_TIMEOUT_MS);
@@ -201,6 +206,7 @@ export class OllamaInferenceAdapter {
     this.dispatcher = dispatcher || new Agent({ headersTimeout: this.headersTimeoutMs, bodyTimeout: 0 });
     this.dispatcherClosePromise = null;
     this.visionCapabilityCache = new Map();
+    this.visionCapabilityPromises = new Map();
     this.contextWindowCache = new Map();
   }
 
@@ -344,7 +350,12 @@ export class OllamaInferenceAdapter {
     if (!response.ok) throw new Error(`Could not verify vision capability for Ollama model ${modelId} (HTTP ${response.status})`);
     const metadata = await response.json();
     const vision = Array.isArray(metadata.capabilities) && metadata.capabilities.includes('vision');
-    this.visionCapabilityCache.set(modelId, { vision, capabilities: Array.isArray(metadata.capabilities) ? metadata.capabilities : [], checkedAt: Date.now() });
+    this.visionCapabilityCache.set(modelId, {
+      digest: cached?.digest || null,
+      vision,
+      capabilities: Array.isArray(metadata.capabilities) ? metadata.capabilities : [],
+      checkedAt: Date.now(),
+    });
     if (!vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
   }
 
@@ -379,6 +390,59 @@ export class OllamaInferenceAdapter {
     }
   }
 
+  async #getModelCapabilities(model, { deadlineAt = Date.now() + 5_000 } = {}) {
+    const modelId = model?.name;
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new TypeError('Ollama model capability inspection requires a model name');
+    }
+    const digest = typeof model.digest === 'string' && model.digest.trim()
+      ? model.digest.trim()
+      : null;
+    const cached = this.visionCapabilityCache.get(modelId);
+    const ageMs = cached ? Date.now() - cached.checkedAt : Number.POSITIVE_INFINITY;
+    const cacheValid = Boolean(cached && ageMs >= 0 && (
+      digest !== null
+        ? cached.digest === digest && ageMs < MODEL_CAPABILITY_CACHE_TTL_MS
+        : cached.digest == null && ageMs < MODEL_CAPABILITY_FALLBACK_TTL_MS
+    ));
+    if (cacheValid) return [...cached.capabilities];
+
+    const pending = this.visionCapabilityPromises.get(modelId);
+    if (pending?.digest === digest) return [...await pending.promise];
+
+    const promise = (async () => {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new Error('Ollama model capability discovery exceeded its time budget');
+      }
+      const response = await this.fetch(this.baseUrl + '/api/show', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ model: modelId, verbose: false }),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(CAPABILITY_REQUEST_TIMEOUT_MS, remainingMs))),
+      });
+      if (!response.ok) throw new Error('Ollama model inspection returned HTTP ' + response.status);
+      const metadata = await response.json();
+      const capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
+      this.visionCapabilityCache.set(modelId, {
+        digest,
+        vision: capabilities.includes('vision'),
+        capabilities,
+        checkedAt: Date.now(),
+      });
+      return [...capabilities];
+    })();
+    const entry = { digest, promise };
+    this.visionCapabilityPromises.set(modelId, entry);
+    try {
+      return [...await promise];
+    } finally {
+      if (this.visionCapabilityPromises.get(modelId) === entry) {
+        this.visionCapabilityPromises.delete(modelId);
+      }
+    }
+  }
+
   /** Discover installed models and provider-declared capabilities without loading them. */
   async listModels() {
     const [tagsResponse, runningResponse] = await Promise.all([
@@ -397,20 +461,11 @@ export class OllamaInferenceAdapter {
         const modelId = model?.name;
         if (typeof modelId !== 'string' || !modelId.trim()) return null;
         try {
-          const cached = this.visionCapabilityCache.get(modelId);
-          let capabilities = cached && Date.now() - cached.checkedAt < 5 * 60 * 1000 ? cached.capabilities || [] : null;
-          if (!capabilities) {
-            const response = await this.fetch(this.baseUrl + '/api/show', {
-              method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
-              body: JSON.stringify({ model: modelId, verbose: false }), signal: AbortSignal.timeout(5000),
-            });
-            if (!response.ok) throw new Error('Ollama model inspection returned HTTP ' + response.status);
-            const metadata = await response.json();
-            capabilities = Array.isArray(metadata.capabilities) ? metadata.capabilities : [];
-            this.visionCapabilityCache.set(modelId, { vision: capabilities.includes('vision'), capabilities, checkedAt: Date.now() });
-          }
+          const capabilities = await this.#getModelCapabilities(model, {
+            deadlineAt: Date.now() + CAPABILITY_REQUEST_TIMEOUT_MS,
+          });
           return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
-            loaded: loaded.has(modelId), capabilities: [...capabilities] };
+            loaded: loaded.has(modelId), capabilities };
         } catch (error) {
           return { provider_id: this.providerId, model_id: modelId, size_bytes: Number.isFinite(model.size) ? model.size : null,
             loaded: loaded.has(modelId), capabilities: [], inspection_error: error.message };
@@ -426,6 +481,76 @@ export class OllamaInferenceAdapter {
   /** Discover installed models whose provider-declared capabilities include vision. */
   async listModelsWithCapabilities() {
     return (await this.listModels()).filter(model => model.capabilities.includes('vision'));
+  }
+
+  /**
+   * Find one installed model with a declared capability without inspecting the
+   * entire Ollama model store. The resident's assigned model is checked first,
+   * followed by loaded models and then smaller installed models. Discovery is
+   * bounded by both model count and elapsed time; capability metadata is cached
+   * against Ollama's immutable model digest so repeated image turns do not
+   * rescan model files.
+   */
+  async findModelWithCapability(capability, { preferredModelId = null } = {}) {
+    if (typeof capability !== 'string' || !capability.trim()) {
+      throw new TypeError('Ollama model capability discovery requires a capability name');
+    }
+    const [tagsResponse, runningResponse] = await Promise.all([
+      this.fetch(this.baseUrl + '/api/tags', {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      }),
+      this.fetch(this.baseUrl + '/api/ps', {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => null),
+    ]);
+    if (!tagsResponse.ok) {
+      throw new Error('Ollama model inventory returned HTTP ' + tagsResponse.status);
+    }
+    const tags = await tagsResponse.json();
+    if (!Array.isArray(tags.models)) {
+      throw new Error('Ollama model inventory returned an invalid installed-model list');
+    }
+    const running = runningResponse?.ok ? await runningResponse.json() : { models: [] };
+    const loaded = new Set((Array.isArray(running.models) ? running.models : [])
+      .flatMap(model => [model?.name, model?.model]).filter(Boolean));
+    const installed = tags.models.slice(0, 200).filter(model =>
+      typeof model?.name === 'string' && model.name.trim()
+    );
+    installed.sort((left, right) => {
+      const leftPreferred = left.name === preferredModelId;
+      const rightPreferred = right.name === preferredModelId;
+      if (leftPreferred !== rightPreferred) return leftPreferred ? -1 : 1;
+      const leftLoaded = loaded.has(left.name);
+      const rightLoaded = loaded.has(right.name);
+      if (leftLoaded !== rightLoaded) return leftLoaded ? -1 : 1;
+      const leftSize = Number.isFinite(left.size) && left.size >= 0 ? left.size : Number.MAX_SAFE_INTEGER;
+      const rightSize = Number.isFinite(right.size) && right.size >= 0 ? right.size : Number.MAX_SAFE_INTEGER;
+      return leftSize - rightSize || left.name.localeCompare(right.name);
+    });
+
+    const deadlineAt = Date.now() + CAPABILITY_DISCOVERY_BUDGET_MS;
+    for (const model of installed.slice(0, MAX_CAPABILITY_DISCOVERY_MODELS)) {
+      if (Date.now() >= deadlineAt) break;
+      let capabilities;
+      try {
+        capabilities = await this.#getModelCapabilities(model, { deadlineAt });
+      } catch {
+        if (Date.now() >= deadlineAt) break;
+        continue;
+      }
+      if (capabilities.includes(capability)) {
+        return {
+          provider_id: this.providerId,
+          model_id: model.name,
+          size_bytes: Number.isFinite(model.size) ? model.size : null,
+          loaded: loaded.has(model.name),
+          capabilities,
+        };
+      }
+    }
+    return null;
   }
 
   /**
