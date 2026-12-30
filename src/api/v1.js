@@ -7614,6 +7614,8 @@ export class HouseAPI {
             message_id: userMessage.id,
             content: String(content || '').slice(0, 8000),
             has_images: Boolean(images?.length),
+            source_speaker_kind: actor?.kind || null,
+            source_message_created_at: userMessage.created_at || null,
             interrupted_work_item_id: interruptedWorkItemId,
             interrupted_work_attempt_key: interruptedWorkAttemptKey,
           },
