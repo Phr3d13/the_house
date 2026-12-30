@@ -301,9 +301,17 @@ test('durable intentions persist across bounded slices and can be updated or com
       conversation_id: 'owner-conversation-1',
       message_id: 'owner-message-1',
       owner_message: 'Please follow up on this.',
+      origin_kind: 'accepted_owner_request',
+      accepted_at: '2026-12-29T16:10:00.000Z',
+      source_message_created_at: '2026-12-29T16:00:00.000Z',
+      source_speaker_kind: 'owner',
     },
   });
   assert.equal(created.intention.status, 'active');
+  assert.equal(created.intention.source_context.origin_kind, 'accepted_owner_request');
+  assert.equal(created.intention.source_context.accepted_at, '2026-12-29T16:10:00.000Z');
+  assert.equal(created.intention.source_context.source_message_created_at, '2026-12-29T16:00:00.000Z');
+  assert.equal(created.intention.source_context.source_speaker_kind, 'owner');
   assert.equal(stack.list('resident-a').phase, 'considering');
 
   const first = await stack.claimNext('resident-a');
@@ -311,6 +319,10 @@ test('durable intentions persist across bounded slices and can be updated or com
   assert.equal(first.payload.intention_id, created.intention.id);
   assert.equal(first.payload.turn_id, 'owner-turn-1');
   assert.equal(first.payload.owner_message, 'Please follow up on this.');
+  assert.equal(first.payload.origin_kind, 'accepted_owner_request');
+  assert.equal(first.payload.accepted_at, '2026-12-29T16:10:00.000Z');
+  assert.equal(first.payload.source_message_created_at, '2026-12-29T16:00:00.000Z');
+  assert.equal(first.payload.source_speaker_kind, 'owner');
   assert.equal(stack.list('resident-a').phase, 'acting');
   await stack.settle('resident-a', first.id, first.lease_id, 'completed');
   assert.equal(stack.list('resident-a').phase, 'reviewing');
