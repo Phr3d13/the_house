@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile, utimes, readFile, access } from 'node:fs/promises';
 import os from 'node:os';
@@ -68,6 +69,9 @@ test('workspace read returns UTF-8 text, rejects unsafe files, and pages through
     const result = await tools.read({ path: 'README.md' });
     assert.match(result.content, /Workspace capability test phrase/);
     assert.equal(result.read_only, true);
+    assert.equal(result.chunk_sha256,
+      createHash('sha256').update(result.content, 'utf8').digest('hex'),
+      'workspace reads must return the exact decoded chunk digest used by compaction');
     await assert.rejects(tools.read({ path: '../outside.txt' }), /Parent traversal/);
     await assert.rejects(tools.read({ path: '.env' }), /hidden workspace paths/);
     await assert.rejects(tools.read({ path: 'credentials.json' }), /excluded from resident access/);
