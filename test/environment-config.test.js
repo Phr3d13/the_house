@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { loadHouseEnvironment, ensureHouseConfiguration, loadHouseConfiguration } from '../src/config/environment.js';
+import { loadHouseEnvironment, ensureHouseConfiguration, loadHouseConfiguration, resolveHouseDataDirectory } from '../src/config/environment.js';
 
 test('loads House environment values without overriding explicit process values', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-config-'));
@@ -345,4 +345,33 @@ test('persists OllamaDB API credentials in private server.env, separate from ope
   assert.doesNotMatch(clearedServerSecrets, /HOUSE_OLLAMADB_API_KEY=/);
   assert.match(clearedServerSecrets, /HOUSE_OWNER_API_KEY=/);
   assert.equal(reloaded.settingsStore.get().inference_context_length, 65_536);
+});
+
+
+test('defaults persistent House data to the private config directory outside the source checkout', () => {
+  assert.equal(
+    resolveHouseDataDirectory({ env: {}, homeDirectory: '/home/house-user' }),
+    join('/home/house-user', '.config', 'the-house', 'data'),
+  );
+});
+
+test('honors DATA_DIR as an explicit environment override', () => {
+  assert.equal(
+    resolveHouseDataDirectory({
+      env: { DATA_DIR: '/srv/house-data' },
+      homeDirectory: '/home/house-user',
+    }),
+    '/srv/house-data',
+  );
+});
+
+test('an explicit server data directory takes precedence over DATA_DIR', () => {
+  assert.equal(
+    resolveHouseDataDirectory({
+      dataDir: '/mnt/house-data',
+      env: { DATA_DIR: '/srv/house-data' },
+      homeDirectory: '/home/house-user',
+    }),
+    '/mnt/house-data',
+  );
 });
