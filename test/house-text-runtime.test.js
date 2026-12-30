@@ -1329,7 +1329,7 @@ test('native runtime supports sequential bounded capability calls across continu
 });
 
 
-test('native runtime has no hidden 100-capability-call ceiling for a single logical turn', async () => {
+test('native runtime permits more than 100 calls when the read-only budget is explicitly raised', async () => {
   let executions = 0;
   const requests = [];
   const broker = {
@@ -1364,6 +1364,7 @@ test('native runtime has no hidden 100-capability-call ceiling for a single logi
     conversation_id: 'conversation-1',
     house_context: houseContext('resident-1', 'conversation-1'),
     input: { role: 'user', content: 'Complete this long multi-step task.' },
+    options: { max_read_only_capability_calls: 128 },
     available_capabilities: ['house_datetime'],
     capability_executor: async () => {
       executions += 1;
@@ -1379,6 +1380,64 @@ test('native runtime has no hidden 100-capability-call ceiling for a single logi
   assert.equal(result.adapter_metadata.tool_calls.length, 101);
   await runtime.stop();
 });
+
+test('native runtime reuses identical read-only results and ends a turn at its read budget', async () => {
+  const requests = [];
+  let executions = 0;
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length <= 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: `repeat-read-${requests.length}`, name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I used the existing evidence and completed the report.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-read-budget' });
+  const execution = executionContext();
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-read-budget',
+    resident_id: 'resident-read-budget',
+    conversation_id: 'conversation-read-budget',
+    house_context: houseContext('resident-read-budget', 'conversation-read-budget'),
+    input: { role: 'user', content: 'Inspect the current time and report it.' },
+    options: { max_read_only_capability_calls: 2 },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: { timestamp: '2026-12-29T16:00:00.000Z' } };
+    },
+    execution_context: execution.context,
+  });
+
+  assert.equal(executions, 1, 'an identical second read must reuse the first successful result');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].tools.map(tool => tool.function.name), [],
+    'pure read-only tools are no longer exposed after the per-turn budget is spent');
+  assert.ok(requests[2].messages.some(message =>
+    message.role === 'tool' && message.content.includes('cached_read_only_replay')),
+    'the model must be told that its repeated request reused a prior read result');
+  assert.ok(requests[2].messages.some(message =>
+    message.role === 'system' && message.content.includes('HOUSE READ-ONLY OPERATION BUDGET REACHED')),
+    'the next inference must receive a clear instruction to stop read-only exploration');
+  assert.equal(result.content, 'I used the existing evidence and completed the report.');
+  assert.equal(execution.getDispatchCount(), 1);
+  await runtime.stop();
+});
+
 
 test('native runtime still honors an explicitly configured capability-call ceiling', async () => {
   let callIndex = 0;
