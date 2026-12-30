@@ -386,10 +386,15 @@ export function buildHouseResidentContext({
       conversation_id: sourceConversation.id,
       turn_id: sourceTurn?.id || workPayload.turn_id || null,
       user_message: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
-        ? boundedText(userMessage.content, 6000) : boundedText(workPayload.owner_message, 6000),
-      user_message_created_at: normalizeHouseTimestamp(userMessage?.created_at || null),
+        ? boundedText(userMessage.content, 6000)
+        : boundedText(workPayload.owner_message || workPayload.content, 6000),
+      user_message_created_at: normalizeHouseTimestamp(
+        userMessage?.created_at || workPayload.source_message_created_at || null,
+      ),
       source_speaker: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
-        ? describeVerifiedSender(userMessage.metadata?.sender) : null,
+        ? describeVerifiedSender(userMessage.metadata?.sender)
+        : workPayload.source_speaker_kind === 'owner'
+          ? { kind: 'owner', display_name: 'House owner', verified: true } : null,
       assistant_response: assistantMessage?.conversation_id === sourceConversation.id && assistantMessage.role === 'assistant'
         ? boundedText(assistantMessage.content, 6000)
         : boundedText(workPayload.assistant_response, 6000),
