@@ -499,8 +499,11 @@ test('autonomous work context includes the complete owner exchange and active in
 test('autonomous context resolves a resident-owned owner exchange and durable intentions', () => {
   const base = makeStorage();
   const sourceMessages = [
-    { id: 'owner-source', conversation_id: 'conversation-a', role: 'user', content: 'Please investigate this image.' },
-    { id: 'assistant-source', conversation_id: 'conversation-a', role: 'assistant', content: 'I will inspect it and report back.' },
+    { id: 'owner-source', conversation_id: 'conversation-a', role: 'user',
+      content: 'Please investigate this image.', created_at: '2026-12-29T16:00:00.000Z',
+      metadata: { sender: { kind: 'owner', id: 'house-owner', display_name: 'House owner' } } },
+    { id: 'assistant-source', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'I will inspect it and report back.', created_at: '2026-12-29T16:01:00.000Z' },
   ];
   const storage = {
     ...base,
@@ -522,10 +525,19 @@ test('autonomous context resolves a resident-owned owner exchange and durable in
     storage, residentId: 'resident-a', conversationId: 'conversation-a',
     currentMessageId: 'current',
     lifecycleWorkItem: { id: 'continuation-source', type: 'continuation',
+      created_at: '2026-12-29T16:02:00.000Z',
+      updated_at: '2026-12-29T16:03:00.000Z',
       payload: { turn_id: 'turn-source' } },
   });
   assert.equal(context.lifecycle_work.owner_interaction.user_message, 'Please investigate this image.');
+  assert.equal(context.lifecycle_work.owner_interaction.user_message_created_at, '2026-12-29T16:00:00.000Z');
+  assert.deepEqual(context.lifecycle_work.owner_interaction.source_speaker, {
+    kind: 'owner', id: 'house-owner', display_name: 'House owner', verified: true,
+  });
   assert.equal(context.lifecycle_work.owner_interaction.assistant_response, 'I will inspect it and report back.');
+  assert.equal(context.lifecycle_work.owner_interaction.assistant_response_created_at, '2026-12-29T16:01:00.000Z');
+  assert.equal(context.lifecycle_work.created_at, '2026-12-29T16:02:00.000Z');
+  assert.equal(context.lifecycle_work.updated_at, '2026-12-29T16:03:00.000Z');
   assert.equal(context.lifecycle_work.owner_interaction.has_images, false);
   assert.deepEqual(context.active_intentions, []);
 });
