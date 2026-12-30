@@ -13,7 +13,7 @@ import {
   getCurrentTimestamp,
   createId,
 } from '../types/index.js';
-import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, isResidentPaused } from '../agency/resident-work-stack.js';
+import { ResidentWorkStack, SYSTEM_PAUSE_REASONS, getWorkItemPolicy, isResidentPaused } from '../agency/resident-work-stack.js';
 import { DatabaseStorage } from '../storage/index.js';
 import { reviseResidentMemory, setResidentMemoryStatus as setResidentMemoryStatusRecord, getResidentMemoryHistory as getResidentMemoryHistoryRecord, createResidentMemoryLink as createResidentMemoryLinkRecord, listResidentMemoryLinks as listResidentMemoryLinksRecord, manageResidentMemoryTags as manageResidentMemoryTagsRecord, retractResidentMemoryLink as retractResidentMemoryLinkRecord } from '../memory/lifecycle.js';
 import { RESIDENT_CAPABILITIES, RESIDENT_CAPABILITIES_REQUIRING_EXPLICIT_GRANT, isResidentCapability } from '../security/resident-capabilities.js';
@@ -4077,14 +4077,36 @@ export class HouseAPI {
     const ownerTriggered = !workItem && options.source !== 'autonomy';
     const cycleSource = workItem ? 'house-resident-work-cycle'
       : ownerTriggered ? 'house-agency-cycle' : 'house-autonomy-cycle';
+    const workPolicy = workItem ? getWorkItemPolicy(workItem.type) : null;
+    const workIsOwnerAuthorized = Boolean(workItem && (
+      workPolicy?.classification === 'owner_authorized_work' ||
+      typeof workItem.payload?.work_run_id === 'string'
+    ));
+    const workIsAcceptedOwnerRequest = Boolean(workItem &&
+      workItem.type === 'intention' &&
+      workItem.payload?.origin_kind === 'accepted_owner_request');
     const workContext = workItem ? JSON.stringify({
       id: workItem.id,
       type: workItem.type,
+      classification: workIsOwnerAuthorized ? 'owner_authorized_work'
+        : workIsAcceptedOwnerRequest ? 'accepted_owner_request'
+          : workPolicy?.classification || 'unclassified',
+      created_at: workItem.created_at || null,
+      updated_at: workItem.updated_at || null,
       source_id: workItem.source_id,
       payload: workItem.payload,
     }) : null;
+    const workCycleHeader = !workItem
+      ? 'HOUSE-INITIATED REVIEW: House has made a bounded planning opportunity available.'
+      : workIsOwnerAuthorized
+        ? 'HOUSE OWNER-AUTHORIZED WORK CYCLE: This is a bounded slice of an owner-authorized objective. The objective and current next action are active work, not optional resident-owned interests.'
+        : workIsAcceptedOwnerRequest
+          ? 'HOUSE ACCEPTED OWNER-REQUEST CONTINUATION: This bounded slice continues work you explicitly accepted in response to a verified owner request. The original exchange is historical in time; the accepted commitment remains active until completed or explicitly abandoned with an explanation.'
+          : workPolicy?.classification === 'resident_intention'
+            ? 'HOUSE RESIDENT-OWNED INTENTION CYCLE: This is one bounded opportunity to advance your own previously chosen intention.'
+            : 'HOUSE RESIDENT WORK CYCLE: This is one bounded opportunity to process the current work item under its specific policy.';
     const prompt = workItem ? [
-      'HOUSE RESIDENT WORK CYCLE: This is one bounded opportunity to pursue resident-owned work from the durable House work stack.',
+      workCycleHeader,
       '',
       `WORK ITEM: ${workContext}`,
       ...(Array.isArray(workItem.payload?.owner_interjections) && workItem.payload.owner_interjections.length
@@ -7993,6 +8015,8 @@ export class HouseAPI {
                     turn_id: turn.id,
                     call_id: typeof callId === 'string' ? callId : null,
                     source_message_id: userMessage.id,
+                    source_message_created_at: userMessage.created_at || null,
+                    current_speaker: houseContext?.current_speaker || null,
                     lifecycle_work_item: runtimeOptions.lifecycleWorkItem || null,
                     agency_cycle: runtimeOptions.agencyCycle === true,
                     available_capabilities: availableCapabilities,
