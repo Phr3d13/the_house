@@ -181,7 +181,9 @@ test('late backend-idle observers are concurrency-bounded and queued requests ar
     turn_id: 'preexisting-queued-turn',
     resident_id: 'resident-1',
     provider_id: 'fake',
-    model_id: 'fake-model',
+    // Keep the queued recovery record on a separate model lane so it does not
+    // correctly quarantine the fresh inference used to create the first watcher.
+    model_id: 'other-model',
     status: 'uncertain',
   };
   attempts.set(secondAttempt.request_id, secondAttempt);
