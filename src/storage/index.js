@@ -6132,6 +6132,15 @@ export class DatabaseStorage {
     };
   }
 
+  getConversationMessageSequence(id) {
+    if (typeof id !== 'string' || !id.trim()) return null;
+    const row = this.db.prepare(
+      'SELECT sequence FROM house_conversation_message_sequences WHERE message_id = :message_id'
+    ).get({ ':message_id': id });
+    const sequence = row ? Number(row.sequence) : null;
+    return Number.isSafeInteger(sequence) ? sequence : null;
+  }
+
   /**
    * List messages for a conversation
    * @param {string} conversation_id - Conversation ID
@@ -6161,9 +6170,18 @@ export class DatabaseStorage {
     const orderByRowid = options.order_by_rowid === true || hasAfterMessageCursor;
     const hasCursor = typeof options.after_occurred_at === 'string' &&
       Number.isFinite(Date.parse(options.after_occurred_at));
+    const hasAfterMessageSequence = Number.isSafeInteger(options.after_message_sequence) &&
+      options.after_message_sequence >= 0;
     if (hasCursor) {
       params[':after_occurred_at'] = options.after_occurred_at;
-      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+      if (hasAfterMessageSequence) {
+        params[':after_message_sequence'] = options.after_message_sequence;
+        cursorClauses.push("(datetime(conversation_messages.created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(conversation_messages.created_at) = datetime(:after_occurred_at) AND EXISTS (" +
+          "SELECT 1 FROM house_conversation_message_sequences cursor_sequence " +
+          "WHERE cursor_sequence.message_id = conversation_messages.id " +
+          "AND cursor_sequence.sequence > :after_message_sequence)))");
+      } else if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
         cursorClauses.push("(datetime(conversation_messages.created_at) > datetime(:after_occurred_at) OR " +
           "(datetime(conversation_messages.created_at) = datetime(:after_occurred_at) AND ('message:' || conversation_messages.id) > :after_event_id))");
@@ -6180,7 +6198,7 @@ export class DatabaseStorage {
       : '';
     const order = orderByRowid
       ? ' ORDER BY conversation_messages.rowid ASC'
-      : hasCursor ? " ORDER BY conversation_messages.created_at ASC, ('message:' || conversation_messages.id) ASC" : ' ORDER BY conversation_messages.created_at ASC, conversation_messages.rowid ASC';
+      : ' ORDER BY conversation_messages.created_at ASC, sequence.sequence ASC';
     return this.db.prepare(
       `SELECT conversation_messages.id, conversation_messages.conversation_id,
          conversation_messages.role, conversation_messages.content, conversation_messages.metadata,
@@ -6216,7 +6234,14 @@ export class DatabaseStorage {
     }
     if (typeof options.after_occurred_at === 'string' && Number.isFinite(Date.parse(options.after_occurred_at))) {
       params[':after_occurred_at'] = options.after_occurred_at;
-      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+      if (Number.isSafeInteger(options.after_message_sequence) && options.after_message_sequence >= 0) {
+        params[':after_message_sequence'] = options.after_message_sequence;
+        cursorClauses.push("(datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND EXISTS (" +
+          "SELECT 1 FROM house_conversation_message_sequences cursor_sequence " +
+          "WHERE cursor_sequence.message_id = conversation_messages.id " +
+          "AND cursor_sequence.sequence > :after_message_sequence)))");
+      } else if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
         cursorClauses.push("(datetime(created_at) > datetime(:after_occurred_at) OR " +
           "(datetime(created_at) = datetime(:after_occurred_at) AND ('message:' || id) > :after_event_id))");
@@ -11210,7 +11235,11 @@ export class DatabaseStorage {
       Number.isFinite(Date.parse(options.after_occurred_at));
     if (hasCursor) {
       params[':after_occurred_at'] = options.after_occurred_at;
-      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+      if (typeof options.after_event_id === 'string' && options.after_event_id.startsWith('message:')) {
+        // Conversation messages sort before other same-second experience events.
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "datetime(created_at) = datetime(:after_occurred_at))";
+      } else if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
         cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
           "(datetime(created_at) = datetime(:after_occurred_at) AND ('activity:' || id) > :after_event_id))";
@@ -11688,7 +11717,11 @@ export class DatabaseStorage {
       Number.isFinite(Date.parse(options.after_occurred_at));
     if (hasCursor) {
       params[':after_occurred_at'] = options.after_occurred_at;
-      if (typeof options.after_event_id === 'string' && options.after_event_id) {
+      if (typeof options.after_event_id === 'string' && options.after_event_id.startsWith('message:')) {
+        // Conversation messages sort before other same-second experience events.
+        cursorClause = " AND (datetime(COALESCE(updated_at, created_at)) > datetime(:after_occurred_at) OR " +
+          "datetime(COALESCE(updated_at, created_at)) = datetime(:after_occurred_at))";
+      } else if (typeof options.after_event_id === 'string' && options.after_event_id) {
         params[':after_event_id'] = options.after_event_id;
         cursorClause = " AND (datetime(COALESCE(updated_at, created_at)) > datetime(:after_occurred_at) OR " +
           "(datetime(COALESCE(updated_at, created_at)) = datetime(:after_occurred_at) AND ('checkpoint:' || id) > :after_event_id))";
