@@ -2623,6 +2623,68 @@ func TestSendInferenceStreamValueUnblocksWhenRequestDisconnects(t *testing.T) {
 	}
 }
 
+func TestHouseInferenceTrackingMiddlewareRegistersBeforeHandlerAndSettlesPreDispatchExit(t *testing.T) {
+  gin.SetMode(gin.TestMode)
+  requestID := "middleware-preparse-request"
+  s := &Server{}
+  router := gin.New()
+  router.POST("/api/chat", s.withHouseInferenceRequestTracking(), func(c *gin.Context) {
+    s.inferenceStatusMu.Lock()
+    _, registered := s.inferenceStatuses[requestID]
+    s.inferenceStatusMu.Unlock()
+    if !registered {
+      t.Error("House request was not registered before the downstream handler")
+    }
+    c.AbortWithStatus(http.StatusBadRequest)
+  })
+
+  req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader("{"))
+  req.Header.Set(houseInferenceRequestIDHeader, requestID)
+  response := httptest.NewRecorder()
+  router.ServeHTTP(response, req)
+  if response.Code != http.StatusBadRequest {
+    t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+  }
+  status := s.inferenceStatuses[requestID]
+  if !status.finished || !status.backendIdleConfirmed {
+    t.Fatalf("pre-dispatch exit was not settled as idle: %+v", status)
+  }
+}
+
+func TestHouseInferenceTrackingMiddlewareRejectsWhenEvidenceCacheIsFull(t *testing.T) {
+  gin.SetMode(gin.TestMode)
+  statuses := make(map[string]inferenceRequestStatus, maxHouseInferenceRequestStatuses)
+  for index := 0; index < maxHouseInferenceRequestStatuses; index++ {
+    statuses[fmt.Sprintf("unconfirmed-%d", index)] = inferenceRequestStatus{
+      finished: true,
+      backendIdleConfirmed: false,
+      updatedAt: time.Now().Add(-time.Duration(index) * time.Second),
+    }
+  }
+  s := &Server{inferenceStatuses: statuses}
+  called := false
+  router := gin.New()
+  router.POST("/api/chat", s.withHouseInferenceRequestTracking(), func(c *gin.Context) {
+    called = true
+    c.Status(http.StatusOK)
+  })
+
+  req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader("{}"))
+  req.Header.Set(houseInferenceRequestIDHeader, "request-over-capacity")
+  response := httptest.NewRecorder()
+  router.ServeHTTP(response, req)
+
+  if response.Code != http.StatusServiceUnavailable {
+    t.Fatalf("status = %d, want %d; body = %s", response.Code, http.StatusServiceUnavailable, response.Body.String())
+  }
+  if called {
+    t.Fatal("untracked request reached the inference handler")
+  }
+  if len(s.inferenceStatuses) != maxHouseInferenceRequestStatuses {
+    t.Fatalf("status count = %d, want %d", len(s.inferenceStatuses), maxHouseInferenceRequestStatuses)
+  }
+}
+
 func TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := &Server{}
