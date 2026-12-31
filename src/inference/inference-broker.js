@@ -290,7 +290,7 @@ export class HouseInferenceBroker {
       if (!['uncertain', 'dispatching', 'running'].includes(attempt.status)) return;
       if (attempt.status !== 'uncertain') {
         const turn = this.storage.getConversationTurn?.(attempt.turn_id);
-        if (!turn || !['failed', 'interrupted', 'cancelled'].includes(turn.status)) return;
+        if (!turn || turn.status === 'running') return;
       }
       const adapter = this.adapters.get(attempt.provider_id);
       if (typeof adapter?.waitForBackendIdle !== 'function') return;
