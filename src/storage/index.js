@@ -5274,12 +5274,42 @@ export class DatabaseStorage {
       Number.isFinite(Date.parse(options.after_occurred_at));
     if (hasCursor) {
       params[':after_occurred_at'] = options.after_occurred_at;
-      if (typeof options.after_event_id === 'string' && options.after_event_id) {
-        params[':after_event_id'] = options.after_event_id;
+      const messageCursor = typeof options.after_event_id === 'string' &&
+        options.after_event_id.startsWith('message:');
+      const hasMessageSequence = messageCursor &&
+        Number.isSafeInteger(options.after_message_sequence) && options.after_message_sequence >= 0;
+      if (messageCursor) {
+        const laterMessageClause = hasMessageSequence
+          ? (params[':after_message_sequence'] = options.after_message_sequence,
+            "EXISTS (SELECT 1 FROM conversation_messages message " +
+            "JOIN house_conversation_message_sequences message_sequence ON message_sequence.message_id = message.id " +
+            "WHERE message.conversation_id = conversations.id AND (" +
+            "datetime(message.created_at) > datetime(:after_occurred_at) OR " +
+            "(datetime(message.created_at) = datetime(:after_occurred_at) " +
+            "AND message_sequence.sequence > :after_message_sequence)))")
+          : "EXISTS (SELECT 1 FROM conversation_messages message " +
+            "WHERE message.conversation_id = conversations.id " +
+            "AND datetime(message.created_at) > datetime(:after_occurred_at))";
+        // Conversation summaries sort after same-second messages. Also retain
+        // older conversations that contain messages beyond this message cursor.
         cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
-          "(datetime(created_at) = datetime(:after_occurred_at) AND ('conversation:' || id) > :after_event_id))";
+          "datetime(created_at) = datetime(:after_occurred_at) OR " + laterMessageClause + ")";
+      } else if (typeof options.after_event_id === 'string' && options.after_event_id) {
+        params[':after_event_id'] = options.after_event_id;
+        const laterMessageClause =
+          "EXISTS (SELECT 1 FROM conversation_messages message " +
+          "WHERE message.conversation_id = conversations.id " +
+          "AND datetime(message.created_at) > datetime(:after_occurred_at))";
+        cursorClause = " AND ((datetime(created_at) > datetime(:after_occurred_at) OR " +
+          "(datetime(created_at) = datetime(:after_occurred_at) AND ('conversation:' || id) > :after_event_id)) " +
+          "OR " + laterMessageClause + ")";
       } else {
-        cursorClause = ' AND datetime(created_at) > datetime(:after_occurred_at)';
+        const laterMessageClause =
+          "EXISTS (SELECT 1 FROM conversation_messages message " +
+          "WHERE message.conversation_id = conversations.id " +
+          "AND datetime(message.created_at) > datetime(:after_occurred_at))";
+        cursorClause = " AND (datetime(created_at) > datetime(:after_occurred_at) OR " +
+          laterMessageClause + ")";
       }
     }
     let pagination = '';
