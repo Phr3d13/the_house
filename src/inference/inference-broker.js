@@ -105,6 +105,9 @@ export class HouseInferenceBroker {
     // Only used to fail closed if durable uncertainty could not be persisted.
     this.uncertainProviderModelLanes = new Map();
     this.pendingBackendConfirmations = new Map();
+    this.queuedBackendConfirmations = new Map();
+    this.backendConfirmationQueue = [];
+    this.backendConfirmationMaxConcurrent = 16;
     this.backendConfirmationWatchTimeoutMs = 24 * 60 * 60 * 1000;
     this.backendConfirmationRetryDelayMs = 1_000;
     this.backendConfirmationMaxRetryDelayMs = 60_000;
@@ -180,8 +183,38 @@ export class HouseInferenceBroker {
     if (!handle || typeof handle.waitForBackendIdle !== 'function' ||
         typeof this.storage?.confirmProviderAttemptBackendIdle !== 'function' ||
         typeof attempt?.request_id !== 'string') return false;
-    if (this.pendingBackendConfirmations.has(attempt.request_id)) return false;
+    const requestId = attempt.request_id;
+    if (this.pendingBackendConfirmations.has(requestId) ||
+        this.queuedBackendConfirmations.has(requestId)) return false;
 
+    const entry = { handle, attempt };
+    if (this.pendingBackendConfirmations.size < this.backendConfirmationMaxConcurrent) {
+      this.#startLateBackendConfirmationWatcher(entry);
+    } else {
+      this.queuedBackendConfirmations.set(requestId, entry);
+      this.backendConfirmationQueue.push(requestId);
+      houseDebug.log('inference', 'late_backend_idle_watcher_queued', {
+        request_id: requestId,
+        active_watchers: this.pendingBackendConfirmations.size,
+        queued_watchers: this.queuedBackendConfirmations.size,
+      });
+    }
+    return true;
+  }
+
+  #drainBackendConfirmationQueue() {
+    if (this.closed) return;
+    while (this.pendingBackendConfirmations.size < this.backendConfirmationMaxConcurrent &&
+        this.backendConfirmationQueue.length > 0) {
+      const requestId = this.backendConfirmationQueue.shift();
+      const entry = this.queuedBackendConfirmations.get(requestId);
+      if (!entry) continue;
+      this.queuedBackendConfirmations.delete(requestId);
+      this.#startLateBackendConfirmationWatcher(entry);
+    }
+  }
+
+  #startLateBackendConfirmationWatcher({ handle, attempt }) {
     const controller = new AbortController();
     const watcher = { controller, started_at: new Date().toISOString() };
     this.pendingBackendConfirmations.set(attempt.request_id, watcher);
@@ -271,8 +304,8 @@ export class HouseInferenceBroker {
       if (this.pendingBackendConfirmations.get(attempt.request_id) === watcher) {
         this.pendingBackendConfirmations.delete(attempt.request_id);
       }
+      this.#drainBackendConfirmationQueue();
     });
-    return true;
   }
 
   /**
@@ -1395,6 +1428,8 @@ export class HouseInferenceBroker {
         watcher.controller.abort(new Error('Inference broker is closing'));
       }
       this.pendingBackendConfirmations.clear();
+      this.queuedBackendConfirmations.clear();
+      this.backendConfirmationQueue.length = 0;
 
       const entries = [...this.adapters.entries()];
       const outcomes = await Promise.all(entries.map(async ([providerId, adapter]) => {
@@ -1427,6 +1462,7 @@ export class HouseInferenceBroker {
       closed: this.closed,
       registered_providers: this.adapters.size,
       pending_backend_confirmations: this.pendingBackendConfirmations.size,
+      queued_backend_confirmations: this.queuedBackendConfirmations.size,
       scheduler: this.scheduler.getStats?.() ?? null,
       residency: this.residencyManager.getStatus(),
     });
