@@ -187,7 +187,7 @@ export class HouseInferenceBroker {
     this.pendingBackendConfirmations.set(attempt.request_id, watcher);
     void (async () => {
       let retryDelayMs = this.backendConfirmationRetryDelayMs;
-      while (!controller.signal.aborted && !this.closed) {
+      while (!controller.signal.aborted) {
         let confirmed = false;
         try {
           confirmed = await handle.waitForBackendIdle({
@@ -197,7 +197,7 @@ export class HouseInferenceBroker {
             maxDelayMs: 5_000,
           });
         } catch (error) {
-          if (controller.signal.aborted || this.closed) return;
+          if (controller.signal.aborted) return;
           houseDebug.log('inference', 'late_backend_idle_observation_failed', {
             request_id: attempt.request_id,
             provider_id: attempt.provider_id,
@@ -205,7 +205,7 @@ export class HouseInferenceBroker {
             error: error?.message || String(error),
           });
         }
-        if (controller.signal.aborted || this.closed) return;
+        if (controller.signal.aborted) return;
 
         if (confirmed) {
           // Persist exact backend evidence before releasing any House-side hold.
@@ -218,7 +218,7 @@ export class HouseInferenceBroker {
             } catch (error) {
               persistenceError = error;
             }
-            if (controller.signal.aborted || this.closed) return;
+            if (controller.signal.aborted) return;
             if (retry < 4) await new Promise(resolve => setTimeout(resolve, 200 * (2 ** retry)));
           }
           if (updated?.status === 'cancelled' && updated?.error_code === 'backend_idle_confirmed') {
