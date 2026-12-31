@@ -50,7 +50,38 @@ test('Ollama adapter refuses image input for models without declared vision capa
     }),
   });
   const request = normalizeInferenceRequest(inferenceRequest());
-  await assert.rejects(adapter.startInference(request), /does not declare vision support/);
+  await assert.rejects(adapter.prepareInference(request), /does not declare vision support/);
+});
+
+test('House records an image capability rejection as not_dispatched', async () => {
+  const attempts = [];
+  const invocations = [];
+  let chatRequests = 0;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async url => {
+      if (url.endsWith('/api/show')) {
+        return Response.json({ capabilities: ['completion', 'tools'] });
+      }
+      if (url.endsWith('/api/chat')) {
+        chatRequests += 1;
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected Ollama request: ${url}`);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage: {
+      beginProviderAttempt(row) { attempts.push(row); },
+      recordInferenceInvocation(row) { invocations.push(row); },
+    },
+  });
+
+  await assert.rejects(broker.execute(inferenceRequest()), /does not declare vision support/);
+  assert.equal(attempts.length, 0, 'preflight rejection must precede the durable provider-attempt record');
+  assert.equal(chatRequests, 0, 'preflight rejection must not submit /api/chat');
+  assert.equal(invocations[0]?.status, 'not_dispatched');
 });
 
 test('Ollama adapter forwards image bytes using the native chat images field', async () => {
@@ -70,6 +101,7 @@ test('Ollama adapter forwards image bytes using the native chat images field', a
     },
   });
   const request = normalizeInferenceRequest(inferenceRequest());
+  await adapter.prepareInference(request);
   const invocation = await adapter.startInference(request);
   const events = [];
   for await (const event of invocation.events) events.push(event);
