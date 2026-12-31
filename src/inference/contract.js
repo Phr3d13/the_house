@@ -207,10 +207,21 @@ export function normalizeInferenceEvent(event, { requestId, expectedSequence } =
   return Object.freeze({ schema_version: INFERENCE_EVENT_SCHEMA_VERSION, request_id: id, sequence: event.sequence, type: event.type, occurred_at: new Date(event.occurred_at).toISOString(), data: Object.freeze(normalized) });
 }
 
+/**
+ * Adapter lifecycle contract:
+ * - Optional prepareInference(request, { signal }) may perform bounded,
+ *   read-only provider checks, but must not submit an inference request.
+ * - startInference(request) must cross the provider dispatch boundary before
+ *   its first asynchronous suspension. Any asynchronous preparation belongs
+ *   in prepareInference so House can classify cancellation accurately.
+ */
 export function assertInferenceAdapter(adapter) {
   if (!adapter || typeof adapter !== 'object') throw new TypeError('Inference adapter must be an object');
   if (adapter.contractVersion !== INFERENCE_ADAPTER_CONTRACT_VERSION) throw new TypeError(`Inference adapter contractVersion must be ${INFERENCE_ADAPTER_CONTRACT_VERSION}`);
   if (typeof adapter.startInference !== 'function') throw new TypeError('Inference adapter must implement startInference()');
+  if (adapter.prepareInference !== undefined && typeof adapter.prepareInference !== 'function') {
+    throw new TypeError('Inference adapter prepareInference must be a function when provided');
+  }
   return adapter;
 }
 
