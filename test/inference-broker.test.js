@@ -168,6 +168,121 @@ test('broker exposes the provider-reported active context window without requiri
   assert.equal(await broker.getModelContextWindow(null), null);
 });
 
+test('late backend-idle observers are concurrency-bounded and queued requests are not lost', async () => {
+  const attempts = new Map();
+  let releaseFirstIdle;
+  let markFirstWatcherStarted;
+  let markSecondWatcherStarted;
+  const firstIdle = new Promise(resolve => { releaseFirstIdle = resolve; });
+  const firstWatcherStarted = new Promise(resolve => { markFirstWatcherStarted = resolve; });
+  const secondWatcherStarted = new Promise(resolve => { markSecondWatcherStarted = resolve; });
+  const secondAttempt = {
+    request_id: 'preexisting-queued-uncertain',
+    turn_id: 'preexisting-queued-turn',
+    resident_id: 'resident-1',
+    provider_id: 'fake',
+    model_id: 'fake-model',
+    status: 'uncertain',
+  };
+  attempts.set(secondAttempt.request_id, secondAttempt);
+
+  const storage = {
+    beginProviderAttempt(input) {
+      attempts.set(input.request_id, { ...input, status: 'dispatching' });
+    },
+    markProviderAttemptRunning(requestId) { attempts.get(requestId).status = 'running'; },
+    finishProviderAttempt(input) {
+      Object.assign(attempts.get(input.request_id), input);
+    },
+    getProviderAttempt(requestId) { return attempts.get(requestId) || null; },
+    recordInferenceInvocation() {},
+    listUnresolvedProviderAttempts() { return [...attempts.values()].filter(row => row.status === 'uncertain'); },
+    confirmProviderAttemptBackendIdle(requestId) {
+      const attempt = attempts.get(requestId);
+      if (!attempt || attempt.status !== 'uncertain') return null;
+      Object.assign(attempt, { status: 'cancelled', error_code: 'backend_idle_confirmed' });
+      return attempt;
+    },
+    countUnresolvedProviderModelAttempts({ provider_id, model_id }) {
+      return [...attempts.values()].filter(row =>
+        row.provider_id === provider_id && row.model_id === model_id && row.status === 'uncertain'
+      ).length;
+    },
+  };
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async startInference(req) {
+      return {
+        events: (async function* () { await new Promise(() => {}); })(),
+        async cancel() { return false; },
+        async close() { return true; },
+        async waitForBackendIdle({ signal } = {}) {
+          if (req.request_id === 'first-uncertain') {
+            markFirstWatcherStarted();
+            return await new Promise(resolve => {
+              const onAbort = () => resolve(false);
+              if (signal?.aborted) onAbort();
+              else signal?.addEventListener('abort', onAbort, { once: true });
+              firstIdle.then(value => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve(value);
+              });
+            });
+          }
+          markSecondWatcherStarted();
+          return true;
+        },
+      };
+    },
+    async waitForBackendIdle(requestId, { signal } = {}) {
+      if (requestId === 'first-uncertain') {
+        markFirstWatcherStarted();
+        return await new Promise(resolve => {
+          const onAbort = () => resolve(false);
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener('abort', onAbort, { once: true });
+          firstIdle.then(value => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve(value);
+          });
+        });
+      }
+      markSecondWatcherStarted();
+      return true;
+    },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+    idleTimeoutMs: 20,
+  });
+  broker.backendConfirmationMaxConcurrent = 1;
+
+  await assert.rejects(
+    broker.execute(request({ request_id: 'first-uncertain' })),
+    error => error.code === 'inference_cancellation_unconfirmed',
+  );
+  await firstWatcherStarted;
+  assert.equal(broker.getStats().pending_backend_confirmations, 1);
+
+  assert.equal(broker.reconcileUncertainProviderAttempts(), 1);
+  assert.equal(broker.getStats().pending_backend_confirmations, 1);
+  assert.equal(broker.getStats().queued_backend_confirmations, 1);
+
+  releaseFirstIdle(true);
+  await secondWatcherStarted;
+  for (let index = 0; index < 50 && attempts.get(secondAttempt.request_id)?.status !== 'cancelled'; index += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+
+  assert.equal(attempts.get('first-uncertain')?.status, 'cancelled');
+  assert.equal(attempts.get(secondAttempt.request_id)?.status, 'cancelled');
+  assert.equal(broker.getStats().pending_backend_confirmations, 0);
+  assert.equal(broker.getStats().queued_backend_confirmations, 0);
+});
+
 test('late exact backend-idle proof settles uncertainty and releases the provider/model lane', async () => {
   const attempts = new Map();
   const invocations = new Map();
