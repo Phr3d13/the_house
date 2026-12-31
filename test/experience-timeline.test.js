@@ -435,7 +435,6 @@ test('experience timeline preserves same-second message order across pages in ol
     'zulu-first',
     'alpha-second',
   ], 'same-second messages must follow House sequence, not lexical message IDs');
-  assert.ok(firstMessages[0].message_sequence < firstMessages[1].message_sequence);
   assert.equal(first.truncated_sources, true);
 
   const last = firstMessages.at(-1);
@@ -451,8 +450,8 @@ test('experience timeline preserves same-second message order across pages in ol
     'message:middle-third',
     'activity:timeline-same-second-activity',
   ], 'the next message and same-second non-message events must follow the message cursor');
-  assert.equal(second.events[0].message_sequence,
-    storage.getConversationMessageSequence('middle-third'));
+  assert.ok(second.events.every(item => !Object.hasOwn(item, 'timeline_sequence')),
+    'global message sequences remain internal to the experience timeline');
   assert.ok(!second.events.some(item => item.source_id === 'zulu-first' || item.source_id === 'alpha-second'));
 });
 
