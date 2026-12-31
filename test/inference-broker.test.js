@@ -82,6 +82,78 @@ function fakeAdapter({ events, onStart, cancelResult = false, closeResult = true
   };
 }
 
+test('provider preparation completes before the durable dispatch boundary', async () => {
+  const order = [];
+  const adapter = {
+    ...fakeAdapter(),
+    async prepareInference() { order.push('prepare'); },
+    async startInference(req) {
+      order.push('start');
+      return {
+        events: (async function* () {
+          yield event(req.request_id, 1, 'completed', { finish_reason: 'stop' });
+        })(),
+        async cancel() { return true; },
+        async close() { return true; },
+      };
+    },
+  };
+  const storage = {
+    beginProviderAttempt() { order.push('ledger-dispatch'); },
+    markProviderAttemptRunning() {},
+    finishProviderAttempt() {},
+    recordInferenceInvocation() {},
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+  });
+  await broker.execute(request(), { onDispatch() { order.push('turn-dispatch'); } });
+  assert.deepEqual(order, ['prepare', 'ledger-dispatch', 'turn-dispatch', 'start']);
+});
+
+test('cancellation during provider preparation remains not_dispatched', async () => {
+  const abort = new AbortController();
+  let markPreparationStarted;
+  const preparationStarted = new Promise(resolve => { markPreparationStarted = resolve; });
+  let providerAttempts = 0;
+  let providerStarts = 0;
+  const invocations = [];
+  const adapter = {
+    providerId: 'fake',
+    contractVersion: INFERENCE_ADAPTER_CONTRACT_VERSION,
+    async prepareInference(_req, { signal }) {
+      markPreparationStarted();
+      await new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new Error('preparation cancelled'));
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      });
+    },
+    async startInference() {
+      providerStarts += 1;
+      throw new Error('provider dispatch must not occur');
+    },
+  };
+  const storage = {
+    beginProviderAttempt() { providerAttempts += 1; },
+    recordInferenceInvocation(row) { invocations.push(row); },
+  };
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+    storage,
+  });
+  const execution = broker.execute(request({ signal: abort.signal }));
+  await preparationStarted;
+  abort.abort(new Error('owner cancelled during provider preparation'));
+  await assert.rejects(execution, error => error.code === 'inference_cancelled_before_dispatch');
+  assert.equal(providerAttempts, 0);
+  assert.equal(providerStarts, 0);
+  assert.equal(invocations[0]?.status, 'not_dispatched');
+});
+
 test('broker exposes the provider-reported active context window without requiring every adapter to support it', async () => {
   const adapter = fakeAdapter();
   adapter.getContextWindow = async modelId => modelId === 'fake-model' ? 16384 : null;
@@ -101,7 +173,10 @@ test('late exact backend-idle proof settles uncertainty and releases the provide
   const invocations = new Map();
   let resolveBackendIdle;
   let markWatcherStarted;
+  let markRetryWatcherStarted;
+  let waitCalls = 0;
   const watcherStarted = new Promise(resolve => { markWatcherStarted = resolve; });
+  const retryWatcherStarted = new Promise(resolve => { markRetryWatcherStarted = resolve; });
   const backendIdle = new Promise(resolve => { resolveBackendIdle = resolve; });
   let confirmations = 0;
   let starts = 0;
@@ -147,7 +222,12 @@ test('late exact backend-idle proof settles uncertainty and releases the provide
           async cancel() { return false; },
           async close() { return true; },
           async waitForBackendIdle() {
-            markWatcherStarted();
+            waitCalls += 1;
+            if (waitCalls === 1) {
+              markWatcherStarted();
+              return false;
+            }
+            if (waitCalls === 2) markRetryWatcherStarted();
             return backendIdle;
           },
         };
@@ -167,12 +247,14 @@ test('late exact backend-idle proof settles uncertainty and releases the provide
     storage,
     idleTimeoutMs: 20,
   });
+  broker.backendConfirmationRetryDelayMs = 1;
   broker.setProviderIdleConfirmedHandler(async () => { confirmations += 1; });
   await assert.rejects(
     broker.execute(request({ request_id: 'late-broker-uncertain' })),
     error => error.code === 'inference_cancellation_unconfirmed',
   );
   await watcherStarted;
+  await retryWatcherStarted;
   resolveBackendIdle(true);
   for (let attempt = 0; attempt < 50 && attempts.get('late-broker-uncertain')?.status !== 'cancelled'; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -180,6 +262,7 @@ test('late exact backend-idle proof settles uncertainty and releases the provide
   assert.equal(attempts.get('late-broker-uncertain').status, 'cancelled');
   assert.equal(invocations.get('late-broker-uncertain').status, 'cancelled');
   assert.equal(confirmations, 1);
+  assert.ok(waitCalls >= 2, 'a negative observation must not permanently stop recovery');
   const next = await broker.execute(request({ request_id: 'late-broker-next' }));
   assert.equal(next.status, 'completed');
   assert.equal(starts, 2, 'the exact late idle proof permits a new request on the same provider/model lane');
