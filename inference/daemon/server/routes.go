@@ -2622,7 +2622,11 @@ func (s *Server) GenerateRoutes() (http.Handler, error) {
 	// Inference
 	r.GET("/api/ps", s.PsHandler)
 	r.POST("/api/generate", s.withInferenceRequestLogging("/api/generate", s.GenerateHandler)...)
-	r.POST("/api/chat", s.withHouseInferenceRequestTracking(), s.withInferenceRequestLogging("/api/chat", s.ChatHandler)...)
+	chatHandlers := append(
+		[]gin.HandlerFunc{s.withHouseInferenceRequestTracking()},
+		s.withInferenceRequestLogging("/api/chat", s.ChatHandler)...,
+	)
+	r.POST("/api/chat", chatHandlers...)
 	r.POST("/api/embed", s.EmbedHandler)
 	r.POST("/api/embeddings", s.EmbeddingsHandler)
 	r.POST("/v1/systemone", cloudPassthroughMiddleware(cloudErrRemoteInferenceUnavailable), s.SystemOneHandler)
