@@ -118,7 +118,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
         after_occurred_at: options.after_occurred_at,
         after_event_id: afterId,
         ...(Number.isSafeInteger(cursorMessageSequence)
-          ? { after_timeline_sequence: cursorMessageSequence } : {}),
+          ? { after_message_sequence: cursorMessageSequence } : {}),
       }
     : {};
   // A conversation is a container, not an event at its start timestamp.
@@ -157,7 +157,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     ? {
         after_occurred_at: options.after_occurred_at,
         ...(Number.isSafeInteger(scopedCursorMessageSequence)
-          ? { after_timeline_sequence: scopedCursorMessageSequence } : {}),
+          ? { after_message_sequence: scopedCursorMessageSequence } : {}),
       }
     : {};
   const candidates = [];
