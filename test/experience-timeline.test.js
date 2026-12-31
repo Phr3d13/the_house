@@ -423,7 +423,6 @@ test('experience timeline preserves same-second message order across pages in ol
     'UPDATE house_agency_activity SET created_at = :created_at WHERE id = :id',
   ).run({ ':created_at': '2026-12-10 11:00:00', ':id': activity.id });
 
-  const { buildResidentExperienceTimeline } = await import('../src/agency/experience-timeline.js');
   const first = buildResidentExperienceTimeline(storage, resident.id, {
     limit: 2,
     sort: 'asc',
