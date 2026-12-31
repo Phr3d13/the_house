@@ -126,10 +126,16 @@ type inferenceRequestStatus struct {
 	updatedAt            time.Time
 }
 
+type houseInferenceRequestTracking struct {
+	onBackendIdle    func(bool)
+	backendDispatched atomic.Bool
+}
+
 const (
-	houseInferenceRequestIDHeader      = "X-House-Inference-ID"
+	houseInferenceRequestIDHeader        = "X-House-Inference-ID"
 	houseInferenceRequestStatusRetention = 7 * 24 * time.Hour
-	maxHouseInferenceRequestStatuses   = 4096
+	maxHouseInferenceRequestStatuses     = 4096
+	houseInferenceTrackingContextKey     = "house_inference_request_tracking"
 )
 
 func validHouseInferenceRequestID(value string) bool {
@@ -204,6 +210,39 @@ func (s *Server) trackHouseInferenceRequest(requestID string) func(bool) {
 		status.backendIdleConfirmed = status.backendIdleConfirmed || confirmed
 		status.updatedAt = time.Now()
 		s.inferenceStatuses[requestID] = status
+	}
+}
+
+// withHouseInferenceRequestTracking registers House-owned requests before
+// ChatHandler binds or parses the request body. If the bounded evidence cache
+// cannot accept another unconfirmed request, reject it before inference starts.
+func (s *Server) withHouseInferenceRequestTracking() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		requestID := strings.TrimSpace(c.GetHeader(houseInferenceRequestIDHeader))
+		if requestID == "" {
+			c.Next()
+			return
+		}
+		if !validHouseInferenceRequestID(requestID) {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid House inference request ID"})
+			return
+		}
+		finish := s.trackHouseInferenceRequest(requestID)
+		if finish == nil {
+			c.Header("Retry-After", "5")
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": "Ollama cannot safely track another House inference request yet",
+			})
+			return
+		}
+		tracking := &houseInferenceRequestTracking{onBackendIdle: finish}
+		c.Set(houseInferenceTrackingContextKey, tracking)
+		defer func() {
+			if !tracking.backendDispatched.Load() {
+				finish(true)
+			}
+		}()
+		c.Next()
 	}
 }
 
@@ -2583,7 +2622,11 @@ func (s *Server) GenerateRoutes() (http.Handler, error) {
 	// Inference
 	r.GET("/api/ps", s.PsHandler)
 	r.POST("/api/generate", s.withInferenceRequestLogging("/api/generate", s.GenerateHandler)...)
-	r.POST("/api/chat", s.withInferenceRequestLogging("/api/chat", s.ChatHandler)...)
+	chatHandlers := append(
+		[]gin.HandlerFunc{s.withHouseInferenceRequestTracking()},
+		s.withInferenceRequestLogging("/api/chat", s.ChatHandler)...,
+	)
+	r.POST("/api/chat", chatHandlers...)
 	r.POST("/api/embed", s.EmbedHandler)
 	r.POST("/api/embeddings", s.EmbeddingsHandler)
 	r.POST("/v1/systemone", cloudPassthroughMiddleware(cloudErrRemoteInferenceUnavailable), s.SystemOneHandler)
@@ -3262,15 +3305,14 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		return
 	}
 
-	onBackendIdle := s.trackHouseInferenceRequest(c.GetHeader(houseInferenceRequestIDHeader))
-	var backendDispatched atomic.Bool
-	defer func() {
-		// A request that exits before reaching a model runner cannot have
-		// started generation. Record that exact pre-dispatch outcome.
-		if !backendDispatched.Load() && onBackendIdle != nil {
-			onBackendIdle(true)
+	var onBackendIdle func(bool)
+	backendDispatched := &atomic.Bool{}
+	if value, ok := c.Get(houseInferenceTrackingContextKey); ok {
+		if tracking, ok := value.(*houseInferenceRequestTracking); ok {
+			onBackendIdle = tracking.onBackendIdle
+			backendDispatched = &tracking.backendDispatched
 		}
-	}()
+	}
 
 	if runner, err := normalizeRunner(req.Runner); err != nil {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -3487,7 +3529,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	}
 
 	if chatModeForModel(m) == chatExecutionModeNative {
-		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded, onBackendIdle, &backendDispatched)
+		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded, onBackendIdle, backendDispatched)
 		return
 	}
 

@@ -46,6 +46,21 @@ function nextOrAbort(iterator, signal, idleTimeoutMs, onIdleTimeout) {
   });
 }
 
+function abortableDelay(delayMs, signal) {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => { cleanup(); resolve(false); };
+    timer = setTimeout(() => { cleanup(); resolve(true); }, delayMs);
+    timer.unref?.();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * House-owned admission and execution boundary for provider inference.
  *
@@ -90,7 +105,12 @@ export class HouseInferenceBroker {
     // Only used to fail closed if durable uncertainty could not be persisted.
     this.uncertainProviderModelLanes = new Map();
     this.pendingBackendConfirmations = new Map();
+    this.queuedBackendConfirmations = new Map();
+    this.backendConfirmationQueue = [];
+    this.backendConfirmationMaxConcurrent = 16;
     this.backendConfirmationWatchTimeoutMs = 24 * 60 * 60 * 1000;
+    this.backendConfirmationRetryDelayMs = 1_000;
+    this.backendConfirmationMaxRetryDelayMs = 60_000;
     this.backendConfirmationCloseGraceMs = 5_000;
     this.onProviderIdleConfirmed = null;
     this.closed = false;
@@ -163,86 +183,129 @@ export class HouseInferenceBroker {
     if (!handle || typeof handle.waitForBackendIdle !== 'function' ||
         typeof this.storage?.confirmProviderAttemptBackendIdle !== 'function' ||
         typeof attempt?.request_id !== 'string') return false;
-    if (this.pendingBackendConfirmations.has(attempt.request_id)) return false;
+    const requestId = attempt.request_id;
+    if (this.pendingBackendConfirmations.has(requestId) ||
+        this.queuedBackendConfirmations.has(requestId)) return false;
 
+    const entry = { handle, attempt };
+    if (this.pendingBackendConfirmations.size < this.backendConfirmationMaxConcurrent) {
+      this.#startLateBackendConfirmationWatcher(entry);
+    } else {
+      this.queuedBackendConfirmations.set(requestId, entry);
+      this.backendConfirmationQueue.push(requestId);
+      houseDebug.log('inference', 'late_backend_idle_watcher_queued', {
+        request_id: requestId,
+        active_watchers: this.pendingBackendConfirmations.size,
+        queued_watchers: this.queuedBackendConfirmations.size,
+      });
+    }
+    return true;
+  }
+
+  #drainBackendConfirmationQueue() {
+    if (this.closed) return;
+    while (this.pendingBackendConfirmations.size < this.backendConfirmationMaxConcurrent &&
+        this.backendConfirmationQueue.length > 0) {
+      const requestId = this.backendConfirmationQueue.shift();
+      const entry = this.queuedBackendConfirmations.get(requestId);
+      if (!entry) continue;
+      this.queuedBackendConfirmations.delete(requestId);
+      this.#startLateBackendConfirmationWatcher(entry);
+    }
+  }
+
+  #startLateBackendConfirmationWatcher({ handle, attempt }) {
     const controller = new AbortController();
     const watcher = { controller, started_at: new Date().toISOString() };
     this.pendingBackendConfirmations.set(attempt.request_id, watcher);
     void (async () => {
-      const confirmed = await handle.waitForBackendIdle({
-        signal: controller.signal,
-        timeoutMs: this.backendConfirmationWatchTimeoutMs,
-        initialDelayMs: 500,
-        maxDelayMs: 5_000,
-      });
-      if (!confirmed || controller.signal.aborted) return;
-
-      // Persist exact backend evidence before releasing any House-side hold.
-      // SQLite may be briefly busy while a turn/checkpoint transaction settles;
-      // retry the exact idempotent confirmation rather than abandoning the
-      // only late proof we have received from the provider.
-      let updated = null;
-      let persistenceError = null;
-      for (let retry = 0; retry < 5; retry += 1) {
+      let retryDelayMs = this.backendConfirmationRetryDelayMs;
+      while (!controller.signal.aborted) {
+        let confirmed = false;
         try {
-          updated = this.storage.confirmProviderAttemptBackendIdle(attempt.request_id);
-          if (updated) break;
+          confirmed = await handle.waitForBackendIdle({
+            signal: controller.signal,
+            timeoutMs: this.backendConfirmationWatchTimeoutMs,
+            initialDelayMs: 500,
+            maxDelayMs: 5_000,
+          });
         } catch (error) {
-          persistenceError = error;
+          if (controller.signal.aborted) return;
+          houseDebug.log('inference', 'late_backend_idle_observation_failed', {
+            request_id: attempt.request_id,
+            provider_id: attempt.provider_id,
+            model_id: attempt.model_id,
+            error: error?.message || String(error),
+          });
         }
         if (controller.signal.aborted) return;
-        if (retry < 4) await new Promise(resolve => setTimeout(resolve, 200 * (2 ** retry)));
-      }
-      if (updated?.status !== 'cancelled' || updated?.error_code !== 'backend_idle_confirmed') {
-        houseDebug.error('inference', 'late_backend_idle_confirmation_persistence_failed',
-          persistenceError || new Error('Ollama confirmed the exact request idle, but House could not persist the confirmation'), {
-            request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
-            provider_id: attempt.provider_id, model_id: attempt.model_id,
-          });
-        return;
-      }
 
-      this.residencyManager.endInference(attempt.request_id);
-      const laneKey = `${attempt.provider_id}/${attempt.model_id}`;
-      if (this.pendingOomResidencyReleases.has(laneKey)) {
-        const adapter = this.adapters.get(attempt.provider_id);
-        if (adapter) {
-          await this.#discardModelAfterGpuOutOfMemory(
-            adapter, attempt.model_id, laneKey, attempt.resident_id,
-          );
+        if (confirmed) {
+          // Persist exact backend evidence before releasing any House-side hold.
+          let updated = null;
+          let persistenceError = null;
+          for (let retry = 0; retry < 5; retry += 1) {
+            try {
+              updated = this.storage.confirmProviderAttemptBackendIdle(attempt.request_id);
+              if (updated) break;
+            } catch (error) {
+              persistenceError = error;
+            }
+            if (controller.signal.aborted) return;
+            if (retry < 4) await new Promise(resolve => setTimeout(resolve, 200 * (2 ** retry)));
+          }
+          if (updated?.status === 'cancelled' && updated?.error_code === 'backend_idle_confirmed') {
+            this.residencyManager.endInference(attempt.request_id);
+            const laneKey = `${attempt.provider_id}/${attempt.model_id}`;
+            if (this.pendingOomResidencyReleases.has(laneKey)) {
+              const adapter = this.adapters.get(attempt.provider_id);
+              if (adapter) await this.#discardModelAfterGpuOutOfMemory(
+                adapter, attempt.model_id, laneKey, attempt.resident_id,
+              );
+            }
+            const localHold = this.uncertainProviderModelLanes.get(laneKey);
+            if (localHold) {
+              localHold.requestIds.delete(attempt.request_id);
+              if (localHold.requestIds.size === 0) this.uncertainProviderModelLanes.delete(laneKey);
+            }
+            houseDebug.log('inference', 'late_backend_idle_confirmation_recorded', {
+              request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+              provider_id: attempt.provider_id, model_id: attempt.model_id,
+            });
+            try {
+              await this.onProviderIdleConfirmed?.({
+                request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+                provider_id: attempt.provider_id, model_id: attempt.model_id,
+              });
+            } catch (error) {
+              houseDebug.error('inference', 'late_backend_idle_house_reconciliation_failed', error, {
+                request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+              });
+            }
+            return;
+          }
+          houseDebug.error('inference', 'late_backend_idle_confirmation_persistence_failed',
+            persistenceError || new Error('Provider confirmed the exact request idle, but House could not persist the confirmation'), {
+              request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
+              provider_id: attempt.provider_id, model_id: attempt.model_id,
+            });
+          // Keep observing so transient persistence failure cannot discard proof.
         }
-      }
-      const localHold = this.uncertainProviderModelLanes.get(laneKey);
-      if (localHold) {
-        localHold.requestIds.delete(attempt.request_id);
-        if (localHold.requestIds.size === 0) this.uncertainProviderModelLanes.delete(laneKey);
-      }
-      houseDebug.log('inference', 'late_backend_idle_confirmation_recorded', {
-        request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
-        provider_id: attempt.provider_id, model_id: attempt.model_id,
-      });
-      try {
-        await this.onProviderIdleConfirmed?.({
-          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
-          provider_id: attempt.provider_id, model_id: attempt.model_id,
-        });
-      } catch (error) {
-        houseDebug.error('inference', 'late_backend_idle_house_reconciliation_failed', error, {
-          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
-        });
+
+        if (!await abortableDelay(retryDelayMs, controller.signal)) return;
+        retryDelayMs = Math.min(this.backendConfirmationMaxRetryDelayMs, retryDelayMs * 2);
       }
     })().catch(error => {
-      if (!controller.signal.aborted) {
-        houseDebug.error('inference', 'late_backend_idle_watcher_failed', error, {
-          request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id,
-        });
-      }
+      if (!controller.signal.aborted) houseDebug.error(
+        'inference', 'late_backend_idle_watcher_failed', error,
+        { request_id: attempt.request_id, turn_id: attempt.turn_id, resident_id: attempt.resident_id },
+      );
     }).finally(() => {
       if (this.pendingBackendConfirmations.get(attempt.request_id) === watcher) {
         this.pendingBackendConfirmations.delete(attempt.request_id);
       }
+      this.#drainBackendConfirmationQueue();
     });
-    return true;
   }
 
   /**
@@ -251,29 +314,49 @@ export class HouseInferenceBroker {
    * original recovery hold intact.
    */
   reconcileUncertainProviderAttempts() {
-    if (typeof this.storage?.listProviderAttempts !== 'function') return 0;
-    let attempts;
-    try { attempts = this.storage.listProviderAttempts({ limit: 2000 }) || []; }
-    catch (error) {
-      houseDebug.error('inference', 'provider_confirmation_reconciliation_failed', error);
-      return 0;
-    }
+    const listUnresolved = this.storage?.listUnresolvedProviderAttempts;
+    const listAttempts = this.storage?.listProviderAttempts;
+    if (typeof listUnresolved !== 'function' && typeof listAttempts !== 'function') return 0;
+
     let started = 0;
-    for (const attempt of attempts) {
-      if (!['uncertain', 'dispatching', 'running'].includes(attempt.status)) continue;
+    const observe = attempt => {
+      if (!['uncertain', 'dispatching', 'running'].includes(attempt.status)) return;
       if (attempt.status !== 'uncertain') {
-        // After a clean runtime startup House has already marked unfinished
-        // turns interrupted. A pre-existing dispatching/running journal row
-        // can now be watched, but never while its House turn is still active.
         const turn = this.storage.getConversationTurn?.(attempt.turn_id);
-        if (!turn || !['failed', 'interrupted', 'cancelled'].includes(turn.status)) continue;
+        if (!turn || turn.status === 'running') return;
       }
       const adapter = this.adapters.get(attempt.provider_id);
-      if (typeof adapter?.waitForBackendIdle !== 'function') continue;
+      if (typeof adapter?.waitForBackendIdle !== 'function') return;
       const handle = {
         waitForBackendIdle: options => adapter.waitForBackendIdle(attempt.request_id, options),
       };
       if (this.#watchLateBackendConfirmation(handle, attempt)) started += 1;
+    };
+
+    try {
+      if (typeof listUnresolved === 'function') {
+        // Completed history must not consume the bounded page and hide newer
+        // unresolved attempts. Page using the stable provider-attempt rowid.
+        const pageSize = 500;
+        let afterRowId = 0;
+        while (true) {
+          const page = listUnresolved.call(this.storage, { after_rowid: afterRowId, limit: pageSize }) || [];
+          if (!Array.isArray(page)) throw new TypeError('Unresolved provider-attempt query returned an invalid page');
+          for (const attempt of page) observe(attempt);
+          if (page.length < pageSize) break;
+          const nextRowId = page[page.length - 1]?.journal_rowid;
+          if (!Number.isSafeInteger(nextRowId) || nextRowId <= afterRowId) {
+            throw new Error('Unresolved provider-attempt pagination did not advance');
+          }
+          afterRowId = nextRowId;
+        }
+      } else {
+        // Compatibility for external/older storage adapters.
+        for (const attempt of listAttempts.call(this.storage, { limit: 2000 }) || []) observe(attempt);
+      }
+    } catch (error) {
+      houseDebug.error('inference', 'provider_confirmation_reconciliation_failed', error);
+      return started;
     }
     return started;
   }
@@ -972,6 +1055,20 @@ export class HouseInferenceBroker {
         options: { ...normalized.options, keep_alive: dispatchKeepAlive },
         signal: controller.signal,
       });
+      // Adapter preparation is read-only and must complete before the durable
+      // provider-dispatch boundary. Cancellation here is safely not_dispatched.
+      if (typeof adapter.prepareInference === 'function') {
+        reportLifecycle('provider.preparing');
+        await adapter.prepareInference(adapterRequest, {
+          signal: controller.signal,
+          onLifecycle: (phase, details = {}) => reportLifecycle(`preflight.${phase}`, details),
+        });
+        if (controller.signal.aborted) throw this.#abortError(controller.signal, false);
+        if (queueSignal?.aborted) {
+          throw queueSignal.reason ?? new Error('Inference request yielded before provider dispatch');
+        }
+        this.#assertProviderModelLaneAvailable(normalized.model.provider_id, normalized.model.model_id);
+      }
       this.residencyManager.beginInference(modelKey, normalized.request_id);
       // House marks the turn dispatched only after broker validation/admission,
       // immediately before the provider adapter begins its request.
@@ -1331,6 +1428,8 @@ export class HouseInferenceBroker {
         watcher.controller.abort(new Error('Inference broker is closing'));
       }
       this.pendingBackendConfirmations.clear();
+      this.queuedBackendConfirmations.clear();
+      this.backendConfirmationQueue.length = 0;
 
       const entries = [...this.adapters.entries()];
       const outcomes = await Promise.all(entries.map(async ([providerId, adapter]) => {
@@ -1363,6 +1462,7 @@ export class HouseInferenceBroker {
       closed: this.closed,
       registered_providers: this.adapters.size,
       pending_backend_confirmations: this.pendingBackendConfirmations.size,
+      queued_backend_confirmations: this.queuedBackendConfirmations.size,
       scheduler: this.scheduler.getStats?.() ?? null,
       residency: this.residencyManager.getStatus(),
     });

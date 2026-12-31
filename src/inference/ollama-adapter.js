@@ -208,7 +208,22 @@ export class OllamaInferenceAdapter {
     this.dispatcherClosePromise = null;
     this.visionCapabilityCache = new Map();
     this.visionCapabilityPromises = new Map();
+    this.preparedRequests = new WeakSet();
     this.contextWindowCache = new Map();
+  }
+
+  /**
+   * Perform provider-side checks that do not start inference. House calls this
+   * before it records the durable provider-dispatch boundary.
+   */
+  async prepareInference(request, { signal = request?.signal } = {}) {
+    if (request?.model?.provider_id !== this.providerId) {
+      throw new TypeError('Ollama adapter received a preparation request for another provider');
+    }
+    const hasImages = request.messages.some(message => Array.isArray(message.images) && message.images.length);
+    if (!hasImages) return;
+    await this.#assertVisionCapable(request.model.model_id, signal);
+    this.preparedRequests.add(request);
   }
 
   /**
@@ -336,17 +351,20 @@ export class OllamaInferenceAdapter {
     return this.dispatcherClosePromise;
   }
 
-  async #assertVisionCapable(modelId) {
+  async #assertVisionCapable(modelId, signal = null) {
+    if (signal?.aborted) throw signal.reason ?? new Error('Ollama inference preparation was cancelled');
     const cached = this.visionCapabilityCache.get(modelId);
     if (cached && Date.now() - cached.checkedAt < 5 * 60 * 1000) {
       if (!cached.vision) throw new Error(`Ollama model ${modelId} does not declare vision support. Select a vision-capable model for image input.`);
       return;
     }
+    const timeoutSignal = AbortSignal.timeout(2500);
+    const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     const response = await this.fetch(`${this.baseUrl}/api/show`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ model: modelId, verbose: false }),
-      signal: AbortSignal.timeout(2500),
+      signal: requestSignal,
     });
     if (!response.ok) throw new Error(`Could not verify vision capability for Ollama model ${modelId} (HTTP ${response.status})`);
     const metadata = await response.json();
@@ -599,9 +617,11 @@ export class OllamaInferenceAdapter {
     if (request.model.provider_id !== this.providerId) {
       throw new TypeError('Ollama adapter received a request for another provider');
     }
-    if (request.messages.some(message => Array.isArray(message.images) && message.images.length)) {
-      await this.#assertVisionCapable(request.model.model_id);
+    const hasImages = request.messages.some(message => Array.isArray(message.images) && message.images.length);
+    if (hasImages && !this.preparedRequests.has(request)) {
+      throw new Error('Ollama image inference must pass prepareInference() before provider dispatch');
     }
+    if (hasImages) this.preparedRequests.delete(request);
     const controller = new AbortController();
     const abortFromRequest = () => controller.abort(
       request.signal.reason ?? new Error('Inference cancelled by House'),

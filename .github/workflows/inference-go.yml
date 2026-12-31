@@ -53,7 +53,7 @@ jobs:
         working-directory: inference/daemon
         run: |
           go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle)$'
-          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests)$'
+          go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests|TestHouseInferenceTrackingMiddlewareRegistersBeforeHandlerAndSettlesPreDispatchExit|TestHouseInferenceTrackingMiddlewareRejectsWhenEvidenceCacheIsFull)$'
 
   full-suite:
     name: Run full vendored inference daemon Go test suite
