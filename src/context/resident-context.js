@@ -386,10 +386,19 @@ export function buildHouseResidentContext({
       conversation_id: sourceConversation.id,
       turn_id: sourceTurn?.id || workPayload.turn_id || null,
       user_message: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
-        ? boundedText(userMessage.content, 6000) : boundedText(workPayload.owner_message, 6000),
+        ? boundedText(userMessage.content, 6000)
+        : boundedText(workPayload.owner_message || workPayload.content, 6000),
+      user_message_created_at: normalizeHouseTimestamp(
+        userMessage?.created_at || workPayload.source_message_created_at || null,
+      ),
+      source_speaker: userMessage?.conversation_id === sourceConversation.id && userMessage.role === 'user'
+        ? describeVerifiedSender(userMessage.metadata?.sender)
+        : workPayload.source_speaker_kind === 'owner'
+          ? { kind: 'owner', display_name: 'House owner', verified: true } : null,
       assistant_response: assistantMessage?.conversation_id === sourceConversation.id && assistantMessage.role === 'assistant'
         ? boundedText(assistantMessage.content, 6000)
         : boundedText(workPayload.assistant_response, 6000),
+      assistant_response_created_at: normalizeHouseTimestamp(assistantMessage?.created_at || null),
       assistant_message_id: assistantMessage?.id || workPayload.assistant_message_id || null,
       has_images: workPayload.has_images === true || Boolean(userMessage?.attachments?.length),
     };
@@ -423,6 +432,12 @@ export function buildHouseResidentContext({
       description: boundedText(item.description, 1000),
       next_action: boundedText(item.next_action, 300),
       created_at: normalizeHouseTimestamp(item.created_at || null),
+      ...(item.source_context?.origin_kind
+        ? { origin_kind: boundedText(item.source_context.origin_kind, 60) } : {}),
+      ...(item.source_context?.accepted_at
+        ? { accepted_at: normalizeHouseTimestamp(item.source_context.accepted_at) } : {}),
+      ...(item.source_context?.source_message_created_at
+        ? { source_message_created_at: normalizeHouseTimestamp(item.source_context.source_message_created_at) } : {}),
     }));
   // Checkpoints are historical records, not ambient conversation context.
   // Include only the current validated work run, or the exact checkpoint/work
@@ -502,6 +517,8 @@ export function buildHouseResidentContext({
     id: boundedText(lifecycleWorkItem.id, 200),
     type: boundedText(lifecycleWorkItem.type, 80),
     source_id: boundedText(lifecycleWorkItem.source_id, 200),
+    created_at: normalizeHouseTimestamp(lifecycleWorkItem.created_at || null),
+    updated_at: normalizeHouseTimestamp(lifecycleWorkItem.updated_at || null),
     payload: workPayload,
     owner_interaction: ownerInteraction,
   } : null;
@@ -512,6 +529,8 @@ export function buildHouseResidentContext({
   const workRunContext = workRun ? Object.freeze({
     id: boundedText(workRun.id, 200),
     title: boundedText(workRun.title, 240),
+    created_at: normalizeHouseTimestamp(workRun.created_at || null),
+    updated_at: normalizeHouseTimestamp(workRun.updated_at || null),
     objective: boundedText(workRun.objective, 6000),
     status: boundedText(workRun.status, 40),
     deadline_at: normalizeHouseTimestamp(boundedText(workRun.deadline_at, 40)),
@@ -570,6 +589,7 @@ export function buildHouseResidentContext({
     }),
     temporal_context: temporalContext ? Object.freeze({ ...temporalContext }) : null,
     human_temporal_context: humanTemporalContext ? Object.freeze({ ...humanTemporalContext }) : null,
+    current_message_created_at: normalizeHouseTimestamp(currentMessage?.created_at || null),
     conversation_history: freezeRows(history),
     experience_handoff: experienceHandoff,
     current_speaker: currentSender ? Object.freeze(currentSender) : null,

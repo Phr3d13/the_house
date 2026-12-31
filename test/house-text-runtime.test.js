@@ -85,6 +85,129 @@ function executionContext() {
   };
 }
 
+test('a verified owner work request is the foreground task, not an optional proposal', async () => {
+  const broker = makeBroker({ resultText: 'I have started the requested investigation.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-owner-task' });
+  const context = {
+    ...houseContext('resident-owner-task', 'conversation-owner-task'),
+    current_speaker: {
+      kind: 'owner', id: 'house-owner', display_name: 'House owner', verified: true,
+    },
+  };
+  await runtime.executeTurn({
+    turn_id: 'turn-owner-task',
+    resident_id: 'resident-owner-task',
+    conversation_id: 'conversation-owner-task',
+    house_context: context,
+    input: { role: 'user', content: 'Please investigate the root cause and report the findings.' },
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  assert.match(broker.calls[0].messages[0].content, /A clear request to perform specific work is the foreground objective/);
+  assert.match(broker.calls[0].messages[0].content, /OWNER TASK CONTINUITY/);
+  await runtime.stop();
+});
+
+
+test('accepted owner work remains a current commitment during later autonomous slices', async () => {
+  const broker = makeBroker({ resultText: 'I will continue from the accepted task.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-accepted-task' });
+  const base = houseContext('resident-accepted-task', 'conversation-autonomy');
+  const context = {
+    ...base,
+    lifecycle_work: {
+      id: 'intention-work:accepted-1',
+      type: 'intention',
+      source_id: 'intention:accepted-1',
+      created_at: '2026-12-29T16:12:00.000Z',
+      updated_at: '2026-12-29T16:13:00.000Z',
+      payload: {
+        intention_id: 'intention:accepted-1',
+        title: 'Investigate the runtime task boundary',
+        description: 'Find why owner requests get displaced.',
+        next_action: 'Trace the next scheduler slice.',
+        origin_kind: 'accepted_owner_request',
+        accepted_at: '2026-12-29T16:10:00.000Z',
+        source_message_created_at: '2026-12-29T16:00:00.000Z',
+        source_speaker_kind: 'owner',
+      },
+      owner_interaction: {
+        user_message: 'Please investigate the runtime task boundary.',
+        user_message_created_at: '2026-12-29T16:00:00.000Z',
+        source_speaker: { kind: 'owner', id: 'house-owner', display_name: 'House owner', verified: true },
+        assistant_response: 'I will investigate it.',
+        assistant_response_created_at: '2026-12-29T16:01:00.000Z',
+      },
+    },
+  };
+  await runtime.executeTurn({
+    turn_id: 'turn-accepted-task',
+    resident_id: 'resident-accepted-task',
+    conversation_id: 'conversation-autonomy',
+    house_context: context,
+    input: { role: 'user', content: 'HOUSE ACCEPTED OWNER-REQUEST CONTINUATION' },
+    options: { agencyCycle: true },
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  const assignment = broker.calls[0].messages.find(message =>
+    message.role === 'system' && message.content.includes('HOUSE ACTIVE COMMITMENT — ACCEPTED OWNER REQUEST'));
+  assert.ok(assignment);
+  assert.match(assignment.content, /The original owner exchange is historical in time, not current speech/);
+  assert.match(assignment.content, /2026-12-29T16:00:00.000Z/);
+  assert.match(assignment.content, /2026-12-29T16:10:00.000Z/);
+  await runtime.stop();
+});
+
+
+test('owner-message recovery keeps the source message historical while making the recovery task current', async () => {
+  const broker = makeBroker({ resultText: 'I reviewed the interrupted request.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-owner-recovery' });
+  const context = {
+    ...houseContext('resident-owner-recovery', 'conversation-autonomy'),
+    lifecycle_work: {
+      id: 'owner-message:turn-older',
+      type: 'owner_message',
+      created_at: '2026-12-29T16:12:00.000Z',
+      updated_at: '2026-12-29T16:12:00.000Z',
+      payload: {
+        source_speaker_kind: 'owner',
+        source_message_created_at: '2026-12-29T16:00:00.000Z',
+        turn_id: 'turn-older',
+      },
+      owner_interaction: {
+        user_message: 'Please finish investigating the scheduler failure.',
+        user_message_created_at: '2026-12-29T16:00:00.000Z',
+        source_speaker: { kind: 'owner', id: 'house-owner', display_name: 'House owner', verified: true },
+      },
+    },
+  };
+  await runtime.executeTurn({
+    turn_id: 'turn-owner-recovery',
+    resident_id: 'resident-owner-recovery',
+    conversation_id: 'conversation-autonomy',
+    house_context: context,
+    input: { role: 'user', content: 'HOUSE OWNER-MESSAGE RECOVERY' },
+    options: { agencyCycle: true },
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  const recovery = broker.calls[0].messages.find(message =>
+    message.role === 'system' && message.content.includes('HOUSE ACTIVE RECOVERY — VERIFIED OWNER MESSAGE'));
+  assert.ok(recovery);
+  assert.match(recovery.content, /historical in time, not current speech/);
+  assert.match(recovery.content, /2026-12-29T16:00:00.000Z/);
+  assert.match(recovery.content, /2026-12-29T16:12:00.000Z/);
+  await runtime.stop();
+});
+
+
 test('native text runtime provisions House identity without creating a provider session', async () => {
   const broker = makeBroker();
   const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test-model' });
@@ -1379,6 +1502,58 @@ test('native runtime has no hidden 100-capability-call ceiling for a single logi
   assert.equal(result.adapter_metadata.tool_calls.length, 101);
   await runtime.stop();
 });
+
+test('native runtime performs repeated identical read-only calls independently when requested', async () => {
+  const requests = [];
+  let executions = 0;
+  const broker = {
+    async execute(request, options) {
+      requests.push(request);
+      options.onDispatch?.();
+      if (requests.length <= 2) {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'tool.call', occurred_at: new Date().toISOString(),
+          data: { id: `repeat-read-${requests.length}`, name: 'house_datetime', arguments: {} },
+        });
+      } else {
+        await options.onEvent({
+          schema_version: 1, request_id: request.request_id, sequence: 1,
+          type: 'content.delta', occurred_at: new Date().toISOString(),
+          data: { text: 'I checked both readings and completed the report.' },
+        });
+      }
+      return { status: 'completed' };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-repeated-read' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-repeated-read',
+    resident_id: 'resident-repeated-read',
+    conversation_id: 'conversation-repeated-read',
+    house_context: houseContext('resident-repeated-read', 'conversation-repeated-read'),
+    input: { role: 'user', content: 'Read the current time twice and compare the readings.' },
+    available_capabilities: ['house_datetime'],
+    capability_executor: async () => {
+      executions += 1;
+      return { success: true, data: { timestamp: `time-${executions}` } };
+    },
+    execution_context: executionContext().context,
+  });
+
+  assert.equal(executions, 2, 'identical read-only requests can intentionally observe changing state');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].tools.map(tool => tool.function.name), ['house_datetime']);
+  const toolResults = requests[2].messages.filter(message => message.role === 'tool');
+  assert.equal(toolResults.length, 2);
+  assert.ok(toolResults[0].content.includes('time-1'));
+  assert.ok(toolResults[1].content.includes('time-2'));
+  assert.equal(result.content, 'I checked both readings and completed the report.');
+  await runtime.stop();
+});
+
 
 test('native runtime still honors an explicitly configured capability-call ceiling', async () => {
   let callIndex = 0;

@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID as randomWriteId } from 'node:crypto';
+import { createHash, randomUUID as randomWriteId } from 'node:crypto';
 
 const MAX_LIST_ENTRIES = 100;
 const MAX_LIST_SCAN_ENTRIES = 2000;
@@ -333,6 +333,7 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
         size_bytes: stat.size,
         offset_bytes: requestedOffset,
         bytes_read: decoded.bytes_read,
+        chunk_sha256: createHash('sha256').update(decoded.content, 'utf8').digest('hex'),
         next_offset_bytes: nextOffset,
         has_more: hasMore,
         content: decoded.content,

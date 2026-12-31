@@ -7,6 +7,20 @@ import {
   resolveHouseTimeZone,
 } from '../src/context/temporal-context.js';
 
+test('temporal guidance distinguishes historical request time from accepted work and current time', () => {
+  const context = createHouseTemporalContext({
+    now: new Date('2026-12-29T21:00:00.000Z'),
+    timeZone: 'America/New_York',
+  });
+  const guidance = buildHouseTemporalGuidance(context);
+  assert.match(guidance, /source-message timestamp/);
+  assert.match(guidance, /accepted_at/);
+  assert.match(guidance, /work-item created_at\/updated_at/);
+  assert.match(guidance, /latest work-item\/intention status and next_action/);
+  assert.match(guidance, /not current speech/);
+});
+
+
 test('House clock anchors current December independently from older thread history', () => {
   const context = createHouseTemporalContext({
     now: new Date('2026-12-20T21:00:00.000Z'),
