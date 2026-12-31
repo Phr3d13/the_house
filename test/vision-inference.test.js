@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeInferenceRequest } from '../src/inference/contract.js';
+import { InferenceScheduler } from '../src/inference/inference-scheduler.js';
 import { OllamaInferenceAdapter } from '../src/inference/ollama-adapter.js';
 import { HouseInferenceBroker } from '../src/inference/inference-broker.js';
 import { ModelResidencyManager } from '../src/inference/model-residency-manager.js';
