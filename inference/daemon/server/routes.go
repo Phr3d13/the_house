@@ -3525,7 +3525,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	}
 
 	if chatModeForModel(m) == chatExecutionModeNative {
-		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded, onBackendIdle, &backendDispatched)
+		s.handleNativeChat(c, req, m, r, opts, msgs, checkpointStart, checkpointLoaded, onBackendIdle, backendDispatched)
 		return
 	}
 
