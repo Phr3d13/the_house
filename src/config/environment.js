@@ -4,6 +4,22 @@ import { closeSync, chmodSync, existsSync, fchmodSync, mkdirSync, openSync, read
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
+/**
+ * Resolve House's persistent data root independently of the source checkout.
+ * An explicit constructor/CLI path wins, followed by the documented DATA_DIR
+ * environment override. New installations keep durable data beside House's
+ * private configuration and logs.
+ */
+export function resolveHouseDataDirectory(options = {}) {
+  const env = options.env ?? process.env;
+  const configured = options.dataDir ?? env.DATA_DIR;
+  if (typeof configured === 'string' && configured.trim()) {
+    return resolve(configured.trim());
+  }
+  const homeDirectory = options.homeDirectory ?? homedir();
+  return resolve(join(homeDirectory, '.config', 'the-house', 'data'));
+}
+
 const DEFAULT_HOUSE_TIME_ZONE = (() => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; }
   catch { return 'UTC'; }

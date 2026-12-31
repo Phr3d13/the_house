@@ -298,6 +298,25 @@ The default command runs the isolated Node test suite using temporary databases,
 
 ## Configuration
 
+### Persistent data
+
+By default, House keeps its durable data outside the source checkout at
+`~/.config/the-house/data/`, alongside its private configuration and logs.
+This includes the SQLite database and other House-managed persistent state.
+Use the `DATA_DIR` environment variable or the `--data-dir` startup argument
+to select a different location; an explicit `--data-dir` argument takes
+precedence over `DATA_DIR`.
+
+**Existing installations upgrading from the former `./data` default must
+migrate their data manually before the first startup with this version.**
+Stop House, copy the complete existing `data/` directory to
+`~/.config/the-house/data/` (so the existing `house.db` and all other
+contents are directly inside the new `data/` directory), then start House.
+Do not start House between updating the code and copying the directory: if the
+destination is absent, startup will create a new empty database there. Keep the
+original directory until you have verified that the residents and their data
+are present in the new location.
+
 ### Persistent logs
 
 House writes copyable server and inference logs beside its private configuration files:
@@ -341,7 +360,7 @@ Non-loopback HTTP binds still fail closed unless `HOUSE_ALLOW_INSECURE_REMOTE=tr
 ### Environment Variables
 
 - `PORT`: Server port (default: `8000`)
-- `DATA_DIR`: House data directory, including the SQLite database and default managed model store (default: `./data`)
+- `DATA_DIR`: House data directory, including the SQLite database and default managed model store (default: `~/.config/the-house/data`)
 - `HOUSE_OWNER_API_KEY`: Owner API credential (minimum 32 characters); stored in the private `server.env` file when initialized through House configuration
 - `HOUSE_HOST`: Bind address (default: `127.0.0.1`)
 - `HOUSE_TLS_KEY_FILE` / `HOUSE_TLS_CERT_FILE`: Optional Node.js HTTPS key and certificate files. Configure both to enable native HTTPS.

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm } from 'fs/promises';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
-import { loadHouseConfiguration } from './config/environment.js';
+import { loadHouseConfiguration, resolveHouseDataDirectory } from './config/environment.js';
 import { OllamaModelDiscovery } from './providers/ollama-model-discovery.js';
 import { ManagedModelPullManager } from './inference/managed-model-pull-manager.js';
 import { OllamaDbCatalog } from './providers/ollamadb-catalog.js';
@@ -347,7 +347,7 @@ export class HouseServer {
     this.userSessions = new UserSessionStore();
     this.loginRateLimiter = new LoginRateLimiter();
     this.modelSpaceEnrollmentRateLimiter = new LoginRateLimiter({ maxFailures: 8 });
-    this.dataDir = options.dataDir || './data';
+    this.dataDir = resolveHouseDataDirectory({ dataDir: options.dataDir });
     // Use explicit databasePath if provided, otherwise construct from dataDir
     const databasePath = options.databasePath || resolve(this.dataDir, 'house.db');
     this.storage = new DatabaseStorage(databasePath);
