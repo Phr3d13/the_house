@@ -6455,6 +6455,37 @@ export class DatabaseStorage {
       .all({...params,':limit':boundedLimit});
   }
 
+  listUnresolvedProviderAttempts({after_rowid=0,limit=500}={}) {
+    if(!Number.isSafeInteger(after_rowid)||after_rowid<0) {
+      throw new TypeError('Provider-attempt cursor must be a non-negative safe integer');
+    }
+    const boundedLimit=Number.isInteger(limit)?Math.max(1,Math.min(limit,2000)):500;
+    return this.db.prepare(`
+      SELECT p.*, p.rowid AS journal_rowid
+      FROM house_provider_attempts p
+      WHERE p.rowid > :after_rowid
+        AND (
+          p.status='uncertain'
+          OR (
+            p.status IN ('dispatching','running')
+            AND NOT EXISTS (
+              SELECT 1 FROM conversation_turns t
+              WHERE t.id=p.turn_id AND t.status='running'
+            )
+          )
+        )
+        AND COALESCE((
+          SELECT r.decision
+          FROM house_provider_recovery_reviews r
+          WHERE r.request_id=p.request_id
+          ORDER BY r.created_at DESC,r.rowid DESC
+          LIMIT 1
+        ),'') <> 'confirmed_provider_idle'
+      ORDER BY p.rowid ASC
+      LIMIT :limit
+    `).all({':after_rowid':after_rowid,':limit':boundedLimit});
+  }
+
   /**
    * Count unresolved provider executions owned by one resident. Unlike the
    * lane query, deletion must also block ordinary dispatching/running attempts;
