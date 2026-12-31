@@ -100,14 +100,29 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const sortOrder = options.sort === 'asc' ? 'asc' : 'desc';
   const afterAt = timestampMs(options.after_occurred_at);
   const afterId = typeof options.after_event_id === 'string' ? options.after_event_id : '';
-  const cursorOptions = Number.isFinite(afterAt)
-    ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
-    : {};
   const requestedConversationId = typeof options.conversation_id === 'string' && options.conversation_id.trim()
     ? options.conversation_id.trim() : null;
+  const cursorMessageId = afterId.startsWith('message:') ? afterId.slice('message:'.length) : null;
+  const cursorMessage = cursorMessageId && typeof storage.getConversationMessage === 'function'
+    ? storage.getConversationMessage(cursorMessageId) : null;
+  const cursorConversation = cursorMessage?.conversation_id && typeof storage.getConversation === 'function'
+    ? storage.getConversation(cursorMessage.conversation_id) : null;
+  const cursorConversationVisible = Boolean(cursorConversation &&
+    (cursorConversation.resident_id === residentId ||
+     storage.isConversationParticipant?.(cursorConversation.id, 'resident', residentId) === true));
+  const cursorMessageSequence = cursorConversationVisible &&
+    typeof storage.getConversationMessageSequence === 'function'
+      ? storage.getConversationMessageSequence(cursorMessageId) : null;
+  const cursorOptions = Number.isFinite(afterAt)
+    ? {
+        after_occurred_at: options.after_occurred_at,
+        after_event_id: afterId,
+        ...(Number.isSafeInteger(cursorMessageSequence)
+          ? { after_message_sequence: cursorMessageSequence } : {}),
+      }
+    : {};
   // A conversation is a container, not an event at its start timestamp.
-  // Applying an event cursor to conversation.created_at drops older threads
-  // even when they contain newer messages that belong on the next page.
+  // Storage retains older containers when they have messages after this cursor.
   const allConversations = requestedConversationId
     ? [storage.getConversation(requestedConversationId)]
         .filter(conversation => conversation?.resident_id === residentId)
@@ -115,6 +130,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
         includeAutonomy: true,
         limit: conversationLimit,
         offset: 0,
+        ...cursorOptions,
       });
   const conversationsTruncated = !requestedConversationId &&
     allConversations.length >= conversationLimit;
@@ -130,22 +146,18 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
           !(participant.participant_kind === 'resident' && participant.participant_id === residentId));
       })
     : allConversations;
-  const cursorMessageId = afterId.startsWith('message:') ? afterId.slice('message:'.length) : null;
-  const cursorMessage = cursorMessageId && typeof storage.getConversationMessage === 'function'
-    ? storage.getConversationMessage(cursorMessageId) : null;
   const cursorMessageIsInScope = Boolean(cursorMessage &&
     conversations.some(conversation => conversation.id === cursorMessage.conversation_id));
-  const cursorMessageSequence = cursorMessageIsInScope &&
-    typeof storage.getConversationMessageSequence === 'function'
-      ? storage.getConversationMessageSequence(cursorMessageId) : null;
+  const scopedCursorMessageSequence = cursorMessageIsInScope
+    ? cursorMessageSequence : null;
   // For a message cursor, use the global monotonic sequence only for messages
   // at the cursor's timestamp. For a non-message cursor, all messages at that
   // timestamp sort before it and must be excluded.
   const messageCursorOptions = Number.isFinite(afterAt)
     ? {
         after_occurred_at: options.after_occurred_at,
-        ...(Number.isSafeInteger(cursorMessageSequence)
-          ? { after_message_sequence: cursorMessageSequence } : {}),
+        ...(Number.isSafeInteger(scopedCursorMessageSequence)
+          ? { after_message_sequence: scopedCursorMessageSequence } : {}),
       }
     : {};
   const candidates = [];
@@ -302,7 +314,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       const eventAt = timestampMs(item.occurred_at);
       if (!Number.isFinite(eventAt)) return false;
       return eventAt > afterAt || (eventAt === afterAt && afterId &&
-        compareTimelineItemToCursor(item, afterId, cursorMessageSequence) > 0);
+        compareTimelineItemToCursor(item, afterId, scopedCursorMessageSequence) > 0);
     })
     : candidates;
   return {
