@@ -66,10 +66,10 @@ function compareTimelineTies(left, right) {
   const rightIsMessage = right.kind === 'conversation_message';
   if (leftIsMessage !== rightIsMessage) return leftIsMessage ? -1 : 1;
   if (leftIsMessage && rightIsMessage &&
-      Number.isSafeInteger(left.message_sequence) &&
-      Number.isSafeInteger(right.message_sequence) &&
-      left.message_sequence !== right.message_sequence) {
-    return left.message_sequence - right.message_sequence;
+      Number.isSafeInteger(left.timeline_sequence) &&
+      Number.isSafeInteger(right.timeline_sequence) &&
+      left.timeline_sequence !== right.timeline_sequence) {
+    return left.timeline_sequence - right.timeline_sequence;
   }
   return String(left.id).localeCompare(String(right.id));
 }
@@ -79,9 +79,9 @@ function compareTimelineItemToCursor(item, cursorId, cursorMessageSequence = nul
   const itemIsMessage = item.kind === 'conversation_message';
   if (itemIsMessage !== cursorIsMessage) return itemIsMessage ? -1 : 1;
   if (itemIsMessage && cursorIsMessage &&
-      Number.isSafeInteger(item.message_sequence) &&
+      Number.isSafeInteger(item.timeline_sequence) &&
       Number.isSafeInteger(cursorMessageSequence)) {
-    return item.message_sequence - cursorMessageSequence;
+    return item.timeline_sequence - cursorMessageSequence;
   }
   return String(item.id).localeCompare(cursorId);
 }
@@ -118,7 +118,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
         after_occurred_at: options.after_occurred_at,
         after_event_id: afterId,
         ...(Number.isSafeInteger(cursorMessageSequence)
-          ? { after_message_sequence: cursorMessageSequence } : {}),
+          ? { after_timeline_sequence: cursorMessageSequence } : {}),
       }
     : {};
   // A conversation is a container, not an event at its start timestamp.
@@ -157,7 +157,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
     ? {
         after_occurred_at: options.after_occurred_at,
         ...(Number.isSafeInteger(scopedCursorMessageSequence)
-          ? { after_message_sequence: scopedCursorMessageSequence } : {}),
+          ? { after_timeline_sequence: scopedCursorMessageSequence } : {}),
       }
     : {};
   const candidates = [];
@@ -209,7 +209,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
           content: message.content,
           metadata: { role: message.role, message_metadata: message.metadata || null },
         }),
-        message_sequence: Number.isSafeInteger(message.sequence) ? message.sequence : null,
+        timeline_sequence: Number.isSafeInteger(message.sequence) ? message.sequence : null,
       });
       sourceCounts.messages++;
     }
@@ -317,9 +317,16 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
         compareTimelineItemToCursor(item, afterId, scopedCursorMessageSequence) > 0);
     })
     : candidates;
+  const events = cursorFiltered.slice(offset, offset + limit).map(item => {
+    const publicEvent = { ...item };
+    // The ordering sequence is global to the House. Keep it private so the
+    // resident cannot infer activity counts or gaps in other conversations.
+    delete publicEvent.timeline_sequence;
+    return publicEvent;
+  });
   return {
     resident_id: residentId,
-    events: cursorFiltered.slice(offset, offset + limit),
+    events,
     total: cursorFiltered.length,
     limit,
     offset,
