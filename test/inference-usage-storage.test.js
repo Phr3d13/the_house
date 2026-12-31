@@ -64,6 +64,65 @@ test('inference invocation telemetry persists bounded metrics and supports resid
 });
 
 
+test('unresolved provider-attempt listing filters completed history and pages by durable rowid', async t => {
+  const storage = await createStorage(t);
+  const residentId = 'paged-provider-resident';
+  const conversationId = 'paged-provider-conversation';
+  storage.createResident({ id: residentId, name: 'Paged Provider Resident', system_prompt: 'Test', state: {} });
+  storage.createConversation({ id: conversationId, resident_id: residentId, kind: 'chat' });
+
+  const createAttempt = requestId => {
+    const created = storage.createConversationTurn({
+      resident_id: residentId,
+      conversation_id: conversationId,
+      idempotency_key: requestId,
+      user_message: { id: requestId, content: requestId },
+    });
+    storage.startConversationTurn(created.turn.id);
+    storage.beginProviderAttempt({
+      request_id: requestId,
+      turn_id: created.turn.id,
+      resident_id: residentId,
+      provider_id: 'ollama',
+      model_id: 'qwen3:4b',
+    });
+    storage.finishProviderAttempt({
+      request_id: requestId,
+      status: 'uncertain',
+      error_code: 'inference_cancellation_unconfirmed',
+    });
+    return created.turn;
+  };
+
+  const reviewedTurn = createAttempt('paged-reviewed');
+  createAttempt('paged-unresolved-1');
+  createAttempt('paged-unresolved-2');
+  storage.recordProviderRecoveryReview({
+    resident_id: residentId,
+    turn_id: reviewedTurn.id,
+    request_id: 'paged-reviewed',
+    decision: 'confirmed_provider_idle',
+    evidence_note: 'Exact provider request was independently confirmed idle.',
+  });
+
+  const first = storage.listUnresolvedProviderAttempts({ after_rowid: 0, limit: 1 });
+  assert.equal(first.length, 1);
+  assert.equal(first[0].request_id, 'paged-unresolved-1');
+  assert.ok(Number.isSafeInteger(first[0].journal_rowid));
+
+  const second = storage.listUnresolvedProviderAttempts({
+    after_rowid: first[0].journal_rowid,
+    limit: 1,
+  });
+  assert.equal(second.length, 1);
+  assert.equal(second[0].request_id, 'paged-unresolved-2');
+  assert.ok(second[0].journal_rowid > first[0].journal_rowid);
+  assert.deepEqual(
+    storage.listUnresolvedProviderAttempts({ after_rowid: second[0].journal_rowid, limit: 1 }),
+    [],
+  );
+});
+
 test('late exact backend-idle confirmation durably settles an uncertain provider attempt', async t => {
   const storage = await createStorage(t);
   const residentId = 'late-idle-resident';
