@@ -105,6 +105,94 @@ test('Ollama discovers vision models and prefers an already-loaded candidate', a
   assert.equal(candidates[0].capabilities.includes('tools'), true);
 });
 
+
+test('Ollama vision discovery checks the assigned model first and stops at the first capable candidate', async () => {
+  const inspected = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: [
+        { name: 'small-text:latest', size: 1000, digest: 'digest-small' },
+        { name: 'loaded-vision:latest', size: 7000, digest: 'digest-loaded' },
+        { name: 'assigned-text:latest', size: 5000, digest: 'digest-assigned' },
+        { name: 'later-vision:latest', size: 9000, digest: 'digest-later' },
+      ] });
+      if (url.endsWith('/api/ps')) return Response.json({ models: [
+        { name: 'loaded-vision:latest' },
+      ] });
+      if (url.endsWith('/api/show')) {
+        const model = JSON.parse(options.body).model;
+        inspected.push(model);
+        return Response.json({
+          capabilities: model === 'loaded-vision:latest'
+            ? ['completion', 'vision'] : ['completion', 'tools'],
+        });
+      }
+      throw new Error(`Unexpected Ollama request: ${url}`);
+    },
+  });
+
+  const selected = await adapter.findModelWithCapability('vision', {
+    preferredModelId: 'assigned-text:latest',
+  });
+  assert.equal(selected.model_id, 'loaded-vision:latest');
+  assert.equal(selected.loaded, true);
+  assert.deepEqual(inspected, ['assigned-text:latest', 'loaded-vision:latest']);
+});
+
+test('Ollama model capabilities remain cached by unchanged digest and refresh after a model pull', async t => {
+  const originalNow = Date.now;
+  let now = 1_800_000_000_000;
+  let digest = 'digest-before-pull';
+  const inspected = [];
+  Date.now = () => now;
+  t.after(() => { Date.now = originalNow; });
+
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: [
+        { name: 'vision-model:latest', size: 4000, digest },
+      ] });
+      if (url.endsWith('/api/ps')) return Response.json({ models: [] });
+      if (url.endsWith('/api/show')) {
+        inspected.push(JSON.parse(options.body).model);
+        return Response.json({ capabilities: ['completion', 'vision'] });
+      }
+      throw new Error(`Unexpected Ollama request: ${url}`);
+    },
+  });
+
+  assert.equal((await adapter.findModelWithCapability('vision')).model_id, 'vision-model:latest');
+  now += 10 * 60 * 1000;
+  assert.equal((await adapter.findModelWithCapability('vision')).model_id, 'vision-model:latest');
+  assert.deepEqual(inspected, ['vision-model:latest']);
+
+  digest = 'digest-after-pull';
+  assert.equal((await adapter.findModelWithCapability('vision')).model_id, 'vision-model:latest');
+  assert.deepEqual(inspected, ['vision-model:latest', 'vision-model:latest']);
+});
+
+test('Ollama vision discovery inspects no more than 32 models per handoff', async () => {
+  const inspected = [];
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: Array.from({ length: 40 }, (_, index) => ({
+        name: `text-model-${index}:latest`,
+        size: (index + 1) * 1000,
+        digest: `digest-${index}`,
+      })) });
+      if (url.endsWith('/api/ps')) return Response.json({ models: [] });
+      if (url.endsWith('/api/show')) {
+        inspected.push(JSON.parse(options.body).model);
+        return Response.json({ capabilities: ['completion', 'tools'] });
+      }
+      throw new Error(`Unexpected Ollama request: ${url}`);
+    },
+  });
+
+  assert.equal(await adapter.findModelWithCapability('vision'), null);
+  assert.equal(inspected.length, 32);
+});
+
 test('House broker leases the assigned model and selects a vision model for a temporary handoff', async () => {
   const calls = [];
   const adapter = new OllamaInferenceAdapter({
