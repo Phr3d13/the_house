@@ -1773,6 +1773,45 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
 });
 
 
+test('human-interjection yields persist the complete visible partial response once', async t => {
+  const storage = await createFixture(t);
+  const partialResponse = 'Visible answer content before the interjection. '.repeat(180);
+  assert.ok(partialResponse.length > 6000);
+  const checkpoint = {
+    progress_text: partialResponse,
+    completed_capabilities: [
+      { name: 'house_workspace_read', call_id: 'read-before-yield', status: 'succeeded' },
+    ],
+    tool_call_count: 1,
+    inference_invocations: 2,
+  };
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async executeTurn() {
+      const error = new Error('Yield for a human interjection');
+      error.houseCooperativeYield = true;
+      error.houseCooperativeYieldReason = 'human_interjection';
+      error.houseCooperativeYieldCheckpoint = checkpoint;
+      throw error;
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    id: 'persist-partial-before-interjection',
+    role: 'user',
+    content: 'Please inspect the relevant code.',
+  }, { idempotency_key: 'persist-partial-before-interjection-key' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'yielded');
+  assert.equal(result.data.assistant_message.content, partialResponse);
+  assert.equal(result.data.assistant_message.metadata.checkpoint.progress_text, undefined,
+    'the message content is canonical; checkpoint metadata should not duplicate it');
+  assert.deepEqual(result.data.assistant_message.metadata.checkpoint.completed_capabilities,
+    checkpoint.completed_capabilities);
+});
+
 test('targeted interjection preserves the complete partial response in the next turn context', async t => {
   const storage = await createFixture(t);
   const originalTurn = storage.createConversationTurn({
