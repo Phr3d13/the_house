@@ -22,7 +22,7 @@ import {
 } from './interrupted-work-recovery.js';
 import { buildResidentExperienceTimeline, readResidentExperienceNeighborhood } from '../agency/experience-timeline.js';
 import { searchPublicWeb, readPublicWeb, lookupKnowYourMeme } from '../web/research.js';
-import { rankHouseRecords } from '../memory/retrieval.js';
+import { rankHouseRecords, searchResidentMemories } from '../memory/retrieval.js';
 import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearning } from './resident-learning.js';
 import {
   RESIDENT_MEMORY_NOT_FOUND_MESSAGE, validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
@@ -1403,62 +1403,24 @@ export class ToolExecutor {
           throw new Error('Memory search query must be 2 to 200 characters');
         }
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(args.limit, 20)) : 10;
-        // Search a bounded but broad resident-scoped candidate set, then rank
-        // individual query terms instead of requiring one exact substring.
-        const candidates = this.storage.listMemories(residentId, { limit: 1000, offset: 0 })
-          .filter(memory => memory && memory.resident_id === residentId && (!memory.status || memory.status === 'active'))
-          .map(memory => ({ ...memory, tags: listResidentMemoryTags(this.storage, residentId, memory.id) }));
-        const matches = rankHouseRecords(candidates, args.query.trim(), { limit });
-        // One-hop graph expansion: lexical hits are the only starting points.
-        // Neighbors are resident-scoped, active-edge-only, deduplicated, and capped.
-        const related = new Map();
-        const relationshipEdges = [];
-        const lexicalMatchIds = new Set(matches.map(item => item.id));
-        for (const match of matches.slice(0, Math.min(matches.length, 8))) {
-          const links = listResidentMemoryLinks(this.storage, residentId, match.id)
-            .filter(link => link.status === 'active')
-            .slice(0, 8);
-          for (const link of links) {
-            relationshipEdges.push(link);
-            const neighborId = link.source_memory_id === match.id
-              ? link.target_memory_id : link.source_memory_id;
-            if (related.has(neighborId) || lexicalMatchIds.has(neighborId)) continue;
-            const neighbor = this.storage.getMemoryForResident(neighborId, residentId);
-            if (!neighbor || neighbor.status !== 'active') continue;
-            related.set(neighborId, {
-              id: neighbor.id, type: neighbor.type,
-              content: String(neighbor.content || '').slice(0, 3000),
-              status: neighbor.status || 'active', revision: neighbor.revision || 1,
-              created_at: neighbor.created_at || null, updated_at: neighbor.updated_at || neighbor.created_at || null,
-              tags: listResidentMemoryTags(this.storage, residentId, neighbor.id),
-              metadata: neighbor.metadata || {},
-              related_to_memory_id: match.id,
-              relation: link.source_memory_id === match.id ? link.relation : 'inverse:' + link.relation,
-              notes: link.notes || '',
-            });
-            if (related.size >= 20) break;
-          }
-          if (related.size >= 20) break;
-        }
+        const result = searchResidentMemories(this.storage, residentId, args.query.trim(), { limit });
         data = {
-          matches: matches.map(memory => ({
+          matches: result.matches.map(memory => ({
             id: memory.id, type: memory.type, content: String(memory.content || '').slice(0, 3000),
             status: memory.status || 'active', revision: memory.revision || 1,
             created_at: memory.created_at || null, updated_at: memory.updated_at || memory.created_at || null,
             tags: memory.tags || [], metadata: memory.metadata || {},
             relevance: memory.relevance,
-            relationships: relationshipEdges.filter(link =>
+            relationships: result.relationship_edges.filter(link =>
               link.source_memory_id === memory.id || link.target_memory_id === memory.id
             ),
           })),
-          related_memories: [...related.values()],
-          relationship_edges: relationshipEdges.slice(0, 100),
-          graph_expansion: { hops: 1, max_seed_memories: Math.min(matches.length, 8), max_related_memories: 20 },
-          searched_memories: candidates.length,
-          truncated: candidates.length >= 1000,
-          note: candidates.length >= 1000
-            ? 'Search examined the 1000 most recent active memory records; older records may not be included. One-hop related memories are separately bounded.'
-            : 'Search examined all available active memory records for this resident, then added bounded one-hop related memories.',
+          related_memories: result.related_memories,
+          relationship_edges: result.relationship_edges,
+          graph_expansion: result.graph_expansion,
+          searched_memories: result.searched_memories,
+          truncated: result.truncated,
+          note: result.note,
         };
       } else if (capability === 'house_search_experiences') {
         if (typeof args.experience_id === 'string' && args.experience_id.trim()) {
@@ -5599,7 +5561,7 @@ export class ToolExecutor {
           status: { type: 'string', enum: ['active', 'disputed', 'archived', 'deleted', 'superseded', 'all'], description: 'Optional lifecycle filter. Omit to browse active and disputed memories.' },
         },
       }],
-      ['house_search_memories', 'Search your active saved House memories using multiple keywords, including structured tags. Exact phrase matches rank higher, but query words need not be adjacent. Results include each exact full memory id; pass the returned id unchanged to house_update_memory or house_read_memory_history. Results also include provenance, revision state, and a bounded one-hop expansion through your typed memory relationships. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. Memories are not automatically placed in your prompt; search deliberately when relevant. Search is lexical, not embedding/vector semantic search, and bounded to the 1000 most recent active memories.', {
+      ['house_search_memories', 'Search your active saved House memories using multiple keywords, including structured tags. Exact phrase matches rank higher, but query words need not be adjacent. Results include each exact full memory id; pass the returned id unchanged to house_update_memory or house_read_memory_history. Results also include provenance, revision state, and a bounded one-hop expansion through your typed memory relationships. This does not search original conversation transcripts or autonomy sessions; use house_search_experiences for those. A small resident-scoped set of tagged identity memories and topic-relevant memories may already be present in your context; use this search for exact or broader recall and inspect provenance or relationships. Search is lexical, not embedding/vector semantic search, and bounded to the 1000 most recent active memories.', {
         type: 'object', properties: {
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'A topic or several meaningful keywords.' },
           limit: { type: 'integer', minimum: 1, maximum: 20 },

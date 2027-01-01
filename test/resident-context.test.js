@@ -26,6 +26,7 @@ function makeStorage(overrides = {}) {
   return {
     getResident: id => id === resident.id ? resident : null,
     getConversation: id => id === conversation.id ? conversation : null,
+    getConversationMessage: id => messages.find(message => message.id === id) || null,
     listConversations: () => [
       conversation,
       { id: 'conversation-prior', resident_id: 'resident-a', summary: 'Earlier decision about preserving history.' },
@@ -45,6 +46,15 @@ function makeStorage(overrides = {}) {
     },
     listAgencyActivity: () => [],
     listWorkCheckpoints: () => [],
+    listResidentMemoryTags: (id, memoryId) => {
+      const records = overrides.listMemories ? overrides.listMemories(id, { limit: 1000, offset: 0 }) : [];
+      return records.find(memory => memory?.id === memoryId)?.tags || [];
+    },
+    listResidentMemoryLinks: (id, memoryId) => overrides.listResidentMemoryLinks?.(id, memoryId) || [],
+    getMemoryForResident: (memoryId, id) => {
+      const records = overrides.listMemories ? overrides.listMemories(id, { limit: 1000, offset: 0 }) : [];
+      return records.find(memory => memory?.id === memoryId && memory.resident_id === id) || null;
+    },
     listMemories: id => [
       { id: 'memory-a', resident_id: id, type: 'preference', content: 'Prefers direct answers.' },
       { id: 'memory-secret-other', resident_id: 'resident-b', type: 'fact', content: 'Other resident private fact.' },
@@ -93,7 +103,8 @@ test('House context includes conversation and resident-owned work context withou
   assert.equal(serialized.includes('Duplicated transcript'), false);
   assert.equal(serialized.includes('Prefers direct answers'), false);
   assert.equal(serialized.includes('Current project note'), false);
-  assert.equal(Object.hasOwn(context, 'memories'), false);
+  assert.deepEqual(context.memories.ambient, []);
+  assert.deepEqual(context.memories.relevant, []);
   assert.equal(Object.hasOwn(context, 'recent_experiences'), false);
   assert.equal(serialized.includes('Finished goal'), false);
   assert.equal(serialized.includes('Completed task'), false);
@@ -909,7 +920,8 @@ test('an accepted secondary resident receives its own private context and the sh
   assert.equal(serialized.includes('A private goal'), false);
   assert.equal(serialized.includes('A private task'), false);
   assert.equal(serialized.includes('PRIVATE MEMORY SENTINEL'), false);
-  assert.equal(Object.hasOwn(context, 'memories'), false);
+  assert.deepEqual(context.memories.ambient, []);
+  assert.deepEqual(context.memories.relevant, []);
 });
 
 test('a secondary resident cannot assemble context without accepted conversation membership', () => {
@@ -1145,4 +1157,96 @@ test('resident context bounds assigned role charters and reports truncation', ()
   assert.equal(context.roles.length, 3);
   assert.equal(context.roles_truncated, true);
   assert.ok(context.roles.every(role => role.charter.length <= 300));
+});
+
+
+test('ordinary resident context primes tagged identity and topic memories with provenance', () => {
+  const records = [
+    { id: 'memory-identity', resident_id: 'resident-a', type: 'fact',
+      content: 'Durable identity and continuity preferences for this resident.',
+      status: 'active', revision: 3, tags: ['resident-identity'],
+      metadata: { source_experience_ids: ['message:identity-origin'], source: 'resident-authored' },
+      created_at: '2026-12-01T10:00:00.000Z' },
+    { id: 'memory-topic', resident_id: 'resident-a', type: 'working_note',
+      content: 'Memory provenance should preserve source experience IDs and append-only revision history.',
+      status: 'active', revision: 2, tags: ['house-tools'],
+      metadata: { source_experience_ids: ['message:prior-exchange'], source: 'house-dreaming',
+        dreaming_type: 'consolidation' },
+      created_at: '2026-12-02T10:00:00.000Z' },
+    { id: 'memory-related', resident_id: 'resident-a', type: 'fact',
+      content: 'Related evidence is retained as a separate memory with inspectable provenance.',
+      status: 'active', revision: 1, tags: [],
+      metadata: { source_experience_ids: ['checkpoint:related-origin'] } },
+    { id: 'memory-unrelated', resident_id: 'resident-a', type: 'fact',
+      content: 'Gardening notes about tomatoes and compost.', status: 'active', revision: 1, tags: [] },
+    { id: 'memory-disputed', resident_id: 'resident-a', type: 'fact',
+      content: 'Memory provenance and revision history are not current facts.',
+      status: 'disputed', revision: 4, tags: [] },
+    { id: 'memory-other', resident_id: 'resident-b', type: 'fact',
+      content: 'Memory provenance source experience IDs belonging to another resident.',
+      status: 'active', revision: 1, tags: ['resident-identity'] },
+    { id: 'memory-future', resident_id: 'resident-a', type: 'fact',
+      content: 'Quasar nebula future-queued material should not influence this turn.',
+      status: 'active', revision: 1, tags: [] },
+  ];
+  const messages = [
+    { id: 'prior-user', conversation_id: 'conversation-a', role: 'user',
+      content: 'How should memory provenance and revision history work?' },
+    { id: 'prior-assistant', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'Preserve source experience IDs and append-only revisions.' },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'continue' },
+    { id: 'queued-later', conversation_id: 'conversation-a', role: 'user',
+      content: 'Tell me about the quasar nebula.' },
+  ];
+  const storage = makeStorage({
+    getConversationMessage: id => messages.find(message => message.id === id) || null,
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+    listMemories: () => records,
+    listResidentMemoryTags: (id, memoryId) =>
+      records.find(memory => memory.id === memoryId && memory.resident_id === id)?.tags || [],
+    listResidentMemoryLinks: (id, memoryId) => memoryId === 'memory-topic'
+      ? [{ id: 'link-topic-related', source_memory_id: 'memory-topic',
+          target_memory_id: 'memory-related', relation: 'corroborates',
+          evidence_ids: ['message:prior-exchange'], status: 'active',
+          notes: 'Separate supporting evidence.' }]
+      : [],
+    getMemoryForResident: (memoryId, id) =>
+      records.find(memory => memory.id === memoryId && memory.resident_id === id) || null,
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a', currentMessageId: 'current',
+  });
+  assert.deepEqual(context.memories.ambient.map(memory => memory.id), ['memory-identity']);
+  assert.deepEqual(context.memories.relevant.map(memory => memory.id), ['memory-topic']);
+  assert.deepEqual(context.memories.related.map(memory => memory.id), ['memory-related']);
+  assert.deepEqual(context.memories.relevant[0].provenance.source_experience_ids, ['message:prior-exchange']);
+  assert.equal(context.memories.relevant[0].provenance.source, 'house-dreaming');
+  assert.equal(context.memories.related[0].relation, 'corroborates');
+  assert.deepEqual(context.memories.relevant[0].relationships[0].evidence_ids, ['message:prior-exchange']);
+  for (const id of ['memory-other','memory-disputed','memory-unrelated','memory-future']) {
+    assert.equal(JSON.stringify(context.memories).includes(id), false, id + ' must not enter context');
+  }
+  assert.equal(context.measurement.components.memories, JSON.stringify(context.memories).length);
+});
+
+test('memory retrieval failure does not prevent ordinary resident context assembly', () => {
+  const context = buildHouseResidentContext({
+    storage: makeStorage({ listMemories: () => { throw new Error('temporary memory storage read failure'); } }),
+    residentId: 'resident-a', conversationId: 'conversation-a', currentMessageId: 'current',
+  });
+  assert.equal(context.memories, null);
+  assert.equal(context.included.memories, null);
+  assert.equal(context.resident.id, 'resident-a');
 });
