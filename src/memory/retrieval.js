@@ -181,9 +181,10 @@ export function buildResidentMemoryContext(storage, residentId, query, {
   const matches = result.matches.filter(memory =>
     (memory.relevance?.matched_terms?.length || 0) >= 2 || memory.relevance?.phrase_match === true);
   const matchIds = new Set(matches.map(memory => memory.id));
+  // Keep the relationship attached to each direct match; the opposite
+  // endpoint may be a graph neighbor rather than another lexical hit.
   const edgesFor = memory => result.relationship_edges.filter(edge =>
-    matchIds.has(edge.source_memory_id) && edge.target_memory_id === memory.id ||
-    matchIds.has(edge.target_memory_id) && edge.source_memory_id === memory.id);
+    edge.source_memory_id === memory.id || edge.target_memory_id === memory.id);
   return Object.freeze({
     ambient: Object.freeze(result.ambient_memories.map(memory => projectContextMemory(memory))),
     relevant: Object.freeze(matches.map(memory => projectContextMemory(memory, { edges: edgesFor(memory) }))),
