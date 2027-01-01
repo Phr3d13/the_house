@@ -56,6 +56,36 @@ function event({ id, resident_id, kind, source, source_id, occurred_at, content,
   };
 }
 
+// Message timestamps returned by SQLite have one-second precision. The House
+// message sequence is the authoritative order for messages sharing that
+// timestamp; message IDs are identifiers, not clocks. Other event stores do not
+// share this sequence, so same-time non-message events use a stable ID order
+// after the conversation-message group.
+function compareTimelineTies(left, right) {
+  const leftIsMessage = left.kind === 'conversation_message';
+  const rightIsMessage = right.kind === 'conversation_message';
+  if (leftIsMessage !== rightIsMessage) return leftIsMessage ? -1 : 1;
+  if (leftIsMessage && rightIsMessage &&
+      Number.isSafeInteger(left.timeline_sequence) &&
+      Number.isSafeInteger(right.timeline_sequence) &&
+      left.timeline_sequence !== right.timeline_sequence) {
+    return left.timeline_sequence - right.timeline_sequence;
+  }
+  return String(left.id).localeCompare(String(right.id));
+}
+
+function compareTimelineItemToCursor(item, cursorId, cursorMessageSequence = null) {
+  const cursorIsMessage = cursorId.startsWith('message:');
+  const itemIsMessage = item.kind === 'conversation_message';
+  if (itemIsMessage !== cursorIsMessage) return itemIsMessage ? -1 : 1;
+  if (itemIsMessage && cursorIsMessage &&
+      Number.isSafeInteger(item.timeline_sequence) &&
+      Number.isSafeInteger(cursorMessageSequence)) {
+    return item.timeline_sequence - cursorMessageSequence;
+  }
+  return String(item.id).localeCompare(cursorId);
+}
+
 export function buildResidentExperienceTimeline(storage, residentId, options = {}) {
   if (!storage || typeof storage.getResident !== 'function') throw new TypeError('House storage is required');
   if (typeof residentId !== 'string' || !residentId.trim()) throw new TypeError('residentId is required');
@@ -70,11 +100,29 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
   const sortOrder = options.sort === 'asc' ? 'asc' : 'desc';
   const afterAt = timestampMs(options.after_occurred_at);
   const afterId = typeof options.after_event_id === 'string' ? options.after_event_id : '';
-  const cursorOptions = Number.isFinite(afterAt)
-    ? { after_occurred_at: options.after_occurred_at, after_event_id: afterId }
-    : {};
   const requestedConversationId = typeof options.conversation_id === 'string' && options.conversation_id.trim()
     ? options.conversation_id.trim() : null;
+  const cursorMessageId = afterId.startsWith('message:') ? afterId.slice('message:'.length) : null;
+  const cursorMessage = cursorMessageId && typeof storage.getConversationMessage === 'function'
+    ? storage.getConversationMessage(cursorMessageId) : null;
+  const cursorConversation = cursorMessage?.conversation_id && typeof storage.getConversation === 'function'
+    ? storage.getConversation(cursorMessage.conversation_id) : null;
+  const cursorConversationVisible = Boolean(cursorConversation &&
+    (cursorConversation.resident_id === residentId ||
+     storage.isConversationParticipant?.(cursorConversation.id, 'resident', residentId) === true));
+  const cursorMessageSequence = cursorConversationVisible &&
+    typeof storage.getConversationMessageSequence === 'function'
+      ? storage.getConversationMessageSequence(cursorMessageId) : null;
+  const cursorOptions = Number.isFinite(afterAt)
+    ? {
+        after_occurred_at: options.after_occurred_at,
+        after_event_id: afterId,
+        ...(Number.isSafeInteger(cursorMessageSequence)
+          ? { after_message_sequence: cursorMessageSequence } : {}),
+      }
+    : {};
+  // A conversation is a container, not an event at its start timestamp.
+  // Storage retains older containers when they have messages after this cursor.
   const allConversations = requestedConversationId
     ? [storage.getConversation(requestedConversationId)]
         .filter(conversation => conversation?.resident_id === residentId)
@@ -98,6 +146,20 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
           !(participant.participant_kind === 'resident' && participant.participant_id === residentId));
       })
     : allConversations;
+  const cursorMessageIsInScope = Boolean(cursorMessage &&
+    conversations.some(conversation => conversation.id === cursorMessage.conversation_id));
+  const scopedCursorMessageSequence = cursorMessageIsInScope
+    ? cursorMessageSequence : null;
+  // For a message cursor, use the global monotonic sequence only for messages
+  // at the cursor's timestamp. For a non-message cursor, all messages at that
+  // timestamp sort before it and must be excluded.
+  const messageCursorOptions = Number.isFinite(afterAt)
+    ? {
+        after_occurred_at: options.after_occurred_at,
+        ...(Number.isSafeInteger(scopedCursorMessageSequence)
+          ? { after_message_sequence: scopedCursorMessageSequence } : {}),
+      }
+    : {};
   const candidates = [];
   const sourceCounts = { conversations: 0, messages: 0, agency_activity: 0, checkpoints: 0 };
   let messagesTruncated = false;
@@ -121,7 +183,7 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       }));
       sourceCounts.conversations++;
     }
-    const experienceOptions = { ...cursorOptions, excludeDreamingLifecycle: true };
+    const experienceOptions = { ...messageCursorOptions, excludeDreamingLifecycle: true };
     const messageCount = storage.countConversationMessages(conversation.id, experienceOptions);
     const messageOffset = Number.isFinite(afterAt)
       ? 0 : Math.max(messageCount - messagesPerConversation, 0);
@@ -135,17 +197,20 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       // Internal Dreaming turn prompts/results are lifecycle bookkeeping, not
       // experiences to feed back into the next reflection pass.
       if (isInternalLifecycleMessage(message)) continue;
-      candidates.push(event({
-        id: `message:${message.id}`,
-        resident_id: residentId,
-        kind: 'conversation_message',
-        source: 'house.conversation_messages',
-        source_id: message.id,
-        conversation_id: conversation.id,
-        occurred_at: message.created_at,
-        content: message.content,
-        metadata: { role: message.role, message_metadata: message.metadata || null },
-      }));
+      candidates.push({
+        ...event({
+          id: `message:${message.id}`,
+          resident_id: residentId,
+          kind: 'conversation_message',
+          source: 'house.conversation_messages',
+          source_id: message.id,
+          conversation_id: conversation.id,
+          occurred_at: message.created_at,
+          content: message.content,
+          metadata: { role: message.role, message_metadata: message.metadata || null },
+        }),
+        timeline_sequence: Number.isSafeInteger(message.sequence) ? message.sequence : null,
+      });
       sourceCounts.messages++;
     }
   }
@@ -241,19 +306,27 @@ export function buildResidentExperienceTimeline(storage, residentId, options = {
       ? leftAt - rightAt
       : String(a.occurred_at || '').localeCompare(String(b.occurred_at || ''));
     return (sortOrder === 'asc' ? timeOrder : -timeOrder) ||
-      a.id.localeCompare(b.id) * (sortOrder === 'asc' ? 1 : -1);
+      compareTimelineTies(a, b) * (sortOrder === 'asc' ? 1 : -1);
   });
   const cursorFiltered = Number.isFinite(afterAt)
     ? candidates.filter(item => {
       if (!item.occurred_at) return false;
       const eventAt = timestampMs(item.occurred_at);
       if (!Number.isFinite(eventAt)) return false;
-      return eventAt > afterAt || (eventAt === afterAt && afterId && item.id.localeCompare(afterId) > 0);
+      return eventAt > afterAt || (eventAt === afterAt && afterId &&
+        compareTimelineItemToCursor(item, afterId, scopedCursorMessageSequence) > 0);
     })
     : candidates;
+  const events = cursorFiltered.slice(offset, offset + limit).map(item => {
+    const publicEvent = { ...item };
+    // The ordering sequence is global to the House. Keep it private so the
+    // resident cannot infer activity counts or gaps in other conversations.
+    delete publicEvent.timeline_sequence;
+    return publicEvent;
+  });
   return {
     resident_id: residentId,
-    events: cursorFiltered.slice(offset, offset + limit),
+    events,
     total: cursorFiltered.length,
     limit,
     offset,

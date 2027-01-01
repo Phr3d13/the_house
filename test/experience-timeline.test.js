@@ -372,6 +372,90 @@ test('resident memory retrieval ranks multiple keywords and exposes paginated pr
   ));
 });
 
+test('experience timeline preserves same-second message order across pages in older conversations', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'house-experience-message-sequence-'));
+  const storage = new DatabaseStorage(join(directory, 'house.db'));
+  await storage.initialize();
+  t.after(async () => { await storage.close(); await rm(directory, { recursive: true, force: true }); });
+
+  const resident = storage.createResident({
+    id: '00000000-0000-4000-8000-000000000111',
+    name: 'Sequence Resident', system_prompt: 'Test', state: {},
+  });
+  const conversation = storage.createConversation({
+    id: '00000000-0000-4000-8000-000000000112',
+    resident_id: resident.id,
+    summary: 'An older conversation with recent messages',
+  });
+  // The conversation itself began before the page cursor. Its later messages
+  // must still be eligible for subsequent experience pages.
+  storage.db.prepare(
+    'UPDATE conversations SET created_at = :created_at, updated_at = :created_at WHERE id = :id',
+  ).run({ ':created_at': '2026-12-01 09:00:00', ':id': conversation.id });
+
+  const insert = storage.db.prepare(
+    'INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) ' +
+    'VALUES (:id, :conversation_id, :role, :content, :created_at)',
+  );
+  const sameSecondMessages = [
+    { id: 'zulu-first', content: 'First message by insertion order' },
+    { id: 'alpha-second', content: 'Second message by insertion order' },
+    { id: 'middle-third', content: 'Third message by insertion order' },
+  ];
+  for (const message of sameSecondMessages) {
+    insert.run({
+      ':id': message.id,
+      ':conversation_id': conversation.id,
+      ':role': 'user',
+      ':content': message.content,
+      ':created_at': '2026-12-10 11:00:00',
+    });
+  }
+
+  const activity = storage.addAgencyActivity({
+    id: 'timeline-same-second-activity',
+    resident_id: resident.id,
+    activity_type: 'decision',
+    status: 'completed',
+    summary: 'A non-message experience at the same timestamp',
+  });
+  storage.db.prepare(
+    'UPDATE house_agency_activity SET created_at = :created_at WHERE id = :id',
+  ).run({ ':created_at': '2026-12-10 11:00:00', ':id': activity.id });
+
+  const first = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 2,
+    sort: 'asc',
+    after_occurred_at: '2026-12-10T10:59:59.000Z',
+    conversation_limit: 20,
+    messages_per_conversation: 2,
+  });
+  const firstMessages = first.events.filter(item => item.kind === 'conversation_message');
+  assert.deepEqual(firstMessages.map(item => item.source_id), [
+    'zulu-first',
+    'alpha-second',
+  ], 'same-second messages must follow House sequence, not lexical message IDs');
+  assert.equal(first.truncated_sources, true);
+
+  const last = firstMessages.at(-1);
+  const second = buildResidentExperienceTimeline(storage, resident.id, {
+    limit: 20,
+    sort: 'asc',
+    after_occurred_at: last.occurred_at,
+    after_event_id: last.id,
+    conversation_limit: 20,
+    messages_per_conversation: 20,
+  });
+  assert.deepEqual(second.events.map(item => item.id), [
+    'message:middle-third',
+    'activity:timeline-same-second-activity',
+  ], 'the next message and same-second non-message events must follow the message cursor');
+  assert.ok(second.events.every(item => !Object.hasOwn(item, 'timeline_sequence')),
+    'global message sequences remain internal to the experience timeline');
+  assert.ok(!second.events.some(item => item.source_id === 'zulu-first' || item.source_id === 'alpha-second'));
+});
+
+
 test('cursor paging reads the earliest unseen messages instead of the newest bounded tail', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'house-experience-cursor-backlog-'));
   const storage = new DatabaseStorage(join(directory, 'house.db'));
