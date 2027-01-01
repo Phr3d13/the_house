@@ -153,6 +153,58 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
   });
 });
 
+test('workspace search treats space-separated terms as an all-terms file query across lines', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    await writeFile(path.join(root, 'src', 'temporal-context.js'),
+      'export const temporalContext = true;\\n' +
+      'const injectedClock = "authoritative";\\n' +
+      'const conversation_started_at = "metadata";\\n');
+    await writeFile(path.join(root, 'src', 'unrelated.js'), 'export const model = "ornith";\\n');
+
+    const result = await tools.search({
+      query: 'temporal injectedClock authoritative conversation_started_at',
+    });
+    assert.equal(result.match_mode, 'all_terms');
+    assert.equal(result.all_terms_matched_in_any_file, true);
+    assert.equal(result.complete_matches_found, 1);
+    assert.match(result.match_summary, /All 4 search terms matched in 1 file/);
+    assert.equal(result.matches.length, 1);
+    const match = result.matches[0];
+    assert.equal(match.path, 'src/temporal-context.js');
+    assert.equal(match.matched_term_count, 4);
+    assert.equal(match.total_terms, 4);
+    assert.deepEqual(match.missing_terms, []);
+    assert.equal(match.line_matches.length, 3);
+    assert.ok(match.line_matches.every(line => Number.isSafeInteger(line.offset_bytes)));
+  });
+});
+
+test('workspace search falls back to ranked partial matches with explicit X-of-Y evidence', async () => {
+  await withWorkspace(async ({ root, tools }) => {
+    await writeFile(path.join(root, 'src', 'best-partial.js'),
+      'alpha appears here\\n' +
+      'beta appears here\\n' +
+      'gamma appears here\\n');
+    await writeFile(path.join(root, 'src', 'second-partial.js'),
+      'alpha and beta appear here\\n');
+    await writeFile(path.join(root, 'src', 'weak-partial.js'),
+      'delta appears here\\n');
+
+    const result = await tools.search({ query: 'alpha beta gamma delta' });
+    assert.equal(result.match_mode, 'partial_terms');
+    assert.equal(result.all_terms_matched_in_any_file, false);
+    assert.equal(result.complete_matches_found, 0);
+    assert.equal(result.partial_matches_found, 4); // README also contains no query terms? It does not.
+    assert.match(result.match_summary, /No file matched all 4 terms; showing the best partial matches \(up to 3 of 4 terms\)/);
+    assert.equal(result.matches[0].path, 'src/best-partial.js');
+    assert.equal(result.matches[0].matched_term_count, 3);
+    assert.deepEqual(result.matches[0].matched_terms, ['alpha', 'beta', 'gamma']);
+    assert.deepEqual(result.matches[0].missing_terms, ['delta']);
+    assert.equal(result.matches[1].matched_term_count, 2);
+    assert.ok(result.matches[0].match_ratio > result.matches[1].match_ratio);
+  });
+});
+
 test('workspace search inspects larger text files and returns byte offsets for direct paging', async () => {
   await withWorkspace(async ({ root, tools }) => {
     const prefix = 'x'.repeat(600 * 1024);
