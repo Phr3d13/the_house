@@ -71,6 +71,14 @@ function createApi(runtime, apiOptions = {}) {
       if (turn && ['pending','running'].includes(turn.status)) { turn.status = 'failed'; turn.error = String(error); }
       return turn;
     },
+    cancelConversationTurn(id, reason) {
+      const turn = turns.get(id);
+      if (turn && ['pending', 'running'].includes(turn.status)) {
+        turn.status = 'cancelled';
+        turn.error = String(reason);
+      }
+      return turn || null;
+    },
     createConversationMessage(message) {
       const saved = {
         ...message,
@@ -634,4 +642,47 @@ test('House permits a disabled conversation deadline and rejects an invalid conf
     () => createApi(null, { conversationTurnTimeoutMs: 24 * 60 * 60 * 1000 + 1 }),
     /0 \(disabled\) or an integer between 1000 and 86400000 milliseconds/,
   );
+});
+
+
+test('owner-requested conversation cancellation is logged as informational, not an error', async () => {
+  const runtime = {
+    activeSessions: new Map([['house-resident-1', { conversationId: 'conv-runtime-1' }]]),
+    async executeTurn() {
+      const error = new Error('Cancelled by House owner');
+      error.houseRuntimeCancelled = true;
+      error.houseRuntimeCancellationReason = error.message;
+      throw error;
+    },
+  };
+  const { api, storage } = createApi(runtime);
+  const infoLines = [];
+  const errorLines = [];
+  const originalInfo = console.info;
+  const originalError = console.error;
+
+  try {
+    console.info = (...args) => infoLines.push(args);
+    console.error = (...args) => errorLines.push(args);
+
+    const result = await api.addConversationMessage('house-conversation-1', {
+      idempotency_key: 'owner-cancelled-turn-log-level',
+      role: 'user',
+      content: 'This response will be stopped.',
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(result.data.status, 'cancelled');
+    assert.equal(storage.listActiveConversationTurns('house-conversation-1').length, 0);
+    assert.ok(infoLines.some(args =>
+      args[0] === '[House conversation] Resident turn cancelled:' &&
+      args[1]?.houseRuntimeCancelled === true,
+    ));
+    assert.equal(errorLines.some(args =>
+      String(args[0]).includes('[House conversation] Resident turn failed:'),
+    ), false);
+  } finally {
+    console.info = originalInfo;
+    console.error = originalError;
+  }
 });
