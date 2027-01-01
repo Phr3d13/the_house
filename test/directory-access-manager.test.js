@@ -285,7 +285,7 @@ test('protected descendants remain excluded when an ancestor directory is shared
     const protectedChild = path.join(root, 'house-private-content');
     await mkdir(protectedChild, { recursive: true });
     await writeFile(path.join(root, 'public.txt'), 'public content');
-    await writeFile(path.join(protectedChild, 'private.txt'), 'private content');
+    await writeFile(path.join(protectedChild, 'private.txt'), 'private classified content');
     const validated = await validateSharedDirectoryPath(root, { protectedPaths: [protectedChild] });
     const tools = createWorkspaceTools({
       rootDir: validated.canonical_path,
@@ -295,7 +295,7 @@ test('protected descendants remain excluded when an ancestor directory is shared
     const listing = await tools.list();
     assert.deepEqual(listing.entries.map(entry => entry.name), ['public.txt']);
     await assert.rejects(tools.read({ path: 'house-private-content/private.txt' }), /House-private/);
-    const search = await tools.search({ query: 'private content' });
+    const search = await tools.search({ query: 'private classified' });
     assert.equal(search.matches.length, 0);
     await assert.rejects(
       tools.write({ operation: 'create', path: 'house-private-content/new.txt', content: 'no' }),
