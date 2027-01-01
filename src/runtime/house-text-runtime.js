@@ -28,7 +28,6 @@ import { MAX_INFERENCE_TOOL_DEFINITIONS } from '../inference/contract.js';
 const INFERENCE_SEGMENT_TOKEN_LIMIT = 4096;
 const MAX_INFERENCE_SEGMENT_TOKEN_LIMIT = 8192;
 const MAX_STREAM_RESUME_ATTEMPTS = 3;
-const MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS = 3;
 const RETRYABLE_SEGMENT_FINISH_REASONS = new Set([
   'length', 'max_tokens', 'max_output_tokens', 'token_limit', 'limit',
 ]);
@@ -86,14 +85,6 @@ function appendInferenceResumeTail(messages, partialText, reason) {
           'Try again with thinking disabled. Produce the requested user-facing answer, or invoke an appropriate available House tool if action is required.',
           'Do not mention this recovery instruction.',
         ].join(' ')
-      : reason === 'length' && !partialText
-        ? [
-            'HOUSE RESPONSE RECOVERY:',
-            'The previous bounded inference segment exhausted its output budget without producing assistant-visible text or invoking a House tool.',
-            'Any internal reasoning from that segment is intentionally not included in the conversation.',
-            'The original request is still pending. Do not restart the analysis or describe internal reasoning; produce the user-facing answer now, or invoke an appropriate available House tool if action is required.',
-            'Be direct and complete. Do not mention this recovery instruction.',
-          ].join(' ')
       : reason === 'length'
         ? [
             'HOUSE INFERENCE SEGMENT CONTINUATION:',
@@ -1970,22 +1961,19 @@ export class HouseTextResidentRuntime {
       }
 
       let consecutiveStreamResumeAttempts = 0;
-      let consecutiveReasoningOnlySegments = 0;
       let finalInvocationContentLength = 0;
       let terminalControl = null;
       let lastThinkingProgressAt = 0;
       let workspaceImageCount = 0;
       let workspaceImageBytes = 0;
       let nextRequestId = turnId;
-      // Preserve the model's normal thinking behavior initially. Only switch
-      // to answer mode after a bounded segment exhausts its budget without
-      // producing visible text or a House tool call.
+      // Preserve the model's configured thinking policy across ordinary
+      // output-limited continuations. This override is reserved for the
+      // separate provider-level completed-empty-response recovery path.
       let continuationThinking;
       // Keep the explicit answer-mode override alive across tool-result
       // continuations until one retry actually completes successfully.
       let emptyResponseRecoveryPending = false;
-      let responseRecoverySourceRequestId = null;
-      let responseRecoveryAttemptCount = 0;
       let pendingNarratedToolCallRecovery = null;
       let admissionLease = executionContext.inferenceAdmission;
       while (inferenceInvocations < maxInferenceInvocations) {
@@ -1993,9 +1981,6 @@ export class HouseTextResidentRuntime {
           throw createCooperativeYieldError();
         }
         if (!turnSignal.aborted) await announceAutonomyMilestonesAtBoundary();
-        const responseRecoveryAttempt = responseRecoverySourceRequestId !== null && continuationThinking === false
-          ? { sourceRequestId: responseRecoverySourceRequestId, attempt: ++responseRecoveryAttemptCount }
-          : null;
         const invocationCalls = [];
         const invocationContent = [];
         // Freeze what the provider actually saw. Catalog discoveries made while
@@ -2657,31 +2642,6 @@ export class HouseTextResidentRuntime {
           });
           throw cancelled;
         }
-        if (responseRecoveryAttempt) {
-          const visibleOutputCharacters = invocationContent.join('').length;
-          const outputLimited = isSegmentLengthFinish(result);
-          const outcome = invocationCalls.length > 0
-            ? 'house_tool_call'
-            : visibleOutputCharacters > 0
-              ? outputLimited ? 'visible_segment_limited' : 'visible_answer'
-              : outputLimited ? 'no_visible_output_limited' : 'completed_without_output';
-          houseDebug.log('inference', 'response_recovery_result', {
-            turn_id: turnId,
-            resident_id: residentId,
-            model: effectiveModel.model_id,
-            source_request_id: responseRecoveryAttempt.sourceRequestId,
-            request_id: nextRequestId,
-            attempt: responseRecoveryAttempt.attempt,
-            outcome,
-            finish_reason: result.terminal?.data?.finish_reason ?? null,
-            visible_output_characters: visibleOutputCharacters,
-            tool_call_count: invocationCalls.length,
-          });
-          if (!outputLimited || invocationCalls.length > 0) {
-            responseRecoverySourceRequestId = null;
-            responseRecoveryAttemptCount = 0;
-          }
-        }
         if (pendingResidentVisionEvidence.length) {
           logVisionDebug('resident_vision_response', {
             turn_id: turnId, resident_id: residentId, request_id: nextRequestId,
@@ -2732,24 +2692,6 @@ export class HouseTextResidentRuntime {
             }
             const segmentText = invocationContent.join('');
             const sourceRequestId = nextRequestId;
-            const reasoningOnlySegment = segmentText.length === 0 && invocationCalls.length === 0;
-            consecutiveReasoningOnlySegments = reasoningOnlySegment
-              ? consecutiveReasoningOnlySegments + 1 : 0;
-            if (reasoningOnlySegment) {
-              // The model consumed a full bounded output segment but produced
-              // no answer or action. Ask the next segment for the visible answer
-              // instead of letting it spend the same budget internally again.
-              if (responseRecoverySourceRequestId === null) {
-                responseRecoverySourceRequestId = sourceRequestId;
-                responseRecoveryAttemptCount = 0;
-              }
-              continuationThinking = false;
-            }
-            if (consecutiveReasoningOnlySegments >= MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS) {
-              throw new Error(
-                `House native runtime stopped after ${MAX_CONSECUTIVE_REASONING_ONLY_SEGMENTS} consecutive output-limited segments without visible text or a tool call; review the model's thinking settings or output budget.`,
-              );
-            }
             const previousSegmentTokenLimit = segmentTokenLimit;
             segmentTokenLimit = Math.min(
               segmentTokenCeiling,
@@ -2767,30 +2709,26 @@ export class HouseTextResidentRuntime {
                 ceiling: segmentTokenCeiling,
               });
             }
-            appendInferenceResumeTail(messages, segmentText, 'length');
             nextRequestId = `${turnId}:continuation:${inferenceInvocations}`;
-            if (reasoningOnlySegment) {
-              houseDebug.log('inference', 'response_recovery_requested', {
-                turn_id: turnId,
-                resident_id: residentId,
-                model: effectiveModel.model_id,
-                source_request_id: sourceRequestId,
-                continuation_request_id: nextRequestId,
-                attempt: responseRecoveryAttemptCount + 1,
-                reason: 'thinking_only_output_limit',
-                thinking_mode: 'disabled',
-                visible_output_characters: segmentText.length,
-                tool_call_count: invocationCalls.length,
-              });
-            }
+            houseDebug.log('inference', 'inference_segment_continued', {
+              turn_id: turnId,
+              resident_id: residentId,
+              model: effectiveModel.model_id,
+              source_request_id: sourceRequestId,
+              continuation_request_id: nextRequestId,
+              finish_reason: result.terminal?.data?.finish_reason ?? null,
+              visible_output_characters: segmentText.length,
+              max_output_tokens: segmentTokenLimit,
+              ceiling: segmentTokenCeiling,
+            });
+            appendInferenceResumeTail(messages, segmentText, 'length');
             await reportEvent('turn.progress', {
               status: 'inference_segment_completed',
               phase: 'inference',
               invocation: inferenceInvocations,
               continuation: true,
-              reasoning_only: reasoningOnlySegment,
-              thinking_fallback: reasoningOnlySegment,
-              consecutive_reasoning_only_segments: consecutiveReasoningOnlySegments,
+              output_limited: true,
+              visible_output_characters: segmentText.length,
             });
             continue;
           }
