@@ -1174,7 +1174,7 @@ test('ordinary resident context primes tagged identity and topic memories with p
         dreaming_type: 'consolidation' },
       created_at: '2026-12-02T10:00:00.000Z' },
     { id: 'memory-related', resident_id: 'resident-a', type: 'fact',
-      content: 'Related evidence is retained as a separate memory with inspectable provenance.',
+      content: 'A corroborating observation remains preserved separately from the conclusion.',
       status: 'active', revision: 1, tags: [],
       metadata: { source_experience_ids: ['checkpoint:related-origin'] } },
     { id: 'memory-unrelated', resident_id: 'resident-a', type: 'fact',
@@ -1249,4 +1249,34 @@ test('memory retrieval failure does not prevent ordinary resident context assemb
   assert.equal(context.memories, null);
   assert.equal(context.included.memories, null);
   assert.equal(context.resident.id, 'resident-a');
+});
+
+
+test('terse work-run continuations use the exact active objective for memory recall', () => {
+  const storage = makeStorage({
+    listMemories: () => [{
+      id: 'memory-temporal-work', resident_id: 'resident-a', type: 'working_note',
+      content: 'Temporal provenance and message boundaries must retain their original timestamps.',
+      status: 'active', revision: 1, tags: [],
+      metadata: { source_experience_ids: ['checkpoint:temporal-work'] },
+    }],
+    listResidentMemoryTags: () => [],
+    listResidentMemoryLinks: () => [],
+    getWorkRun: id => id === 'work-run-current' ? {
+      id, resident_id: 'resident-a', title: 'Temporal integrity',
+      objective: 'Investigate temporal provenance and timestamp isolation.',
+      next_action: 'Check message turn boundaries.',
+      status: 'running',
+    } : null,
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    lifecycleWorkItem: {
+      id: 'work-item-current', type: 'work_run',
+      payload: { work_run_id: 'work-run-current' },
+    },
+  });
+  assert.equal(context.work_run.id, 'work-run-current');
+  assert.deepEqual(context.memories.relevant.map(memory => memory.id), ['memory-temporal-work']);
 });
