@@ -85,13 +85,20 @@ function appendInferenceResumeTail(messages, partialText, reason) {
           'Try again with thinking disabled. Produce the requested user-facing answer, or invoke an appropriate available House tool if action is required.',
           'Do not mention this recovery instruction.',
         ].join(' ')
-      : reason === 'length'
+      : reason === 'length' && !partialText
         ? [
             'HOUSE INFERENCE SEGMENT CONTINUATION:',
-            'The previous assistant message is a completed segment of your response, not the end of the owner’s request. House bounded that inference segment to keep the overall turn recoverable.',
-            'Continue from the exact point where the previous assistant segment ended. Do not restart, summarize, repeat, or rewrite material already present in that segment.',
-            'Continue the same task and use House tools when needed. Finish the overall request normally when it is actually complete.',
+            'The previous bounded inference segment reached its per-request output-token boundary without producing visible text or a tool call.',
+            'That boundary applies to this inference request only; the original request remains active. Continue in your normal way and with your normal reasoning settings. There is no need to force a visible answer just because the segment ended.',
+            'Do not mention this runtime note.',
           ].join(' ')
+        : reason === 'length'
+          ? [
+              'HOUSE INFERENCE SEGMENT CONTINUATION:',
+              'The previous assistant message is a completed segment of your response, not the end of the owner’s request. House bounded that inference segment to keep the overall turn recoverable.',
+              'Continue from the exact point where the previous assistant segment ended. Do not restart, summarize, repeat, or rewrite material already present in that segment.',
+              'Continue the same task and use House tools when needed. Finish the overall request normally when it is actually complete.',
+            ].join(' ')
         : [
             'HOUSE INFERENCE STREAM RESUMPTION:',
             'The preceding provider inference stream ended unexpectedly before it completed. The preceding assistant text, if any, is the exact partial output House received.',
