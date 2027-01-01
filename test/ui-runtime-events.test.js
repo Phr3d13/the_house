@@ -447,3 +447,15 @@ test('owner-only Doctor reports are hydrated from durable state and live events 
   assert.match(apiSource, /listDoctorReports\(/);
   assert.match(apiSource, /acknowledgeDoctorReport\(/);
 });
+
+test('interjection bubbles render after the exact turn they interrupt', () => {
+  assert.match(source, /function placeInterjectionAfterTargetTurn\(messageElement, targetTurnId\)/);
+  assert.match(source, /timing\.turn_id === targetTurnId/);
+  assert.match(source, /liveTurnStreams\.get\(targetTurnId\)/);
+  assert.match(source, /cursor\.dataset\.streamTurnId === targetTurnId/);
+  assert.match(source, /cursor\.dataset\.toolTurnId === targetTurnId/);
+  assert.match(source, /dataset\.interjectionAfterTurnId = metadata\.interjection_after_turn_id/);
+  assert.match(source, /placeInterjectionAfterTargetTurn\(messageDiv, interjectionTargetTurnId\)/);
+  assert.match(source, /for \(const interjection of chatContainer\.querySelectorAll\("\.message\.user\[data-interjection-after-turn-id\]"\)\)/);
+  assert.match(source, /originLabel\.textContent = "Interjection"/);
+});
