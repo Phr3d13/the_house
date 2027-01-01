@@ -145,7 +145,7 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
     assert.equal(result.read_only, true);
     const excluded = await tools.search({ query: 'not-for-residents' });
     assert.equal(excluded.matches.length, 0);
-    const secretDirectory = await tools.search({ query: 'secret phrase' });
+    const secretDirectory = await tools.search({ query: 'secret private' });
     assert.equal(secretDirectory.matches.length, 0);
     const bounded = await tools.search({ query: 'phrase', limit: 1 });
     assert.ok(bounded.matches.length <= 1);
