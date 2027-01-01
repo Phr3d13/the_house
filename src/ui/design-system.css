@@ -484,7 +484,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
         }
         .composer-side-actions {
             display: grid;
-            grid-template-rows: repeat(2, minmax(0, 1fr));
+            grid-template-rows: minmax(0, 1fr);
             flex: 0 0 86px;
             width: 86px;
             height: 48px;
@@ -501,9 +501,6 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
             font-size: .68rem;
             line-height: 1;
             white-space: nowrap;
-        }
-        .composer-side-actions #interjectBtn {
-            background: #51452a;
         }
         .composer-side-actions #stopBtn {
             background: #8b3030;

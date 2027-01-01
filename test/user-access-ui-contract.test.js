@@ -19,23 +19,23 @@ const storage = await readFile(path.join(root, 'src/storage/index.js'), 'utf8');
 
 
 
-test('composer places Attach, expanding input, Send, and stacked Interject/Stop in one row', () => {
+test('composer uses normal Send and a full-height Stop control', () => {
   const rowStart = html.indexOf('<div class="composer-input-row">');
   assert.ok(rowStart >= 0, 'composer input row exists');
   const attach = html.indexOf('id="attachImageBtn"', rowStart);
   const input = html.indexOf('id="messageInput"', rowStart);
   const send = html.indexOf('id="sendBtn"', rowStart);
   const stack = html.indexOf('class="composer-side-actions"', rowStart);
-  const interject = html.indexOf('id="interjectBtn"', stack);
   const stop = html.indexOf('id="stopBtn"', stack);
-  assert.ok(attach < input && input < send && send < stack && stack < interject && interject < stop,
-    'composer order is Attach, message, Send, Interject, Stop');
-  assert.match(designSystemCss, /\.composer-side-actions\s*\{[\s\S]*?grid-template-rows:\s*repeat\(2/);
+  assert.ok(attach < input && input < send && send < stack && stack < stop,
+    'composer order is Attach, message, Send, Stop');
+  assert.equal(html.includes('id="interjectBtn"'), false);
+  assert.match(designSystemCss, /\.composer-side-actions\s*\{[\s\S]*?grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   assert.match(designSystemCss, /\.composer-side-actions\s*\{[\s\S]*?height:\s*48px/);
   assert.match(designSystemCss, /\.composer-input-row \.message-input\s*\{[\s\S]*?max-height:\s*min\(240px,\s*38vh\)/);
   assert.match(client, /const resizeComposer = \(\) =>/);
   assert.match(client, /messageInput\.style\.overflowY = messageInput\.scrollHeight > maxHeight \? "auto" : "hidden"/);
-  assert.match(client, /interjectBtn\?\.addEventListener\("click", interjectActiveWorkRun\)/);
+  assert.match(client, /activeConversationTurnFor\(targetResidentId, activeConversationId\)/);
 });
 
 test('inference metrics and Details share the conversation thread toolbar', () => {
@@ -329,19 +329,14 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   assert.ok(client.includes('threadSignature !== conversationThreadOptionsSignature'));
   assert.ok(client.includes('targetSignature !== conversationTargetOptionsSignature'));
 });
-test('admin interject queues guidance behind an ordinary active conversation turn', () => {
-  const start = client.indexOf('async function interjectActiveWorkRun()');
-  const end = client.indexOf('async function sendMessage()', start);
-  const handler = client.slice(start, end);
-  assert.ok(handler.includes('const precedingTurnId = activeTurnId || activeConversationStream?.turnId || null;'));
-  assert.ok(handler.includes('if (!conversationId || !precedingTurnId) {'));
-  assert.ok(handler.includes('/conversations/${encodeURIComponent(conversationId)}/messages'));
-  assert.ok(handler.includes('idempotency_key: messageId'));
-  assert.ok(handler.includes('source: "owner_interjection"'));
-  assert.ok(handler.includes('pendingConversationInterjections.add(messageId)'));
-  assert.ok(client.includes('pendingConversationInterjections.delete(startedMessageId)'));
-  assert.ok(client.includes('Owner · Interjection'));
-  assert.ok(!handler.includes('/cancel'), 'normal interjections must queue rather than cancel the active turn');
+test('normal composer Send targets the exact active turn for a correction', () => {
+  assert.match(client, /const interjectionTargetTurnId = activeConversationTurnFor\(targetResidentId, activeConversationId\)/);
+  assert.match(client, /source: currentAccessRole === "user" \? "user_interjection" : "owner_interjection"/);
+  assert.match(client, /interjection_after_turn_id: interjectionTargetTurnId/);
+  assert.match(client, /TURN_INTERRUPTION_PENDING/);
+  assert.match(client, /busy && !canInterrupt/);
+  assert.doesNotMatch(client, /async function interjectActiveWorkRun\(\)/);
+  assert.equal(html.includes('id="interjectBtn"'), false);
 });
 
 test('resident palette reconciliation does not rewrite unchanged CSS variables', () => {
