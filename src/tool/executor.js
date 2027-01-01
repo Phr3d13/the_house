@@ -27,7 +27,7 @@ import { listResidentToolHistory, readResidentToolCall, recordResidentToolLearni
 import {
   RESIDENT_MEMORY_NOT_FOUND_MESSAGE, validateResidentExperienceIds, reviseResidentMemory, setResidentMemoryStatus,
   getResidentMemoryHistory, createResidentMemoryLink, listResidentMemoryLinks,
-  manageResidentMemoryTags, listResidentMemoryTags, listMemoryDreamingRuns, retractResidentMemoryLink,
+  manageResidentMemoryTags, listMemoryDreamingRuns, retractResidentMemoryLink,
 } from '../memory/lifecycle.js';
 import { proposeResidentPalette, validateResidentPalette } from '../identity/resident-visual-identity.js';
 import { resolveResidentModelSelection } from '../inference/resident-model-selection.js';

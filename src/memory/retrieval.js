@@ -175,12 +175,21 @@ export function buildResidentMemoryContext(storage, residentId, query, {
     limit: matchLimit, candidateLimit, seedLimit: 4, linksPerSeed: 4, relatedLimit,
     ambientTag: 'resident-identity', ambientLimit,
   });
+  // A single shared word is usually incidental in a conversational query.
+  // Keep automatic context to multi-term matches or an exact phrase hit; the
+  // explicit search tool retains its broader recall behavior.
+  const matches = result.matches.filter(memory =>
+    (memory.relevance?.matched_terms?.length || 0) >= 2 || memory.relevance?.phrase_match === true);
+  const matchIds = new Set(matches.map(memory => memory.id));
   const edgesFor = memory => result.relationship_edges.filter(edge =>
-    edge.source_memory_id === memory.id || edge.target_memory_id === memory.id);
+    matchIds.has(edge.source_memory_id) && edge.target_memory_id === memory.id ||
+    matchIds.has(edge.target_memory_id) && edge.source_memory_id === memory.id);
   return Object.freeze({
     ambient: Object.freeze(result.ambient_memories.map(memory => projectContextMemory(memory))),
-    relevant: Object.freeze(result.matches.map(memory => projectContextMemory(memory, { edges: edgesFor(memory) }))),
-    related: Object.freeze(result.related_memories.map(memory => projectContextMemory(memory, { related: true }))),
+    relevant: Object.freeze(matches.map(memory => projectContextMemory(memory, { edges: edgesFor(memory) }))),
+    related: Object.freeze(result.related_memories
+      .filter(memory => matchIds.has(memory.related_to_memory_id))
+      .map(memory => projectContextMemory(memory, { related: true }))),
     searched_memories: result.searched_memories, truncated: result.truncated,
   });
 }
