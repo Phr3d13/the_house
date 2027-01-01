@@ -85,6 +85,50 @@ function executionContext() {
   };
 }
 
+test('runtime presents an interjected partial response as unfinished conversational history', async () => {
+  const broker = makeBroker({ resultText: 'I understand the correction.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-interrupted-history' });
+  const context = {
+    ...houseContext('resident-interrupted-history', 'conversation-interrupted-history'),
+    conversation_history: [
+      { id: 'original-prompt', role: 'user', content: 'Please investigate the implementation.' },
+      {
+        id: 'partial-response',
+        role: 'assistant',
+        content: 'I found the first relevant module and was tracing its caller.',
+        interruption: {
+          kind: 'human_interjection',
+          state: 'unfinished',
+          completed_capabilities: [
+            { name: 'house_workspace_read', call_id: 'read-1', status: 'succeeded' },
+          ],
+          tool_call_count: 1,
+          inference_invocations: 2,
+        },
+      },
+    ],
+  };
+  await runtime.executeTurn({
+    turn_id: 'turn-interrupted-history',
+    resident_id: 'resident-interrupted-history',
+    conversation_id: 'conversation-interrupted-history',
+    house_context: context,
+    input: { role: 'user', content: 'Check the caller before continuing.' },
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  const priorAssistant = broker.calls[0].messages.find(message =>
+    message.role === 'assistant' && message.content.includes('I found the first relevant module'));
+  assert.ok(priorAssistant);
+  assert.match(priorAssistant.content, /unfinished assistant response/);
+  assert.match(priorAssistant.content, /not a completed answer/);
+  assert.match(priorAssistant.content, /house_workspace_read/);
+  await runtime.stop();
+});
+
+
 test('a verified owner work request is the foreground task, not an optional proposal', async () => {
   const broker = makeBroker({ resultText: 'I have started the requested investigation.' });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
