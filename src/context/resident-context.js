@@ -225,8 +225,9 @@ export function buildHouseResidentContext({
   });
   // Reserve bounded extra history space for the latest response stopped by a
   // human interjection; this is the immediately preceding assistant contribution.
-  const latestInterjectionResponse = [...(rawHistory || [])].reverse()
-    .find(message => isHumanInterjectionYield(message));
+  const previousConversationMessage = (rawHistory || []).at(-1) || null;
+  const latestInterjectionResponse = isHumanInterjectionYield(previousConversationMessage)
+    ? previousConversationMessage : null;
   const interruptedResponseLength = typeof latestInterjectionResponse?.content === 'string'
     ? latestInterjectionResponse.content.length : 0;
   const interruptedResponseReserve = Math.min(interruptedResponseChars, interruptedResponseLength);
