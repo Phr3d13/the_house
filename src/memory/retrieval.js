@@ -4,7 +4,7 @@ const STOP_WORDS = new Set([
   'a','an','and','are','as','at','be','been','but','by','for','from','had','has','have',
   'he','her','hers','him','his','i','in','is','it','its','me','my','of','on','or','our',
   'ours','other','private','resident','conversation','conversations','she','that','the','their','them','they','this','to','was','we','were','with',
-  'you','your','yours',
+  'you','your','yours','user','assistant','message','messages',
 ]);
 
 export function tokenizeRetrievalQuery(value) {

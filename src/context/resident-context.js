@@ -550,14 +550,18 @@ export function buildHouseResidentContext({
       currentMessage.role === 'user' && typeof currentMessage.content === 'string'
     ? boundedText(currentMessage.content, 800) : '';
   const currentMessageTerms = tokenizeRetrievalQuery(currentMessageContent);
-  const memoryQueryParts = currentMessageTerms.length >= 3
-    ? [currentMessageContent]
-    : [
-        ...history.slice(-4).map(message => message.content), currentMessageContent,
-        workRunContext?.title, workRunContext?.objective, workRunContext?.next_action,
-        continuitySnapshot?.objective, continuitySnapshot?.progress,
-        ...(continuitySnapshot?.findings || []), continuitySnapshot?.approach, continuitySnapshot?.next_action,
-      ];
+  const memoryQueryParts = [
+    currentMessageContent,
+    ...(currentMessageTerms.length >= 3 ? [] : history.slice(-2).map(message => message.content)),
+    workRunContext?.title,
+    workRunContext?.objective,
+    workRunContext?.next_action,
+    continuitySnapshot?.objective,
+    continuitySnapshot?.progress,
+    ...(continuitySnapshot?.findings || []),
+    continuitySnapshot?.approach,
+    continuitySnapshot?.next_action,
+  ];
   const memoryQuery = memoryQueryParts.filter(value => typeof value === 'string' && value.trim())
     .join(' ').slice(0, 1200);
   let memories = null;
