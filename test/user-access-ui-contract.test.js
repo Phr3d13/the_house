@@ -35,7 +35,7 @@ test('composer uses normal Send and a full-height Stop control', () => {
   assert.match(designSystemCss, /\.composer-input-row \.message-input\s*\{[\s\S]*?max-height:\s*min\(240px,\s*38vh\)/);
   assert.match(client, /const resizeComposer = \(\) =>/);
   assert.match(client, /messageInput\.style\.overflowY = messageInput\.scrollHeight > maxHeight \? "auto" : "hidden"/);
-  assert.match(client, /activeConversationTurnFor\(targetResidentId, activeConversationId\)/);
+  assert.match(client, /activeConversationTurnFor\(targetResidentId, targetConversationIdAtSend\)/);
 });
 
 test('inference metrics and Details share the conversation thread toolbar', () => {
@@ -330,7 +330,7 @@ test('live chat updates preserve DOM nodes and skip unchanged snapshot work', ()
   assert.ok(client.includes('targetSignature !== conversationTargetOptionsSignature'));
 });
 test('normal composer Send targets the exact active turn for a correction', () => {
-  assert.match(client, /const interjectionTargetTurnId = activeConversationTurnFor\(targetResidentId, activeConversationId\)/);
+  assert.match(client, /const interjectionTargetTurnId = activeConversationTurnFor\(targetResidentId, targetConversationIdAtSend\)/);
   assert.match(client, /source: currentAccessRole === "user" \? "user_interjection" : "owner_interjection"/);
   assert.match(client, /interjection_after_turn_id: interjectionTargetTurnId/);
   assert.match(client, /TURN_INTERRUPTION_PENDING/);
