@@ -2056,6 +2056,7 @@ export class HouseTextResidentRuntime {
             }
           }
           active.inferenceInFlight = true;
+          let lastVisionResult = null;
           try {
             for (let taskIndex = 0; taskIndex < imageTasks.length; taskIndex += 1) {
               if (inferenceInvocations >= maxInferenceInvocations) {
@@ -2096,6 +2097,7 @@ export class HouseTextResidentRuntime {
                   lane: inferenceLane,
                   ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
                   onDispatch: () => {
+                    active.backendCancellationConfirmed = false;
                     if (inferenceInvocations === 0 && taskIndex === 0) {
                       executionContext.markDispatched();
                       active.dispatched = true;
@@ -2115,6 +2117,7 @@ export class HouseTextResidentRuntime {
                     else if (event.type === 'tool.call') visionToolCallAttempted = true;
                   },
                 });
+                lastVisionResult = visionResult;
                 logVisionDebug('specialist_response', {
                   turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
                   specialist_model: visionHandoff.selected_model.model_id,
@@ -2128,6 +2131,13 @@ export class HouseTextResidentRuntime {
                 }
                 imageSucceeded = true;
               } catch (error) {
+                if (turnSignal.aborted &&
+                    turnSignal.reason?.houseCooperativeYield === true &&
+                    turnSignal.reason?.houseCooperativeYieldReason === 'human_interjection' &&
+                    lastVisionResult?.status === 'cancelled' &&
+                    lastVisionResult.terminal?.data?.confirmed === true) {
+                  throw createCooperativeYieldError();
+                }
                 // Never turn cancellation or an uncertain backend outcome into
                 // an ordinary optional-image failure.
                 if (turnSignal.aborted || error?.cancellationConfirmed === false ||
@@ -2182,7 +2192,7 @@ export class HouseTextResidentRuntime {
           } finally {
             active.inferenceInFlight = false;
             if (!turnSignal.aborted ||
-                (visionResult?.status === 'cancelled' && visionResult?.terminal?.data?.confirmed === true)) {
+                (lastVisionResult?.status === 'cancelled' && lastVisionResult?.terminal?.data?.confirmed === true)) {
               active.backendCancellationConfirmed = true;
             }
           }
@@ -2347,6 +2357,7 @@ export class HouseTextResidentRuntime {
             }
           },
           onDispatch: () => {
+            active.backendCancellationConfirmed = false;
             if (inferenceInvocations === 0) {
               executionContext.markDispatched();
               active.dispatched = true;
