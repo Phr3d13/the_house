@@ -8249,7 +8249,7 @@ export class HouseAPI {
         }
         const note = runtimeError.houseCooperativeYieldReason === 'human_interjection'
           ? (typeof checkpoint.progress_text === 'string' && checkpoint.progress_text.trim()
-            ? checkpoint.progress_text.slice(-6000)
+            ? checkpoint.progress_text
             : 'I was interrupted before I could finish that response.')
           : noteParts.join('\n\n');
         const yielded = this.storage.completeConversationTurn(turn.id, {

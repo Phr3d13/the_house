@@ -734,7 +734,9 @@ test('native runtime preserves mutating capability uncertainty when cancellation
   await runtime.stop();
 });
 
-test('native runtime interrupts an active provider response for a human interjection', async () => {
+test('native runtime preserves the complete visible response when interrupted by a human interjection', async () => {
+  const partialText = 'I started from the wrong assumption. '.repeat(220);
+  assert.ok(partialText.length > 6000, 'the fixture must exceed the former partial-response limit');
   let dispatchedResolve;
   const dispatched = new Promise(resolve => { dispatchedResolve = resolve; });
   const broker = {
@@ -743,7 +745,7 @@ test('native runtime interrupts an active provider response for a human interjec
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'content.delta', occurred_at: new Date().toISOString(),
-        data: { text: 'I started from the wrong assumption.' },
+        data: { text: partialText },
       });
       dispatchedResolve();
       await new Promise(resolve => {
@@ -777,7 +779,7 @@ test('native runtime interrupts an active provider response for a human interjec
   await assert.rejects(turn, error =>
     error.houseCooperativeYield === true &&
     error.houseCooperativeYieldReason === 'human_interjection' &&
-    error.houseCooperativeYieldCheckpoint?.progress_text.includes('wrong assumption'),
+    error.houseCooperativeYieldCheckpoint?.progress_text === partialText,
   );
   await runtime.stop();
 });

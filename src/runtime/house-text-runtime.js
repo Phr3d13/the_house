@@ -1063,6 +1063,17 @@ export class HouseTextResidentRuntime {
       return `${role} ${JSON.stringify(displayName)}`;
     };
     const formatHistoricalConversationMessage = message => {
+      if (message.role === 'assistant' && message.interruption?.kind === 'human_interjection') {
+        const completedCapabilities = Array.isArray(message.interruption.completed_capabilities)
+          ? message.interruption.completed_capabilities
+              .filter(item => item?.status === 'succeeded')
+              .map(item => item.name)
+          : [];
+        const completedNote = completedCapabilities.length
+          ? ` House records these completed capabilities: ${completedCapabilities.join(', ')}. Do not repeat those completed operations.`
+          : '';
+        return `[This is your unfinished assistant response from the turn immediately before a human interjection. The following text is the preserved partial response, not a completed answer. Address the newest human message in light of it; do not restart or repeat the partial response.${completedNote}]\n${message.content}`;
+      }
       if (message.role !== 'user') return message.content;
       const sender = describeHumanSpeaker(message.sender);
       const attribution = sender
@@ -1111,8 +1122,8 @@ export class HouseTextResidentRuntime {
       conversation_history_provenance: houseContext.conversation_history.map(message => ({
         id: message.id || null, role: message.role, created_at: message.created_at || null,
         sender: message.sender || null,
-        ...(message.excerpted === true ? { excerpted: true } : {}),
-      })),
+        ...(message.interruption ? { interruption: message.interruption } : {}),
+        ...(message.excerpted === true ? { excerpted: true } : {}),      })),
       goals: houseContext.goals,
       tasks: houseContext.tasks,
       roles: houseContext.roles || [],
@@ -1598,7 +1609,7 @@ export class HouseTextResidentRuntime {
           .map(item => ({ name: item.name, call_id: item.call_id, status: item.status })),
         // Preserve only visible assistant progress, never private provider
         // thinking tokens or raw capability arguments.
-        progress_text: typeof content === 'string' ? content.slice(-6000) : '',
+        progress_text: typeof content === 'string' ? content : '',
         tool_call_count: toolCalls.length,
         inference_invocations: inferenceInvocations,
       });

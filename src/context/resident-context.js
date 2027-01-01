@@ -18,6 +18,7 @@ const DEFAULT_LIMITS = Object.freeze({
   history_message_soft_overrun_chars: 600,
   history_total_chars: 8000,
   history_soft_overrun_chars: 1600,
+  interrupted_response_chars: 20000,
   goals: 8,
   goal_field_chars: 2000,
   tasks: 12,
@@ -27,6 +28,45 @@ const DEFAULT_LIMITS = Object.freeze({
 function boundedText(value, maxChars) {
   if (typeof value !== 'string') return '';
   return value.length > maxChars ? value.slice(0, maxChars) : value;
+}
+
+function readMessageMetadata(message) {
+  if (message?.metadata && typeof message.metadata === 'object' && !Array.isArray(message.metadata)) return message.metadata;
+  if (typeof message?.metadata === 'string') {
+    try {
+      const parsed = JSON.parse(message.metadata);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function isHumanInterjectionYield(message) {
+  const metadata = readMessageMetadata(message);
+  return message?.role === 'assistant' &&
+    metadata.source === 'house_cooperative_yield' &&
+    metadata.yielded_for_interjection === true;
+}
+
+function describeHumanInterruption(message) {
+  if (!isHumanInterjectionYield(message)) return null;
+  const checkpoint = readMessageMetadata(message).checkpoint || {};
+  const completedCapabilities = Array.isArray(checkpoint.completed_capabilities)
+    ? checkpoint.completed_capabilities.slice(-20).map(item => ({
+        name: boundedText(item?.name, 128),
+        call_id: boundedText(item?.call_id, 200),
+        status: item?.status === 'succeeded' ? 'succeeded' : 'unknown',
+      })).filter(item => item.name && item.call_id && item.status === 'succeeded')
+    : [];
+  return {
+    kind: 'human_interjection',
+    state: 'unfinished',
+    completed_capabilities: completedCapabilities,
+    tool_call_count: Number.isSafeInteger(checkpoint.tool_call_count) && checkpoint.tool_call_count >= 0 ? checkpoint.tool_call_count : null,
+    inference_invocations: Number.isSafeInteger(checkpoint.inference_invocations) && checkpoint.inference_invocations >= 0 ? checkpoint.inference_invocations : null,
+  };
 }
 
 function positiveLimit(value, fallback, maximum) {
@@ -161,7 +201,11 @@ export function buildHouseResidentContext({
     DEFAULT_LIMITS.history_soft_overrun_chars,
     10000,
   );
-  const historyCharacterCeiling = historyTotalChars + historySoftOverrunChars;
+  const interruptedResponseChars = positiveLimit(
+    limits.interrupted_response_chars,
+    DEFAULT_LIMITS.interrupted_response_chars,
+    50000,
+  );
   const fullMessageCharacterCeiling = historyMessageChars + historyMessageSoftOverrunChars;
   const goalLimit = positiveLimit(limits.goals, DEFAULT_LIMITS.goals, 30);
   const goalFieldChars = positiveLimit(limits.goal_field_chars, DEFAULT_LIMITS.goal_field_chars, 5000);
@@ -179,6 +223,14 @@ export function buildHouseResidentContext({
   const rawHistory = storage.listConversationMessages(conversationId, {
     limit: historyLimit, offset, ...historyBoundary,
   });
+  // Reserve bounded extra history space for the latest response stopped by a
+  // human interjection; this is the immediately preceding assistant contribution.
+  const latestInterjectionResponse = [...(rawHistory || [])].reverse()
+    .find(message => isHumanInterjectionYield(message));
+  const interruptedResponseReserve = latestInterjectionResponse
+    ? Math.min(interruptedResponseChars, latestInterjectionResponse.content.length)
+    : 0;
+  const historyCharacterCeiling = historyTotalChars + historySoftOverrunChars + interruptedResponseReserve;
   // House-generated autonomy and resident-work prompts are durable records,
   // but they are not current user instructions. Keep them in experience history,
   // not conversational prompt history, and omit their paired assistant replies.
@@ -248,6 +300,9 @@ export function buildHouseResidentContext({
     const message = orderedRawHistory[index];
     if (!isVisibleHistoryMessage(message, historicalCyclePromptIds) ||
         message.id === currentMessageId) continue;
+    const interruption = describeHumanInterruption(message);
+    const messageCharacterLimit = interruption ? interruptedResponseChars : historyMessageChars;
+    const messageFullCharacterCeiling = interruption ? interruptedResponseChars : fullMessageCharacterCeiling;
     const remainingSoftChars = historyCharacterCeiling - includedHistoryChars;
     if (remainingSoftChars <= 0) {
       handoffMessage = message;
@@ -255,14 +310,13 @@ export function buildHouseResidentContext({
       break;
     }
 
-    // Keep complete messages whenever they fit the soft ceiling, even when
-    // this means exceeding the nominal budget by a modest amount. Only excerpt
-    // a message when it is unusually long itself or would exceed that ceiling.
-    const canKeepWhole = message.content.length <= fullMessageCharacterCeiling &&
+    // Keep complete messages whenever they fit the applicable message ceiling.
+    // The newest interrupted response has its own bounded allowance reserved above.
+    const canKeepWhole = message.content.length <= messageFullCharacterCeiling &&
       message.content.length <= remainingSoftChars;
     const content = canKeepWhole
       ? message.content
-      : truncateAtNaturalBoundary(message.content, Math.min(historyMessageChars, remainingSoftChars));
+      : truncateAtNaturalBoundary(message.content, Math.min(messageCharacterLimit, remainingSoftChars));
     if (!content) {
       handoffMessage = message;
       handoffReason = 'message_truncated';
@@ -276,8 +330,8 @@ export function buildHouseResidentContext({
       role: message.role, content,
       ...(typeof message.created_at === 'string' ? { created_at: normalizeHouseTimestamp(message.created_at) } : {}),
       ...(sender ? { sender } : {}),
-      ...(excerpted ? { excerpted: true } : {}),
-    });
+      ...(interruption ? { interruption: Object.freeze(interruption) } : {}),
+      ...(excerpted ? { excerpted: true } : {}),    });
     includedHistoryChars += content.length;
     if (excerpted) {
       // This event is represented by a natural-boundary excerpt. Point back to
