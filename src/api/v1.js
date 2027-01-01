@@ -8252,6 +8252,13 @@ export class HouseAPI {
             ? checkpoint.progress_text
             : 'I was interrupted before I could finish that response.')
           : noteParts.join('\n\n');
+        // The assistant message content is the canonical visible partial text.
+        // Keep checkpoint metadata focused on execution provenance rather than
+        // storing a second copy of the same potentially large response.
+        const persistedCheckpoint = { ...checkpoint };
+        if (runtimeError.houseCooperativeYieldReason === 'human_interjection') {
+          delete persistedCheckpoint.progress_text;
+        }
         const yielded = this.storage.completeConversationTurn(turn.id, {
           id: createId(),
           content: note,
@@ -8260,7 +8267,7 @@ export class HouseAPI {
             yielded_for_human_interaction: true,
             ...(runtimeError.houseCooperativeYieldReason === 'human_interjection'
               ? { yielded_for_interjection: true } : {}),
-            checkpoint,
+            checkpoint: persistedCheckpoint,
             created_at: new Date().toISOString(),
           },
         });
