@@ -48,6 +48,30 @@ function event(requestId, sequence, type, data) {
   };
 }
 
+/**
+ * Some Ollama model templates (including Qwen3.5/Ornith 1.5) accept one
+ * leading system message and reject system messages anywhere else in the
+ * transcript. House uses system-role messages for runtime guidance throughout
+ * a turn, so coalesce that guidance into one leading prompt at the Ollama
+ * boundary. The user/assistant/tool transcript remains in its original order.
+ */
+function normalizeOllamaMessages(messages) {
+  const systemContent = [];
+  const conversation = [];
+  for (const message of messages) {
+    if (message.role === 'system') {
+      if (message.content.length) systemContent.push(message.content);
+    } else {
+      conversation.push(message);
+    }
+  }
+  if (!systemContent.length) return conversation;
+  return [
+    { role: 'system', content: systemContent.join('\n\n') },
+    ...conversation,
+  ];
+}
+
 function isContextWindowFailure(message) {
   const value = String(message || '').toLowerCase();
   return [
@@ -659,7 +683,7 @@ export class OllamaInferenceAdapter {
     const streamSettled = new Promise(resolve => { settleStream = resolve; });
     // Start the HTTP request at startInference(), which is the broker's
     // explicit dispatch boundary. The async event stream consumes this promise.
-    const messages = request.messages.map(message => {
+    const messages = normalizeOllamaMessages(request.messages).map(message => {
       if (message.role === 'assistant' && message.tool_calls) {
         return {
           role: 'assistant',
