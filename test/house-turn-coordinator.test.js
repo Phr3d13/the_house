@@ -582,3 +582,46 @@ test('turn settlement waiters can subscribe before exact-turn admission', async 
   assert.equal(await turn, 'settled');
   assert.equal(await coordinator.waitForTurn('late-registration'), true);
 });
+
+
+test('House turn coordinator logs owner-requested cancellation as informational', async () => {
+  const scheduler = new InferenceScheduler({ maxConcurrent: 1 });
+  const coordinator = new HouseTurnCoordinator({ inferenceScheduler: scheduler });
+  const { houseDebug } = await import('../src/diagnostics/debug-logger.js');
+  const infoLines = [];
+  const errorLines = [];
+  const originalInfo = console.info;
+  const originalError = console.error;
+
+  try {
+    console.info = line => infoLines.push(String(line));
+    console.error = line => errorLines.push(String(line));
+    houseDebug.setEnabled(true);
+
+    const cancellation = new Error('Cancelled by House owner');
+    cancellation.houseRuntimeCancelled = true;
+    await assert.rejects(
+      coordinator.runTurn(
+        { turnId: 'owner-cancelled-debug-turn', residentId: 'resident-owner-cancelled' },
+        async () => { throw cancellation; },
+      ),
+      error => error === cancellation,
+    );
+
+    const records = infoLines
+      .filter(line => line.startsWith('[House debug] '))
+      .map(line => JSON.parse(line.slice('[House debug] '.length)));
+    assert.ok(records.some(record =>
+      record.category === 'turn' &&
+      record.event === 'execution_cancelled' &&
+      record.level === 'info',
+    ));
+    assert.equal(records.some(record => record.event === 'execution_failed'), false);
+    assert.equal(errorLines.some(line => line.startsWith('[House debug] ')), false);
+  } finally {
+    houseDebug.setEnabled(false);
+    console.info = originalInfo;
+    console.error = originalError;
+    scheduler.close();
+  }
+});

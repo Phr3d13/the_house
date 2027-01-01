@@ -175,7 +175,11 @@ export class HouseTurnCoordinator {
         withTrace(() => houseDebug.log('turn', 'execution_completed', { phase: request.phase }));
         return result;
       } catch (error) {
-        withTrace(() => houseDebug.error('turn', 'execution_failed', error, { phase: request.phase }));
+        if (error?.houseRuntimeCancelled === true) {
+          withTrace(() => houseDebug.log('turn', 'execution_cancelled', { phase: request.phase }, 'info'));
+        } else {
+          withTrace(() => houseDebug.error('turn', 'execution_failed', error, { phase: request.phase }));
+        }
         throw error;
       }
     } catch (error) {

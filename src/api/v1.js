@@ -8293,7 +8293,11 @@ export class HouseAPI {
           runtimeError.retryable = true;
         }
       }
-      console.error('[House conversation] Resident turn failed:', runtimeError);
+      if (runtimeError?.houseRuntimeCancelled === true) {
+        console.info('[House conversation] Resident turn cancelled:', runtimeError);
+      } else {
+        console.error('[House conversation] Resident turn failed:', runtimeError);
+      }
       if (runtimeError?.houseRuntimeCancelled === true) {
         const cancellationReason = runtimeError.houseRuntimeCancellationReason ||
           runtimeError.message || 'Cancelled by House owner';
