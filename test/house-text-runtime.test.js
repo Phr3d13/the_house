@@ -3322,102 +3322,81 @@ test('native runtime chains bounded output segments when the provider reports a 
   await runtime.stop();
 });
 
-test('native runtime continues after a thinking-only segment reaches its output limit', async () => {
+test('native runtime preserves resident thinking across repeated output-limited segments', async () => {
   const calls = [];
   const reported = [];
   const broker = {
     async execute(request, options) {
       calls.push(request);
       options.onDispatch?.();
-      if (calls.length === 1) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'activity', occurred_at: new Date().toISOString(),
-          data: { kind: 'thinking' },
-        });
+      assert.equal(request.thinking, undefined,
+        'a per-request output boundary must not override the resident model thinking policy');
+
+      if (calls.length <= 5) {
         return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
       }
 
-      assert.equal(request.request_id, 'turn-thinking-segment:continuation:1');
-      assert.equal(request.thinking, false, 'answer recovery should not spend the next segment budget thinking again');
-      assert.ok(request.messages.some(message =>
-        message.role === 'system' && message.content.includes('HOUSE RESPONSE RECOVERY')
-      ));
+      assert.equal(request.request_id, 'turn-thinking-segments:continuation:5');
       assert.equal(request.messages.some(message =>
         message.role === 'assistant' && message.content === ''
-      ), false);
+      ), false, 'an empty segment must not be fabricated into an assistant message');
+      assert.ok(request.messages.some(message =>
+        message.role === 'system' &&
+        message.content.includes('That boundary applies to this inference request only') &&
+        message.content.includes('normal reasoning settings')
+      ), 'the continuation should distinguish a segment boundary from the end of the task');
+
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'content.delta', occurred_at: new Date().toISOString(),
-        data: { text: 'The visible answer after continued reasoning.' },
+        data: { text: 'The resident reached an answer in its own time.' },
       });
       return { status: 'completed', terminal: { data: { finish_reason: 'stop' } } };
     },
   };
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test' });
   await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-thinking-segment' });
-  houseDebug.clearTraces('trace-thinking-segment');
-  const result = await houseDebug.runWithContext(
-    { diagnostics_force: true, trace_id: 'trace-thinking-segment' },
-    () => runtime.executeTurn({
-      turn_id: 'turn-thinking-segment',
-      resident_id: 'resident-thinking-segment',
-      conversation_id: 'conversation-thinking-segment',
-      house_context: houseContext('resident-thinking-segment', 'conversation-thinking-segment'),
-      input: { role: 'user', content: 'Think through this and answer.' },
-      event_reporter: (type, data) => reported.push({ type, data }),
-      execution_context: executionContext().context,
-    }),
-  );
+  await runtime.provisionResident({ id: 'resident-thinking-segments' });
+  const result = await runtime.executeTurn({
+    turn_id: 'turn-thinking-segments',
+    resident_id: 'resident-thinking-segments',
+    conversation_id: 'conversation-thinking-segments',
+    house_context: houseContext('resident-thinking-segments', 'conversation-thinking-segments'),
+    input: { role: 'user', content: 'Think this through in the way that makes sense to you.' },
+    event_reporter: (type, data) => reported.push({ type, data }),
+    execution_context: executionContext().context,
+  });
 
-  const recoveryTrace = houseDebug.getTrace('trace-thinking-segment');
-  const recoveryRequested = recoveryTrace?.records.find(record => record.event === 'response_recovery_requested');
-  const recoveryResult = recoveryTrace?.records.find(record => record.event === 'response_recovery_result');
-  assert.equal(recoveryRequested?.source_request_id, 'turn-thinking-segment');
-  assert.equal(recoveryRequested?.continuation_request_id, 'turn-thinking-segment:continuation:1');
-  assert.equal(recoveryRequested?.thinking_mode, 'disabled');
-  assert.equal(recoveryResult?.request_id, 'turn-thinking-segment:continuation:1');
-  assert.equal(recoveryResult?.outcome, 'visible_answer');
-  assert.equal(recoveryResult?.visible_output_characters, 'The visible answer after continued reasoning.'.length);
-  assert.equal(JSON.stringify(recoveryTrace).includes('The visible answer after continued reasoning.'), false);
-  houseDebug.clearTraces('trace-thinking-segment');
-
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0].thinking, undefined, 'the initial request should retain the model default');
-  assert.equal(calls[1].thinking, false);
-  assert.equal(result.content, 'The visible answer after continued reasoning.');
-  assert.ok(reported.some(item =>
-    item.data?.status === 'inference_segment_completed' &&
-    item.data.reasoning_only === true && item.data.thinking_fallback === true
-  ));
+  assert.equal(calls.length, 6,
+    'five consecutive output-limited segments should not trigger a cognitive cutoff');
+  assert.deepEqual(calls.map(call => call.options.max_output_tokens), [4096, 8192, 8192, 8192, 8192, 8192]);
+  assert.equal(result.content, 'The resident reached an answer in its own time.');
+  const segmentEvents = reported.filter(item => item.data?.status === 'inference_segment_completed');
+  assert.equal(segmentEvents.length, 5);
+  assert.ok(segmentEvents.every(item => item.data.output_limited === true));
+  assert.ok(segmentEvents.every(item => item.data.visible_output_characters === 0));
+  assert.ok(segmentEvents.every(item => !('thinking_fallback' in item.data)));
   await runtime.stop();
 });
 
-test('native runtime restores the model thinking default after answer recovery invokes a House tool', async () => {
+test('native runtime keeps normal thinking policy when a resident uses a tool after an output-limited segment', async () => {
   const calls = [];
   const broker = {
     async execute(request, options) {
       calls.push(request);
       options.onDispatch?.();
+      assert.equal(request.thinking, undefined);
       if (calls.length === 1) {
-        await options.onEvent({
-          schema_version: 1, request_id: request.request_id, sequence: 1,
-          type: 'activity', occurred_at: new Date().toISOString(),
-          data: { kind: 'thinking' },
-        });
         return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
       }
       if (calls.length === 2) {
-        assert.equal(request.thinking, false);
         await options.onEvent({
           schema_version: 1, request_id: request.request_id, sequence: 1,
           type: 'tool.call', occurred_at: new Date().toISOString(),
-          data: { id: 'call-after-thinking', name: 'house_datetime', arguments: {} },
+          data: { id: 'call-after-output-limit', name: 'house_datetime', arguments: {} },
         });
         return { status: 'completed', terminal: { data: { finish_reason: 'tool_calls' } } };
       }
-      assert.equal(request.thinking, undefined, 'normal thinking should resume after the tool result');
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'content.delta', occurred_at: new Date().toISOString(),
@@ -3445,31 +3424,34 @@ test('native runtime restores the model thinking default after answer recovery i
   await runtime.stop();
 });
 
-test('native runtime stops after repeated reasoning-only output segments instead of looping', async () => {
+test('native runtime respects an explicitly configured inference budget across output-limited segments', async () => {
   const calls = [];
   const runtime = new HouseTextResidentRuntime({
     broker: {
-      async execute(_request, options) {
-        calls.push(_request);
+      async execute(request, options) {
+        calls.push(request);
         options.onDispatch?.();
+        assert.equal(request.thinking, undefined);
         return { status: 'completed', terminal: { data: { finish_reason: 'length' } } };
       },
     },
     model: 'fake/test',
   });
   await runtime.initialize();
-  await runtime.provisionResident({ id: 'resident-thinking-loop-guard' });
+  await runtime.provisionResident({ id: 'resident-explicit-inference-budget' });
 
   await assert.rejects(runtime.executeTurn({
-    turn_id: 'turn-thinking-loop-guard',
-    resident_id: 'resident-thinking-loop-guard',
-    conversation_id: 'conversation-thinking-loop-guard',
-    house_context: houseContext('resident-thinking-loop-guard', 'conversation-thinking-loop-guard'),
-    input: { role: 'user', content: 'Think through this and answer.' },
+    turn_id: 'turn-explicit-inference-budget',
+    resident_id: 'resident-explicit-inference-budget',
+    conversation_id: 'conversation-explicit-inference-budget',
+    house_context: houseContext('resident-explicit-inference-budget', 'conversation-explicit-inference-budget'),
+    input: { role: 'user', content: 'Continue thinking until the configured work budget is used.' },
+    options: { max_inference_invocations: 3 },
     execution_context: executionContext().context,
-  }), /3 consecutive output-limited segments without visible text or a tool call/);
+  }), /bounded inference invocation limit while continuing an output segment/);
 
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 3,
+    'the independent, explicitly configured invocation budget remains effective');
   await runtime.stop();
 });
 
