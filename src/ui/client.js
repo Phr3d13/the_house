@@ -1478,6 +1478,22 @@ let residentSelectionRevision = 0;
 // for one resident must not leave another resident's composer globally disabled.
 const loadingResidentCounts = new Map();
 const sendingResidentIds = new Set();
+const sendingResidentCounts = new Map();
+
+function beginResidentSend(residentId) {
+    const count = (sendingResidentCounts.get(residentId) || 0) + 1;
+    sendingResidentCounts.set(residentId, count);
+    sendingResidentIds.add(residentId);
+}
+
+function endResidentSend(residentId) {
+    const count = (sendingResidentCounts.get(residentId) || 0) - 1;
+    if (count > 0) sendingResidentCounts.set(residentId, count);
+    else {
+        sendingResidentCounts.delete(residentId);
+        sendingResidentIds.delete(residentId);
+    }
+}
 
 function isResidentLoading(residentId) {
     return (loadingResidentCounts.get(residentId) || 0) > 0;
@@ -1496,7 +1512,6 @@ let conversationSyncInFlight = false;
 let conversationSyncRequested = false;
 let activeTurnId = null;
 let activeTurnOutcomeUncertain = false;
-const pendingConversationInterjections = new Set();
 let isCancellingTurn = false;
 let runtimeRecoveryStatus = 'none';
 
@@ -1652,7 +1667,6 @@ const imageInput = document.getElementById("imageInput");
 const attachImageBtn = document.getElementById("attachImageBtn");
 const sendBtn = document.getElementById("sendBtn");
 const stopBtn = document.getElementById("stopBtn");
-const interjectBtn = document.getElementById("interjectBtn");
 const addResidentBtn = document.getElementById("addResidentBtn");
 
 // Administration controls
@@ -4496,13 +4510,28 @@ function isResidentActive(residentId) {
     return Boolean(resident) && (!resident.status || resident.status === "active");
 }
 
+function activeConversationTurnFor(residentId, conversationId) {
+    if (!residentId || !conversationId ||
+        (residentId === selectedResidentId && conversationId === activeConversationId && activeTurnOutcomeUncertain)) return null;
+    const stream = Array.from(liveTurnStreams.values()).find(item =>
+        item.residentId === residentId && item.conversationId === conversationId && item.active === true
+    );
+    if (stream?.turnId) return stream.turnId;
+    return residentId === selectedResidentId && conversationId === activeConversationId ? activeTurnId : null;
+}
+
 function updateSendButton() {
     const inactive = Boolean(selectedResidentId) && !isResidentActive(selectedResidentId);
-    sendBtn.disabled = !selectedResidentId || inactive ||
-        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId);
+    const targetResidentId = conversationTargetSelect?.value || selectedResidentId;
+    const canInterrupt = Boolean(activeConversationTurnFor(targetResidentId, activeConversationId));
+    const busy = isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId) ||
+        isResidentLoading(targetResidentId) || sendingResidentIds.has(targetResidentId);
+    sendBtn.disabled = !selectedResidentId || inactive || (busy && !canInterrupt);
     sendBtn.title = inactive
         ? "This resident is deactivated and cannot receive new messages."
-        : "Send a message to the selected resident.";
+        : canInterrupt
+            ? "Send a message or correction; the active response will be interrupted and reconsidered."
+            : "Send a message to the selected resident.";
 }
 
 function residentLifecycleControlsSignature(state, busy) {
@@ -7676,142 +7705,19 @@ function showUncertainTurnNotice(turn) {
 /**
  * Send a message to the selected resident
  */
-async function interjectActiveWorkRun() {
-    if (!selectedResidentId || !isResidentActive(selectedResidentId) || !interjectBtn) return;
-    let pendingMessageId = null;
-    interjectBtn.disabled = true;
-    try {
-        const residentId = selectedResidentId;
-        const runsResponse = await apiFetch(
-            `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs?limit=20`,
-            { cache: "no-store" },
-        );
-        const runsResult = await runsResponse.json();
-        if (!runsResponse.ok || !runsResult.success) {
-            throw new Error(runsResult.error || "Could not inspect long-running work");
-        }
-        const run = (runsResult.data?.runs || []).find(item =>
-            ["queued", "running", "paused"].includes(item.status),
-        );
-
-        if (run) {
-            const content = window.prompt(
-                "Send guidance to the active long-running task. It will be incorporated after the current bounded slice finishes (up to 2000 characters):",
-                "",
-            );
-            if (content === null || !content.trim()) return;
-            const response = await apiFetch(
-                `${API_BASE_URL}/residents/${encodeURIComponent(residentId)}/work-runs/${encodeURIComponent(run.id)}/interjections`,
-                {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ content: content.trim() }),
-                },
-            );
-            const result = await response.json();
-            if (!response.ok || !result.success) {
-                throw new Error(result.error || "Could not queue interjection");
-            }
-            showSystemMessage(run.status === "paused"
-                ? "Interjection queued. This work run is paused; your guidance will be delivered after you resume it."
-                : "Interjection queued. The current slice will finish; the resident will receive your guidance at the next work-run boundary.");
-            return;
-        }
-
-        // Persist a normal user turn and ask the exact preceding turn to yield
-        // cooperatively at its next safe inference boundary. House does not abort
-        // an in-flight provider request or a tool batch that has already started.
-        const conversationId = activeConversationId;
-        const activeConversationStream = Array.from(liveTurnStreams.values()).find(stream =>
-            stream.residentId === residentId &&
-            stream.conversationId === conversationId &&
-            stream.active
-        );
-        const precedingTurnId = activeTurnId || activeConversationStream?.turnId || null;
-        if (!conversationId || !precedingTurnId) {
-            showSystemMessage("There is no active conversation turn or long-running task to interject into.");
-            return;
-        }
-        const content = window.prompt(
-            "Send guidance to the active conversation. House will park the response at its next safe inference boundary; the current provider request and any already-started tool batch must finish first (up to 2000 characters):",
-            "",
-        );
-        if (content === null || !content.trim()) return;
-
-        const messageId = crypto.randomUUID();
-        const targetResidentId = conversationTargetSelect?.value || residentId;
-        if (!isResidentActive(targetResidentId)) {
-            throw new Error("The selected conversation resident is not active.");
-        }
-        const optimisticMessage = {
-            id: messageId,
-            role: "user",
-            content: content.trim(),
-            resident_id: targetResidentId,
-            conversation_id: conversationId,
-            metadata: { source: "owner_interjection", interjection_after_turn_id: precedingTurnId, optimistic_sender: true },
-            created_at: new Date().toISOString(),
-        };
-        renderMessage(optimisticMessage);
-        pendingMessageId = messageId;
-        pendingConversationInterjections.add(messageId);
-
-        const response = await apiFetch(
-            `${API_BASE_URL}/conversations/${encodeURIComponent(conversationId)}/messages`,
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    id: messageId,
-                    idempotency_key: messageId,
-                    role: "user",
-                    content: content.trim(),
-                    target_resident_id: targetResidentId,
-                    metadata: { source: "owner_interjection", interjection_after_turn_id: precedingTurnId },
-                }),
-            },
-        );
-        const result = await response.json();
-        if (!response.ok || !result.success) {
-            pendingConversationInterjections.delete(messageId);
-            pendingMessageId = null;
-            chatContainer.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)?.remove();
-            throw new Error(result.error || `Could not queue conversation interjection (${response.status})`);
-        }
-        if (result.data?.turn) applyHouseTurnTiming(result.data.turn);
-        if (result.data?.user_message) renderMessage(result.data.user_message);
-        // The API response waits for the queued turn to finish. Its earlier
-        // turn.started event normally releases the control as soon as House
-        // confirms the message has entered the resident's FIFO queue.
-        if (pendingConversationInterjections.delete(messageId)) {
-            showSystemMessage("Interjection accepted. It has been queued after the response that was already in progress.");
-        }
-        pendingMessageId = null;
-    } catch (error) {
-        // A transport failure may happen after House has persisted the
-        // message. Keep the optimistic entry so the owner can refresh and
-        // inspect it rather than accidentally submitting a duplicate.
-        if (pendingMessageId) {
-            pendingConversationInterjections.delete(pendingMessageId);
-            showSystemMessage(`Could not confirm the interjection: ${error.message}. Refresh the conversation before resending it.`);
-        } else {
-            showSystemMessage(`Could not interject: ${error.message}`);
-        }
-    } finally {
-        interjectBtn.disabled = pendingConversationInterjections.size > 0;
-    }
-}
-
 async function sendMessage() {
     const text = messageInput.value.trim();
     const selectedFiles = Array.from(imageInput?.files || []);
-    if ((!text && selectedFiles.length === 0) || !selectedResidentId || !isResidentActive(selectedResidentId) ||
-        isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId)) return;
-
-    // Freeze the recipient and conversation for this turn. Changing residents
-    // while the request is in flight must never retarget or misrender the reply.
+    if ((!text && selectedFiles.length === 0) || !selectedResidentId || !isResidentActive(selectedResidentId)) return;
     const targetResidentId = conversationTargetSelect?.value || selectedResidentId;
-    if (!isResidentActive(targetResidentId) || isResidentLoading(targetResidentId) || sendingResidentIds.has(targetResidentId)) return;
+    const interjectionTargetTurnId = activeConversationTurnFor(targetResidentId, activeConversationId);
+    const residentBusy = isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId) ||
+        isResidentLoading(targetResidentId) || sendingResidentIds.has(targetResidentId);
+    if (!isResidentActive(targetResidentId) || (residentBusy && !interjectionTargetTurnId)) return;
+    const interjectionMetadata = interjectionTargetTurnId ? {
+        source: currentAccessRole === "user" ? "user_interjection" : "owner_interjection",
+        interjection_after_turn_id: interjectionTargetTurnId,
+    } : {};
     let imageDataUrls = [];
     try {
         if (selectedFiles.length > 4) throw new Error("Attach no more than four images per message.");
@@ -7834,7 +7740,7 @@ async function sendMessage() {
     }
     const selectionRevision = residentSelectionRevision;
     let targetConversationId = activeConversationId;
-    sendingResidentIds.add(targetResidentId);
+    beginResidentSend(targetResidentId);
     updateSendButton();
 
     const promptStartedAt = Date.now();
@@ -7844,7 +7750,7 @@ async function sendMessage() {
         content: text || `📷 ${selectedFiles.length} image${selectedFiles.length === 1 ? '' : 's'} attached`,
         resident_id: targetResidentId,
         conversation_id: targetConversationId,
-        metadata: { optimistic_sender: true },
+        metadata: { ...interjectionMetadata, optimistic_sender: true },
         created_at: new Date(promptStartedAt).toISOString()
     };
     renderMessage(optimisticMessage);
@@ -7892,13 +7798,25 @@ async function sendMessage() {
         const response = await apiFetch(`${API_BASE_URL}/conversations/${targetConversationId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: optimisticMessage.id, idempotency_key: optimisticMessage.id, role: "user", content: text || "Please inspect the attached image.", target_resident_id: targetResidentId, ...(imageDataUrls.length ? { images: imageDataUrls } : {}) })
+            body: JSON.stringify({
+                id: optimisticMessage.id,
+                idempotency_key: optimisticMessage.id,
+                role: "user",
+                content: text || "Please inspect the attached image.",
+                target_resident_id: targetResidentId,
+                ...(Object.keys(interjectionMetadata).length ? { metadata: interjectionMetadata } : {}),
+                ...(imageDataUrls.length ? { images: imageDataUrls } : {}),
+            })
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
-            if (result.code === "PROVIDER_OUTCOME_UNCERTAIN") {
+            if (["PROVIDER_OUTCOME_UNCERTAIN", "TURN_INTERRUPTION_PENDING"].includes(result.code)) {
                 optimisticElement?.remove();
-                showSystemMessage(result.error || "The resident is paused for recovery. Review the unresolved operation before sending another prompt.");
+                messageInput.value = text;
+                messageInput.style.height = "auto";
+                messageInput.style.height = Math.min(messageInput.scrollHeight, 180) + "px";
+                showSystemMessage(result.error || "The current response has not reached a safe point yet. Your message remains in the composer.");
+                updateSendButton();
                 return;
             }
             throw new Error(result.error || `House could not accept the message: ${response.status}`);
@@ -7950,7 +7868,7 @@ async function sendMessage() {
         console.error("Error sending message:", error);
         showSystemMessage(`Could not confirm the turn: ${error.message}. Refresh this conversation before retrying to avoid sending it twice.`);
     } finally {
-        sendingResidentIds.delete(targetResidentId);
+        endResidentSend(targetResidentId);
         maybeReloadForClientUpdate();
         if (selectionRevision === residentSelectionRevision && !activeTurnId) setResidentThinking(false);
         updateSendButton();
@@ -8673,20 +8591,17 @@ function connectHouseEventStream() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload?.resident_id || !payload?.turn_id) return;
+        if (payload.resident_id === selectedResidentId && payload.conversation_id === activeConversationId) {
+            activeTurnId = payload.turn_id;
+            activeTurnOutcomeUncertain = false;
+            updateSendButton();
+        }
         applyHouseTurnTiming({
             ...(payload.data || {}),
             turn_id: payload.turn_id,
             resident_id: payload.resident_id,
             user_message_id: payload.user_message_id || payload.data?.user_message?.id || null,
         });
-        const startedMessageId = payload.data?.user_message?.id;
-        if (startedMessageId && pendingConversationInterjections.delete(startedMessageId)) {
-            interjectBtn.disabled = pendingConversationInterjections.size > 0;
-            if (payload.resident_id === selectedResidentId &&
-                payload.conversation_id === activeConversationId) {
-                showSystemMessage("Interjection accepted. The previous response has yielded or completed; the resident is receiving your guidance now.");
-            }
-        }
         updateResidentLiveActivity(payload.resident_id, "thinking");
         if (payload.resident_id !== selectedResidentId ||
             payload.conversation_id !== activeConversationId) return;
@@ -8911,6 +8826,7 @@ function connectHouseEventStream() {
                 activeTurnId = null;
                 activeTurnOutcomeUncertain = false;
                 updateTurnControls();
+                updateSendButton();
                 setResidentThinking(false);
             }
             const stream = liveTurnStreams.get(payload.turn_id);
@@ -9793,7 +9709,6 @@ async function init() {
         if (attachImageBtn) attachImageBtn.textContent = count ? `Images (${count})` : "Attach image";
     });
     stopBtn?.addEventListener("click", cancelActiveTurn);
-    interjectBtn?.addEventListener("click", interjectActiveWorkRun);
     messageInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();

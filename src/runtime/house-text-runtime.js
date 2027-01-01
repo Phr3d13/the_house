@@ -2590,6 +2590,11 @@ export class HouseTextResidentRuntime {
             ? terminal.data.reason : 'House inference was cancelled';
           const cancellationConfirmed = terminal?.data?.confirmed === true;
           const abortReason = turnSignal.aborted ? turnSignal.reason : null;
+          if (abortReason?.houseCooperativeYield === true &&
+              abortReason?.houseCooperativeYieldReason === 'human_interjection' &&
+              cancellationConfirmed) {
+            throw createCooperativeYieldError();
+          }
           if (abortReason?.houseRuntimeCancelled === true && cancellationConfirmed) {
             abortReason.inference_request_id = nextRequestId;
             abortReason.inference_invocations = inferenceInvocations;
@@ -2826,6 +2831,7 @@ export class HouseTextResidentRuntime {
         const invocationVisionMessages = [];
         for (let callIndex = 0; callIndex < invocationCalls.length; callIndex += 1) {
           const call = invocationCalls[callIndex];
+          if (executionContext.shouldYield?.()) throw createCooperativeYieldError();
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
@@ -3164,6 +3170,34 @@ export class HouseTextResidentRuntime {
       if (this.activeTurns.get(residentId) === active) this.activeTurns.delete(residentId);
       active.resolveFinished();
     }
+  }
+
+  async interjectResidentTurn(residentId, houseTurnId) {
+    const active = this.activeTurns.get(residentId);
+    if (!active || active.turnId !== houseTurnId) {
+      return { interrupted: false, active: false, outcome_uncertain: false };
+    }
+    const reason = new Error('The active response was interrupted by a human message');
+    reason.houseCooperativeYield = true;
+    reason.houseCooperativeYieldReason = 'human_interjection';
+    active.interjectionRequested = true;
+    if (!active.signal.aborted && active.inferenceInFlight && !active.capabilityInFlight) {
+      active.controller.abort(reason);
+    } else if (active.capabilityInFlight) {
+      active.interjectionDeferredToCapability = true;
+    }
+    await active.finished;
+    const backendUncertain = active.dispatched &&
+      (active.inferenceInFlight || !active.backendCancellationConfirmed);
+    const toolUncertain = active.capabilityOutcomeUncertain === true || active.capabilityInFlight === true;
+    return {
+      interrupted: true,
+      backend_confirmed: !active.dispatched || (!active.inferenceInFlight && active.backendCancellationConfirmed),
+      tool_outcome_uncertain: toolUncertain,
+      ...(toolUncertain && active.capabilityOutcomeReason ? { tool_outcome_reason: active.capabilityOutcomeReason } : {}),
+      outcome_uncertain: backendUncertain || toolUncertain,
+      deferred_to_capability_boundary: active.interjectionDeferredToCapability === true,
+    };
   }
 
   async cancelResidentTurn(residentId, houseTurnId) {
