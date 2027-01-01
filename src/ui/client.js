@@ -7710,7 +7710,8 @@ async function sendMessage() {
     const selectedFiles = Array.from(imageInput?.files || []);
     if ((!text && selectedFiles.length === 0) || !selectedResidentId || !isResidentActive(selectedResidentId)) return;
     const targetResidentId = conversationTargetSelect?.value || selectedResidentId;
-    const interjectionTargetTurnId = activeConversationTurnFor(targetResidentId, activeConversationId);
+    const targetConversationIdAtSend = activeConversationId;
+    const interjectionTargetTurnId = activeConversationTurnFor(targetResidentId, targetConversationIdAtSend);
     const residentBusy = isResidentLoading(selectedResidentId) || sendingResidentIds.has(selectedResidentId) ||
         isResidentLoading(targetResidentId) || sendingResidentIds.has(targetResidentId);
     if (!isResidentActive(targetResidentId) || (residentBusy && !interjectionTargetTurnId)) return;
@@ -7739,7 +7740,7 @@ async function sendMessage() {
         return;
     }
     const selectionRevision = residentSelectionRevision;
-    let targetConversationId = activeConversationId;
+    let targetConversationId = targetConversationIdAtSend;
     beginResidentSend(targetResidentId);
     updateSendButton();
 
