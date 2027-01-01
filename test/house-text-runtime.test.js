@@ -3126,6 +3126,18 @@ test('native runtime forwards durable lifecycle context and active intentions to
         title: 'Investigate the open question',
         next_action: 'Check the evidence.',
       }],
+      memories: {
+        ambient: [{ id: 'memory-identity', content: 'Durable identity preference.' }],
+        relevant: [{
+          id: 'memory-relevant', type: 'working_note',
+          content: 'Previous verified finding.',
+          revision: 2,
+          provenance: { source_experience_ids: ['message:source-1'] },
+        }],
+        related: [],
+        searched_memories: 40,
+        truncated: false,
+      },
     },
     input: { role: 'user', content: 'Continue.' },
     execution_context: executionContext().context,
@@ -3136,6 +3148,9 @@ test('native runtime forwards durable lifecycle context and active intentions to
   const payload = JSON.parse(contextMessage.content.slice(contextMessage.content.indexOf('\n') + 1));
   assert.equal(payload.lifecycle_work.owner_interaction.user_message, 'Please investigate this.');
   assert.equal(payload.active_intentions[0].id, 'intention-1');
+  assert.equal(payload.memories.ambient[0].id, 'memory-identity');
+  assert.equal(payload.memories.relevant[0].id, 'memory-relevant');
+  assert.deepEqual(payload.memories.relevant[0].provenance.source_experience_ids, ['message:source-1']);
   await runtime.stop();
 });
 

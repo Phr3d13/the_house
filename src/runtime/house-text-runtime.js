@@ -1123,6 +1123,7 @@ export class HouseTextResidentRuntime {
       active_intentions_truncated: houseContext.active_intentions_truncated === true,
       recent_checkpoints: houseContext.recent_checkpoints || [],
       continuity_snapshot: houseContext.continuity_snapshot || null,
+      memories: houseContext.memories || null,
       ...(houseContext.experience_handoff?.experience_id
         ? { experience_handoff: houseContext.experience_handoff } : {}),
     };

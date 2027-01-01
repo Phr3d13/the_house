@@ -66,13 +66,13 @@ Tags are structured resident-scoped names, not arbitrary freeform metadata prefi
 
 ## Retrieval
 
-Memory retrieval remains on demand. House does not inject every saved memory into every conversational prompt.
+House now provides a small resident-scoped memory bridge in ordinary conversational context; it does not inject every saved memory or replace explicit retrieval.
 
-house_search_memories uses bounded lexical relevance ranking over active memories and structured tags. Query phrase and token coverage contribute to ranking. It examines at most the 1000 most recent active records and reports that bound.
+The context builder loads at most the 1000 most recent active memories for the current resident. A memory tagged `resident-identity` may appear in a small ambient continuity capsule (up to two records). Topic recall ranks the current persisted user message; terse follow-ups borrow only the immediately preceding visible exchange and, when present, the exact active work-run objective/next action. Up to four direct matches and three one-hop related memories can be included. Each item is compact and retains its exact memory ID, revision, timestamps, tags, and source-experience provenance. No memory from another resident, no disputed/inactive record, and no later queued message is eligible.
 
-After lexical matching, House performs a bounded one-hop expansion through active relationships from up to eight lexical hits, with a maximum of 20 related memories. Direct matches and graph neighbors are returned separately. The response contains relationship context and does not pretend this is vector search or exhaustive graph traversal.
+The shared `searchResidentMemories` path powers both automatic context and `house_search_memories`. Explicit search keeps its broader limits: up to eight lexical seeds and 20 related memories, with relationship context returned separately. Automatic context uses smaller limits. Direct matches and graph neighbors remain distinct; relationship evidence IDs are retained.
 
-This is lexical plus relationship-assisted retrieval, not embedding/vector semantic search. Synonyms and conceptual matches without shared terms or a recorded edge can still be missed. Local embeddings, temporal fact validity, normalized entity nodes, and deeper graph traversal remain later extensions, not current capabilities.
+Retrieval failures or empty results simply omit the optional memory context and do not prevent an ordinary resident turn. The automatic bridge does not write memories, run a model extraction pass, or change Dreaming. This is lexical plus relationship-assisted retrieval, not embedding/vector semantic search. Synonyms and conceptual matches without shared terms or a recorded edge can still be missed. Local embeddings, temporal fact validity, normalized entity nodes, and deeper graph traversal remain later extensions, not current capabilities.
 
 house_search_experiences remains a separate episodic recall path. Its timeline is a read-only projection of conversation summaries/messages, agency activity, and work checkpoints. Current Dreaming timeline bounds are up to 1000 conversations, 100 recent messages per conversation, 2000 activities, and 2000 checkpoints. It reports source truncation; a no-match result is not proof an event never happened. Tool journals and all turn lifecycle events are not yet a complete, unified append-only experience log.
 

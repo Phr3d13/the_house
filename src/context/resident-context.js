@@ -1,6 +1,7 @@
 import { resolveResidentModelSelectionDetails } from '../inference/resident-model-selection.js';
 import { houseDebug } from '../diagnostics/debug-logger.js';
 import { normalizeHouseTimestamp } from './temporal-context.js';
+import { buildResidentMemoryContext, tokenizeRetrievalQuery } from '../memory/retrieval.js';
 
 /**
  * House-owned, permission-scoped context assembly for resident turns.
@@ -542,6 +543,41 @@ export function buildHouseResidentContext({
     last_checkpoint_id: boundedText(workRun.last_checkpoint_id, 200),
   }) : null;
 
+  // Quietly surface a small amount of the resident's own memory. Terse
+  // follow-ups borrow only preceding visible exchanges; an active work run
+  // contributes its exact objective and next action.
+  const currentMessageContent = currentMessage?.conversation_id === conversationId &&
+      currentMessage.role === 'user' && typeof currentMessage.content === 'string'
+    ? boundedText(currentMessage.content, 800) : '';
+  const currentMessageTerms = tokenizeRetrievalQuery(currentMessageContent);
+  const memoryQueryParts = [
+    currentMessageContent,
+    ...(currentMessageTerms.length >= 3 ? [] : history.slice(-2).map(message => message.content)),
+    workRunContext?.title,
+    workRunContext?.objective,
+    workRunContext?.next_action,
+    continuitySnapshot?.objective,
+    continuitySnapshot?.progress,
+    ...(continuitySnapshot?.findings || []),
+    continuitySnapshot?.approach,
+    continuitySnapshot?.next_action,
+  ];
+  const memoryQuery = memoryQueryParts.filter(value => typeof value === 'string' && value.trim())
+    .join(' ').slice(0, 1200);
+  let memories = null;
+  const memoryRestrictedWorkTypes = new Set([
+    'doctor_page', 'doctor_action', 'doctor_consultation',
+    'steward_doctor_response', 'steward_issue_review', 'steward_issue_decision',
+  ]);
+  if (!memoryRestrictedWorkTypes.has(lifecycleWorkItem?.type)) {
+    try {
+      memories = buildResidentMemoryContext(storage, residentId, memoryQuery);
+    } catch {
+      // Optional context must not become a prerequisite for an ordinary turn.
+      memories = null;
+    }
+  }
+
   // Content-free measurements of the exact House context package. These are
   // character counts, not tokenizer-derived token estimates; no source text is
   // copied into the measurement record.
@@ -562,6 +598,7 @@ export function buildHouseResidentContext({
     active_intentions: JSON.stringify(activeIntentions).length,
     recent_checkpoints: JSON.stringify(recentCheckpoints).length,
     continuity_snapshot: JSON.stringify(continuitySnapshot).length,
+    memories: JSON.stringify(memories).length,
     social_confidentiality_policy: socialConfidentialityPolicy.length,
   });
   const contextMeasurement = Object.freeze({
@@ -605,8 +642,14 @@ export function buildHouseResidentContext({
     active_intentions_truncated: activeIntentionsTruncated,
     recent_checkpoints: freezeRows(recentCheckpoints),
     continuity_snapshot: continuitySnapshot,
+    memories,
     included: Object.freeze({
       continuity_snapshot: Boolean(continuitySnapshot),
+      memories: memories ? {
+        ambient: memories.ambient.length, relevant: memories.relevant.length,
+        related: memories.related.length, searched: memories.searched_memories,
+        truncated: memories.truncated,
+      } : null,
       history_messages: history.length,
       experience_handoff: Boolean(experienceHandoff),
       current_speaker_verified: Boolean(currentSender),
