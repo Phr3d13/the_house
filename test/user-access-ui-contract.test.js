@@ -367,7 +367,7 @@ test('uncertain stop ends the active chat turn and opens provider recovery', () 
   const sendStart = client.indexOf('async function sendMessage()');
   const sendEnd = client.indexOf('async function cancelActiveTurn()', sendStart);
   const send = client.slice(sendStart, sendEnd);
-  assert.ok(send.includes('result.code === "PROVIDER_OUTCOME_UNCERTAIN"'));
+  assert.ok(send.includes('["PROVIDER_OUTCOME_UNCERTAIN", "TURN_INTERRUPTION_PENDING"].includes(result.code)'));
   assert.ok(send.includes('optimisticElement?.remove()'));
 });
 

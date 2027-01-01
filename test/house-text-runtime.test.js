@@ -764,7 +764,7 @@ test('native runtime interrupts an active provider response for a human interjec
     input: { role: 'user', content: 'Check this assumption.' },
     execution_context: Object.freeze({
       ...execution.context,
-      shouldYield: () => true,
+      shouldYield: () => false,
       getYieldRequest: () => ({ reason: 'human_interjection' }),
     }),
   });
@@ -792,8 +792,10 @@ test('native runtime defers interjection while a capability is already executing
     inferenceInFlight: false, capabilityInFlight: true, dispatched: true,
     backendCancellationConfirmed: true, capabilityOutcomeUncertain: false, finished,
   });
+  const active = runtime.activeTurns.get('resident-interjection-tool');
   const pending = runtime.interjectResidentTurn('resident-interjection-tool', 'turn-interjection-tool');
   assert.equal(controller.signal.aborted, false);
+  active.capabilityInFlight = false;
   finish();
   const result = await pending;
   assert.equal(result.interrupted, true);
