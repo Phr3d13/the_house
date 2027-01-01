@@ -1280,3 +1280,31 @@ test('terse work-run continuations use the exact active objective for memory rec
   assert.equal(context.work_run.id, 'work-run-current');
   assert.deepEqual(context.memories.relevant.map(memory => memory.id), ['memory-temporal-work']);
 });
+
+
+
+test('automatic memory context respects bounded Doctor and Steward work slices', () => {
+  const restrictedTypes = [
+    'doctor_page', 'doctor_action', 'doctor_consultation',
+    'steward_doctor_response', 'steward_issue_review', 'steward_issue_decision',
+  ];
+  for (const type of restrictedTypes) {
+    let memoryReads = 0;
+    const context = buildHouseResidentContext({
+      storage: makeStorage({
+        listMemories: () => {
+          memoryReads += 1;
+          return [{ id: 'private-memory', resident_id: 'resident-a',
+            type: 'fact', content: 'This work slice must not read memory.',
+            status: 'active', tags: ['resident-identity'] }];
+        },
+      }),
+      residentId: 'resident-a',
+      conversationId: 'conversation-a',
+      currentMessageId: 'current',
+      lifecycleWorkItem: { id: 'work-item-restricted', type, payload: {} },
+    });
+    assert.equal(memoryReads, 0, type + ' must not read resident memories');
+    assert.equal(context.memories, null, type + ' must not receive automatic memory context');
+  }
+});

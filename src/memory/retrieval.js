@@ -93,7 +93,7 @@ export function searchResidentMemories(storage, residentId, query, {
   const getMemory = typeof storage.getMemoryForResident === 'function'
     ? id => storage.getMemoryForResident(id, residentId)
     : id => candidates.find(memory => memory.id === id) || null;
-  for (const match of matches.slice(0, Math.min(matches.length, safeSeedLimit))) {
+  for (const match of (safeRelatedLimit > 0 ? matches.slice(0, Math.min(matches.length, safeSeedLimit)) : [])) {
     const links = memoryLinks(storage, residentId, match.id)
       .filter(link => link?.status === 'active').slice(0, safeLinksPerSeed);
     for (const link of links) {

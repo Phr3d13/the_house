@@ -561,11 +561,17 @@ export function buildHouseResidentContext({
   const memoryQuery = memoryQueryParts.filter(value => typeof value === 'string' && value.trim())
     .join(' ').slice(0, 1200);
   let memories = null;
-  try {
-    memories = buildResidentMemoryContext(storage, residentId, memoryQuery);
-  } catch {
-    // Optional context must not become a prerequisite for an ordinary turn.
-    memories = null;
+  const memoryRestrictedWorkTypes = new Set([
+    'doctor_page', 'doctor_action', 'doctor_consultation',
+    'steward_doctor_response', 'steward_issue_review', 'steward_issue_decision',
+  ]);
+  if (!memoryRestrictedWorkTypes.has(lifecycleWorkItem?.type)) {
+    try {
+      memories = buildResidentMemoryContext(storage, residentId, memoryQuery);
+    } catch {
+      // Optional context must not become a prerequisite for an ordinary turn.
+      memories = null;
+    }
   }
 
   // Content-free measurements of the exact House context package. These are
