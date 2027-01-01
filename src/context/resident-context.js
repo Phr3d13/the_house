@@ -45,7 +45,7 @@ function readMessageMetadata(message) {
 
 function isHumanInterjectionYield(message) {
   const metadata = readMessageMetadata(message);
-  return message?.role === 'assistant' &&
+  return message?.role === 'assistant' && typeof message.content === 'string' &&
     metadata.source === 'house_cooperative_yield' &&
     metadata.yielded_for_interjection === true;
 }
@@ -227,9 +227,9 @@ export function buildHouseResidentContext({
   // human interjection; this is the immediately preceding assistant contribution.
   const latestInterjectionResponse = [...(rawHistory || [])].reverse()
     .find(message => isHumanInterjectionYield(message));
-  const interruptedResponseReserve = latestInterjectionResponse
-    ? Math.min(interruptedResponseChars, latestInterjectionResponse.content.length)
-    : 0;
+  const interruptedResponseLength = typeof latestInterjectionResponse?.content === 'string'
+    ? latestInterjectionResponse.content.length : 0;
+  const interruptedResponseReserve = Math.min(interruptedResponseChars, interruptedResponseLength);
   const historyCharacterCeiling = historyTotalChars + historySoftOverrunChars + interruptedResponseReserve;
   // House-generated autonomy and resident-work prompts are durable records,
   // but they are not current user instructions. Keep them in experience history,
@@ -331,7 +331,8 @@ export function buildHouseResidentContext({
       ...(typeof message.created_at === 'string' ? { created_at: normalizeHouseTimestamp(message.created_at) } : {}),
       ...(sender ? { sender } : {}),
       ...(interruption ? { interruption: Object.freeze(interruption) } : {}),
-      ...(excerpted ? { excerpted: true } : {}),    });
+      ...(excerpted ? { excerpted: true } : {}),
+    });
     includedHistoryChars += content.length;
     if (excerpted) {
       // This event is represented by a natural-boundary excerpt. Point back to
