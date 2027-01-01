@@ -71,6 +71,14 @@ function createApi(runtime, apiOptions = {}) {
       if (turn && ['pending','running'].includes(turn.status)) { turn.status = 'failed'; turn.error = String(error); }
       return turn;
     },
+    cancelConversationTurn(id, reason) {
+      const turn = turns.get(id);
+      if (turn && ['pending', 'running'].includes(turn.status)) {
+        turn.status = 'cancelled';
+        turn.error = String(reason);
+      }
+      return turn || null;
+    },
     createConversationMessage(message) {
       const saved = {
         ...message,
