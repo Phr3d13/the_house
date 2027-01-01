@@ -7398,6 +7398,70 @@ export class HouseAPI {
       }
     }
 
+    const interjectionTargetTurnId = role === 'user' &&
+      ['owner_interjection', 'user_interjection'].includes(metadata?.source) &&
+      typeof metadata?.interjection_after_turn_id === 'string'
+      ? metadata.interjection_after_turn_id : null;
+    const targetTurn = interjectionTargetTurnId ? this.storage.getConversationTurn(interjectionTargetTurnId) : null;
+    const targetBelongsToConversation = Boolean(targetTurn &&
+      targetTurn.resident_id === residentId &&
+      targetTurn.conversation_id === conversation_id &&
+      ['pending', 'running'].includes(targetTurn.status));
+    const cooperativeYieldRequested = !isSocialDirect && role === 'user' &&
+      options.runtime_options?.agencyCycle !== true &&
+      (interjectionTargetTurnId
+        ? targetBelongsToConversation &&
+          this.turnCoordinator?.requestCooperativeYieldForTurn?.(interjectionTargetTurnId, residentId, 'human_interjection') === true
+        : this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true);
+    if (cooperativeYieldRequested && targetBelongsToConversation) {
+      const interruption = await this.runtime?.interjectResidentTurn?.(residentId, targetTurn.id);
+      if (interruption?.outcome_uncertain === true) {
+        return {
+          success: false,
+          code: 'PROVIDER_OUTCOME_UNCERTAIN',
+          error: 'House received your correction, but could not confirm that the previous provider operation stopped. The correction was not submitted; review the previous turn before trying again.',
+          data: { resident_id: residentId, unresolved_turn_ids: [targetTurn.id], tool_outcome_uncertain: interruption.tool_outcome_uncertain === true },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const settled = typeof this.turnCoordinator?.waitForTurn === 'function'
+        ? await this.turnCoordinator.waitForTurn(targetTurn.id, { timeoutMs: 120_000 }) : true;
+      if (settled !== true) {
+        return {
+          success: false, code: 'TURN_INTERRUPTION_PENDING',
+          error: 'House is still waiting for the current action to reach a safe boundary. Your correction was not submitted; send it again once the current response settles.',
+          data: { resident_id: residentId, turn_id: targetTurn.id },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      let settledTurn = this.storage.getConversationTurn(targetTurn.id);
+      for (let attempt = 0; attempt < 100 && settledTurn && ['pending', 'running'].includes(settledTurn.status); attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        settledTurn = this.storage.getConversationTurn(targetTurn.id);
+      }
+      if (settledTurn && ['pending', 'running'].includes(settledTurn.status)) {
+        return {
+          success: false, code: 'TURN_INTERRUPTION_PENDING',
+          error: 'The prior response has stopped running but its transcript update is still settling. Your correction was not submitted; try Send again shortly.',
+          data: { resident_id: residentId, turn_id: targetTurn.id },
+          timestamp: new Date().toISOString(),
+        };
+      }
+      const unresolvedProviderOutcomes = this.#listResidentProviderRecovery(residentId);
+      const unresolvedCapabilityOutcomes = this.#listUnresolvedCapabilityOutcomes(residentId);
+      if (unresolvedProviderOutcomes.length || unresolvedCapabilityOutcomes.length) {
+        return {
+          success: false, code: 'PROVIDER_OUTCOME_UNCERTAIN',
+          error: 'House could not verify that the interrupted provider or capability operation settled. Your correction was not submitted; review the previous operation before trying again.',
+          data: { resident_id: residentId, unresolved_turn_ids: [...new Set([
+            ...unresolvedProviderOutcomes.map(item => item.turn_id),
+            ...unresolvedCapabilityOutcomes.map(item => item.turn_id),
+          ])] },
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+
     const idempotencyKey = options.idempotency_key || body.idempotency_key || body.id || createId();
     if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 200) {
       return ApiResponseSchema.parse({
@@ -7468,30 +7532,6 @@ export class HouseAPI {
     }
 
     const { turn, user_message: userMessage } = persisted;
-    // Ordinary human messages still ask background autonomy to yield.
-    // A marked interjection additionally targets the exact active/queued turn
-    // named by the UI, so unrelated turns for this resident are never yielded.
-    const interjectionTargetTurnId = role === 'user' &&
-      ['owner_interjection', 'user_interjection'].includes(metadata?.source) &&
-      typeof metadata?.interjection_after_turn_id === 'string'
-      ? metadata.interjection_after_turn_id : null;
-    const targetTurn = interjectionTargetTurnId
-      ? this.storage.getConversationTurn(interjectionTargetTurnId)
-      : null;
-    const targetBelongsToConversation = Boolean(
-      targetTurn &&
-      targetTurn.resident_id === residentId &&
-      targetTurn.conversation_id === conversation_id &&
-      ['pending', 'running'].includes(targetTurn.status)
-    );
-    const cooperativeYieldRequested = !isSocialDirect && role === 'user' &&
-      options.runtime_options?.agencyCycle !== true &&
-      (interjectionTargetTurnId
-        ? targetBelongsToConversation &&
-          this.turnCoordinator?.requestCooperativeYieldForTurn?.(
-            interjectionTargetTurnId, residentId, 'human_interjection',
-          ) === true
-        : this.turnCoordinator?.requestCooperativeYield?.(residentId, 'human_interaction') === true);
 
     // Capture the exact resident work slice that was active when this owner
     // message arrived. A safely-yielding slice remains the original queued work
@@ -8207,7 +8247,11 @@ export class HouseAPI {
         if (typeof checkpoint.progress_text === 'string' && checkpoint.progress_text.trim()) {
           noteParts.push('Progress checkpointed before yielding:\n' + checkpoint.progress_text.slice(-6000));
         }
-        const note = noteParts.join('\n\n');
+        const note = runtimeError.houseCooperativeYieldReason === 'human_interjection'
+          ? (typeof checkpoint.progress_text === 'string' && checkpoint.progress_text.trim()
+            ? checkpoint.progress_text.slice(-6000)
+            : 'I was interrupted before I could finish that response.')
+          : noteParts.join('\n\n');
         const yielded = this.storage.completeConversationTurn(turn.id, {
           id: createId(),
           content: note,

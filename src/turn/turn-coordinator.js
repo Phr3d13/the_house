@@ -37,6 +37,8 @@ export class HouseTurnCoordinator {
     this.pendingCooperativeYields = new Map();
     this.activeByResident = new Map();
     this.idleWaiters = new Map();
+    this.turnSettlementWaiters = new Map();
+    this.settledTurnIds = new Set();
     this.closed = false;
     this.closeReason = null;
   }
@@ -206,6 +208,7 @@ export class HouseTurnCoordinator {
         });
       }
       if (this.requests.get(turnId) === request) this.requests.delete(turnId);
+      this.#notifyTurnSettled(turnId);
       if (this.activeByResident.get(residentId) === turnId) {
         this.activeByResident.delete(residentId);
       }
@@ -298,6 +301,41 @@ export class HouseTurnCoordinator {
       if (request.lease.cancelBeforeDispatch(reason)) cancelled += 1;
     }
     return cancelled;
+  }
+
+  waitForTurn(turnId, { timeoutMs = 120_000 } = {}) {
+    if (typeof turnId !== 'string' || !turnId) return Promise.reject(new TypeError('waitForTurn requires a turn ID'));
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10 * 60_000) {
+      return Promise.reject(new TypeError('waitForTurn timeout must be between 1ms and 10 minutes'));
+    }
+    if (this.settledTurnIds.has(turnId)) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const waiters = this.turnSettlementWaiters.get(turnId) || new Set();
+      let timer = null;
+      const finish = settled => {
+        if (timer) clearTimeout(timer);
+        waiters.delete(finish);
+        if (!waiters.size) this.turnSettlementWaiters.delete(turnId);
+        resolve(settled);
+      };
+      waiters.add(finish);
+      this.turnSettlementWaiters.set(turnId, waiters);
+      timer = setTimeout(() => finish(false), timeoutMs);
+      timer.unref?.();
+      if (this.settledTurnIds.has(turnId)) finish(true);
+    });
+  }
+
+  #notifyTurnSettled(turnId) {
+    this.settledTurnIds.add(turnId);
+    if (this.settledTurnIds.size > 2048) {
+      const oldest = this.settledTurnIds.values().next().value;
+      if (oldest) this.settledTurnIds.delete(oldest);
+    }
+    const waiters = this.turnSettlementWaiters.get(turnId);
+    if (!waiters) return;
+    this.turnSettlementWaiters.delete(turnId);
+    for (const resolve of waiters) resolve(true);
   }
 
   isTurnActive(turnId) {

@@ -570,3 +570,15 @@ test('turn coordinator reports an expired pre-runtime deadline as a confirmed re
 
   assert.equal(operationStarted, false);
 });
+
+
+test('turn settlement waiters can subscribe before exact-turn admission', async () => {
+  const coordinator = new HouseTurnCoordinator({
+    inferenceScheduler: new InferenceScheduler({ maxConcurrent: 1 }),
+  });
+  const settled = coordinator.waitForTurn('late-registration', { timeoutMs: 5_000 });
+  const turn = coordinator.runTurn({ turnId: 'late-registration', residentId: 'resident-late-registration' }, async () => 'settled');
+  assert.equal(await settled, true);
+  assert.equal(await turn, 'settled');
+  assert.equal(await coordinator.waitForTurn('late-registration'), true);
+});

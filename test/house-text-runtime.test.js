@@ -734,6 +734,77 @@ test('native runtime preserves mutating capability uncertainty when cancellation
   await runtime.stop();
 });
 
+test('native runtime interrupts an active provider response for a human interjection', async () => {
+  let dispatchedResolve;
+  const dispatched = new Promise(resolve => { dispatchedResolve = resolve; });
+  const broker = {
+    async execute(request, options) {
+      options.onDispatch?.();
+      await options.onEvent({
+        schema_version: 1, request_id: request.request_id, sequence: 1,
+        type: 'content.delta', occurred_at: new Date().toISOString(),
+        data: { text: 'I started from the wrong assumption.' },
+      });
+      dispatchedResolve();
+      await new Promise(resolve => {
+        if (request.signal.aborted) return resolve();
+        request.signal.addEventListener('abort', resolve, { once: true });
+      });
+      return { status: 'cancelled', terminal: { type: 'cancelled', data: { confirmed: true, reason: 'human_interjection' } } };
+    },
+  };
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'ollama/test' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-interjection' });
+  const execution = executionContext();
+  const turn = runtime.executeTurn({
+    turn_id: 'turn-interjection', resident_id: 'resident-interjection',
+    conversation_id: 'conversation-interjection',
+    house_context: houseContext('resident-interjection', 'conversation-interjection'),
+    input: { role: 'user', content: 'Check this assumption.' },
+    execution_context: Object.freeze({
+      ...execution.context,
+      shouldYield: () => false,
+      getYieldRequest: () => ({ reason: 'human_interjection' }),
+    }),
+  });
+  await dispatched;
+  const interruption = await runtime.interjectResidentTurn('resident-interjection', 'turn-interjection');
+  assert.equal(interruption.interrupted, true);
+  assert.equal(interruption.backend_confirmed, true);
+  assert.equal(interruption.outcome_uncertain, false);
+  assert.equal(interruption.deferred_to_capability_boundary, false);
+  await assert.rejects(turn, error =>
+    error.houseCooperativeYield === true &&
+    error.houseCooperativeYieldReason === 'human_interjection' &&
+    error.houseCooperativeYieldCheckpoint?.progress_text.includes('wrong assumption'),
+  );
+  await runtime.stop();
+});
+
+test('native runtime defers interjection while a capability is already executing', async () => {
+  const runtime = new HouseTextResidentRuntime({ broker: makeBroker(), model: 'ollama/test' });
+  const controller = new AbortController();
+  let finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  runtime.activeTurns.set('resident-interjection-tool', {
+    turnId: 'turn-interjection-tool', controller, signal: controller.signal,
+    inferenceInFlight: false, capabilityInFlight: true, dispatched: true,
+    backendCancellationConfirmed: true, capabilityOutcomeUncertain: false, finished,
+  });
+  const active = runtime.activeTurns.get('resident-interjection-tool');
+  const pending = runtime.interjectResidentTurn('resident-interjection-tool', 'turn-interjection-tool');
+  assert.equal(controller.signal.aborted, false);
+  active.capabilityInFlight = false;
+  finish();
+  const result = await pending;
+  assert.equal(result.interrupted, true);
+  assert.equal(result.backend_confirmed, true);
+  assert.equal(result.outcome_uncertain, false);
+  assert.equal(result.deferred_to_capability_boundary, true);
+  runtime.activeTurns.clear();
+});
+
 test('native text runtime validates its bounded text-only contract', async () => {
   const broker = makeBroker();
   assert.throws(() => new HouseTextResidentRuntime({ broker, model: 'qwen3:4b' }), /provider\/model/);

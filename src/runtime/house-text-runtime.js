@@ -2056,6 +2056,7 @@ export class HouseTextResidentRuntime {
             }
           }
           active.inferenceInFlight = true;
+          let lastVisionResult = null;
           try {
             for (let taskIndex = 0; taskIndex < imageTasks.length; taskIndex += 1) {
               if (inferenceInvocations >= maxInferenceInvocations) {
@@ -2096,6 +2097,7 @@ export class HouseTextResidentRuntime {
                   lane: inferenceLane,
                   ...(admissionLease && taskIndex === 0 ? { admissionLease } : {}),
                   onDispatch: () => {
+                    active.backendCancellationConfirmed = false;
                     if (inferenceInvocations === 0 && taskIndex === 0) {
                       executionContext.markDispatched();
                       active.dispatched = true;
@@ -2115,6 +2117,7 @@ export class HouseTextResidentRuntime {
                     else if (event.type === 'tool.call') visionToolCallAttempted = true;
                   },
                 });
+                lastVisionResult = visionResult;
                 logVisionDebug('specialist_response', {
                   turn_id: turnId, resident_id: residentId, request_id: visionRequestId,
                   specialist_model: visionHandoff.selected_model.model_id,
@@ -2128,6 +2131,13 @@ export class HouseTextResidentRuntime {
                 }
                 imageSucceeded = true;
               } catch (error) {
+                if (turnSignal.aborted &&
+                    turnSignal.reason?.houseCooperativeYield === true &&
+                    turnSignal.reason?.houseCooperativeYieldReason === 'human_interjection' &&
+                    lastVisionResult?.status === 'cancelled' &&
+                    lastVisionResult.terminal?.data?.confirmed === true) {
+                  throw createCooperativeYieldError();
+                }
                 // Never turn cancellation or an uncertain backend outcome into
                 // an ordinary optional-image failure.
                 if (turnSignal.aborted || error?.cancellationConfirmed === false ||
@@ -2182,7 +2192,7 @@ export class HouseTextResidentRuntime {
           } finally {
             active.inferenceInFlight = false;
             if (!turnSignal.aborted ||
-                (visionResult?.status === 'cancelled' && visionResult?.terminal?.data?.confirmed === true)) {
+                (lastVisionResult?.status === 'cancelled' && lastVisionResult?.terminal?.data?.confirmed === true)) {
               active.backendCancellationConfirmed = true;
             }
           }
@@ -2347,6 +2357,7 @@ export class HouseTextResidentRuntime {
             }
           },
           onDispatch: () => {
+            active.backendCancellationConfirmed = false;
             if (inferenceInvocations === 0) {
               executionContext.markDispatched();
               active.dispatched = true;
@@ -2590,6 +2601,11 @@ export class HouseTextResidentRuntime {
             ? terminal.data.reason : 'House inference was cancelled';
           const cancellationConfirmed = terminal?.data?.confirmed === true;
           const abortReason = turnSignal.aborted ? turnSignal.reason : null;
+          if (abortReason?.houseCooperativeYield === true &&
+              abortReason?.houseCooperativeYieldReason === 'human_interjection' &&
+              cancellationConfirmed) {
+            throw createCooperativeYieldError();
+          }
           if (abortReason?.houseRuntimeCancelled === true && cancellationConfirmed) {
             abortReason.inference_request_id = nextRequestId;
             abortReason.inference_invocations = inferenceInvocations;
@@ -2826,6 +2842,7 @@ export class HouseTextResidentRuntime {
         const invocationVisionMessages = [];
         for (let callIndex = 0; callIndex < invocationCalls.length; callIndex += 1) {
           const call = invocationCalls[callIndex];
+          if (executionContext.shouldYield?.()) throw createCooperativeYieldError();
           if (turnSignal.aborted) {
             throw turnSignal.reason || new Error('House turn cancelled before capability execution');
           }
@@ -3164,6 +3181,34 @@ export class HouseTextResidentRuntime {
       if (this.activeTurns.get(residentId) === active) this.activeTurns.delete(residentId);
       active.resolveFinished();
     }
+  }
+
+  async interjectResidentTurn(residentId, houseTurnId) {
+    const active = this.activeTurns.get(residentId);
+    if (!active || active.turnId !== houseTurnId) {
+      return { interrupted: false, active: false, outcome_uncertain: false };
+    }
+    const reason = new Error('The active response was interrupted by a human message');
+    reason.houseCooperativeYield = true;
+    reason.houseCooperativeYieldReason = 'human_interjection';
+    active.interjectionRequested = true;
+    if (!active.signal.aborted && active.inferenceInFlight && !active.capabilityInFlight) {
+      active.controller.abort(reason);
+    } else if (active.capabilityInFlight) {
+      active.interjectionDeferredToCapability = true;
+    }
+    await active.finished;
+    const backendUncertain = active.dispatched &&
+      (active.inferenceInFlight || !active.backendCancellationConfirmed);
+    const toolUncertain = active.capabilityOutcomeUncertain === true || active.capabilityInFlight === true;
+    return {
+      interrupted: true,
+      backend_confirmed: !active.dispatched || (!active.inferenceInFlight && active.backendCancellationConfirmed),
+      tool_outcome_uncertain: toolUncertain,
+      ...(toolUncertain && active.capabilityOutcomeReason ? { tool_outcome_reason: active.capabilityOutcomeReason } : {}),
+      outcome_uncertain: backendUncertain || toolUncertain,
+      deferred_to_capability_boundary: active.interjectionDeferredToCapability === true,
+    };
   }
 
   async cancelResidentTurn(residentId, houseTurnId) {
