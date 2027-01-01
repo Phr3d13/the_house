@@ -57,6 +57,90 @@ test('Ollama adapter maps normalized requests to local /api/chat and emits norma
   assert.equal(result.events[2].data.duration_ms, undefined);
 });
 
+test('Ollama coalesces system guidance into one leading message for strict chat templates', async () => {
+  let body;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return ndjsonResponse([
+        { message: { role: 'assistant', content: 'Resumed.' }, done: false },
+        { done: true, done_reason: 'stop' },
+      ]);
+    },
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const messages = [
+    { role: 'system', content: 'Resident system prompt.' },
+    { role: 'system', content: 'House-provided context.' },
+    { role: 'user', content: 'Inspect the project.' },
+    { role: 'assistant', content: 'I started the inspection.' },
+    { role: 'system', content: 'HOUSE INFERENCE STREAM RESUMPTION: Continue without repeating.' },
+  ];
+
+  await broker.execute(request({ messages }));
+
+  assert.deepEqual(body.messages, [
+    {
+      role: 'system',
+      content: [
+        'Resident system prompt.',
+        'House-provided context.',
+        'HOUSE INFERENCE STREAM RESUMPTION: Continue without repeating.',
+      ].join('\n\n'),
+    },
+    { role: 'user', content: 'Inspect the project.' },
+    { role: 'assistant', content: 'I started the inspection.' },
+  ]);
+  assert.equal(body.messages.filter(message => message.role === 'system').length, 1,
+    'strict templates receive exactly one leading system message');
+});
+
+test('Ollama does not retry deterministic Jinja template errors returned as HTTP 500', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: 'Jinja Exception: System message must be at the beginning.',
+    }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(() => broker.execute(request()), error => {
+    assert.equal(error.code, 'ollama_chat_template_error');
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /System message must be at the beginning/);
+    return true;
+  });
+});
+
+test('Ollama still marks transient HTTP 500 errors as retryable', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: 'temporary internal server failure',
+    }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(() => broker.execute(request()), error => {
+    assert.equal(error.code, 'ollama_http_500');
+    assert.equal(error.retryable, true);
+    return true;
+  });
+});
+
 test('Ollama receives a valid terminal message sequence after context-overflow compaction', async () => {
   const toolExchange = (id, result) => [
     {
