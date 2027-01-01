@@ -365,7 +365,7 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
     if (typeof query !== 'string' || query.trim().length < 2 || query.length > MAX_SEARCH_QUERY) {
       throw new Error('Search query must contain 2 to ' + MAX_SEARCH_QUERY + ' characters');
     }
-    const terms = [...new Set(query.trim().toLocaleLowerCase().split(/\\s+/u).filter(Boolean))];
+    const terms = [...new Set(query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean))];
     const start = await resolveEntry(relativePath, {});
     if (!start.stat.isDirectory()) throw new Error('Workspace search path must be a directory');
     const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_SEARCH_MATCHES)) : MAX_SEARCH_MATCHES;
@@ -453,13 +453,13 @@ export function createWorkspaceTools({ rootDir = process.cwd(), excludedPaths = 
           fileText = decodeText(buffer);
         } catch { continue; }
 
-        const lines = fileText.split('\\n');
+        const lines = fileText.split('\n');
         const relative = path.relative(start.root, real).split(path.sep).join('/');
         let lineOffsetBytes = 0;
         let document = null;
         for (let index = 0; index < lines.length; index += 1) {
           const rawLine = lines[index];
-          const line = rawLine.endsWith('\\r') ? rawLine.slice(0, -1) : rawLine;
+          const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
           const normalizedLine = line.toLocaleLowerCase();
           const lineTerms = [];
           let firstColumn = -1;

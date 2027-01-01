@@ -156,9 +156,9 @@ test('workspace search is bounded and skips hidden, sensitive, dependency, and s
 test('workspace search treats space-separated terms as an all-terms file query across lines', async () => {
   await withWorkspace(async ({ root, tools }) => {
     await writeFile(path.join(root, 'src', 'temporal-context.js'),
-      'export const temporalContext = true;\\n' +
-      'const injectedClock = "authoritative";\\n' +
-      'const conversation_started_at = "metadata";\\n');
+      'export const temporalContext = true;\n' +
+      'const injectedClock = "authoritative";\n' +
+      'const conversation_started_at = "metadata";\n');
     await writeFile(path.join(root, 'src', 'unrelated.js'), 'export const model = "ornith";\\n');
 
     const result = await tools.search({
@@ -182,13 +182,13 @@ test('workspace search treats space-separated terms as an all-terms file query a
 test('workspace search falls back to ranked partial matches with explicit X-of-Y evidence', async () => {
   await withWorkspace(async ({ root, tools }) => {
     await writeFile(path.join(root, 'src', 'best-partial.js'),
-      'alpha appears here\\n' +
-      'beta appears here\\n' +
-      'gamma appears here\\n');
+      'alpha appears here\n' +
+      'beta appears here\n' +
+      'gamma appears here\n');
     await writeFile(path.join(root, 'src', 'second-partial.js'),
-      'alpha and beta appear here\\n');
+      'alpha and beta appear here\n');
     await writeFile(path.join(root, 'src', 'weak-partial.js'),
-      'delta appears here\\n');
+      'delta appears here\n');
 
     const result = await tools.search({ query: 'alpha beta gamma delta' });
     assert.equal(result.match_mode, 'partial_terms');
