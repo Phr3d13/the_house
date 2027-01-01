@@ -85,6 +85,50 @@ function executionContext() {
   };
 }
 
+test('runtime presents an interjected partial response as unfinished conversational history', async () => {
+  const broker = makeBroker({ resultText: 'I understand the correction.' });
+  const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
+  await runtime.initialize();
+  await runtime.provisionResident({ id: 'resident-interrupted-history' });
+  const context = {
+    ...houseContext('resident-interrupted-history', 'conversation-interrupted-history'),
+    conversation_history: [
+      { id: 'original-prompt', role: 'user', content: 'Please investigate the implementation.' },
+      {
+        id: 'partial-response',
+        role: 'assistant',
+        content: 'I found the first relevant module and was tracing its caller.',
+        interruption: {
+          kind: 'human_interjection',
+          state: 'unfinished',
+          completed_capabilities: [
+            { name: 'house_workspace_read', call_id: 'read-1', status: 'succeeded' },
+          ],
+          tool_call_count: 1,
+          inference_invocations: 2,
+        },
+      },
+    ],
+  };
+  await runtime.executeTurn({
+    turn_id: 'turn-interrupted-history',
+    resident_id: 'resident-interrupted-history',
+    conversation_id: 'conversation-interrupted-history',
+    house_context: context,
+    input: { role: 'user', content: 'Check the caller before continuing.' },
+    available_capabilities: [],
+    execution_context: executionContext().context,
+  });
+  const priorAssistant = broker.calls[0].messages.find(message =>
+    message.role === 'assistant' && message.content.includes('I found the first relevant module'));
+  assert.ok(priorAssistant);
+  assert.match(priorAssistant.content, /unfinished assistant response/);
+  assert.match(priorAssistant.content, /not a completed answer/);
+  assert.match(priorAssistant.content, /house_workspace_read/);
+  await runtime.stop();
+});
+
+
 test('a verified owner work request is the foreground task, not an optional proposal', async () => {
   const broker = makeBroker({ resultText: 'I have started the requested investigation.' });
   const runtime = new HouseTextResidentRuntime({ broker, model: 'fake/test-model' });
@@ -734,7 +778,9 @@ test('native runtime preserves mutating capability uncertainty when cancellation
   await runtime.stop();
 });
 
-test('native runtime interrupts an active provider response for a human interjection', async () => {
+test('native runtime preserves the complete visible response when interrupted by a human interjection', async () => {
+  const partialText = 'I started from the wrong assumption. '.repeat(220);
+  assert.ok(partialText.length > 6000, 'the fixture must exceed the former partial-response limit');
   let dispatchedResolve;
   const dispatched = new Promise(resolve => { dispatchedResolve = resolve; });
   const broker = {
@@ -743,7 +789,7 @@ test('native runtime interrupts an active provider response for a human interjec
       await options.onEvent({
         schema_version: 1, request_id: request.request_id, sequence: 1,
         type: 'content.delta', occurred_at: new Date().toISOString(),
-        data: { text: 'I started from the wrong assumption.' },
+        data: { text: partialText },
       });
       dispatchedResolve();
       await new Promise(resolve => {
@@ -777,7 +823,7 @@ test('native runtime interrupts an active provider response for a human interjec
   await assert.rejects(turn, error =>
     error.houseCooperativeYield === true &&
     error.houseCooperativeYieldReason === 'human_interjection' &&
-    error.houseCooperativeYieldCheckpoint?.progress_text.includes('wrong assumption'),
+    error.houseCooperativeYieldCheckpoint?.progress_text === partialText,
   );
   await runtime.stop();
 });

@@ -1773,6 +1773,130 @@ test('runtime uncertainty settles the local turn as interrupted and preserves th
 });
 
 
+test('human-interjection yields persist the complete visible partial response once', async t => {
+  const storage = await createFixture(t);
+  const partialResponse = 'Visible answer content before the interjection. '.repeat(180);
+  assert.ok(partialResponse.length > 6000);
+  const checkpoint = {
+    progress_text: partialResponse,
+    completed_capabilities: [
+      { name: 'house_workspace_read', call_id: 'read-before-yield', status: 'succeeded' },
+    ],
+    tool_call_count: 1,
+    inference_invocations: 2,
+  };
+  const runtime = {
+    adapterId: 'test-adapter',
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async executeTurn() {
+      const error = new Error('Yield for a human interjection');
+      error.houseCooperativeYield = true;
+      error.houseCooperativeYieldReason = 'human_interjection';
+      error.houseCooperativeYieldCheckpoint = checkpoint;
+      throw error;
+    },
+  };
+  const api = new HouseAPI(storage, { runtime });
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    id: 'persist-partial-before-interjection',
+    role: 'user',
+    content: 'Please inspect the relevant code.',
+  }, { idempotency_key: 'persist-partial-before-interjection-key' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'yielded');
+  assert.equal(result.data.assistant_message.content, partialResponse);
+  assert.equal(result.data.assistant_message.metadata.checkpoint.progress_text, undefined,
+    'the message content is canonical; checkpoint metadata should not duplicate it');
+  assert.deepEqual(result.data.assistant_message.metadata.checkpoint.completed_capabilities,
+    checkpoint.completed_capabilities);
+});
+
+test('targeted interjection preserves the complete partial response in the next turn context', async t => {
+  const storage = await createFixture(t);
+  const originalTurn = storage.createConversationTurn({
+    resident_id: 'resident-turn-test',
+    conversation_id: 'conversation-turn-test',
+    idempotency_key: 'interjection-continuity-original',
+    user_message: {
+      id: 'interjection-continuity-original-prompt',
+      content: 'Please explain the system and trace the relevant implementation.',
+    },
+  });
+  storage.startConversationTurn(originalTurn.turn.id);
+  const partialResponse = 'Visible progress from the original response. '.repeat(180);
+  assert.ok(partialResponse.length > 6000);
+  let resumedRequest = null;
+  const runtime = {
+    adapterId: 'test-adapter',
+    requiresHouseContext: true,
+    activeSessions: new Map([['resident-turn-test', {}]]),
+    async interjectResidentTurn(residentId, turnId) {
+      assert.equal(residentId, 'resident-turn-test');
+      assert.equal(turnId, originalTurn.turn.id);
+      storage.completeConversationTurn(turnId, {
+        id: 'interjection-continuity-partial',
+        content: partialResponse,
+        metadata: {
+          source: 'house_cooperative_yield',
+          yielded_for_human_interaction: true,
+          yielded_for_interjection: true,
+          checkpoint: {
+            completed_capabilities: [
+              { name: 'house_workspace_read', call_id: 'completed-read-1', status: 'succeeded' },
+            ],
+            tool_call_count: 1,
+            inference_invocations: 2,
+          },
+        },
+      });
+      return { interrupted: true, backend_confirmed: true, outcome_uncertain: false };
+    },
+    async executeTurn(request) {
+      resumedRequest = request;
+      return { content: 'I understand the correction.' };
+    },
+  };
+  const turnCoordinator = {
+    requestCooperativeYieldForTurn: () => true,
+    waitForTurn: async () => true,
+    async runTurn(_request, operation) { return operation({}); },
+  };
+  const api = new HouseAPI(storage, { runtime, turnCoordinator });
+  const result = await api.addConversationMessage('conversation-turn-test', {
+    id: 'interjection-continuity-human-message',
+    role: 'user',
+    content: 'Wait, check the timestamp normalization before continuing.',
+    metadata: {
+      source: 'owner_interjection',
+      interjection_after_turn_id: originalTurn.turn.id,
+    },
+  }, { idempotency_key: 'interjection-continuity-human-message-key' });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.status, 'completed');
+  assert.ok(resumedRequest, 'the interjection should start the next ordinary conversation turn');
+  assert.match(resumedRequest.input.content, /check the timestamp normalization/i);
+  const history = resumedRequest.house_context.conversation_history;
+  assert.deepEqual(history.map(message => message.id), [
+    'interjection-continuity-original-prompt',
+    'interjection-continuity-partial',
+  ]);
+  const interrupted = history[1];
+  assert.equal(interrupted.content, partialResponse,
+    'the complete partial response must survive persistence and context budgeting');
+  assert.deepEqual(interrupted.interruption, {
+    kind: 'human_interjection',
+    state: 'unfinished',
+    completed_capabilities: [
+      { name: 'house_workspace_read', call_id: 'completed-read-1', status: 'succeeded' },
+    ],
+    tool_call_count: 1,
+    inference_invocations: 2,
+  });
+  assert.equal(storage.getConversationMessage('interjection-continuity-partial').content, partialResponse);
+});
+
 test('an autonomy slice yields before inference if a human lease appears during runtime preparation', async t => {
   const storage = await createFixture(t);
   let leaseActive = true;

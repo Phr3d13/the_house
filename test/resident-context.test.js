@@ -1308,3 +1308,64 @@ test('automatic memory context respects bounded Doctor and Steward work slices',
     assert.equal(context.memories, null, type + ' must not receive automatic memory context');
   }
 });
+
+
+test('resident context preserves a full interrupted response and identifies it as unfinished', () => {
+  const partialResponse = 'This is the preserved visible response. '.repeat(180);
+  const messages = [
+    { id: 'original-prompt', conversation_id: 'conversation-a', role: 'user', content: 'Please investigate the original issue.' },
+    {
+      id: 'interrupted-response',
+      conversation_id: 'conversation-a',
+      role: 'assistant',
+      content: partialResponse,
+      metadata: {
+        source: 'house_cooperative_yield',
+        yielded_for_interjection: true,
+        checkpoint: {
+          completed_capabilities: [
+            { name: 'house_workspace_read', call_id: 'read-1', status: 'succeeded' },
+          ],
+          tool_call_count: 1,
+          inference_invocations: 2,
+        },
+      },
+    },
+    { id: 'current-interjection', conversation_id: 'conversation-a', role: 'user', content: 'Check one detail before you continue.' },
+  ];
+  const storage = makeStorage({
+    getConversationMessage: id => messages.find(message => message.id === id) || null,
+    countConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      return boundary >= 0 ? boundary : scoped.length;
+    },
+    listConversationMessages: (id, options = {}) => {
+      const scoped = messages.filter(message => message.conversation_id === id);
+      const boundary = options.before_message_id
+        ? scoped.findIndex(message => message.id === options.before_message_id) : -1;
+      const beforeCurrent = boundary >= 0 ? scoped.slice(0, boundary) : scoped;
+      return beforeCurrent.slice(options.offset || 0, (options.offset || 0) + (options.limit || 50));
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current-interjection',
+  });
+  assert.deepEqual(context.conversation_history.map(message => message.id), [
+    'original-prompt', 'interrupted-response',
+  ]);
+  assert.equal(context.conversation_history[1].content, partialResponse);
+  assert.equal(context.conversation_history[1].excerpted, undefined);
+  assert.deepEqual(context.conversation_history[1].interruption, {
+    kind: 'human_interjection',
+    state: 'unfinished',
+    completed_capabilities: [
+      { name: 'house_workspace_read', call_id: 'read-1', status: 'succeeded' },
+    ],
+    tool_call_count: 1,
+    inference_invocations: 2,
+  });
+  assert.equal(context.experience_handoff, null);
+});
