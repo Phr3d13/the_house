@@ -194,7 +194,7 @@ test('workspace search falls back to ranked partial matches with explicit X-of-Y
     assert.equal(result.match_mode, 'partial_terms');
     assert.equal(result.all_terms_matched_in_any_file, false);
     assert.equal(result.complete_matches_found, 0);
-    assert.equal(result.partial_matches_found, 4); // README also contains no query terms? It does not.
+    assert.equal(result.partial_matches_found, 3);
     assert.match(result.match_summary, /No file matched all 4 terms; showing the best partial matches \(up to 3 of 4 terms\)/);
     assert.equal(result.matches[0].path, 'src/best-partial.js');
     assert.equal(result.matches[0].matched_term_count, 3);
