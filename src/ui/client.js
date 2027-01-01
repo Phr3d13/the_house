@@ -7243,6 +7243,41 @@ function renderMessageAttachments(messageDiv, message) {
 }
 
 /**
+ * Place an interjection after the exact turn it interrupts, not at the feed
+ * position where an SSE event or optimistic render happened to arrive.
+ * Keep any still-visible assistant/tool output from that turn ahead of it.
+ */
+function placeInterjectionAfterTargetTurn(messageElement, targetTurnId) {
+    if (!messageElement || typeof targetTurnId !== "string" || !targetTurnId) return false;
+    const targetTiming = [...turnTimingsByUserMessage.values()]
+        .find(timing => timing.turn_id === targetTurnId) || null;
+    const targetStream = liveTurnStreams.get(targetTurnId) || null;
+    const targetUserMessageId = targetTiming?.user_message_id || targetStream?.userMessageId || null;
+    if (!targetUserMessageId) return false;
+    const anchor = [...chatContainer.querySelectorAll(".message.user[data-message-id]")]
+        .find(element => element.dataset.messageId === targetUserMessageId);
+    if (!anchor) return false;
+
+    let cursor = anchor.nextElementSibling;
+    let lastTargetTurnElement = null;
+    while (cursor) {
+        if (cursor !== messageElement &&
+            cursor.classList.contains("user") && cursor.dataset.messageId) break;
+        if (cursor.dataset.streamTurnId === targetTurnId ||
+            cursor.dataset.toolTurnId === targetTurnId ||
+            (targetTiming?.assistant_message_id &&
+                cursor.dataset.messageId === targetTiming.assistant_message_id)) {
+            lastTargetTurnElement = cursor;
+        }
+        cursor = cursor.nextElementSibling;
+    }
+
+    const insertionPoint = lastTargetTurnElement?.nextElementSibling || anchor.nextElementSibling;
+    if (insertionPoint !== messageElement) chatContainer.insertBefore(messageElement, insertionPoint);
+    return true;
+}
+
+/**
  * Render a message in the chat container
  */
 function renderMessage(message) {
@@ -7265,6 +7300,11 @@ function renderMessage(message) {
             .find(element => element.dataset.messageId === message.id);
         if (existing) {
             renderMessageAttachments(existing, message);
+            if (typeof metadata.interjection_after_turn_id === "string") {
+                existing.dataset.interjectionAfterTurnId = metadata.interjection_after_turn_id;
+                existing.classList.add("message-interjection");
+                placeInterjectionAfterTargetTurn(existing, metadata.interjection_after_turn_id);
+            }
             return;
         }
     }
@@ -7274,6 +7314,12 @@ function renderMessage(message) {
     if (message.id) messageDiv.dataset.messageId = message.id;
     if (message.created_at) messageDiv.dataset.createdAt = String(message.created_at);
 
+    const interjectionTargetTurnId = typeof metadata.interjection_after_turn_id === "string"
+        ? metadata.interjection_after_turn_id : null;
+    if (interjectionTargetTurnId) {
+        messageDiv.dataset.interjectionAfterTurnId = interjectionTargetTurnId;
+        messageDiv.classList.add("message-interjection");
+    }
     const messageSource = metadata.source;
     const speaker = document.createElement("div");
     speaker.className = "message-speaker";
@@ -7315,7 +7361,13 @@ function renderMessage(message) {
         const originLabel = document.createElement("div");
         originLabel.className = "message-origin-label";
         originLabel.textContent = "Owner · Interjection";
-        originLabel.title = "Guidance queued for the current conversation after the active turn reaches its boundary.";
+        originLabel.title = "This message interrupts the referenced conversation turn.";
+        messageDiv.appendChild(originLabel);
+    } else if (message.role === "user" && interjectionTargetTurnId) {
+        const originLabel = document.createElement("div");
+        originLabel.className = "message-origin-label";
+        originLabel.textContent = "Interjection";
+        originLabel.title = "This message interrupts the referenced conversation turn.";
         messageDiv.appendChild(originLabel);
     }
 
@@ -7334,6 +7386,9 @@ function renderMessage(message) {
             .find(element => element.dataset.streamUserMessageId === message.id)
         : null;
     chatContainer.insertBefore(messageDiv, followingStream || null);
+    if (interjectionTargetTurnId) {
+        placeInterjectionAfterTargetTurn(messageDiv, interjectionTargetTurnId);
+    }
     if (message.id) {
         for (const stream of liveTurnStreams.values()) {
             if (stream.userMessageId === message.id) renderLiveStream(stream);
@@ -7351,6 +7406,11 @@ function renderMessage(message) {
 function renderConversationMessages(messages, toolCalls = [], turnTimings = []) {
     for (const timing of turnTimings) applyHouseTurnTiming(timing);
     for (const message of messages) renderMessage(message);
+    // A snapshot may include the interjection before the target prompt in an
+    // out-of-order arrival path; re-anchor after every message is available.
+    for (const interjection of chatContainer.querySelectorAll(".message.user[data-interjection-after-turn-id]")) {
+        placeInterjectionAfterTargetTurn(interjection, interjection.dataset.interjectionAfterTurnId);
+    }
     for (const call of toolCalls) renderToolCallNotice(call);
 }
 
