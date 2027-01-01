@@ -98,6 +98,49 @@ test('Ollama coalesces system guidance into one leading message for strict chat 
     'strict templates receive exactly one leading system message');
 });
 
+test('Ollama does not retry deterministic Jinja template errors returned as HTTP 500', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: 'Jinja Exception: System message must be at the beginning.',
+    }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(() => broker.execute(request()), error => {
+    assert.equal(error.code, 'ollama_chat_template_error');
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /System message must be at the beginning/);
+    return true;
+  });
+});
+
+test('Ollama still marks transient HTTP 500 errors as retryable', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: 'temporary internal server failure',
+    }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+
+  await assert.rejects(() => broker.execute(request()), error => {
+    assert.equal(error.code, 'ollama_http_500');
+    assert.equal(error.retryable, true);
+    return true;
+  });
+});
+
 test('Ollama receives a valid terminal message sequence after context-overflow compaction', async () => {
   const toolExchange = (id, result) => [
     {
