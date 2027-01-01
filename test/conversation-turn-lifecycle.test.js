@@ -1829,6 +1829,7 @@ test('targeted interjection preserves the complete partial response in the next 
   let resumedRequest = null;
   const runtime = {
     adapterId: 'test-adapter',
+    requiresHouseContext: true,
     activeSessions: new Map([['resident-turn-test', {}]]),
     async interjectResidentTurn(residentId, turnId) {
       assert.equal(residentId, 'resident-turn-test');
