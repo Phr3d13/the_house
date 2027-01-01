@@ -82,6 +82,15 @@ function isContextWindowFailure(message) {
   ].some(pattern => pattern.test(value));
 }
 
+function isChatTemplateFailure(message) {
+  const value = String(message || '');
+  return [
+    /Jinja Exception:/i,
+    /(?:failed|error|exception).{0,60}(?:to )?(?:render|evaluate|execute).{0,40}template/i,
+    /template.{0,60}(?:rendering|evaluation|execution) (?:failed|error|exception)/i,
+  ].some(pattern => pattern.test(value));
+}
+
 function gpuOutOfMemoryFailure(message) {
   const value = String(message || '');
   const matches = [
@@ -768,10 +777,16 @@ export class OllamaInferenceAdapter {
             return;
           }
           const contextWindowFailure = isContextWindowFailure(detail);
+          const chatTemplateFailure = isChatTemplateFailure(detail);
           yield emit('failed', {
-            code: contextWindowFailure ? 'inference_context_window_exceeded' : `ollama_http_${response.status}`,
+            code: contextWindowFailure ? 'inference_context_window_exceeded'
+              : chatTemplateFailure ? 'ollama_chat_template_error' : `ollama_http_${response.status}`,
             message: detail,
-            retryable: !contextWindowFailure && (response.status === 429 || response.status >= 500),
+            // A deterministic Jinja/template rendering failure cannot improve
+            // by replaying the same request. Do not spend the turn's bounded
+            // stream-resume budget retrying it.
+            retryable: !contextWindowFailure && !chatTemplateFailure &&
+              (response.status === 429 || response.status >= 500),
           });
           return;
         }
@@ -795,10 +810,12 @@ export class OllamaInferenceAdapter {
               yield emit('failed', gpuFailure);
               return;
             }
+            const chatTemplateFailure = isChatTemplateFailure(chunk.error);
             yield emit('failed', {
-              code: isContextWindowFailure(chunk.error) ? 'inference_context_window_exceeded' : 'ollama_stream_error',
+              code: isContextWindowFailure(chunk.error) ? 'inference_context_window_exceeded'
+                : chatTemplateFailure ? 'ollama_chat_template_error' : 'ollama_stream_error',
               message: chunk.error,
-              retryable: isQwenXmlToolCallParseFailure(chunk.error),
+              retryable: !chatTemplateFailure && isQwenXmlToolCallParseFailure(chunk.error),
             });
             return;
           }
