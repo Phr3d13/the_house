@@ -465,13 +465,13 @@ test('Library catalogue and chapter compaction retain bounded item and chapter r
   assert.ok(digest);
   assert.ok(digest.content.includes('"present":125'));
   assert.ok(digest.content.includes('book-0'));
-  assert.ok(digest.content.includes('Book 39'));
-  assert.ok(digest.content.includes('"omitted_items":35'));
+  assert.ok(digest.content.includes('Book 29'));
+  assert.ok(digest.content.includes('"omitted_items":45'));
   assert.ok(digest.content.includes('"has_more":true'));
-  assert.ok(digest.content.includes('Chapter 59'));
-  assert.ok(digest.content.includes('"start_offset":59000'));
-  assert.ok(digest.content.includes('"end_offset":60000'));
-  assert.ok(digest.content.includes('"omitted_chapters":20'));
+  assert.ok(digest.content.includes('Chapter 39'));
+  assert.ok(digest.content.includes('"start_offset":39000'));
+  assert.ok(digest.content.includes('"end_offset":40000'));
+  assert.ok(digest.content.includes('"omitted_chapters":40'));
   assert.equal(digest.content.includes('Chapter 79'), false,
     'chapter summaries are capped rather than allowing a large EPUB TOC to flood history');
 });
