@@ -322,7 +322,9 @@ export class LibraryService {
     const result = this.storage.searchLibraryItems(source.root_path, { query, limit, offset });
     return {
       ...result,
-      items: result.items.map(({ cover_cache_key, ...item }) => ({
+      items: result.items.map(({
+        cover_cache_key, identifiers, metadata_provenance: _metadataProvenance, ...item
+      }) => ({
         ...item,
         source_relative_path: boundedCatalogText(item.source_relative_path, 400),
         title: boundedCatalogText(item.title, 300),
@@ -330,6 +332,10 @@ export class LibraryService {
         language: boundedCatalogText(item.language, 64),
         series: boundedCatalogText(item.series, 200),
         description: boundedCatalogText(item.description, MAX_LIBRARY_CATALOG_PREVIEW_CHARS),
+        identifiers: Array.isArray(identifiers)
+          ? identifiers.slice(0, 10).map(value => boundedCatalogText(value, 120))
+          : [],
+        // Full provenance and identifier metadata remains available on exact-item inspect.
         cover_available: Boolean(cover_cache_key),
       })),
     };
