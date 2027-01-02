@@ -176,8 +176,9 @@ function buildLibraryReadingContinuity(storage, residentId, conversation, query)
     if (!source?.root_path) return null;
     const queryTerms = [...new Set(tokenizeRetrievalQuery(query))];
     if (!queryTerms.length) return null;
+    const searchableTerms = queryTerms.slice(-50);
     const candidates = storage.findLibraryItemsByTitleTerms(source.root_path, {
-      terms: queryTerms, limit: 100,
+      terms: searchableTerms, limit: 100,
     });
     const matches = (Array.isArray(candidates) ? candidates : []).filter(item => {
       const titleTerms = tokenizeRetrievalQuery(item?.title || '');
