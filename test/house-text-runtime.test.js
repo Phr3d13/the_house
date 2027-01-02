@@ -2601,6 +2601,8 @@ test('native runtime directs residents to House-managed vision routing instead o
     message.role === 'system' && message.content.includes('HOUSE TOOL-USE CONTRACT')
   );
   assert.ok(toolGuidance);
+  assert.match(toolGuidance.content, /Tool calls must use the structured function-call channel exposed by House/);
+  assert.match(toolGuidance.content, /Never print XML, JSON, or other textual representations of a tool invocation/);
   assert.match(toolGuidance.content, /House automatically inspects current-turn image attachments/);
   assert.match(toolGuidance.content, /house_workspace_read_image/);
   assert.match(toolGuidance.content, /use house_workspace_read for UTF-8 text files/);
