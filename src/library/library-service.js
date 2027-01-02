@@ -788,7 +788,7 @@ export class LibraryService {
     }
   }
 
-  async readTextItem({ itemId, residentId = null, offset = 0, limit = 12_000 } = {}) {
+  async readTextItem({ itemId, residentId = null, onProgressPersist = null, offset = 0, limit = 12_000 } = {}) {
     if (typeof itemId !== 'string' || !itemId.trim() ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
@@ -804,7 +804,7 @@ export class LibraryService {
     if (item.format === 'epub' ||
         (item.format === 'mobi' && item.conversion_status === 'ready')) {
       const result = await this.readEpubItem({ itemId, offset, limit });
-      return this.#recordResidentReaderProgress(residentId, item, result);
+      return this.#recordResidentReaderProgress(residentId, item, result, onProgressPersist);
     }
     if (item.format !== 'txt') {
       throw Object.assign(new Error('This reader slice supports TXT and EPUB text; MOBI content is not supported'), {
@@ -834,7 +834,7 @@ export class LibraryService {
         total_characters: totalCharacters,
         done: chunk.next_offset >= totalCharacters,
         content_trust: 'untrusted_library_text',
-      });
+      }, onProgressPersist);
     } catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
@@ -969,7 +969,7 @@ export class LibraryService {
     }
   }
 
-  #recordResidentReaderProgress(residentId, item, result) {
+  #recordResidentReaderProgress(residentId, item, result, onProgressPersist = null) {
     if (residentId === null || residentId === undefined) return result;
     if (typeof residentId !== 'string' || !residentId.trim()) {
       throw new TypeError('A valid resident ID is required to persist reading progress');
@@ -985,6 +985,7 @@ export class LibraryService {
     const status = sameSource && previous.status === 'completed'
       ? 'completed'
       : reachedEnd ? 'reached_end' : 'in_progress';
+    if (typeof onProgressPersist === 'function') onProgressPersist();
     const progress = this.storage.setLibraryReadingProgress({
       resident_id: residentId,
       item_id: item.id,
