@@ -254,9 +254,11 @@ test('House daemon supervisor retains and reports the PID when forced exit canno
   });
 
   await supervisor.start();
-  await assert.rejects(supervisor.stop(), /process stopped \(PID 4242\)/i);
+  await assert.rejects(supervisor.stop(), /supervisor PID 4242/i);
   assert.equal(supervisor.getStatus().state, 'failed');
-  assert.equal(supervisor.getStatus().pid, 4242, 'retain the child handle while its exit is unconfirmed');
+  assert.equal(supervisor.getStatus().pid, null, 'do not misreport the guardian as Ollama');
+  assert.equal(supervisor.getStatus().supervisor_pid, 4242,
+    'retain the guardian handle while its exit is unconfirmed');
 
   // Once the operating system reports exit, a retry can release ownership.
   child.emit('exit', 137, 'SIGKILL');
