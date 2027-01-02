@@ -55,10 +55,23 @@ const SECRET_PATTERNS = Object.freeze([
   /\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|password|client[_ -]?secret)\s*[:=]\s*["']?[^\s,"']{6,}/gi,
 ]);
 
+function excerptWithEnds(text, limit, marker) {
+  if (text.length <= limit) return text;
+  if (limit <= marker.length + 2) return text.slice(0, limit);
+  const contentBudget = limit - marker.length;
+  const headLength = Math.ceil(contentBudget / 2);
+  const tailLength = contentBudget - headLength;
+  return text.slice(0, headLength).trimEnd() + marker + text.slice(-tailLength).trimStart();
+}
+
 function redactSecrets(value) {
   let text = String(value ?? '');
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted secret]');
-  return text.slice(0, 6000);
+  return excerptWithEnds(
+    text,
+    6000,
+    '\n\n[... middle of evidence omitted ...]\n\n',
+  );
 }
 
 function containsSecret(value) {
@@ -86,7 +99,13 @@ function timestamp(value) {
 }
 
 function safeText(value, limit = 1200) {
-  return typeof value === 'string' ? redactSecrets(value).trim().slice(0, limit) : '';
+  if (typeof value !== 'string') return '';
+  const text = redactSecrets(value).trim();
+  return excerptWithEnds(
+    text,
+    limit,
+    '\n\n[... middle of record omitted ...]\n\n',
+  );
 }
 
 function getTurnMessage(storage, turn, field) {

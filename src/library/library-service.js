@@ -788,7 +788,7 @@ export class LibraryService {
     }
   }
 
-  async readTextItem({ itemId, offset = 0, limit = 12_000 } = {}) {
+  async readTextItem({ itemId, residentId = null, onProgressPersist = null, offset = 0, limit = 12_000 } = {}) {
     if (typeof itemId !== 'string' || !itemId.trim() ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000_000 ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READER_CHUNK_CHARACTERS) {
@@ -803,7 +803,8 @@ export class LibraryService {
     }
     if (item.format === 'epub' ||
         (item.format === 'mobi' && item.conversion_status === 'ready')) {
-      return this.readEpubItem({ itemId, offset, limit });
+      const result = await this.readEpubItem({ itemId, offset, limit });
+      return this.#recordResidentReaderProgress(residentId, item, result, onProgressPersist);
     }
     if (item.format !== 'txt') {
       throw Object.assign(new Error('This reader slice supports TXT and EPUB text; MOBI content is not supported'), {
@@ -825,7 +826,7 @@ export class LibraryService {
         throw new RangeError('The requested text offset is beyond the end of this item');
       }
       const chunk = sliceCodePoints(text, offset, limit);
-      return {
+      return this.#recordResidentReaderProgress(residentId, item, {
         item: readerItemProjection(item),
         text: chunk.text,
         offset,
@@ -833,7 +834,7 @@ export class LibraryService {
         total_characters: totalCharacters,
         done: chunk.next_offset >= totalCharacters,
         content_trust: 'untrusted_library_text',
-      };
+      }, onProgressPersist);
     } catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) throw error;
       const code = error?.code === 'LIBRARY_ROOT_CONTAINS_PROTECTED_PATH'
@@ -968,14 +969,76 @@ export class LibraryService {
     }
   }
 
+  #recordResidentReaderProgress(residentId, item, result, onProgressPersist = null) {
+    if (residentId === null || residentId === undefined) return result;
+    if (typeof residentId !== 'string' || !residentId.trim()) {
+      throw new TypeError('A valid resident ID is required to persist reading progress');
+    }
+    const previous = this.getReaderProgress(residentId, item.id);
+    const sameSource = Boolean(previous && previous.source_changed !== true);
+    const position = sameSource
+      ? Math.max(previous.position, result.next_offset)
+      : result.next_offset;
+    const reachedEnd = result.done === true ||
+      (sameSource && previous.status === 'reached_end' &&
+        position >= result.total_characters);
+    const status = sameSource && previous.status === 'completed'
+      ? 'completed'
+      : reachedEnd ? 'reached_end' : 'in_progress';
+    if (typeof onProgressPersist === 'function') onProgressPersist();
+    const progress = this.storage.setLibraryReadingProgress({
+      resident_id: residentId,
+      item_id: item.id,
+      source_root: this.#configuredSource().root_path,
+      source_fingerprint: item.source_fingerprint,
+      position,
+      status,
+      reached_end: result.done === true,
+    });
+    return {
+      ...result,
+      reading_progress: {
+        position: progress.position,
+        status: progress.status,
+        updated_at: progress.updated_at,
+      },
+    };
+  }
+
   getReaderProgress(residentId, itemId) {
     const source = this.#configuredSource();
     return this.storage.getLibraryReadingProgress(residentId, itemId, source.root_path);
   }
 
   saveReaderProgress(residentId, itemId, position) {
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
     return this.storage.setLibraryReadingProgress({
-      resident_id: residentId, item_id: itemId, source_root: this.#configuredSource().root_path, position,
+      resident_id: residentId,
+      item_id: itemId,
+      source_root: source.root_path,
+      source_fingerprint: item?.source_fingerprint ?? null,
+      position,
+      status: 'in_progress',
+    });
+  }
+
+  markReaderCompleted(residentId, itemId) {
+    const source = this.#configuredSource();
+    const item = this.storage.getLibraryItem(source.root_path, itemId);
+    if (!item || item.availability !== 'present') {
+      throw Object.assign(new Error('The requested Library item is not currently available'), {
+        code: 'LIBRARY_ITEM_NOT_FOUND',
+      });
+    }
+    const previous = this.getReaderProgress(residentId, itemId);
+    return this.storage.setLibraryReadingProgress({
+      resident_id: residentId,
+      item_id: itemId,
+      source_root: source.root_path,
+      source_fingerprint: item.source_fingerprint,
+      position: previous && previous.source_changed !== true ? previous.position : 0,
+      status: 'completed',
     });
   }
 

@@ -11,6 +11,7 @@ import { ResidentSnapshotCoordinator } from '../src/continuity/resident-snapshot
 
 async function createFixture(t, {
   short = false,
+  longEvidence = false,
   brokerMode = 'success',
   lifecycleReason = null,
 } = {}) {
@@ -62,7 +63,9 @@ async function createFixture(t, {
     : 'We decided to preserve the verified project result and use the same approach in the next phase.';
   const assistantContent = short
     ? 'Hello.'
-    : ('The implementation established a durable project boundary, preserved the current source records, and verified the expected behavior. '.repeat(9));
+    : longEvidence
+      ? 'BEGIN_SNAPSHOT_EVIDENCE ' + 'intermediate historical details. '.repeat(500) + ' sk-abcdefghijklmnopqrstuvwxyz1234 SNAPSHOT_END_SENTINEL'
+      : ('The implementation established a durable project boundary, preserved the current source records, and verified the expected behavior. '.repeat(9));
   storage.createConversationTurn({
     resident_id: residentId,
     conversation_id: conversation.id,
@@ -98,6 +101,17 @@ async function createFixture(t, {
         false,
         'a resident snapshot must not blend a different private conversation into this thread',
       );
+      if (longEvidence) {
+        assert.ok(
+          request.messages[1].content.includes('SNAPSHOT_END_SENTINEL'),
+          'the bounded snapshot evidence excerpt must retain the end of a long source message',
+        );
+        assert.equal(
+          request.messages[1].content.includes('sk-abcdefghijklmnopqrstuvwxyz1234'),
+          false,
+          'secrets at the end of a long message must be redacted before balanced excerpting',
+        );
+      }
       assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
       if (brokerMode === 'yield') {
         assert.equal(turnCoordinator.requestCooperativeYield(residentId, 'human_interaction'), true);
@@ -221,6 +235,21 @@ test('a meaningful completed turn is snapshotted at the next startup, not during
   assert.equal(fixture.storage.getApplicableResidentSnapshot(
     fixture.residentId, { conversation_id: fixture.conversation.id },
   )?.id, snapshot.id);
+});
+
+test('snapshot evidence excerpts retain both the beginning and ending of long messages', async t => {
+  const fixture = await createFixture(t, { longEvidence: true });
+  await publishTerminal(fixture);
+  await fixture.startCoordinator();
+  await fixture.coordinator.waitForIdle();
+  await fixture.restartCoordinator();
+  await waitFor(
+    () => fixture.storage.getLatestResidentSnapshot(fixture.residentId),
+    'long evidence snapshot was not persisted',
+  );
+  await fixture.coordinator.waitForIdle();
+  assert.equal(fixture.brokerCalls(), 1);
+  assert.ok(fixture.storage.getLatestResidentSnapshot(fixture.residentId));
 });
 
 test('a startup snapshot safely yields to human interaction and leaves its request pending', async t => {

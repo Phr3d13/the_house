@@ -3,7 +3,7 @@
  * Defines the database structure for resident identity and persistence
  */
 
-export const SCHEMA_VERSION = '1.76.0';
+export const SCHEMA_VERSION = '1.77.0';
 
 export const DATABASE_MIGRATIONS = [
   {
@@ -3574,6 +3574,29 @@ export const DATABASE_MIGRATIONS = [
       DROP TABLE IF EXISTS house_library_user_bookmarks;
       DROP INDEX IF EXISTS idx_house_library_user_reading_progress_recent;
       DROP TABLE IF EXISTS house_library_user_reading_progress;
+    `,
+  },
+  {
+    version: '1.77.0',
+    transactional: true,
+    up: `
+      -- Resident Reader lifecycle is separate from human Reading Room state.
+      -- EOF is objective; semantic completion is an explicit resident decision.
+      ALTER TABLE house_library_reading_progress
+        ADD COLUMN status TEXT NOT NULL DEFAULT 'in_progress'
+        CHECK(status IN ('in_progress', 'reached_end', 'completed'));
+      ALTER TABLE house_library_reading_progress
+        ADD COLUMN source_fingerprint TEXT;
+      ALTER TABLE house_library_reading_progress
+        ADD COLUMN reached_end_at TEXT;
+      ALTER TABLE house_library_reading_progress
+        ADD COLUMN completed_at TEXT;
+    `,
+    down: `
+      ALTER TABLE house_library_reading_progress DROP COLUMN completed_at;
+      ALTER TABLE house_library_reading_progress DROP COLUMN reached_end_at;
+      ALTER TABLE house_library_reading_progress DROP COLUMN source_fingerprint;
+      ALTER TABLE house_library_reading_progress DROP COLUMN status;
     `,
   },
 ];

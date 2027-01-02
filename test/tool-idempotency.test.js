@@ -5,6 +5,7 @@ import {
   RESIDENT_CAPABILITY_EXECUTION_POLICIES,
   getCapabilityExecutionIdentity,
   getCapabilityExecutionPolicy,
+  isReadOnlyCapabilityAction,
 } from '../src/tool/idempotency.js';
 import { RESIDENT_CAPABILITIES } from '../src/security/resident-capabilities.js';
 
@@ -59,6 +60,12 @@ test('read-only capabilities are classified as repeatable without enabling autom
     assert.equal(getCapabilityExecutionPolicy(capability).retry_requires_owner_review, false);
     assert.equal(getCapabilityExecutionPolicy(capability).automatic_retry, false);
   }
+});
+
+test('a private Reader read is journaled as a mutation because it advances the cursor', () => {
+  assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action: 'browse' }), true);
+  assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action: 'read' }), false);
+  assert.equal(isReadOnlyCapabilityAction('house_library_reader', { action: 'list_chapters' }), true);
 });
 
 test('House mutations require future idempotency support and owner review before retry', () => {

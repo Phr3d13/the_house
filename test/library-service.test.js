@@ -318,6 +318,12 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
 
 test('Reading Room supports bounded TXT reading and resident-private progress and bookmarks', async t => {
   const { server } = await startIsolatedServer(t);
+  const progressColumns = server.storage.db.prepare(
+    'PRAGMA table_info(house_library_reading_progress)',
+  ).all().map(column => column.name);
+  for (const column of ['status', 'source_fingerprint', 'reached_end_at', 'completed_at']) {
+    assert.ok(progressColumns.includes(column), `Reader lifecycle migration must add ${column}`);
+  }
   const fixtures = await mkdtemp(join(tmpdir(), 'house-library-reader-'));
   const root = join(fixtures, 'collection');
   const shelf = join(root, 'Astronomy');
@@ -331,6 +337,11 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   const scan = await server.libraryService.scan();
   assert.equal(scan.summary.txt, 1);
   const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+  assert.deepEqual(
+    server.storage.findLibraryItemsByTitleTerms(root, { terms: ['quiet', 'orbit'] })
+      .map(candidate => candidate.id),
+    [item.id],
+  );
 
   const overview = server.libraryService.getReaderOverview({ limit: 10 });
   assert.equal(overview.summary.present, 1);
@@ -365,8 +376,49 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
 
   server.libraryService.saveReaderProgress(readerOne.id, item.id, first.next_offset);
   assert.equal(server.libraryService.getReaderProgress(readerOne.id, item.id).position, 5);
-  assert.equal(server.libraryService.getReaderProgress(readerTwo.id, item.id), null);
-  assert.equal(server.libraryService.listReaderProgress(readerTwo.id).length, 0);
+  const earlyCompletion = server.libraryService.markReaderCompleted(readerTwo.id, item.id);
+  assert.equal(earlyCompletion.status, 'completed');
+  assert.equal(earlyCompletion.position, 0);
+  assert.equal(earlyCompletion.reached_end_at, null);
+  assert.ok(earlyCompletion.completed_at);
+  const completedReaderReachesEnd = await server.libraryService.readTextItem({
+    itemId: item.id, residentId: readerTwo.id, offset: 0, limit: 100,
+  });
+  assert.equal(completedReaderReachesEnd.reading_progress.status, 'completed');
+  assert.ok(server.libraryService.getReaderProgress(readerTwo.id, item.id).reached_end_at);
+
+  let readEffectsStarted = 0;
+  const automaticRead = await server.libraryService.readTextItem({
+    itemId: item.id, residentId: readerOne.id, offset: first.next_offset, limit: 10,
+    onProgressPersist: () => { readEffectsStarted += 1; },
+  });
+  assert.equal(readEffectsStarted, 1);
+  assert.equal(automaticRead.reading_progress.position, 15);
+  assert.equal(automaticRead.reading_progress.status, 'in_progress');
+  const finalRead = await server.libraryService.readTextItem({
+    itemId: item.id, residentId: readerOne.id,
+    offset: automaticRead.next_offset, limit: 100,
+  });
+  assert.equal(finalRead.done, true);
+  assert.equal(finalRead.reading_progress.position, Array.from(sourceText).length);
+  assert.equal(finalRead.reading_progress.status, 'reached_end');
+  const completed = server.libraryService.markReaderCompleted(readerOne.id, item.id);
+  assert.equal(completed.status, 'completed');
+  assert.ok(completed.completed_at);
+
+  // Simulate a Library scan updating the source identity for this stable item.
+  server.storage.db.prepare(
+    'UPDATE house_library_items SET source_fingerprint = ? WHERE id = ?',
+  ).run('f'.repeat(64), item.id);
+  const changedEditionProgress = server.libraryService.getReaderProgress(readerOne.id, item.id);
+  assert.equal(changedEditionProgress.source_changed, true);
+  assert.equal(changedEditionProgress.position, 0);
+  assert.equal(changedEditionProgress.status, 'in_progress');
+  assert.equal(changedEditionProgress.completed_at, null);
+  const otherResidentEditionProgress = server.libraryService.getReaderProgress(readerTwo.id, item.id);
+  assert.equal(otherResidentEditionProgress.source_changed, true);
+  assert.equal(otherResidentEditionProgress.position, 0);
+  assert.equal(otherResidentEditionProgress.status, 'in_progress');
 
   const bookmark = server.libraryService.saveReaderBookmark(
     readerOne.id, item.id, 5, 'First launch',
@@ -381,12 +433,19 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
 
   await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
+  let failedReadEffectStarted = false;
   await assert.rejects(
-    server.libraryService.readTextItem({ itemId: item.id }),
+    server.libraryService.readTextItem({
+      itemId: item.id,
+      residentId: readerOne.id,
+      onProgressPersist: () => { failedReadEffectStarted = true; },
+    }),
     error => error.code === 'LIBRARY_SOURCE_CHANGED' &&
       /scan the Library again/i.test(error.message) &&
       !error.message.includes(root),
   );
+  assert.equal(failedReadEffectStarted, false,
+    'a failed file read must not be classified as a started progress mutation');
 
   const previousRoot = root;
   const replacementRoot = join(fixtures, 'replacement-collection');

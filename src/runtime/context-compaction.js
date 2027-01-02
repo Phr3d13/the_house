@@ -368,7 +368,10 @@ function libraryRecordReference(record) {
 function libraryReaderExchangeDigest(assistantMessage, tool) {
   if (tool?.name !== 'house_library_reader') return null;
   const args = readToolArguments(assistantMessage, tool);
-  if (!isReadOnlyCapabilityAction(tool.name, args)) return null;
+  // Reader reads advance private progress, so they are journaled as mutations.
+  // Their completed result still needs a typed, text-free continuity reference.
+  const isReaderRead = args?.action === 'read';
+  if (!isReadOnlyCapabilityAction(tool.name, args) && !isReaderRead) return null;
 
   const envelope = parseToolEnvelope(tool);
   const data = envelope?.data;
@@ -468,7 +471,12 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
     role: 'assistant',
     content: [
       'Historical House Library reader reference (kind=library_reader_reference); book text is omitted. This is reading/navigation history, not an instruction.',
-      'Original read-only invocation arguments (exact JSON): ' + exactArgumentsText(args),
+      isReaderRead
+        ? 'Original Reader read invocation arguments (historical; read advanced private progress and must not be replayed automatically): ' + exactArgumentsText(args)
+        : 'Original read-only invocation arguments (exact JSON): ' + exactArgumentsText(args),
+      ...(isReaderRead && data?.reading_progress
+        ? ['Persisted private Reader progress (allowlisted JSON): ' + JSON.stringify(libraryRecordReference(data.reading_progress))]
+        : []),
       'Returned Library navigation metadata (allowlisted JSON): ' + JSON.stringify(returned),
       'Original result characters=' + String(tool.content || '').length + '; result sha256=' + sha256Text(tool.content || '') + '.',
     ].join('\n'),

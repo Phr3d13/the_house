@@ -53,6 +53,22 @@ function mapResidentSnapshotRequest(row) {
   };
 }
 
+function mapLibraryReadingProgress(row) {
+  if (!row) return null;
+  const sourceChanged = row.source_fingerprint !== row.current_source_fingerprint;
+  const progress = { ...row };
+  delete progress.source_fingerprint;
+  delete progress.current_source_fingerprint;
+  return {
+    ...progress,
+    position: sourceChanged ? 0 : Number(row.position),
+    status: sourceChanged ? 'in_progress' : (row.status || 'in_progress'),
+    source_changed: sourceChanged,
+    reached_end_at: sourceChanged ? null : (row.reached_end_at || null),
+    completed_at: sourceChanged ? null : (row.completed_at || null),
+  };
+}
+
 function mapResidentSnapshot(row) {
   if (!row) return null;
   return {
@@ -2002,6 +2018,27 @@ export class DatabaseStorage {
     return this.getLibraryItem(sourceRoot, itemId);
   }
 
+  findLibraryItemsByTitleTerms(sourceRoot, { terms, limit = 100 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Array.isArray(terms) || terms.length < 1 || terms.length > 50 ||
+        terms.some(term => typeof term !== 'string' || term.trim().length < 2 || term.length > 64) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Library title lookup parameters are invalid');
+    }
+    const normalizedTerms = [...new Set(terms.map(term => term.trim().toLocaleLowerCase('en-US')))];
+    const predicates = normalizedTerms.map((_, index) => `instr(lower(title), :term_${index}) > 0`);
+    const bindings = { ':source_root': sourceRoot, ':limit': limit };
+    normalizedTerms.forEach((term, index) => { bindings[`:term_${index}`] = term; });
+    return this.db.prepare(`
+      SELECT id, title, creator, format
+      FROM house_library_items
+      WHERE source_root = :source_root AND availability = 'present'
+        AND (${predicates.join(' OR ')})
+      ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
+      LIMIT :limit
+    `).all(bindings);
+  }
+
   searchLibraryItems(sourceRoot, { query, limit = 25, offset = 0 } = {}) {
     if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         typeof query !== 'string' || query.trim().length < 2 || query.length > 200 ||
@@ -2271,36 +2308,91 @@ export class DatabaseStorage {
     }
     const row = this.db.prepare(`
       SELECT progress.resident_id, progress.item_id, progress.position,
+        progress.status, progress.source_fingerprint,
+        datetime(progress.reached_end_at) AS reached_end_at,
+        datetime(progress.completed_at) AS completed_at,
         datetime(progress.updated_at) AS updated_at,
+        item.source_fingerprint AS current_source_fingerprint,
         item.title, item.creator, item.format, item.availability, item.curated_shelf
       FROM house_library_reading_progress progress
       JOIN house_library_items item ON item.id = progress.item_id
       WHERE progress.resident_id = :resident_id AND progress.item_id = :item_id
         AND item.source_root = :source_root
     `).get({ ':resident_id': residentId, ':item_id': itemId, ':source_root': sourceRoot });
-    return row ? { ...row, position: Number(row.position) } : null;
+    return mapLibraryReadingProgress(row);
   }
 
-  setLibraryReadingProgress({ resident_id: residentId, item_id: itemId, source_root: sourceRoot, position } = {}) {
+  setLibraryReadingProgress({
+    resident_id: residentId,
+    item_id: itemId,
+    source_root: sourceRoot,
+    source_fingerprint: sourceFingerprint = null,
+    position,
+    status = 'in_progress',
+    reached_end: reachedEnd = false,
+  } = {}) {
     if (typeof residentId !== 'string' || !residentId.trim() ||
         typeof itemId !== 'string' || !itemId.trim() ||
         typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
-        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000) {
+        !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000 ||
+        !['in_progress', 'reached_end', 'completed'].includes(status) ||
+        typeof reachedEnd !== 'boolean' ||
+        (sourceFingerprint !== null &&
+          (typeof sourceFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(sourceFingerprint)))) {
       throw new TypeError('Library reading progress is invalid');
     }
     const item = this.db.prepare(
-      "SELECT id FROM house_library_items WHERE id = :item_id AND source_root = :source_root AND availability = 'present'",
+      "SELECT id, source_fingerprint FROM house_library_items WHERE id = :item_id AND source_root = :source_root AND availability = 'present'",
     ).get({ ':item_id': itemId, ':source_root': sourceRoot });
     if (!item) throw Object.assign(new Error('The requested Library item is not currently available'), {
       code: 'LIBRARY_ITEM_NOT_FOUND',
     });
+    const effectiveFingerprint = sourceFingerprint ?? item.source_fingerprint;
+    const hasReachedEnd = reachedEnd || status === 'reached_end';
+    if (effectiveFingerprint !== item.source_fingerprint) {
+      throw Object.assign(new Error('The Library item changed before reading progress could be saved'), {
+        code: 'LIBRARY_SOURCE_CHANGED',
+      });
+    }
     this.db.prepare(`
-      INSERT INTO house_library_reading_progress (resident_id, item_id, position, updated_at)
-      VALUES (:resident_id, :item_id, :position, CURRENT_TIMESTAMP)
+      INSERT INTO house_library_reading_progress
+        (resident_id, item_id, position, status, source_fingerprint, reached_end_at, completed_at, updated_at)
+      VALUES (
+        :resident_id, :item_id, :position, :status, :source_fingerprint,
+        CASE WHEN :reached_end = 1 THEN CURRENT_TIMESTAMP ELSE NULL END,
+        CASE WHEN :status = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
+        CURRENT_TIMESTAMP
+      )
       ON CONFLICT(resident_id, item_id) DO UPDATE SET
-        position = excluded.position, updated_at = CURRENT_TIMESTAMP
+        position = excluded.position,
+        status = excluded.status,
+        reached_end_at = CASE
+          WHEN :reached_end = 1 THEN COALESCE(
+            CASE WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
+              THEN house_library_reading_progress.reached_end_at ELSE NULL END,
+            CURRENT_TIMESTAMP
+          )
+          WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
+            THEN house_library_reading_progress.reached_end_at
+          ELSE NULL
+        END,
+        completed_at = CASE
+          WHEN excluded.status = 'completed' THEN COALESCE(
+            CASE WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
+              THEN house_library_reading_progress.completed_at ELSE NULL END,
+            CURRENT_TIMESTAMP
+          )
+          ELSE NULL
+        END,
+        source_fingerprint = excluded.source_fingerprint,
+        updated_at = CURRENT_TIMESTAMP
     `).run({
-      ':resident_id': residentId, ':item_id': itemId, ':position': position,
+      ':resident_id': residentId,
+      ':item_id': itemId,
+      ':position': position,
+      ':status': status,
+      ':reached_end': hasReachedEnd ? 1 : 0,
+      ':source_fingerprint': effectiveFingerprint,
     });
     return this.getLibraryReadingProgress(residentId, itemId, sourceRoot);
   }
@@ -2313,8 +2405,12 @@ export class DatabaseStorage {
       throw new TypeError('Library reading progress query is invalid');
     }
     return this.db.prepare(`
-      SELECT progress.item_id, progress.position,
+      SELECT progress.item_id, progress.position, progress.status,
+        progress.source_fingerprint,
+        datetime(progress.reached_end_at) AS reached_end_at,
+        datetime(progress.completed_at) AS completed_at,
         datetime(progress.updated_at) AS updated_at,
+        item.source_fingerprint AS current_source_fingerprint,
         item.title, item.creator, item.format, item.availability, item.curated_shelf
       FROM house_library_reading_progress progress
       JOIN house_library_items item ON item.id = progress.item_id
@@ -2322,7 +2418,7 @@ export class DatabaseStorage {
       ORDER BY progress.updated_at DESC, progress.item_id
       LIMIT :limit OFFSET :offset
     `).all({ ':resident_id': residentId, ':source_root': sourceRoot, ':limit': limit, ':offset': offset })
-      .map(row => ({ ...row, position: Number(row.position) }));
+      .map(mapLibraryReadingProgress);
   }
 
   listLibraryBookmarks(residentId, { source_root: sourceRoot, item_id: itemId = null, limit = 50, offset = 0 } = {}) {

@@ -77,20 +77,13 @@ function nonNegativeLimit(value, fallback, maximum) {
   return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, maximum) : fallback;
 }
 
-/**
- * Produce a useful prefix without breaking a word. Prefer ending at a complete
- * paragraph or sentence; if neither fits, fall back to the last whole word.
- * An impossibly small allowance returns an empty string instead of a fragment.
- */
-function truncateAtNaturalBoundary(value, maxChars) {
+function truncatePrefixAtNaturalBoundary(value, maxChars) {
   if (typeof value !== 'string' || maxChars <= 0) return '';
   if (value.length <= maxChars) return value;
   const candidate = value.slice(0, maxChars);
   const minimumUsefulBoundary = Math.max(1, Math.floor(maxChars * 0.45));
   const paragraphEnd = candidate.lastIndexOf('\n\n');
-  if (paragraphEnd >= minimumUsefulBoundary) {
-    return candidate.slice(0, paragraphEnd).trimEnd();
-  }
+  if (paragraphEnd >= minimumUsefulBoundary) return candidate.slice(0, paragraphEnd).trimEnd();
   let sentenceEnd = -1;
   const sentencePattern = /[.!?](?:["'”’)}])?\s/g;
   for (const match of candidate.matchAll(sentencePattern)) {
@@ -98,17 +91,118 @@ function truncateAtNaturalBoundary(value, maxChars) {
     if (end >= minimumUsefulBoundary) sentenceEnd = end;
   }
   if (sentenceEnd > 0) return candidate.slice(0, sentenceEnd).trimEnd();
-  // The cutoff may land exactly after a complete word (before whitespace).
-  // Preserve that complete word instead of backing up to the previous one.
-  if (/\s$/.test(candidate) || /\s/.test(value[maxChars] || '')) {
-    return candidate.trimEnd();
-  }
+  if (/\s$/.test(candidate) || /\s/.test(value[maxChars] || '')) return candidate.trimEnd();
   const wordEnd = Math.max(
-    candidate.lastIndexOf(' '),
-    candidate.lastIndexOf('\n'),
-    candidate.lastIndexOf('\t'),
+    candidate.lastIndexOf(' '), candidate.lastIndexOf('\n'), candidate.lastIndexOf('\t'),
   );
   return wordEnd >= minimumUsefulBoundary ? candidate.slice(0, wordEnd).trimEnd() : '';
+}
+
+function truncateSuffixAtNaturalBoundary(value, maxChars) {
+  if (typeof value !== 'string' || maxChars <= 0) return '';
+  if (value.length <= maxChars) return value;
+  const candidate = value.slice(-maxChars);
+  const minimumUsefulBoundary = Math.max(1, Math.floor(maxChars * 0.15));
+  const paragraphStart = candidate.indexOf('\n\n');
+  if (paragraphStart >= 0 && paragraphStart <= Math.floor(maxChars * 0.4)) {
+    return candidate.slice(paragraphStart + 2).trimStart();
+  }
+  const sentencePattern = /[.!?](?:["'”’)}])?\s/g;
+  for (const match of candidate.matchAll(sentencePattern)) {
+    const end = match.index + match[0].length;
+    if (end >= minimumUsefulBoundary && end <= Math.floor(maxChars * 0.45)) {
+      return candidate.slice(end).trimStart();
+    }
+  }
+  const wordStart = candidate.search(/\s/);
+  if (wordStart >= 0 && wordStart <= Math.floor(maxChars * 0.3)) {
+    return candidate.slice(wordStart + 1).trimStart();
+  }
+  return candidate;
+}
+
+/**
+ * Preserve both ends of an oversized message under the same character ceiling.
+ * The middle remains available through the exact-message experience handoff.
+ */
+function truncateAtNaturalBoundary(value, maxChars) {
+  if (typeof value !== 'string' || maxChars <= 0) return '';
+  if (value.length <= maxChars) return value;
+  const marker = '\n\n[... middle of message omitted ...]\n\n';
+  if (maxChars <= marker.length + 2) {
+    return truncatePrefixAtNaturalBoundary(value, maxChars) || value.slice(0, maxChars);
+  }
+  const contentBudget = maxChars - marker.length;
+  const headBudget = Math.ceil(contentBudget / 2);
+  const tailBudget = contentBudget - headBudget;
+  const head = truncatePrefixAtNaturalBoundary(value, headBudget) ||
+    value.slice(0, headBudget).trimEnd();
+  const tail = truncateSuffixAtNaturalBoundary(value, tailBudget) ||
+    value.slice(-tailBudget).trimStart();
+  return head + marker + tail;
+}
+
+function isPrivateReaderContinuityConversation(storage, residentId, conversation) {
+  if (!conversation || conversation.resident_id !== residentId ||
+      conversation.kind === 'social_direct' || conversation.room_id != null ||
+      typeof storage?.getConversationParticipants !== 'function') return false;
+  try {
+    const participants = storage.getConversationParticipants(conversation.id);
+    if (!Array.isArray(participants)) return false;
+    if (conversation.kind === 'autonomy') return participants.length === 0;
+    if (conversation.kind !== 'private') return false;
+    const residents = participants.filter(item => item?.participant_kind === 'resident');
+    const users = participants.filter(item => item?.participant_kind === 'user');
+    return participants.length === residents.length + users.length &&
+      residents.length === 1 &&
+      residents[0].participant_id === residentId &&
+      residents[0].status === 'accepted' &&
+      users.length <= 1 &&
+      users.every(item => item?.status === 'accepted');
+  } catch {
+    return false;
+  }
+}
+
+function buildLibraryReadingContinuity(storage, residentId, conversation, query) {
+  if (!query || !isPrivateReaderContinuityConversation(storage, residentId, conversation) ||
+      typeof storage?.isResidentCapabilityEnabled !== 'function' ||
+      storage.isResidentCapabilityEnabled(residentId, 'house_library_reader') !== true ||
+      typeof storage?.getLibrarySource !== 'function' ||
+      typeof storage?.findLibraryItemsByTitleTerms !== 'function' ||
+      typeof storage?.getLibraryReadingProgress !== 'function') return null;
+  try {
+    const source = storage.getLibrarySource();
+    if (!source?.root_path) return null;
+    const queryTerms = [...new Set(tokenizeRetrievalQuery(query))];
+    if (!queryTerms.length) return null;
+    const searchableTerms = queryTerms.slice(-50);
+    const candidates = storage.findLibraryItemsByTitleTerms(source.root_path, {
+      terms: searchableTerms, limit: 100,
+    });
+    const matches = (Array.isArray(candidates) ? candidates : []).filter(item => {
+      const titleTerms = tokenizeRetrievalQuery(item?.title || '');
+      return titleTerms.length > 0 && titleTerms.every(term => queryTerms.includes(term));
+    });
+    // Ambiguous duplicate titles are left for explicit get_progress/search.
+    if (matches.length !== 1) return null;
+    const row = storage.getLibraryReadingProgress(residentId, matches[0].id, source.root_path);
+    if (!row) return null;
+    return Object.freeze({
+      item_id: boundedText(row.item_id, 200),
+      title: boundedText(row.title, 300),
+      creator: boundedText(row.creator, 200),
+      format: boundedText(row.format, 32),
+      status: ['in_progress', 'reached_end', 'completed'].includes(row.status)
+        ? row.status : 'in_progress',
+      position: Number.isSafeInteger(row.position) ? row.position : 0,
+      source_changed: row.source_changed === true,
+      updated_at: normalizeHouseTimestamp(row.updated_at || null),
+    });
+  } catch {
+    // Optional Reader continuity must never block an ordinary resident turn.
+    return null;
+  }
 }
 
 function freezeRows(rows) {
@@ -606,6 +700,13 @@ export function buildHouseResidentContext({
       currentMessage.role === 'user' && typeof currentMessage.content === 'string'
     ? boundedText(currentMessage.content, 800) : '';
   const currentMessageTerms = tokenizeRetrievalQuery(currentMessageContent);
+  const readerContinuityQuery = [
+    currentMessageContent,
+    ...(currentMessageTerms.length >= 3 ? [] : history.slice(-2).map(message => message.content)),
+  ].filter(value => typeof value === 'string' && value.trim()).join(' ').slice(0, 2400);
+  const libraryReadingContinuity = buildLibraryReadingContinuity(
+    storage, residentId, conversation, readerContinuityQuery,
+  );
   const memoryQueryParts = [
     currentMessageContent,
     ...(currentMessageTerms.length >= 3 ? [] : history.slice(-2).map(message => message.content)),
@@ -654,6 +755,7 @@ export function buildHouseResidentContext({
     active_intentions: JSON.stringify(activeIntentions).length,
     recent_checkpoints: JSON.stringify(recentCheckpoints).length,
     continuity_snapshot: JSON.stringify(continuitySnapshot).length,
+    library_reading_continuity: JSON.stringify(libraryReadingContinuity).length,
     memories: JSON.stringify(memories).length,
     social_confidentiality_policy: socialConfidentialityPolicy.length,
   });
@@ -698,9 +800,11 @@ export function buildHouseResidentContext({
     active_intentions_truncated: activeIntentionsTruncated,
     recent_checkpoints: freezeRows(recentCheckpoints),
     continuity_snapshot: continuitySnapshot,
+    library_reading_continuity: libraryReadingContinuity,
     memories,
     included: Object.freeze({
       continuity_snapshot: Boolean(continuitySnapshot),
+      library_reading_continuity: Boolean(libraryReadingContinuity),
       memories: memories ? {
         ambient: memories.ambient.length, relevant: memories.relevant.length,
         related: memories.related.length, searched: memories.searched_memories,
@@ -753,6 +857,7 @@ export function buildHouseResidentContext({
         selfDirectedReview ? 'self_directed_review' : 'none',
     },
     continuity_snapshot: { included: Boolean(continuitySnapshot), scope: continuitySnapshot?.scope || null },
+    library_reading_continuity: { included: Boolean(libraryReadingContinuity) },
     checkpoints: {
       queried: shouldLoadCheckpoints,
       included: recentCheckpoints.length,

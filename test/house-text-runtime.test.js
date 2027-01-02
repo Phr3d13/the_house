@@ -317,7 +317,19 @@ test('native text runtime sends system prompt and current user input through bro
     turn_id: 'turn-1',
     resident_id: 'resident-1',
     conversation_id: 'conversation-1',
-    house_context: houseContext('resident-1', 'conversation-1'),
+    house_context: {
+      ...houseContext('resident-1', 'conversation-1'),
+      library_reading_continuity: {
+        item_id: 'book-quiet-orbit',
+        title: 'Quiet Orbit',
+        creator: 'A. Reader',
+        format: 'epub',
+        status: 'reached_end',
+        position: 2048,
+        source_changed: false,
+        updated_at: '2027-01-02T12:00:00Z',
+      },
+    },
     input: { role: 'user', content: 'Hello' },
     execution_context: execution.context,
     event_reporter: (type, data) => reported.push({ type, data }),
@@ -334,6 +346,8 @@ test('native text runtime sends system prompt and current user input through bro
   assert.match(dispatchedMessages[0].content, /does not mean this person owns you or controls your identity/);
   assert.match(dispatchedMessages[0].content, /You may disagree with the owner/);
   assert.match(dispatchedMessages[0].content, /Keep first-person references/);
+  assert.match(dispatchedMessages[0].content, /HOUSE READER CONTINUITY/);
+  assert.match(dispatchedMessages[0].content, /“reached_end” means House observed the final text offset/);
   assert.match(dispatchedMessages[0].content, /recency 40%, key subjects 30%, intent 20%, and category 10%/);
   assert.match(dispatchedMessages[0].content, /Unresolved does not mean active/);
   assert.match(dispatchedMessages[0].content, /Harmless jokes, hypotheticals, and casual social exchanges normally need no tools/);
@@ -342,6 +356,16 @@ test('native text runtime sends system prompt and current user input through bro
   assert.equal(serializedContext.temporal_context.local_date, '2026-12-20');
   assert.equal(serializedContext.temporal_context.current_month_status, 'in_progress');
   assert.equal(serializedContext.human_temporal_context.time_zone, 'Europe/London');
+  assert.deepEqual(serializedContext.library_reading_continuity, {
+    item_id: 'book-quiet-orbit',
+    title: 'Quiet Orbit',
+    creator: 'A. Reader',
+    format: 'epub',
+    status: 'reached_end',
+    position: 2048,
+    source_changed: false,
+    updated_at: '2027-01-02T12:00:00Z',
+  });
   assert.equal(serializedContext.conversation_started_at, null);
   assert.deepEqual(dispatchedMessages.slice(2).map(message => [message.role, message.content]), [
     ['user', '[House cannot verify the sender of this historical human message; do not attribute it to a named participant.]\nEarlier question'],
