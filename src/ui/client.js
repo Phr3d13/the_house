@@ -7284,16 +7284,9 @@ function renderMessage(message) {
     const metadata = typeof message.metadata === "string"
         ? (() => { try { return JSON.parse(message.metadata); } catch { return {}; } })()
         : (message.metadata && typeof message.metadata === "object" ? message.metadata : {});
-    if (message.role === "assistant" &&
+    const isInterjectionYield = message.role === "assistant" &&
         metadata.source === "house_cooperative_yield" &&
-        metadata.yielded_for_interjection === true) {
-        if (message.id) {
-            const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
-                .find(element => element.dataset.messageId === message.id);
-            existing?.remove();
-        }
-        return;
-    }
+        metadata.yielded_for_interjection === true;
     reconcileLiveStreamWithMessage(message);
     if (message.id) {
         const existing = [...chatContainer.querySelectorAll(".message[data-message-id]")]
@@ -7311,6 +7304,10 @@ function renderMessage(message) {
     chatContainer.querySelector(".chat-empty-state")?.remove();
     const messageDiv = document.createElement("div");
     messageDiv.className = `message ${message.role}`;
+    if (isInterjectionYield) {
+        messageDiv.classList.add("message-interrupted");
+        messageDiv.dataset.interruptionReason = "human-interjection";
+    }
     if (message.id) messageDiv.dataset.messageId = message.id;
     if (message.created_at) messageDiv.dataset.createdAt = String(message.created_at);
 
@@ -7343,6 +7340,14 @@ function renderMessage(message) {
         speaker.textContent = message.role || "House";
     }
     messageDiv.appendChild(speaker);
+
+    if (isInterjectionYield) {
+        const originLabel = document.createElement("div");
+        originLabel.className = "message-origin-label";
+        originLabel.textContent = "Response interrupted";
+        originLabel.title = "This is the preserved partial response. It was interrupted by a human interjection and is not a completed answer.";
+        messageDiv.appendChild(originLabel);
+    }
     renderMessageAttachments(messageDiv, message);
 
     if (message.role === "user" && messageSource === "house-autonomy-cycle") {
@@ -8892,7 +8897,16 @@ function connectHouseEventStream() {
             }
             const stream = liveTurnStreams.get(payload.turn_id);
             if (type === "turn.completed" && payload.data?.yielded_for_interjection === true) {
-                removeLiveStream(payload.turn_id);
+                if (stream?.text) {
+                    // Keep the partial output visible until the canonical yielded
+                    // assistant message arrives in the next conversation snapshot.
+                    stream.active = false;
+                    stream.terminalStatus = "interrupted";
+                    stream.statusLabel = "Response interrupted · partial output preserved";
+                    renderLiveStream(stream);
+                } else {
+                    removeLiveStream(payload.turn_id);
+                }
             } else if (type !== "turn.completed" && stream?.text) {
                 stream.active = false;
                 stream.terminalStatus = type === "turn.cancelled" ? "cancelled" : "failed";
