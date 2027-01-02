@@ -23,7 +23,7 @@ const MAX_CAPTURED_STDERR_CHARS = 8_000;
 // held open only by House Core. If Core exits for any reason (including a
 // fatal native crash), the guardian observes EOF and terminates Ollama. The
 // daemon's stdout/stderr remain attached to House's normal log capture.
-const LINUX_DAEMON_GUARD_SCRIPT = [
+export const LINUX_DAEMON_GUARD_SCRIPT = [
   'set -u',
   'daemon_pid=""',
   'watchdog_pid=""',
