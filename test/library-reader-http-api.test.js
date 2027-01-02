@@ -424,3 +424,52 @@ test('resident Reading Room HTTP API enforces both user grants and explicit read
   assert.equal(revokedUserGrant.status, 403);
   assert.equal(revokedUserGrant.body.code, 'RESIDENT_ACCESS_REQUIRED');
 });
+
+
+test('Reading Room HTTP API paginates shelf pages independently from book pages', async t => {
+  const { server, baseUrl } = await startServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-reading-room-shelf-pages-'));
+  const root = join(fixtures, 'collection');
+  await mkdir(root, { recursive: true });
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  for (let index = 0; index < 5; index += 1) {
+    const shelf = join(root, 'Shelf ' + String(index).padStart(2, '0'));
+    await mkdir(shelf, { recursive: true });
+    await writeFile(join(shelf, 'Book.txt'), 'A small book. ' + index, 'utf8');
+  }
+
+  await server.libraryService.configureSource({ path: root });
+  await server.libraryService.scan();
+  const resident = createResident(server, '00000000-0000-4000-8000-000000000093', 'Shelf Reader');
+  const user = createUser(server, 'reading-room-shelf-pages');
+  server.storage.grantHouseUserResidentAccess(user.user.id, resident.id);
+  server.storage.setResidentCapabilityEnabled(resident.id, 'house_library_reader', true);
+
+  const path = 'residents/' + resident.id + '/reading-room';
+  const firstPage = await request(
+    baseUrl, path + '?limit=1&offset=0&shelf_limit=2&shelf_offset=0', { key: user.key },
+  );
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.body.data.items.length, 1);
+  assert.equal(firstPage.body.data.shelves.length, 2);
+  assert.equal(firstPage.body.data.shelf_total, 5);
+  assert.equal(firstPage.body.data.shelf_offset, 0);
+  assert.equal(firstPage.body.data.shelf_has_more, true);
+
+  const nextShelfPage = await request(
+    baseUrl, path + '?limit=1&offset=0&shelf_limit=2&shelf_offset=2', { key: user.key },
+  );
+  assert.equal(nextShelfPage.status, 200);
+  assert.equal(nextShelfPage.body.data.items.length, 1, 'book pagination remains independent');
+  assert.equal(nextShelfPage.body.data.shelves.length, 2);
+  assert.equal(nextShelfPage.body.data.shelf_offset, 2);
+  assert.equal(nextShelfPage.body.data.shelf_has_more, true);
+
+  const finalShelfPage = await request(
+    baseUrl, path + '?limit=1&offset=0&shelf_limit=2&shelf_offset=4', { key: user.key },
+  );
+  assert.equal(finalShelfPage.status, 200);
+  assert.equal(finalShelfPage.body.data.shelves.length, 1);
+  assert.equal(finalShelfPage.body.data.shelf_has_more, false);
+});
