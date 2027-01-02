@@ -15,7 +15,7 @@ export const DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES = 10;
 // Recent exchanges stay intact unless one result alone would overwhelm the
 // next inference request. This guard covers the newly returned tool exchange,
 // which otherwise sits inside the protected recent-message window.
-export const DEFAULT_CONTEXT_COMPACTION_MAX_RECENT_EXCHANGE_CHARS = 24_000;
+export const DEFAULT_CONTEXT_COMPACTION_MAX_RECENT_EXCHANGE_CHARS = 48_000;
 
 function messageChars(message) {
   if (!message || typeof message !== 'object') return 0;
