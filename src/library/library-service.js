@@ -31,20 +31,27 @@ const MAX_READER_EPUB_BYTES = 64 * 1024 * 1024;
 const MAX_READER_CHUNK_CHARACTERS = 16_000;
 const MAX_COVER_CACHE_IMAGE_BYTES = 8 * 1024 * 1024;
 const COVER_CACHE_KEY_PATTERN = /^([a-f0-9]{64})\.([a-f0-9]{64})\.(jpg|png)$/;
+const MAX_LIBRARY_CATALOG_PREVIEW_CHARS = 400;
+
+function boundedCatalogText(value, limit = MAX_LIBRARY_CATALOG_PREVIEW_CHARS) {
+  if (typeof value !== 'string') return value ?? null;
+  return value.length > limit ? value.slice(0, limit) + '…' : value;
+}
 
 function readerItemProjection(item) {
   const folderShelf = item.source_relative_path.split('/').slice(0, -1).join('/') || 'Unfiled';
   return {
     id: item.id,
-    title: item.title,
-    creator: item.creator,
-    language: item.language,
-    series: item.series,
-    description: item.description,
+    title: boundedCatalogText(item.title, 300),
+    creator: boundedCatalogText(item.creator, 200),
+    language: boundedCatalogText(item.language, 64),
+    series: boundedCatalogText(item.series, 200),
+    // Discovery results stay small; inspect retrieves full metadata for one exact item.
+    description: boundedCatalogText(item.description, MAX_LIBRARY_CATALOG_PREVIEW_CHARS),
     format: item.format,
     size_bytes: item.size_bytes,
     availability: item.availability,
-    shelf: item.curated_shelf || folderShelf,
+    shelf: boundedCatalogText(item.curated_shelf || folderShelf, 240),
     source_modified_at: item.source_modified_at,
     readable_format: item.format === 'mobi' && item.conversion_status === 'ready'
       ? 'epub' : item.format,
@@ -281,14 +288,21 @@ export class LibraryService {
     return source;
   }
 
-  getLibrarianOverview() {
+  getLibrarianOverview({ shelfLimit = 50, shelfOffset = 0 } = {}) {
     const source = this.#configuredSource();
     const summary = this.storage.getLibrarySummary(source.root_path);
+    const shelfPage = this.storage.listLibraryShelves(source.root_path, {
+      limit: shelfLimit, offset: shelfOffset,
+    });
     const duplicates = this.storage.listLibraryDuplicateGroups(source.root_path, { limit: 100 });
     return {
       configured: true,
       summary,
-      shelves: this.storage.listLibraryShelves(source.root_path),
+      shelves: shelfPage.shelves,
+      shelf_total: shelfPage.total,
+      shelf_limit: shelfPage.limit,
+      shelf_offset: shelfPage.offset,
+      shelf_has_more: shelfPage.has_more,
       recent_scans: this.storage.listLibraryScans(source.root_path, { limit: 5 })
         .map(scan => ({
           id: scan.id,
@@ -310,6 +324,12 @@ export class LibraryService {
       ...result,
       items: result.items.map(({ cover_cache_key, ...item }) => ({
         ...item,
+        source_relative_path: boundedCatalogText(item.source_relative_path, 400),
+        title: boundedCatalogText(item.title, 300),
+        creator: boundedCatalogText(item.creator, 200),
+        language: boundedCatalogText(item.language, 64),
+        series: boundedCatalogText(item.series, 200),
+        description: boundedCatalogText(item.description, MAX_LIBRARY_CATALOG_PREVIEW_CHARS),
         cover_available: Boolean(cover_cache_key),
       })),
     };
@@ -397,19 +417,28 @@ export class LibraryService {
   }
 
 
-  getReaderOverview({ limit = 50, offset = 0 } = {}) {
+  getReaderOverview({
+    limit = 50, offset = 0, shelfLimit = 50, shelfOffset = 0,
+  } = {}) {
     const source = this.#configuredSource();
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
       throw new TypeError('Library reader pagination is invalid');
     }
     const summary = this.storage.getLibrarySummary(source.root_path);
+    const shelfPage = this.storage.listLibraryShelves(source.root_path, {
+      limit: shelfLimit, offset: shelfOffset,
+    });
     const items = this.storage.listLibraryReaderItems(source.root_path, { limit, offset })
       .map(readerItemProjection);
     return {
       configured: true,
       summary: { present: Number(summary.present || 0) },
-      shelves: this.storage.listLibraryShelves(source.root_path),
+      shelves: shelfPage.shelves,
+      shelf_total: shelfPage.total,
+      shelf_limit: shelfPage.limit,
+      shelf_offset: shelfPage.offset,
+      shelf_has_more: shelfPage.has_more,
       items,
       limit,
       offset,
