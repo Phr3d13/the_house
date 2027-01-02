@@ -721,16 +721,28 @@ test('private context surfaces only a uniquely title-matched Reader position', (
       content: 'We were reading Quiet Orbit together.',
     }],
     countConversationMessages: () => 1,
+    isResidentCapabilityEnabled: (id, capability) => {
+      assert.equal(id, 'resident-a');
+      assert.equal(capability, 'house_library_reader');
+      return true;
+    },
     getLibrarySource: () => ({ root_path: '/private/library/root' }),
-    listLibraryReadingProgress: (residentId, options) => {
+    findLibraryItemsByTitleTerms: (rootPath, options) => {
+      assert.equal(rootPath, '/private/library/root');
+      assert.ok(options.terms.includes('quiet'));
+      assert.ok(options.terms.includes('orbit'));
+      return [{ id: 'book-quiet-orbit', title: 'Quiet Orbit', creator: 'A. Reader', format: 'epub' }];
+    },
+    getLibraryReadingProgress: (residentId, itemId, rootPath) => {
       progressReads += 1;
       assert.equal(residentId, 'resident-a');
-      assert.equal(options.source_root, '/private/library/root');
-      return [{
+      assert.equal(itemId, 'book-quiet-orbit');
+      assert.equal(rootPath, '/private/library/root');
+      return {
         item_id: 'book-quiet-orbit', title: 'Quiet Orbit', creator: 'A. Reader',
         format: 'epub', position: 2400, status: 'reached_end',
         updated_at: '2027-01-02T12:00:00Z', source_changed: false,
-      }];
+      };
     },
   });
   const context = buildHouseResidentContext({
@@ -757,10 +769,12 @@ test('private context surfaces only a uniquely title-matched Reader position', (
       room_id: 'commons-room',
     }),
     getConversationParticipants: () => [],
+    isResidentCapabilityEnabled: () => true,
     getLibrarySource: () => ({ root_path: '/private/library/root' }),
-    listLibraryReadingProgress: () => {
+    findLibraryItemsByTitleTerms: () => [],
+    getLibraryReadingProgress: () => {
       sharedProgressReads += 1;
-      return [];
+      return null;
     },
   });
   const sharedContext = buildHouseResidentContext({
@@ -787,13 +801,16 @@ test('private context surfaces only a uniquely title-matched Reader position', (
       content: 'We were reading Quiet Orbit together.',
     }],
     countConversationMessages: () => 1,
+    isResidentCapabilityEnabled: () => true,
     getLibrarySource: () => ({ root_path: '/private/library/root' }),
-    listLibraryReadingProgress: () => {
+    findLibraryItemsByTitleTerms: (_rootPath, options) => {
+      assert.equal(options.terms.includes('quiet'), false);
+      assert.equal(options.terms.includes('orbit'), false);
+      return [];
+    },
+    getLibraryReadingProgress: () => {
       unrelatedProgressReads += 1;
-      return [{
-        item_id: 'book-quiet-orbit', title: 'Quiet Orbit', creator: 'A. Reader',
-        format: 'epub', position: 2400, status: 'reached_end', source_changed: false,
-      }];
+      return null;
     },
   });
   const unrelatedContext = buildHouseResidentContext({
@@ -803,6 +820,35 @@ test('private context surfaces only a uniquely title-matched Reader position', (
   assert.equal(unrelatedProgressReads, 0,
     'a full new query should not inherit a book mentioned only in older turns');
   assert.equal(unrelatedContext.library_reading_continuity, null);
+
+  let revokedCatalogReads = 0;
+  const revokedStorage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a', resident_id: 'resident-a', kind: 'private', room_id: null,
+    }),
+    getConversationParticipants: () => [{
+      participant_kind: 'resident', participant_id: 'resident-a', status: 'accepted',
+    }],
+    getConversationMessage: id => id === 'current' ? {
+      id: 'current', conversation_id: 'conversation-a', role: 'user',
+      content: 'Can we continue Quiet Orbit?',
+    } : null,
+    listConversationMessages: () => [],
+    countConversationMessages: () => 0,
+    isResidentCapabilityEnabled: () => false,
+    getLibrarySource: () => ({ root_path: '/private/library/root' }),
+    findLibraryItemsByTitleTerms: () => {
+      revokedCatalogReads += 1;
+      return [];
+    },
+  });
+  const revokedContext = buildHouseResidentContext({
+    storage: revokedStorage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(revokedCatalogReads, 0,
+    'revoked Reader access must prevent automatic catalog and progress lookup');
+  assert.equal(revokedContext.library_reading_continuity, null);
 });
 
 test('House work-run context never exposes a run owned by another resident', () => {
