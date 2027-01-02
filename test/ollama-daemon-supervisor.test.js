@@ -19,6 +19,13 @@ function makeChild({ exitOnTerm = true, exitOnKill = true } = {}) {
   child.pid = 4242;
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.stdio = [
+    null,
+    child.stdout,
+    child.stderr,
+    Object.assign(new EventEmitter(), { pause() { this.paused = true; }, destroy() { this.destroyed = true; } }),
+    Object.assign(new EventEmitter(), { setEncoding() {} }),
+  ];
   child.signals = [];
   child.kill = signal => {
     child.signals.push(signal);
@@ -54,6 +61,7 @@ test('House daemon supervisor starts the bundled child and waits for its version
     selectPort: async () => 41237,
     spawnImpl: (...args) => {
       spawnCalls.push(args);
+      queueMicrotask(() => child.stdio[4].emit('data', '5151\\n'));
       return child;
     },
     fetchImpl: async (url, options) => {
@@ -65,7 +73,8 @@ test('House daemon supervisor starts the bundled child and waits for its version
   const started = await supervisor.start();
   assert.equal(started.state, 'running');
   assert.equal(started.managed, true);
-  assert.equal(started.pid, 4242);
+  assert.equal(started.pid, 5151, 'status reports the managed Ollama PID, not the shell guardian');
+  assert.equal(started.supervisor_pid, 4242);
   assert.equal(started.version, '0.40.22');
   assert.equal(started.base_url, 'http://127.0.0.1:41237');
   assert.equal(started.models_directory, '/tmp/house-owned-models');
@@ -74,10 +83,17 @@ test('House daemon supervisor starts the bundled child and waits for its version
   assert.equal(spawnCalls.length, 1);
 
   const [binary, args, options] = spawnCalls[0];
-  assert.equal(binary, '/opt/the-house/inference/daemon/ollama');
-  assert.deepEqual(args, ['serve']);
+  assert.equal(binary, '/bin/sh');
+  assert.equal(args[0], '-c');
+  assert.match(args[1], /read -r _ <&3/);
+  assert.match(args[1], /kill -TERM "\\$daemon_pid"/);
+  assert.equal(args[2], 'house-inference-daemon-guardian');
+  assert.equal(args[3], '/opt/the-house/inference/daemon/ollama');
+  assert.equal(args[4], 'serve');
   assert.equal(options.cwd, '/opt/the-house/inference/daemon');
-  assert.equal(options.detached, false);
+  assert.equal(options.detached, true);
+  assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe', 'pipe', 'pipe']);
+  assert.equal(child.stdio[3].paused, true, 'House retains the guardian control pipe until Core exits');
   assert.equal(options.env.OLLAMA_HOST, '127.0.0.1:41237');
   assert.equal(options.env.OLLAMA_MODELS, '/tmp/house-owned-models');
   assert.equal(options.env.OLLAMA_NUM_PARALLEL, '4');
