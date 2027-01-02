@@ -289,6 +289,9 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
   const search = server.libraryService.searchCatalog({ query: 'curated title' });
   assert.equal(search.total, 1);
   assert.equal(search.items[0].id, target.id);
+  assert.deepEqual(search.items[0].identifiers, ['ISBN:9780000000000']);
+  assert.equal(Object.hasOwn(search.items[0], 'metadata_provenance'), false,
+    'full field-level provenance remains on exact-item inspect, not repeated in search pages');
   const inspected = server.libraryService.inspectCatalogItem(target.id);
   assert.equal(inspected.metadata_history.length, 2);
   assert.deepEqual(
