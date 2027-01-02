@@ -34,7 +34,7 @@ function createCalibreDatabase(root, {
   formatName = 'book',
 } = {}) {
   const database = new sqlite.DatabaseSync(join(root, 'metadata.db'));
-  database.exec(\`
+  database.exec(`
     CREATE TABLE library_id (id INTEGER PRIMARY KEY, uuid TEXT NOT NULL);
     CREATE TABLE books (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +61,7 @@ function createCalibreDatabase(root, {
     CREATE TABLE identifiers (
       id INTEGER PRIMARY KEY, book INTEGER NOT NULL, type TEXT NOT NULL, val TEXT NOT NULL
     );
-  \`);
+  `);
   database.prepare('INSERT INTO library_id (uuid) VALUES (?)').run(libraryUuid);
   database.prepare('INSERT INTO books (id, title, path, uuid) VALUES (?, ?, ?, ?)')
     .run(bookId, title, bookPath, bookUuid);
