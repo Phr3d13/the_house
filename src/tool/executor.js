@@ -2316,7 +2316,10 @@ export class ToolExecutor {
           throw markNotExecuted(new Error('Librarian action must be overview, search, inspect, list_shelves, find_duplicates, update_metadata, or curate_shelf'));
         }
         if (action === 'overview') {
-          data = this.libraryService.getLibrarianOverview();
+          data = this.libraryService.getLibrarianOverview({
+            shelfLimit: args.limit ?? 50,
+            shelfOffset: args.offset ?? 0,
+          });
         } else if (action === 'search') {
           data = this.libraryService.searchCatalog({
             query: args.query,
@@ -2329,7 +2332,17 @@ export class ToolExecutor {
           }
           data = this.libraryService.inspectCatalogItem(args.item_id);
         } else if (action === 'list_shelves') {
-          data = this.libraryService.getLibrarianOverview().shelves;
+          const overview = this.libraryService.getLibrarianOverview({
+            shelfLimit: args.limit ?? 50,
+            shelfOffset: args.offset ?? 0,
+          });
+          data = {
+            shelves: overview.shelves,
+            total: overview.shelf_total,
+            limit: overview.shelf_limit,
+            offset: overview.shelf_offset,
+            has_more: overview.shelf_has_more,
+          };
         } else if (action === 'find_duplicates') {
           data = this.libraryService.findDuplicates({ limit: args.limit ?? 50 });
         } else if (action === 'update_metadata') {
@@ -2408,6 +2421,8 @@ export class ToolExecutor {
           data = this.libraryService.getReaderOverview({
             limit: args.limit ?? 50,
             offset: args.offset ?? 0,
+            shelfLimit: args.shelf_limit ?? 50,
+            shelfOffset: args.shelf_offset ?? 0,
           });
         } else if (action === 'search') {
           data = this.libraryService.searchReaderCatalog({
@@ -5491,6 +5506,8 @@ export class ToolExecutor {
           query: { type: 'string', minLength: 2, maxLength: 200, description: 'Required for metadata search; book contents are not searched.' },
           offset: { type: 'integer', minimum: 0, maximum: 1000000000, description: 'Catalog page offset for browse/search (up to 1000000), or Unicode code-point offset for TXT or EPUB plain-text reading (up to 1000000000).' },
           limit: { type: 'integer', minimum: 1, maximum: 16000, description: 'Catalog page size (maximum 100) or TXT, EPUB, or owner-converted MOBI plain-text chunk size (maximum 16000 Unicode code points); use the appropriate range for the selected action.' },
+          shelf_limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Independent shelf page size for browse; defaults to 50. The books page and shelf page are paginated separately.' },
+          shelf_offset: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Independent shelf page offset for browse; use shelf_has_more and shelf_total to continue.' },
           position: { type: 'integer', minimum: 0, maximum: 1000000000, description: 'Unicode code-point position for save_progress or save_bookmark.' },
           label: { type: 'string', maxLength: 250, description: 'Optional private bookmark label; defaults to an empty label.' },
           bookmark_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact bookmark ID returned by your own list_bookmarks call.' },
