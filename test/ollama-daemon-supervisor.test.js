@@ -359,3 +359,58 @@ test('Linux Ollama guardian terminates its daemon when the House owner pipe clos
     }
   }
 });
+
+
+test('Linux Ollama guardian escalates when its daemon ignores SIGTERM after owner exit', async t => {
+  if (process.platform !== 'linux') {
+    t.skip('the parent-exit guardian is Linux-specific');
+    return;
+  }
+
+  const daemonSource = 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);';
+  const guardian = spawn('/bin/sh', [
+    '-c',
+    LINUX_DAEMON_GUARD_SCRIPT,
+    'house-inference-daemon-guardian-escalation-test',
+    process.execPath,
+    '-e',
+    daemonSource,
+  ], {
+    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+
+  let daemonPid = null;
+  try {
+    daemonPid = await new Promise((resolve, reject) => {
+      let pending = '';
+      guardian.stdio[4].setEncoding('utf8');
+      guardian.stdio[4].on('data', chunk => {
+        pending += chunk;
+        const newline = pending.indexOf('\\n');
+        if (newline < 0) return;
+        resolve(Number(pending.slice(0, newline).trim()));
+      });
+      guardian.once('error', reject);
+    });
+
+    assert.ok(Number.isSafeInteger(daemonPid) && daemonPid > 0);
+    guardian.stdio[3].end();
+    const [exitCode] = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('guardian did not escalate after daemon ignored SIGTERM')), 15_000);
+      guardian.once('exit', (...args) => {
+        clearTimeout(timer);
+        resolve(args);
+      });
+    });
+    assert.notEqual(exitCode, null);
+    assert.throws(() => process.kill(daemonPid, 0), error => error?.code === 'ESRCH',
+      'the daemon that ignored SIGTERM must be forcefully reaped');
+  } finally {
+    try { guardian.stdio[3]?.destroy(); } catch {}
+    if (guardian.exitCode === null && guardian.signalCode === null && Number.isInteger(guardian.pid)) {
+      try { process.kill(-guardian.pid, 'SIGKILL'); } catch {}
+      await new Promise(resolve => guardian.once('exit', resolve));
+    }
+  }
+});
