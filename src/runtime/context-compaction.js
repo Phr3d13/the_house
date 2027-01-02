@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isReadOnlyCapabilityAction } from '../tool/idempotency.js';
 
 /**
  * Deterministic compaction for completed House capability exchanges.
@@ -94,8 +95,10 @@ const SAFE_READ_ONLY_ARGUMENT_CAPABILITIES = new Set([
 ]);
 
 function readOnlyInvocationText(assistantMessage, tool) {
-  if (!SAFE_READ_ONLY_ARGUMENT_CAPABILITIES.has(tool?.name)) return null;
-  return exactArgumentsText(readToolArguments(assistantMessage, tool));
+  const args = readToolArguments(assistantMessage, tool);
+  if (!SAFE_READ_ONLY_ARGUMENT_CAPABILITIES.has(tool?.name) &&
+      !isReadOnlyCapabilityAction(tool?.name, args)) return null;
+  return exactArgumentsText(args);
 }
 
 /**
