@@ -88,9 +88,10 @@ test('context-overflow compaction emits system-role history summaries', () => {
   assert.equal(result.messages.at(-1).role, 'system');
   assert.equal(result.messages.at(-2).role, 'system',
     'both compacted terminal tool exchanges remain internal system context');
-  const summary = result.messages.at(-1).content;
+  const summaries = result.messages.slice(-2);
+  const summary = summaries.map(message => message.content).join('\n\n');
   assert.equal((summary.match(/Historical result reference for house_web_read/g) || []).length, 2,
-    'both tool results remain represented in the coalesced history');
+    'both tool results remain represented across the internal system summaries');
   assert.equal(result.after_chars, estimateContextMessageChars(result.messages));
 });
 
