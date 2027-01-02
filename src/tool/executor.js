@@ -2442,10 +2442,10 @@ export class ToolExecutor {
           const persistPrivateProgress = isPrivateResidentReadingConversation(
             this.storage, residentId, provenance.conversation_id,
           );
-          if (persistPrivateProgress) beginEffect();
           data = await this.libraryService.readTextItem({
             itemId: args.item_id,
             residentId: persistPrivateProgress ? residentId : null,
+            onProgressPersist: persistPrivateProgress ? beginEffect : null,
             offset: args.offset ?? 0,
             limit: args.limit ?? 12_000,
           });
