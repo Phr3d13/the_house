@@ -18,3 +18,18 @@ test('Send remains available while a response can be interrupted', () => {
   assert.match(client, /busy && !canInterrupt/);
   assert.match(client, /correction; the active response will be interrupted and reconsidered/);
 });
+
+
+test('server UI preserves and labels partial assistant output after a human interjection', async () => {
+  const ui = await readFile(new URL('../src/ui/client.js', import.meta.url), 'utf8');
+  const styles = await readFile(new URL('../src/ui/design-system.css', import.meta.url), 'utf8');
+
+  assert.match(ui, /const isInterjectionYield = message\.role === "assistant"/);
+  assert.doesNotMatch(ui, /metadata\.source === "house_cooperative_yield"[\s\S]{0,240}existing\?\.remove\(\)[\s\S]{0,80}return;/);
+  assert.match(ui, /messageDiv\.classList\.add\("message-interrupted"\)/);
+  assert.match(ui, /originLabel\.textContent = "Response interrupted"/);
+  assert.match(ui, /stream\.terminalStatus = "interrupted"/);
+  assert.match(ui, /Response interrupted · partial output preserved/);
+  assert.match(ui, /reconcileLiveStreamWithMessage\(message\)/);
+  assert.match(styles, /\.message\.message-interrupted\s*\{\s*border-style:\s*dashed/);
+});
