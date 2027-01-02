@@ -1373,6 +1373,7 @@ export class HouseTextResidentRuntime {
           : [
               'HOUSE TOOL-USE CONTRACT:',
               'The function tools supplied with this request are real, executable House capabilities.',
+              'Tool calls must use the structured function-call channel exposed by House. Never print XML, JSON, or other textual representations of a tool invocation or its arguments in assistant content.',
               'When a task requires one of them, invoke the function; do not merely describe, announce, simulate, or promise that you will use it.',
               'Do not say “I will call”, “let me use”, or “let’s start with” a tool and then finish the turn without an actual function call.',
               'If you announce a tool call, the next action must be that function call. After it returns, inspect its actual result before making claims about what happened.',
