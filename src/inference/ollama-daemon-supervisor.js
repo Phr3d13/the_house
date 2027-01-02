@@ -521,8 +521,8 @@ export class OllamaDaemonSupervisor {
         // which may contain API keys and other credentials.
         combined.diagnostics = Object.freeze({
           state: this.state,
-          pid: Number.isInteger(this.daemonPid) ? this.daemonPid :
-            Number.isInteger(this.child?.pid) ? this.child.pid : null,
+          pid: Number.isInteger(this.daemonPid) ? this.daemonPid : null,
+          supervisorPid: Number.isInteger(this.child?.pid) ? this.child.pid : null,
           lastStartupStage: this.lastStartupStage,
           elapsedMs: this.startedAt ? Date.now() - this.startedAt : null,
           childAlive: Boolean(this.child && !this.exitResult && !this.spawnError),
@@ -590,11 +590,13 @@ export class OllamaDaemonSupervisor {
       }
       if (!outcome) {
         this.state = 'failed';
-        const pid = Number.isInteger(child.pid) ? String(child.pid) : 'unknown';
+        const daemonPid = Number.isInteger(this.daemonPid) ? String(this.daemonPid) : 'unknown';
+        const supervisorPid = Number.isInteger(child.pid) ? String(child.pid) : 'unknown';
         const diagnostic = this.childError?.message || forceSignalError?.message;
         const detail = diagnostic ? ' Last child-process error: ' + diagnostic : '';
         throw new Error(
-          'House could not confirm that its inference daemon process stopped (PID ' + pid + ').' +
+          'House could not confirm that its managed inference daemon stopped (daemon PID ' + daemonPid +
+          ', supervisor PID ' + supervisorPid + ').' +
           detail +
           ' The process handle is retained; retry House shutdown rather than starting another daemon.',
           { cause: this.childError || forceSignalError || undefined },
