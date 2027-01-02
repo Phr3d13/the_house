@@ -181,12 +181,12 @@ test('Ollama receives a valid terminal message sequence after context-overflow c
 
   await broker.execute(request({ messages: compaction.messages }));
 
-  assert.equal(body.messages.at(-1).role, 'assistant');
-  assert.notEqual(body.messages.at(-2).role, 'assistant',
-    'the actual /api/chat payload must not end with multiple assistant messages');
-  assert.equal(body.messages.filter(message => message.role === 'assistant').length, 1);
-  assert.equal((body.messages.at(-1).content.match(/Historical result reference for house_web_read/g) || []).length, 2,
-    'the payload retains both compacted tool-result summaries');
+  assert.equal(body.messages[0].role, 'system',
+    'compacted tool history is internal system context, not assistant dialogue');
+  assert.equal(body.messages.filter(message => message.role === 'assistant').length, 0,
+    'compaction must not manufacture assistant messages');
+  assert.equal((body.messages[0].content.match(/Historical result reference for house_web_read/g) || []).length, 2,
+    'the leading internal context retains both compacted tool-result summaries');
 });
 
 test('Ollama recovers an unadvertised Qwen House tool call for House authorization', async () => {
@@ -359,7 +359,7 @@ test('Ollama leaves unadvertised or code-fenced invocation markup as ordinary as
   assert.equal(result.events[0].data.text, rawText);
 });
 
-test('Ollama leaves raw Qwen tagged output for advertised House tools as content', async () => {
+test('Ollama recovers raw Qwen tagged output for advertised House tools instead of leaking assistant text', async () => {
   const rawToolCall = '<tool_call>{"name":"house_search_memories","arguments":{"query":"sleep"}}</tool_call>';
   const adapter = new OllamaInferenceAdapter({
     fetchImpl: async () => ndjsonResponse([{
@@ -386,9 +386,113 @@ test('Ollama leaves raw Qwen tagged output for advertised House tools as content
     }],
   }));
 
+  assert.deepEqual(result.events.map(item => item.type), ['tool.call', 'usage', 'completed']);
+  assert.equal(result.events[0].data.name, 'house_search_memories');
+  assert.deepEqual(result.events[0].data.arguments, { query: 'sleep' });
+  assert.equal(result.events.some(item => item.type === 'content.delta'), false,
+    'raw Qwen control markup must never be surfaced as assistant content');
+});
+
+test('Ollama buffers raw Qwen House tool-call markup split across stream chunks', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'I am checking the URL. <tool_ca' }, done: false },
+      { message: { role: 'assistant', content: 'll>{"name":"house_web_read","arguments":{"url":"https://example.test"}}' }, done: false },
+      { message: { role: 'assistant', content: '</tool_call>' }, done: true, done_reason: 'stop' },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_web_read',
+        description: 'Read a web page.',
+        parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+      },
+    }],
+  }));
+
+  assert.deepEqual(result.events.map(item => item.type), [
+    'content.delta', 'tool.call', 'usage', 'completed',
+  ]);
+  assert.equal(result.events[0].data.text, 'I am checking the URL. ');
+  assert.equal(result.events[1].data.name, 'house_web_read');
+  assert.deepEqual(result.events[1].data.arguments, { url: 'https://example.test' });
+  assert.equal(result.events.some(item => item.data?.text?.includes('<tool_call')), false);
+});
+
+test('Ollama does not execute the same Qwen call twice when Ollama also reports a native tool call', async () => {
+  const taggedArgs = { url: 'https://example.test', depth: 2 };
+  const nativeArgs = { depth: 2, url: 'https://example.test' };
+  const rawToolCall = '<tool_call>' + JSON.stringify({
+    name: 'house_web_read', arguments: taggedArgs,
+  }) + '</tool_call>';
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      message: {
+        role: 'assistant',
+        content: rawToolCall,
+        tool_calls: [{ function: { name: 'house_web_read', arguments: nativeArgs } }],
+      },
+      done: true,
+      done_reason: 'stop',
+    }]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_web_read',
+        description: 'Read a web page.',
+        parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      },
+    }],
+  }));
+
+  assert.equal(result.events.filter(item => item.type === 'tool.call').length, 1);
+  assert.equal(result.events.some(item => item.type === 'content.delta'), false);
+});
+
+test('Ollama leaves raw Qwen tool-call examples inside Markdown fences as assistant content', async () => {
+  const fenced = [
+    '```xml',
+    '<tool_call>{"name":"house_web_read","arguments":{"url":"https://example.test"}}</tool_call>',
+    '```',
+  ].join('\n');
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      message: { role: 'assistant', content: fenced },
+      done: true,
+      done_reason: 'stop',
+    }]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_web_read',
+        description: 'Read a web page.',
+        parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      },
+    }],
+  }));
+
   assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'usage', 'completed']);
-  assert.equal(result.events[0].data.text, rawToolCall);
-  assert.equal(result.events.some(item => item.type === 'tool.call'), false);
+  assert.equal(result.events[0].data.text, fenced);
+  assert.equal(result.events.some(item => item.type === 'tool.call'), false,
+    'documentation examples are not executable tool calls');
 });
 
 test('Ollama starts the HTTP request at startInference, before stream consumption', async () => {

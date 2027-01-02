@@ -66,11 +66,11 @@ test('context compaction replaces old completed tool exchanges and preserves rec
   assert.equal(result.messages.filter(message => message.role === 'tool').length, 1,
     'the final assistant-call/tool-result pair is the only preserved recent exchange');
   assert.ok(result.messages.some(message =>
-    message.role === 'assistant' && message.content.includes('workspace_read_reference') &&
+    message.role === 'system' && message.content.includes('workspace_read_reference') &&
     message.content.includes('house_workspace_read') && message.content.includes('untrusted data')));
 });
 
-test('context-overflow compaction coalesces consecutive assistant history summaries', () => {
+test('context-overflow compaction emits system-role history summaries', () => {
   const messages = [
     { role: 'system', content: 'Resident identity and House safety policy.' },
     { role: 'user', content: 'Review the completed tool work and continue.' },
@@ -85,9 +85,9 @@ test('context-overflow compaction coalesces consecutive assistant history summar
 
   assert.equal(result.changed, true);
   assert.equal(result.compacted_groups, 2);
-  assert.equal(result.messages.at(-1).role, 'assistant');
-  assert.notEqual(result.messages.at(-2).role, 'assistant',
-    'multiple compacted terminal tool exchanges must not leave consecutive assistant messages');
+  assert.equal(result.messages.at(-1).role, 'system');
+  assert.equal(result.messages.at(-2).role, 'system',
+    'both compacted terminal tool exchanges remain internal system context');
   const summary = result.messages.at(-1).content;
   assert.equal((summary.match(/Historical result reference for house_web_read/g) || []).length, 2,
     'both tool results remain represented in the coalesced history');
@@ -210,7 +210,7 @@ test('compacted memory and experience retrieval preserves stable IDs, provenance
     maxChars: 1000, preserveRecentMessages: 0, previewChars: 200,
   });
   assert.equal(result.changed, true);
-  const summary = result.messages.find(message => message.role === 'assistant' &&
+  const summary = result.messages.find(message => message.role === 'system' &&
     message.content.includes('Historical retrieval digest'));
   assert.ok(summary);
   assert.match(summary.content, /memory-old-project-1/);
@@ -270,7 +270,7 @@ test('workspace source reads compact to exact re-fetch references, never partial
   assert.equal(result.changed, true);
   assert.equal(result.compacted_groups, 1);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('workspace_read_reference'));
+    message.role === 'system' && message.content.includes('workspace_read_reference'));
   assert.ok(digest, 'workspace read should become a typed source reference');
   assert.ok(digest.content.includes('source text is omitted'));
   assert.ok(digest.content.includes('"path":"src/runtime/sample.js","offset_bytes":1024,"max_bytes":32768'));
@@ -327,7 +327,7 @@ test('workspace search compaction preserves exact query, byte offsets, and label
 
   assert.equal(result.changed, true);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('workspace_search_reference'));
+    message.role === 'system' && message.content.includes('workspace_search_reference'));
   assert.ok(digest);
   assert.ok(digest.content.includes('"query":"registerResident","path":"src","limit":50'));
   assert.ok(digest.content.includes('"offset_bytes":4096'));
@@ -379,7 +379,7 @@ test('Library reader compaction preserves resumable read metadata without retain
 
   assert.equal(result.changed, true);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+    message.role === 'system' && message.content.includes('library_reader_reference'));
   assert.ok(digest, 'the reader call should become a typed Library reference');
   assert.ok(digest.content.includes('"action":"read"'));
   assert.ok(digest.content.includes('"item_id":"book-house-1"'));
@@ -461,7 +461,7 @@ test('Library catalogue and chapter compaction retain bounded item and chapter r
 
   assert.equal(result.changed, true);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+    message.role === 'system' && message.content.includes('library_reader_reference'));
   assert.ok(digest);
   assert.ok(digest.content.includes('"present":125'));
   assert.ok(digest.content.includes('book-0'));
@@ -504,7 +504,7 @@ test('Library reader compaction does not preserve arguments for mutating actions
 
   assert.equal(result.changed, true);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' &&
+    message.role === 'system' &&
     message.content.includes('Historical result reference for house_library_reader'));
   assert.ok(digest);
   assert.ok(digest.content.includes('Original arguments are not reproduced'));
@@ -540,7 +540,7 @@ test('generic serialized tool outputs are omitted as a whole instead of slicing 
 
   assert.equal(result.changed, true);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('Historical result reference for house_web_read'));
+    message.role === 'system' && message.content.includes('Historical result reference for house_web_read'));
   assert.ok(digest);
   assert.ok(digest.content.includes('"query":"long investigation","limit":5'));
   assert.ok(digest.content.includes('raw output omitted during compaction'));
@@ -603,7 +603,7 @@ test('context compaction bounds an oversized newest Library browse exchange insi
   assert.equal(result.compacted_groups, 1);
   assert.ok(result.after_chars < 80_000);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+    message.role === 'system' && message.content.includes('library_reader_reference'));
   assert.ok(digest, 'the newest oversized browse result must be compacted before inference');
   assert.match(digest.content, /"total":14902/);
   assert.match(digest.content, /"has_more":false/);
@@ -660,7 +660,7 @@ test('Library read compaction preserves legacy item identity while omitting lega
   assert.equal(result.changed, true);
   assert.equal(result.compacted_groups, 1);
   const digest = result.messages.find(message =>
-    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+    message.role === 'system' && message.content.includes('library_reader_reference'));
   assert.ok(digest);
   assert.match(digest.content, /The House That Mind Built/);
   assert.match(digest.content, /legacy-book-42/);
