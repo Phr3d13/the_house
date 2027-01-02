@@ -337,6 +337,11 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   const scan = await server.libraryService.scan();
   assert.equal(scan.summary.txt, 1);
   const item = server.storage.listLibraryItems(root, { limit: 10 })[0];
+  assert.deepEqual(
+    server.storage.findLibraryItemsByTitleTerms(root, { terms: ['quiet', 'orbit'] })
+      .map(candidate => candidate.id),
+    [item.id],
+  );
 
   const overview = server.libraryService.getReaderOverview({ limit: 10 });
   assert.equal(overview.summary.present, 1);
