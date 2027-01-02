@@ -318,6 +318,12 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
 
 test('Reading Room supports bounded TXT reading and resident-private progress and bookmarks', async t => {
   const { server } = await startIsolatedServer(t);
+  const progressColumns = server.storage.db.prepare(
+    'PRAGMA table_info(house_library_reading_progress)',
+  ).all().map(column => column.name);
+  for (const column of ['status', 'source_fingerprint', 'reached_end_at', 'completed_at']) {
+    assert.ok(progressColumns.includes(column), `Reader lifecycle migration must add ${column}`);
+  }
   const fixtures = await mkdtemp(join(tmpdir(), 'house-library-reader-'));
   const root = join(fixtures, 'collection');
   const shelf = join(root, 'Astronomy');
