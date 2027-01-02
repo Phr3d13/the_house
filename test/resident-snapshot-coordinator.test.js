@@ -64,7 +64,7 @@ async function createFixture(t, {
   const assistantContent = short
     ? 'Hello.'
     : longEvidence
-      ? 'BEGIN_SNAPSHOT_EVIDENCE ' + 'intermediate historical details. '.repeat(500) + ' SNAPSHOT_END_SENTINEL'
+      ? 'BEGIN_SNAPSHOT_EVIDENCE ' + 'intermediate historical details. '.repeat(500) + ' sk-abcdefghijklmnopqrstuvwxyz1234 SNAPSHOT_END_SENTINEL'
       : ('The implementation established a durable project boundary, preserved the current source records, and verified the expected behavior. '.repeat(9));
   storage.createConversationTurn({
     resident_id: residentId,
@@ -105,6 +105,11 @@ async function createFixture(t, {
         assert.ok(
           request.messages[1].content.includes('SNAPSHOT_END_SENTINEL'),
           'the bounded snapshot evidence excerpt must retain the end of a long source message',
+        );
+        assert.equal(
+          request.messages[1].content.includes('sk-abcdefghijklmnopqrstuvwxyz1234'),
+          false,
+          'secrets at the end of a long message must be redacted before balanced excerpting',
         );
       }
       assert.equal(storage.getConversationTurn(request.turn_id)?.status, 'running');
