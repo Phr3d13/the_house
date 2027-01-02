@@ -339,6 +339,180 @@ test('workspace search compaction preserves exact query, byte offsets, and label
   assert.equal(digest.content.includes('function registerResident34()'), false);
 });
 
+test('Library reader compaction preserves resumable read metadata without retaining book text', () => {
+  const args = { action: 'read', item_id: 'book-house-1', offset: 12000, limit: 12000 };
+  const bookText = 'Private book passage. '.repeat(500);
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Continue exploring the Library book.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'library-read-1', name: 'house_library_reader', arguments: args }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'library-read-1',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          item: {
+            id: 'book-house-1',
+            title: 'The House That Mind Built',
+            creator: 'A. Writer',
+            format: 'epub',
+            readable_format: 'epub',
+            availability: 'present',
+            shelf: 'House',
+          },
+          text: bookText,
+          offset: 12000,
+          next_offset: 24000,
+          total_characters: 60000,
+          done: false,
+          content_trust: 'untrusted_library_text',
+        },
+      }),
+    },
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(result.changed, true);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+  assert.ok(digest, 'the reader call should become a typed Library reference');
+  assert.ok(digest.content.includes('"action":"read"'));
+  assert.ok(digest.content.includes('"item_id":"book-house-1"'));
+  assert.ok(digest.content.includes('The House That Mind Built'));
+  assert.ok(digest.content.includes('"offset":12000'));
+  assert.ok(digest.content.includes('"next_offset":24000'));
+  assert.ok(digest.content.includes('"total_characters":60000'));
+  assert.ok(digest.content.includes('"done":false'));
+  assert.ok(digest.content.includes('"text_omitted":true'));
+  assert.match(digest.content, /"text_sha256":"[a-f0-9]{64}"/);
+  assert.equal(digest.content.includes('Private book passage.'), false,
+    'book text must not be copied into compacted history');
+  assert.equal(digest.content.includes(bookText), false);
+});
+
+test('Library catalogue and chapter compaction retain bounded item and chapter references', () => {
+  const items = Array.from({ length: 75 }, (_, index) => ({
+    id: 'book-' + index,
+    title: 'Book ' + index,
+    creator: 'Author ' + index,
+    format: 'epub',
+    availability: 'present',
+  }));
+  const chapters = Array.from({ length: 80 }, (_, index) => ({
+    title: 'Chapter ' + index,
+    start_offset: index * 1000,
+    end_offset: (index + 1) * 1000,
+  }));
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Browse the Library and inspect a book.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'library-browse-1',
+          name: 'house_library_reader',
+          arguments: { action: 'browse', limit: 100, offset: 0 },
+        },
+        {
+          id: 'library-chapters-1',
+          name: 'house_library_reader',
+          arguments: { action: 'list_chapters', item_id: 'book-0' },
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'library-browse-1',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          summary: { present: 125 },
+          items,
+          limit: 100,
+          offset: 0,
+          has_more: true,
+          shelves: ['House', 'Research'],
+        },
+      }),
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'library-chapters-1',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          item: { id: 'book-0', title: 'Book 0', format: 'epub' },
+          chapters,
+          total_characters: 80000,
+          content_trust: 'untrusted_library_text',
+        },
+      }),
+    },
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(result.changed, true);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+  assert.ok(digest);
+  assert.ok(digest.content.includes('"present":125'));
+  assert.ok(digest.content.includes('book-0'));
+  assert.ok(digest.content.includes('Book 29'));
+  assert.ok(digest.content.includes('"omitted_items":45'));
+  assert.ok(digest.content.includes('"has_more":true'));
+  assert.ok(digest.content.includes('Chapter 39'));
+  assert.ok(digest.content.includes('"start_offset":39000'));
+  assert.ok(digest.content.includes('"end_offset":40000'));
+  assert.ok(digest.content.includes('"omitted_chapters":40'));
+  assert.equal(digest.content.includes('Chapter 79'), false,
+    'chapter summaries are capped rather than allowing a large EPUB TOC to flood history');
+});
+
+test('Library reader compaction does not preserve arguments for mutating actions', () => {
+  const args = {
+    action: 'save_bookmark',
+    item_id: 'book-house-3',
+    position: 950,
+    label: 'Important passage',
+  };
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Save a bookmark.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'library-save-1', name: 'house_library_reader', arguments: args }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'library-save-1',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: { saved: true, item_id: 'book-house-3', audit: 'mutation-result '.repeat(1000) },
+      }),
+    },
+  ], { maxChars: 1000, preserveRecentMessages: 0 });
+
+  assert.equal(result.changed, true);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' &&
+    message.content.includes('Historical result reference for house_library_reader'));
+  assert.ok(digest);
+  assert.ok(digest.content.includes('Original arguments are not reproduced'));
+  assert.equal(digest.content.includes('"action":"save_bookmark"'), false);
+  assert.equal(digest.content.includes('"position":950'), false);
+  assert.equal(digest.content.includes('library_reader_reference'), false);
+});
+
 test('generic serialized tool outputs are omitted as a whole instead of slicing through escaped newlines', () => {
   const largeBody = Array.from({ length: 300 }, (_, index) =>
     `line ${index}: import { repeated } from './module.js';`
