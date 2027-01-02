@@ -405,7 +405,7 @@ test("Library Space supports the linked human participant without exposing resid
   assert.ok(libraryReaderSource.includes('"Bookmark my place"'));
   assert.ok(libraryReaderSource.includes("your progress and bookmarks are saved to your House account"));
   assert.ok(!libraryReaderSource.includes("if (participantReaderMode) return null;"));
-  assert.ok(libraryReaderSource.includes('"/reading-room?limit=100&offset=0"'));
+  assert.ok(libraryReaderSource.includes('"/reading-room?limit=100&offset=0&shelf_limit=100&shelf_offset=0"'));
   assert.ok(libraryReaderSource.includes('"/reading-room/search?q="'));
   assert.ok(libraryReaderSource.includes('"/reading-room/items/"'));
   assert.ok(libraryReaderSource.includes('base + "/progress?item_id="'));
