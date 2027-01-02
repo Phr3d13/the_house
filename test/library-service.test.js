@@ -376,6 +376,11 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.equal(earlyCompletion.position, 0);
   assert.equal(earlyCompletion.reached_end_at, null);
   assert.ok(earlyCompletion.completed_at);
+  const completedReaderReachesEnd = await server.libraryService.readTextItem({
+    itemId: item.id, residentId: readerTwo.id, offset: 0, limit: 100,
+  });
+  assert.equal(completedReaderReachesEnd.reading_progress.status, 'completed');
+  assert.ok(server.libraryService.getReaderProgress(readerTwo.id, item.id).reached_end_at);
 
   let readEffectsStarted = 0;
   const automaticRead = await server.libraryService.readTextItem({
