@@ -396,7 +396,10 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.equal(changedEditionProgress.position, 0);
   assert.equal(changedEditionProgress.status, 'in_progress');
   assert.equal(changedEditionProgress.completed_at, null);
-  assert.equal(server.libraryService.getReaderProgress(readerTwo.id, item.id), null);
+  const otherResidentEditionProgress = server.libraryService.getReaderProgress(readerTwo.id, item.id);
+  assert.equal(otherResidentEditionProgress.source_changed, true);
+  assert.equal(otherResidentEditionProgress.position, 0);
+  assert.equal(otherResidentEditionProgress.status, 'in_progress');
 
   const bookmark = server.libraryService.saveReaderBookmark(
     readerOne.id, item.id, 5, 'First launch',
