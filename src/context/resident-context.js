@@ -697,7 +697,7 @@ export function buildHouseResidentContext({
   const currentMessageTerms = tokenizeRetrievalQuery(currentMessageContent);
   const readerContinuityQuery = [
     currentMessageContent,
-    ...history.slice(-2).map(message => message.content),
+    ...(currentMessageTerms.length >= 3 ? [] : history.slice(-2).map(message => message.content)),
   ].filter(value => typeof value === 'string' && value.trim()).join(' ').slice(0, 2400);
   const libraryReadingContinuity = buildLibraryReadingContinuity(
     storage, residentId, conversation, readerContinuityQuery,
