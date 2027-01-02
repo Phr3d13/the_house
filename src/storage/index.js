@@ -2335,7 +2335,7 @@ export class DatabaseStorage {
         (resident_id, item_id, position, status, source_fingerprint, reached_end_at, completed_at, updated_at)
       VALUES (
         :resident_id, :item_id, :position, :status, :source_fingerprint,
-        CASE WHEN :status IN ('reached_end', 'completed') THEN CURRENT_TIMESTAMP ELSE NULL END,
+        CASE WHEN :status = 'reached_end' THEN CURRENT_TIMESTAMP ELSE NULL END,
         CASE WHEN :status = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
         CURRENT_TIMESTAMP
       )
@@ -2343,11 +2343,14 @@ export class DatabaseStorage {
         position = excluded.position,
         status = excluded.status,
         reached_end_at = CASE
-          WHEN excluded.status IN ('reached_end', 'completed') THEN COALESCE(
+          WHEN excluded.status = 'reached_end' THEN COALESCE(
             CASE WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
               THEN house_library_reading_progress.reached_end_at ELSE NULL END,
             CURRENT_TIMESTAMP
           )
+          WHEN excluded.status = 'completed' AND
+              excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
+            THEN house_library_reading_progress.reached_end_at
           ELSE NULL
         END,
         completed_at = CASE
