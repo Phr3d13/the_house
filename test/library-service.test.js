@@ -279,13 +279,13 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
     actorId: 'resident-librarian',
   });
   assert.equal(shelved.curated_shelf, 'Recommended Reads');
-  assert.deepEqual(
-    server.storage.listLibraryShelves(root),
-    [
-      { name: 'Recommended Reads', present_count: 1 },
-      { name: 'Unsorted', present_count: 1 },
-    ],
-  );
+  const shelfPage = server.storage.listLibraryShelves(root);
+  assert.deepEqual(shelfPage.shelves, [
+    { name: 'Recommended Reads', present_count: 1 },
+    { name: 'Unsorted', present_count: 1 },
+  ]);
+  assert.equal(shelfPage.total, 2);
+  assert.equal(shelfPage.has_more, false);
   const search = server.libraryService.searchCatalog({ query: 'curated title' });
   assert.equal(search.total, 1);
   assert.equal(search.items[0].id, target.id);
