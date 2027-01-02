@@ -315,6 +315,11 @@ function buildExchangeSummary(assistantMessage, toolMessages) {
   return { role: 'assistant', content: lines.join('\n\n') };
 }
 
+function boundedLibraryString(value, maxChars = 160) {
+  if (typeof value !== 'string') return value;
+  return value.length <= maxChars ? value : value.slice(0, maxChars) + '…';
+}
+
 function libraryItemReference(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const reference = {};
@@ -325,7 +330,10 @@ function libraryItemReference(item) {
   ]) {
     const value = item[key];
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
-      if (value !== undefined) reference[key] = value;
+      if (value !== undefined) {
+        const limit = key === 'id' ? 200 : key === 'shelf' ? 120 : 160;
+        reference[key] = typeof value === 'string' ? boundedLibraryString(value, limit) : value;
+      }
     }
   }
   return reference;
@@ -340,7 +348,10 @@ function libraryRecordReference(record) {
   ]) {
     const value = record[key];
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
-      if (value !== undefined) reference[key] = value;
+      if (value !== undefined) {
+        const limit = key === 'label' ? 120 : key.endsWith('_at') ? 64 : 200;
+        reference[key] = typeof value === 'string' ? boundedLibraryString(value, limit) : value;
+      }
     }
   }
   return reference;
@@ -371,8 +382,8 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
       ...(typeof data?.has_more === 'boolean' ? { has_more: data.has_more } : {}),
       ...(typeof data?.truncated === 'boolean' ? { truncated: data.truncated } : {}),
       item_count: items.length,
-      retained_items: items.slice(0, 40).map(libraryItemReference).filter(Boolean),
-      omitted_items: Math.max(0, items.length - 40),
+      retained_items: items.slice(0, 30).map(libraryItemReference).filter(Boolean),
+      omitted_items: Math.max(0, items.length - 30),
       ...(Array.isArray(data?.shelves) ? { shelf_count: data.shelves.length } : {}),
     };
   } else if (action === 'read') {
@@ -396,18 +407,20 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
     returned.publication = {
       ...(Number.isSafeInteger(data?.total_characters) ? { total_characters: data.total_characters } : {}),
       chapter_count: chapters.length,
-      retained_chapters: chapters.slice(0, 60).map(chapter => {
+      retained_chapters: chapters.slice(0, 40).map(chapter => {
         if (!chapter || typeof chapter !== 'object') return null;
         const reference = {};
         for (const key of ['title', 'start_offset', 'end_offset']) {
           const value = chapter[key];
           if (value === null || ['string', 'number'].includes(typeof value)) {
-            if (value !== undefined) reference[key] = value;
+            if (value !== undefined) {
+              reference[key] = typeof value === 'string' ? boundedLibraryString(value) : value;
+            }
           }
         }
         return reference;
       }).filter(Boolean),
-      omitted_chapters: Math.max(0, chapters.length - 60),
+      omitted_chapters: Math.max(0, chapters.length - 40),
     };
   } else if (action === 'get_progress') {
     returned.progress = libraryRecordReference(data);
@@ -415,8 +428,8 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
     const records = Array.isArray(data) ? data : [];
     returned.records = {
       count: records.length,
-      retained: records.slice(0, 50).map(libraryRecordReference).filter(Boolean),
-      omitted: Math.max(0, records.length - 50),
+      retained: records.slice(0, 30).map(libraryRecordReference).filter(Boolean),
+      omitted: Math.max(0, records.length - 30),
     };
   } else {
     return null;
