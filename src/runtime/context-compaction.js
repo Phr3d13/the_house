@@ -12,6 +12,10 @@ import { isReadOnlyCapabilityAction } from '../tool/idempotency.js';
 
 export const DEFAULT_CONTEXT_COMPACTION_THRESHOLD_CHARS = 80_000;
 export const DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES = 10;
+// Recent exchanges stay intact unless one result alone would overwhelm the
+// next inference request. This guard covers the newly returned tool exchange,
+// which otherwise sits inside the protected recent-message window.
+export const DEFAULT_CONTEXT_COMPACTION_MAX_RECENT_EXCHANGE_CHARS = 24_000;
 
 function messageChars(message) {
   if (!message || typeof message !== 'object') return 0;
@@ -384,7 +388,23 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
       item_count: items.length,
       retained_items: items.slice(0, 30).map(libraryItemReference).filter(Boolean),
       omitted_items: Math.max(0, items.length - 30),
-      ...(Array.isArray(data?.shelves) ? { shelf_count: data.shelves.length } : {}),
+      ...(Array.isArray(data?.shelves) ? {
+        shelf_page: {
+          total: Number.isSafeInteger(data.shelf_total) ? data.shelf_total : data.shelves.length,
+          limit: Number.isSafeInteger(data.shelf_limit) ? data.shelf_limit : data.shelves.length,
+          offset: Number.isSafeInteger(data.shelf_offset) ? data.shelf_offset : 0,
+          has_more: typeof data.shelf_has_more === 'boolean' ? data.shelf_has_more : false,
+          retained_shelves: data.shelves.slice(0, 30).map(shelf => {
+            if (typeof shelf === 'string') return { name: boundedLibraryString(shelf, 120) };
+            if (!shelf || typeof shelf !== 'object') return null;
+            return {
+              name: boundedLibraryString(shelf.name, 120),
+              ...(Number.isSafeInteger(shelf.present_count) ? { present_count: shelf.present_count } : {}),
+            };
+          }).filter(Boolean),
+          omitted_shelves: Math.max(0, data.shelves.length - 30),
+        },
+      } : {}),
     };
   } else if (action === 'read') {
     const text = typeof data?.text === 'string' ? data.text : '';
@@ -526,21 +546,29 @@ export function compactCompletedToolHistory(messages, options = {}) {
   const threshold = options.maxChars ?? DEFAULT_CONTEXT_COMPACTION_THRESHOLD_CHARS;
   const preserveRecentMessages = options.preserveRecentMessages ??
     DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES;
+  const maxRecentExchangeChars = options.maxRecentExchangeChars ??
+    DEFAULT_CONTEXT_COMPACTION_MAX_RECENT_EXCHANGE_CHARS;
   if (!Number.isSafeInteger(threshold) || threshold < 1000) {
     throw new TypeError('Context compaction maxChars must be an integer of at least 1000');
   }
   if (!Number.isSafeInteger(preserveRecentMessages) || preserveRecentMessages < 0) {
     throw new TypeError('Context compaction preserveRecentMessages must be a non-negative integer');
   }
+  if (!Number.isSafeInteger(maxRecentExchangeChars) || maxRecentExchangeChars < 1000) {
+    throw new TypeError('Context compaction maxRecentExchangeChars must be an integer of at least 1000');
+  }
 
   const beforeChars = estimateContextMessageChars(messages);
-  if (beforeChars <= threshold || messages.length <= preserveRecentMessages) {
+  if (beforeChars <= threshold) {
     return { messages, changed: false, compacted_groups: 0, before_chars: beforeChars, after_chars: beforeChars };
   }
 
   const protectedStart = Math.max(0, messages.length - preserveRecentMessages);
   const candidates = [];
-  for (let index = 0; index < protectedStart; index += 1) {
+  // Examine complete exchanges across the whole conversation. The protected
+  // recent window is still preserved for ordinary exchanges; an exceptionally
+  // large result is compacted even when it is the newest exchange.
+  for (let index = 0; index < messages.length; index += 1) {
     const assistant = messages[index];
     if (assistant?.role !== 'assistant' ||
         !Array.isArray(assistant.tool_calls) || assistant.tool_calls.length === 0) continue;
@@ -553,7 +581,7 @@ export function compactCompletedToolHistory(messages, options = {}) {
     const expected = new Set(expectedIds);
     const found = new Map();
     let cursor = index + 1;
-    while (cursor < protectedStart) {
+    while (cursor < messages.length) {
       const message = messages[cursor];
       if (message?.role !== 'tool' ||
           typeof message.tool_call_id !== 'string' ||
@@ -565,9 +593,15 @@ export function compactCompletedToolHistory(messages, options = {}) {
     }
     if (found.size !== expected.size) continue;
 
+    const originalChars = messages.slice(index, cursor).reduce((total, message) => total + messageChars(message), 0);
+    const intersectsProtectedWindow = index >= protectedStart || cursor > protectedStart;
+    if (intersectsProtectedWindow && originalChars <= maxRecentExchangeChars) {
+      index = cursor - 1;
+      continue;
+    }
+
     const orderedToolMessages = expectedIds.map(id => found.get(id));
     const summary = buildExchangeSummary(assistant, orderedToolMessages);
-    const originalChars = messages.slice(index, cursor).reduce((total, message) => total + messageChars(message), 0);
     const summaryChars = messageChars(summary);
     if (summaryChars >= originalChars) {
       index = cursor - 1;
