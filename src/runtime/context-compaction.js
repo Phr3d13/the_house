@@ -407,15 +407,24 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
       } : {}),
     };
   } else if (action === 'read') {
-    const text = typeof data?.text === 'string' ? data.text : '';
-    returned.item = libraryItemReference(data?.item);
+    // Support both the current {item,text,...} result and the legacy
+    // {item_id,title,content,next_offset} result observed in older journals.
+    // Preserve only bounded identity/navigation metadata, never the passage.
+    const contentKey = typeof data?.text === 'string' ? 'text' :
+      typeof data?.content === 'string' ? 'content' : null;
+    const text = contentKey ? data[contentKey] : '';
+    const legacyItem = typeof data?.item_id === 'string' || typeof data?.title === 'string'
+      ? { id: data.item_id, title: data.title }
+      : null;
+    returned.item = libraryItemReference(data?.item) || libraryItemReference(legacyItem);
     returned.reading = {
-      ...(Number.isSafeInteger(data?.offset) ? { offset: data.offset } : {}),
+      ...(Number.isSafeInteger(data?.offset) ? { offset: data.offset } :
+        Number.isSafeInteger(args.offset) ? { offset: args.offset } : {}),
       ...(Number.isSafeInteger(data?.next_offset) ? { next_offset: data.next_offset } : {}),
       ...(Number.isSafeInteger(data?.total_characters) ? { total_characters: data.total_characters } : {}),
       ...(typeof data?.done === 'boolean' ? { done: data.done } : {}),
-      text_omitted: typeof data?.text === 'string',
-      ...(typeof data?.text === 'string' ? {
+      text_omitted: contentKey !== null,
+      ...(contentKey ? {
         text_characters: Array.from(text).length,
         text_sha256: sha256Text(text),
       } : {}),
