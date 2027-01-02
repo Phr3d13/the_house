@@ -338,16 +338,17 @@ test('Linux Ollama guardian terminates its daemon when the House owner pipe clos
     });
 
     assert.ok(Number.isSafeInteger(daemonPid) && daemonPid > 0);
-    // Closing the control pipe simulates House Core disappearing without
-    // running its JavaScript shutdown hook (for example after SIGSEGV).
-    guardian.stdio[3].end();
-    const [exitCode] = await new Promise((resolve, reject) => {
+    const guardianExit = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('guardian did not exit after owner pipe EOF')), 5_000);
       guardian.once('exit', (...args) => {
         clearTimeout(timer);
         resolve(args);
       });
     });
+    // Closing the control pipe simulates House Core disappearing without
+    // running its JavaScript shutdown hook (for example after SIGSEGV).
+    guardian.stdio[3].end();
+    const [exitCode] = await guardianExit;
     assert.notEqual(exitCode, null);
     assert.throws(() => process.kill(daemonPid, 0), error => error?.code === 'ESRCH',
       'the Ollama child must be gone before its guardian exits');
@@ -395,14 +396,15 @@ test('Linux Ollama guardian escalates when its daemon ignores SIGTERM after owne
     });
 
     assert.ok(Number.isSafeInteger(daemonPid) && daemonPid > 0);
-    guardian.stdio[3].end();
-    const [exitCode] = await new Promise((resolve, reject) => {
+    const guardianExit = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('guardian did not escalate after daemon ignored SIGTERM')), 15_000);
       guardian.once('exit', (...args) => {
         clearTimeout(timer);
         resolve(args);
       });
     });
+    guardian.stdio[3].end();
+    const [exitCode] = await guardianExit;
     assert.notEqual(exitCode, null);
     assert.throws(() => process.kill(daemonPid, 0), error => error?.code === 'ESRCH',
       'the daemon that ignored SIGTERM must be forcefully reaped');
