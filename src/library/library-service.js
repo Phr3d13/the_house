@@ -14,6 +14,7 @@ import { validateSharedDirectoryPath } from '../tool/directory-access.js';
 import { extractEpubCover, extractEpubMetadata, extractEpubPublication, extractEpubText, sliceEpubText } from './epub-reader.js';
 import { MobiConverter } from './mobi-converter.js';
 import { MAX_LIBRARY_SCAN_ENTRIES, MAX_LIBRARY_SCAN_ITEMS } from './limits.js';
+import { readCalibreCatalog } from './calibre-catalog.js';
 
 const FORMAT_BY_EXTENSION = Object.freeze({
   '.epub': 'epub',
@@ -1191,6 +1192,7 @@ export class LibraryService {
       });
     }
     const rootRealPath = await fs.realpath(rootPath);
+    const calibreCatalog = await readCalibreCatalog(rootPath);
     const items = [];
     const summary = {
       visited_entries: 0,
@@ -1203,6 +1205,13 @@ export class LibraryService {
       skipped_too_large: 0,
       skipped_changed: 0,
       epub_metadata_unavailable: 0,
+      ...(calibreCatalog ? {
+        calibre_catalog: {
+          books: calibreCatalog.book_count,
+          format_records: calibreCatalog.format_count,
+          matched_files: 0,
+        },
+      } : {}),
     };
 
     const visit = async (absoluteDirectory, relativeDirectory, depth) => {
@@ -1320,6 +1329,30 @@ export class LibraryService {
               summary.epub_metadata_unavailable += 1;
             }
           }
+
+          // Calibre's database is authoritative for book-level metadata and
+          // identity. House still fingerprints the actual file and resolves
+          // it through the same safe reader path as every other Library item.
+          const calibreRecord = calibreCatalog?.files.get(relativePath) || null;
+          if (calibreRecord) {
+            if (calibreRecord.title) catalogMetadata.title = calibreRecord.title;
+            if (calibreRecord.creator) catalogMetadata.creator = calibreRecord.creator;
+            if (calibreRecord.series) catalogMetadata.series = calibreRecord.series;
+            catalogMetadata.identifiers = [...new Set([
+              ...(catalogMetadata.identifiers || []),
+              ...calibreRecord.identifiers,
+            ])].slice(0, 20);
+            const embeddedProvenance = catalogMetadata.metadata_provenance;
+            catalogMetadata.metadata_provenance = {
+              source: 'calibre_database',
+              calibre: calibreRecord.identity,
+              ...(embeddedProvenance?.source === 'epub_opf'
+                ? { embedded: embeddedProvenance }
+                : {}),
+            };
+            summary.calibre_catalog.matched_files += 1;
+          }
+
           if (items.length >= MAX_LIBRARY_SCAN_ITEMS) {
             throw Object.assign(new Error(
               'The Library folder exceeds the maximum catalog item count',
