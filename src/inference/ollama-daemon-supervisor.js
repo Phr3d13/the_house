@@ -25,12 +25,20 @@ const MAX_CAPTURED_STDERR_CHARS = 8_000;
 // daemon's stdout/stderr remain attached to House's normal log capture.
 export const LINUX_DAEMON_GUARD_SCRIPT = [
   'set -u',
+  'guardian_pid=$',
   'daemon_pid=""',
   'watchdog_pid=""',
   'stop_children() {',
   '  if [ -n "$daemon_pid" ]; then',
   '    kill -TERM "$daemon_pid" 2>/dev/null || true',
+  '    (',
+  '      sleep 10',
+  '      kill -0 "$daemon_pid" 2>/dev/null && kill -KILL "$daemon_pid" 2>/dev/null || true',
+  '    ) &',
+  '    escalation_pid=$!',
   '    wait "$daemon_pid" 2>/dev/null || true',
+  '    kill -TERM "$escalation_pid" 2>/dev/null || true',
+  '    wait "$escalation_pid" 2>/dev/null || true',
   '  fi',
   '  if [ -n "$watchdog_pid" ]; then',
   '    kill -TERM "$watchdog_pid" 2>/dev/null || true',
@@ -44,7 +52,8 @@ export const LINUX_DAEMON_GUARD_SCRIPT = [
   'exec 4>&-',
   '(',
   '  if ! IFS= read -r _ <&3; then',
-  '    kill -TERM "$daemon_pid" 2>/dev/null || true',
+  '    kill -TERM -"$guardian_pid" 2>/dev/null ||',
+  '      kill -TERM "$daemon_pid" 2>/dev/null || true',
   '  fi',
   ') &',
   'watchdog_pid=$!',
@@ -341,6 +350,9 @@ export class OllamaDaemonSupervisor {
           if (Number.isSafeInteger(candidate) && candidate > 0) this.daemonPid = candidate;
           pendingPid = '';
         });
+        pidStream.on('error', error => {
+          console.warn('[House inference] Could not read managed daemon PID from its guardian:', error.message);
+        });
       }
     }
     this.exitPromise = new Promise(resolveExit => {
@@ -501,7 +513,9 @@ export class OllamaDaemonSupervisor {
       this.state = 'running';
       console.log(
         '[House inference] Managed daemon ready at ' + this.baseUrl +
-        ' (version ' + this.version + ', pid ' + String(this.daemonPid ?? child.pid ?? 'unknown') + ')',
+        ' (version ' + this.version + ', pid ' + String(
+          this.usesLinuxGuardian ? this.daemonPid ?? 'pending' : child.pid ?? 'unknown',
+        ) + ')',
       );
       return this.getStatus();
     } catch (error) {
@@ -545,6 +559,10 @@ export class OllamaDaemonSupervisor {
   async #stop() {
     const child = this.child;
     if (!child) {
+      this.daemonPid = null;
+      try { this.ownerPipe?.destroy?.(); } catch {}
+      this.ownerPipe = null;
+      this.usesLinuxGuardian = false;
       this.state = 'stopped';
       return this.getStatus();
     }
@@ -566,7 +584,7 @@ export class OllamaDaemonSupervisor {
       let outcome = await this.#waitForExit(this.shutdownTimeoutMs);
       let forceSignalError = null;
       if (!outcome) {
-        console.warn('[House inference] Daemon did not exit after SIGTERM; terminating only the child process House launched.');
+        console.warn('[House inference] Managed inference daemon did not exit after SIGTERM; terminating its owned process group.');
         try {
           let delivered;
           if (this.usesLinuxGuardian && Number.isInteger(child.pid)) {
