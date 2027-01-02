@@ -341,7 +341,7 @@ test('workspace search compaction preserves exact query, byte offsets, and label
 
 test('Library reader compaction preserves resumable read metadata without retaining book text', () => {
   const args = { action: 'read', item_id: 'book-house-1', offset: 12000, limit: 12000 };
-  const bookText = 'Private book passage. '.repeat(1200);
+  const bookText = 'Private book passage. '.repeat(500);
   const result = compactCompletedToolHistory([
     { role: 'system', content: 'Resident policy.' },
     { role: 'user', content: 'Continue exploring the Library book.' },
