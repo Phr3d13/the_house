@@ -3593,7 +3593,10 @@ export const DATABASE_MIGRATIONS = [
         ADD COLUMN completed_at TEXT;
     `,
     down: `
-      -- Keep additive Reader lifecycle columns on rollback; older code ignores them.
+      ALTER TABLE house_library_reading_progress DROP COLUMN completed_at;
+      ALTER TABLE house_library_reading_progress DROP COLUMN reached_end_at;
+      ALTER TABLE house_library_reading_progress DROP COLUMN source_fingerprint;
+      ALTER TABLE house_library_reading_progress DROP COLUMN status;
     `,
   },
 ];
