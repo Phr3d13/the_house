@@ -56,11 +56,9 @@ function mapResidentSnapshotRequest(row) {
 function mapLibraryReadingProgress(row) {
   if (!row) return null;
   const sourceChanged = row.source_fingerprint !== row.current_source_fingerprint;
-  const {
-    source_fingerprint: _sourceFingerprint,
-    current_source_fingerprint: _currentSourceFingerprint,
-    ...progress
-  } = row;
+  const progress = { ...row };
+  delete progress.source_fingerprint;
+  delete progress.current_source_fingerprint;
   return {
     ...progress,
     position: sourceChanged ? 0 : Number(row.position),
