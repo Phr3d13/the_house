@@ -61,7 +61,7 @@ test('House daemon supervisor starts the bundled child and waits for its version
     selectPort: async () => 41237,
     spawnImpl: (...args) => {
       spawnCalls.push(args);
-      queueMicrotask(() => child.stdio[4].emit('data', '5151\\n'));
+      queueMicrotask(() => child.stdio[4].emit('data', '5151\n'));
       return child;
     },
     fetchImpl: async (url, options) => {
