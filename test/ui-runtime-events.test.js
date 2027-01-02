@@ -233,13 +233,15 @@ test('browser retains partial output after failed, cancelled, or uncertain turns
 });
 
 
-test('interjection-yield checkpoint messages and partial response bubbles stay hidden', () => {
+test('interjection-yield messages and partial response bubbles remain visible', () => {
   const renderer = source.match(/function renderMessage\(message\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(renderer, /metadata\.source === "house_cooperative_yield"/);
   assert.match(renderer, /metadata\.yielded_for_interjection === true/);
-  assert.match(renderer, /existing\?\.remove\(\)/);
-  assert.ok(source.includes('type === "turn.completed" && payload.data?.yielded_for_interjection === true'));
-  assert.ok(source.includes("removeLiveStream(payload.turn_id);"));
+  assert.match(renderer, /messageDiv\.classList\.add\("message-interrupted"\)/);
+  assert.match(renderer, /originLabel\.textContent = "Response interrupted"/);
+  assert.doesNotMatch(renderer, /existing\?\.remove\(\)/);
+  assert.match(source, /stream\.terminalStatus = "interrupted"/);
+  assert.match(source, /Response interrupted · partial output preserved/);
 });
 
 test('a live-state refresh requested during another refresh is not dropped', () => {

@@ -189,6 +189,7 @@ select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--house-
 }
 .message.user { border-color: var(--house-primary, #4a90d9); border-top-right-radius: 6px; margin-right: 0; }
 .message.assistant { border-color: var(--house-border, #333); border-top-left-radius: 6px; margin-left: 0; }
+.message.message-interrupted { border-style: dashed; }
 .message.system {
   max-width: min(720px, 94%); padding: 11px 15px; border: 1px dashed var(--house-border, #444);
   border-radius: var(--house-radius-sm); color: var(--house-muted, #888); background: var(--house-surface, #1a1a1a);
