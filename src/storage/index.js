@@ -1534,6 +1534,13 @@ export class DatabaseStorage {
       throw new TypeError('A failed Library scan cannot publish a partial catalog');
     }
 
+    // A unique unchanged fingerprint can bridge a first Calibre import where
+    // House saw the book before Calibre identities were attached. Do not steal
+    // an item whose old path is still present in this scan.
+    const scannedPaths = new Set(items
+      .map(item => item?.source_relative_path)
+      .filter(value => typeof value === 'string'));
+
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare(`
@@ -1594,9 +1601,89 @@ export class DatabaseStorage {
               JSON.stringify(metadataProvenance).length > 4000) {
             throw new TypeError('Library metadata provenance is invalid');
           }
-          const existing = this.db.prepare(
-            'SELECT id, source_fingerprint, metadata_origin FROM house_library_items WHERE source_root = :source_root AND source_relative_path = :relative_path',
+          const incomingCalibreIdentity = metadataProvenance.calibre;
+          const hasCalibreIdentity = incomingCalibreIdentity &&
+            typeof incomingCalibreIdentity.library_uuid === 'string' &&
+            incomingCalibreIdentity.library_uuid.trim() &&
+            typeof incomingCalibreIdentity.format === 'string' &&
+            incomingCalibreIdentity.format === item.format &&
+            (typeof incomingCalibreIdentity.book_uuid === 'string' &&
+              incomingCalibreIdentity.book_uuid.trim() ||
+              Number.isSafeInteger(incomingCalibreIdentity.book_id));
+
+          const pathExisting = this.db.prepare(
+            'SELECT id, source_relative_path, source_fingerprint, metadata_origin, metadata_provenance_json ' +
+            'FROM house_library_items WHERE source_root = :source_root AND source_relative_path = :relative_path',
           ).get({ ':source_root': sourceRoot, ':relative_path': relativePath });
+
+          let existing = null;
+          if (hasCalibreIdentity) {
+            const identityMatches = this.db.prepare(
+              'SELECT id, source_relative_path, source_fingerprint, metadata_origin, metadata_provenance_json ' +
+              'FROM house_library_items WHERE source_root = :source_root ' +
+              "AND json_extract(metadata_provenance_json, '$.calibre.library_uuid') = :library_uuid " +
+              "AND json_extract(metadata_provenance_json, '$.calibre.format') = :format " +
+              "AND ((:book_uuid IS NOT NULL AND json_extract(metadata_provenance_json, '$.calibre.book_uuid') = :book_uuid) " +
+              "OR (:book_uuid IS NULL AND json_extract(metadata_provenance_json, '$.calibre.book_id') = :book_id))",
+            ).all({
+              ':source_root': sourceRoot,
+              ':library_uuid': incomingCalibreIdentity.library_uuid,
+              ':format': incomingCalibreIdentity.format,
+              ':book_uuid': incomingCalibreIdentity.book_uuid || null,
+              ':book_id': incomingCalibreIdentity.book_id ?? null,
+            });
+            if (identityMatches.length > 1) {
+              throw Object.assign(new Error(
+                'Multiple House catalog entries claim the same Calibre book and format identity',
+              ), { code: 'LIBRARY_CALIBRE_IDENTITY_AMBIGUOUS' });
+            }
+            if (identityMatches.length === 1) {
+              existing = identityMatches[0];
+              if (pathExisting && pathExisting.id !== existing.id) {
+                throw Object.assign(new Error(
+                  'A Calibre folder change collides with another Library catalog path; the scan was left unapplied',
+                ), { code: 'LIBRARY_CALIBRE_PATH_CONFLICT' });
+              }
+            }
+          }
+
+          if (!existing) existing = pathExisting;
+
+          if (existing && hasCalibreIdentity) {
+            let storedProvenance = {};
+            try { storedProvenance = JSON.parse(existing.metadata_provenance_json || '{}'); } catch {}
+            const storedIdentity = storedProvenance.calibre;
+            if (storedIdentity &&
+                (storedIdentity.library_uuid !== incomingCalibreIdentity.library_uuid ||
+                 storedIdentity.format !== incomingCalibreIdentity.format ||
+                 (storedIdentity.book_uuid && incomingCalibreIdentity.book_uuid
+                   ? storedIdentity.book_uuid !== incomingCalibreIdentity.book_uuid
+                   : storedIdentity.book_id !== incomingCalibreIdentity.book_id))) {
+              throw Object.assign(new Error(
+                'The Calibre database assigns a different book identity to an existing Library path; the scan was left unapplied',
+              ), { code: 'LIBRARY_CALIBRE_PATH_CONFLICT' });
+            }
+          }
+
+          if (!existing && hasCalibreIdentity) {
+            const fingerprintMatches = this.db.prepare(
+              'SELECT id, source_relative_path, source_fingerprint, metadata_origin, metadata_provenance_json ' +
+              'FROM house_library_items WHERE source_root = :source_root ' +
+              'AND source_fingerprint = :fingerprint AND format = :format',
+            ).all({
+              ':source_root': sourceRoot,
+              ':fingerprint': item.source_fingerprint,
+              ':format': item.format,
+            }).filter(candidate => {
+              if (scannedPaths.has(candidate.source_relative_path)) return false;
+              let provenance = {};
+              try { provenance = JSON.parse(candidate.metadata_provenance_json || '{}'); } catch {}
+              if (provenance.calibre) return false;
+              return true;
+            });
+            if (fingerprintMatches.length === 1) existing = fingerprintMatches[0];
+          }
+
           const conversionStatus = item.format === 'mobi' ? 'pending' : 'not_required';
           if (!existing) {
             this.db.prepare(`
@@ -1636,8 +1723,18 @@ export class DatabaseStorage {
           }
 
           const changed = existing.source_fingerprint !== item.source_fingerprint;
+          let persistedMetadataProvenance = metadataProvenance;
+          if (existing.metadata_origin === 'owner' && hasCalibreIdentity) {
+            let ownerProvenance = {};
+            try { ownerProvenance = JSON.parse(existing.metadata_provenance_json || '{}'); } catch {}
+            persistedMetadataProvenance = {
+              ...ownerProvenance,
+              calibre: incomingCalibreIdentity,
+            };
+          }
           this.db.prepare(`
             UPDATE house_library_items SET
+              source_relative_path = :relative_path,
               source_fingerprint = :fingerprint,
               format = :format,
               size_bytes = :size_bytes,
@@ -1659,6 +1756,7 @@ export class DatabaseStorage {
             WHERE id = :id
           `).run({
             ':id': existing.id,
+            ':relative_path': relativePath,
             ':fingerprint': item.source_fingerprint,
             ':format': item.format,
             ':size_bytes': item.size_bytes,
@@ -1670,7 +1768,7 @@ export class DatabaseStorage {
             ':description': item.description ?? null,
             ':identifiers_json': JSON.stringify(identifiers),
             ':metadata_origin': metadataOrigin,
-            ':metadata_provenance': JSON.stringify(metadataProvenance),
+            ':metadata_provenance': JSON.stringify(persistedMetadataProvenance),
             ':changed': changed ? 1 : 0,
             ':conversion_status': conversionStatus,
             ':scan_id': id,
