@@ -769,6 +769,40 @@ test('private context surfaces only a uniquely title-matched Reader position', (
   });
   assert.equal(sharedProgressReads, 0, 'shared rooms must not query or receive private Reader state');
   assert.equal(sharedContext.library_reading_continuity, null);
+
+  let unrelatedProgressReads = 0;
+  const unrelatedStorage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a', resident_id: 'resident-a', kind: 'private', room_id: null,
+    }),
+    getConversationParticipants: () => [{
+      participant_kind: 'resident', participant_id: 'resident-a', status: 'accepted',
+    }],
+    getConversationMessage: id => id === 'current' ? {
+      id: 'current', conversation_id: 'conversation-a', role: 'user',
+      content: 'What is the local weather this afternoon?',
+    } : null,
+    listConversationMessages: () => [{
+      id: 'prior-reading', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'We were reading Quiet Orbit together.',
+    }],
+    countConversationMessages: () => 1,
+    getLibrarySource: () => ({ root_path: '/private/library/root' }),
+    listLibraryReadingProgress: () => {
+      unrelatedProgressReads += 1;
+      return [{
+        item_id: 'book-quiet-orbit', title: 'Quiet Orbit', creator: 'A. Reader',
+        format: 'epub', position: 2400, status: 'reached_end', source_changed: false,
+      }];
+    },
+  });
+  const unrelatedContext = buildHouseResidentContext({
+    storage: unrelatedStorage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(unrelatedProgressReads, 0,
+    'a full new query should not inherit a book mentioned only in older turns');
+  assert.equal(unrelatedContext.library_reading_continuity, null);
 });
 
 test('House work-run context never exposes a run owned by another resident', () => {
