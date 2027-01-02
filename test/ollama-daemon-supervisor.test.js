@@ -387,7 +387,7 @@ test('Linux Ollama guardian escalates when its daemon ignores SIGTERM after owne
       guardian.stdio[4].setEncoding('utf8');
       guardian.stdio[4].on('data', chunk => {
         pending += chunk;
-        const newline = pending.indexOf('\\n');
+        const newline = pending.indexOf('\n');
         if (newline < 0) return;
         resolve(Number(pending.slice(0, newline).trim()));
       });
