@@ -333,7 +333,7 @@ export class OllamaDaemonSupervisor {
         pidStream.setEncoding?.('utf8');
         pidStream.on('data', chunk => {
           pendingPid += String(chunk);
-          const newline = pendingPid.indexOf('\\n');
+          const newline = pendingPid.indexOf('\n');
           if (newline < 0) return;
           const candidate = Number(pendingPid.slice(0, newline).trim());
           if (Number.isSafeInteger(candidate) && candidate > 0) this.daemonPid = candidate;
@@ -499,7 +499,7 @@ export class OllamaDaemonSupervisor {
       this.state = 'running';
       console.log(
         '[House inference] Managed daemon ready at ' + this.baseUrl +
-        ' (version ' + this.version + ', pid ' + String(child.pid ?? 'unknown') + ')',
+        ' (version ' + this.version + ', pid ' + String(this.daemonPid ?? child.pid ?? 'unknown') + ')',
       );
       return this.getStatus();
     } catch (error) {
@@ -519,7 +519,8 @@ export class OllamaDaemonSupervisor {
         // which may contain API keys and other credentials.
         combined.diagnostics = Object.freeze({
           state: this.state,
-          pid: Number.isInteger(this.child?.pid) ? this.child.pid : null,
+          pid: Number.isInteger(this.daemonPid) ? this.daemonPid :
+            Number.isInteger(this.child?.pid) ? this.child.pid : null,
           lastStartupStage: this.lastStartupStage,
           elapsedMs: this.startedAt ? Date.now() - this.startedAt : null,
           childAlive: Boolean(this.child && !this.exitResult && !this.spawnError),
