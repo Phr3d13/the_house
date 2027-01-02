@@ -993,6 +993,7 @@ export class LibraryService {
       source_fingerprint: item.source_fingerprint,
       position,
       status,
+      reached_end: result.done === true,
     });
     return {
       ...result,
