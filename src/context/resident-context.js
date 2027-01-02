@@ -166,23 +166,27 @@ function isPrivateReaderContinuityConversation(storage, residentId, conversation
 
 function buildLibraryReadingContinuity(storage, residentId, conversation, query) {
   if (!query || !isPrivateReaderContinuityConversation(storage, residentId, conversation) ||
+      typeof storage?.isResidentCapabilityEnabled !== 'function' ||
+      storage.isResidentCapabilityEnabled(residentId, 'house_library_reader') !== true ||
       typeof storage?.getLibrarySource !== 'function' ||
-      typeof storage?.listLibraryReadingProgress !== 'function') return null;
+      typeof storage?.findLibraryItemsByTitleTerms !== 'function' ||
+      typeof storage?.getLibraryReadingProgress !== 'function') return null;
   try {
     const source = storage.getLibrarySource();
     if (!source?.root_path) return null;
-    const queryTerms = new Set(tokenizeRetrievalQuery(query));
-    if (!queryTerms.size) return null;
-    const rows = storage.listLibraryReadingProgress(residentId, {
-      source_root: source.root_path, limit: 50, offset: 0,
+    const queryTerms = [...new Set(tokenizeRetrievalQuery(query))];
+    if (!queryTerms.length) return null;
+    const candidates = storage.findLibraryItemsByTitleTerms(source.root_path, {
+      terms: queryTerms, limit: 100,
     });
-    const matches = (Array.isArray(rows) ? rows : []).filter(row => {
-      const titleTerms = tokenizeRetrievalQuery(row?.title || '');
-      return titleTerms.length > 0 && titleTerms.every(term => queryTerms.has(term));
+    const matches = (Array.isArray(candidates) ? candidates : []).filter(item => {
+      const titleTerms = tokenizeRetrievalQuery(item?.title || '');
+      return titleTerms.length > 0 && titleTerms.every(term => queryTerms.includes(term));
     });
     // Ambiguous duplicate titles are left for explicit get_progress/search.
     if (matches.length !== 1) return null;
-    const row = matches[0];
+    const row = storage.getLibraryReadingProgress(residentId, matches[0].id, source.root_path);
+    if (!row) return null;
     return Object.freeze({
       item_id: boundedText(row.item_id, 200),
       title: boundedText(row.title, 300),
