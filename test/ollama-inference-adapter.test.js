@@ -228,6 +228,137 @@ test('Ollama recovers an unadvertised Qwen House tool call for House authorizati
     'a recovered tool call must not leak as raw XML assistant text');
 });
 
+
+test('Ollama recovers advertised House invocation markup without leaking it as assistant text', async () => {
+  const rawInvocation = [
+    '<invoke name="house_manage_interrupted_work">',
+    '<parameter name="action">resume</parameter>',
+    '<parameter name="checkpoint_id">checkpoint-123</parameter>',
+    '</invoke>',
+  ].join('\n');
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      message: { role: 'assistant', content: 'I am resuming the checkpoint.\n' + rawInvocation },
+      done: true,
+      done_reason: 'stop',
+      prompt_eval_count: 100,
+      eval_count: 20,
+    }]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_manage_interrupted_work',
+        description: 'Manage interrupted work.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['resume', 'inspect'] },
+            checkpoint_id: { type: 'string' },
+          },
+          required: ['action', 'checkpoint_id'],
+          additionalProperties: false,
+        },
+      },
+    }],
+  }));
+
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'tool.call', 'usage', 'completed']);
+  assert.equal(result.events[0].data.text, 'I am resuming the checkpoint.\n');
+  assert.equal(result.events[1].data.name, 'house_manage_interrupted_work');
+  assert.deepEqual(result.events[1].data.arguments, {
+    action: 'resume',
+    checkpoint_id: 'checkpoint-123',
+  });
+  assert.equal(result.events.some(item => item.data?.text?.includes('<invoke')), false);
+});
+
+test('Ollama buffers advertised House invocation markup when tags and parameters span stream chunks', async () => {
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([
+      { message: { role: 'assistant', content: 'Resuming the saved work.\n<inv' }, done: false },
+      { message: { role: 'assistant', content: 'oke name="house_manage_interrupted_work">\n<parameter name="action">re' }, done: false },
+      { message: { role: 'assistant', content: 'sume</parameter>\n<parameter name="checkpoint_id">checkpoint-456</parameter>\n</inv' }, done: false },
+      { message: { role: 'assistant', content: 'oke>' }, done: true, done_reason: 'stop' },
+    ]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_manage_interrupted_work',
+        description: 'Manage interrupted work.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            checkpoint_id: { type: 'string' },
+          },
+          required: ['action', 'checkpoint_id'],
+          additionalProperties: false,
+        },
+      },
+    }],
+  }));
+
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'tool.call', 'completed']);
+  assert.equal(result.events[0].data.text, 'Resuming the saved work.\n');
+  assert.equal(result.events[1].data.name, 'house_manage_interrupted_work');
+  assert.deepEqual(result.events[1].data.arguments, {
+    action: 'resume',
+    checkpoint_id: 'checkpoint-456',
+  });
+});
+
+test('Ollama leaves unadvertised or code-fenced invocation markup as ordinary assistant content', async () => {
+  const unadvertised = [
+    '<invoke name="house_manage_interrupted_work">',
+    '<parameter name="action">resume</parameter>',
+    '</invoke>',
+  ].join('\n');
+  const fenced = [
+    '\`\`\`xml',
+    '<invoke name="house_manage_interrupted_work">',
+    '<parameter name="action">resume</parameter>',
+    '</invoke>',
+    '\`\`\`',
+  ].join('\n');
+  const rawText = 'Example not available as a tool:\n' + unadvertised + '\n' + fenced;
+  const adapter = new OllamaInferenceAdapter({
+    fetchImpl: async () => ndjsonResponse([{
+      message: { role: 'assistant', content: rawText },
+      done: true,
+      done_reason: 'stop',
+    }]),
+  });
+  const broker = new HouseInferenceBroker({
+    scheduler: new InferenceScheduler(),
+    adapters: [adapter],
+  });
+  const result = await broker.execute(request({
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'house_other_tool',
+        description: 'A different tool.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    }],
+  }));
+
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'completed']);
+  assert.equal(result.events[0].data.text, rawText);
+});
+
 test('Ollama leaves raw Qwen tagged output for advertised House tools as content', async () => {
   const rawToolCall = '<tool_call>{"name":"house_search_memories","arguments":{"query":"sleep"}}</tool_call>';
   const adapter = new OllamaInferenceAdapter({
