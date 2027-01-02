@@ -1724,13 +1724,12 @@ export class DatabaseStorage {
 
           const changed = existing.source_fingerprint !== item.source_fingerprint;
           let persistedMetadataProvenance = metadataProvenance;
-          if (existing.metadata_origin === 'owner' && hasCalibreIdentity) {
+          if (existing.metadata_origin === 'owner') {
             let ownerProvenance = {};
             try { ownerProvenance = JSON.parse(existing.metadata_provenance_json || '{}'); } catch {}
-            persistedMetadataProvenance = {
-              ...ownerProvenance,
-              calibre: incomingCalibreIdentity,
-            };
+            persistedMetadataProvenance = hasCalibreIdentity
+              ? { ...ownerProvenance, calibre: incomingCalibreIdentity }
+              : ownerProvenance;
           }
           this.db.prepare(`
             UPDATE house_library_items SET
@@ -1746,7 +1745,7 @@ export class DatabaseStorage {
               description = CASE WHEN metadata_origin = 'owner' THEN description ELSE :description END,
               identifiers_json = CASE WHEN metadata_origin = 'owner' THEN identifiers_json ELSE :identifiers_json END,
               metadata_origin = CASE WHEN metadata_origin = 'owner' THEN metadata_origin ELSE :metadata_origin END,
-              metadata_provenance_json = CASE WHEN metadata_origin = 'owner' THEN metadata_provenance_json ELSE :metadata_provenance END,
+              metadata_provenance_json = :metadata_provenance,
               availability = 'present',
               conversion_status = CASE WHEN :changed = 1 THEN :conversion_status ELSE conversion_status END,
               cover_cache_key = CASE WHEN :changed = 1 THEN NULL ELSE cover_cache_key END,
