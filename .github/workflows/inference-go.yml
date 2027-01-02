@@ -49,16 +49,13 @@ jobs:
         run: |
           go test ./llm -run '^(TestAccumulatedToolCallsRejectsInvalidArguments|TestAccumulatedToolCallsDropsIncompleteArgumentsOnLength|TestAccumulatedToolCallsPreservesCompleteSiblingsOnLength|TestAccumulatedToolCallsDropsEmptyArgumentsOnLength|TestAccumulatedToolCallsStillAcceptsValidArgumentsOnStop)$'
 
-      - name: Run targeted cancellation regression tests
+      - name: Run targeted server-side regressions
         working-directory: inference/daemon
         run: |
           go test ./llm -run '^(TestLlamaServerChatCancellationWaitsForExactSlotIdle|TestLlamaServerReclaimsSlotAndConfirmsRequestWhenItBecomesIdle)$'
           go test ./server -run '^(TestSendInferenceStreamValueUnblocksWhenRequestDisconnects|TestHouseInferenceRequestStatusReportsOnlyExactBackendIdleEvidence|TestHouseInferenceRequestStatusRetentionSupportsLateHouseRestart|TestHouseInferenceRequestStatusCapacityNeverEvictsUnconfirmedRequests|TestHouseInferenceTrackingMiddlewareRegistersBeforeHandlerAndSettlesPreDispatchExit|TestHouseInferenceTrackingMiddlewareRejectsWhenEvidenceCacheIsFull)$'
+          go test ./server -run TestChatPromptPreservesLastUserMessageOnTruncation
 
-
-      - name: Run targeted chat context truncation regression tests
-        working-directory: inference/daemon
-        run: go test ./server -run TestChatPromptPreservesLastUserMessageOnTruncation
   full-suite:
     name: Run full vendored inference daemon Go test suite
     if: github.event_name == 'workflow_dispatch' && inputs.full_suite == true
