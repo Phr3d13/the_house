@@ -19,6 +19,42 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_REQUEST_TIMEOUT_MS = 1_500;
 const MAX_CAPTURED_STDERR_CHARS = 8_000;
 
+// On Linux, run the daemon under a tiny shell guardian. Its fd 3 is a pipe
+// held open only by House Core. If Core exits for any reason (including a
+// fatal native crash), the guardian observes EOF and terminates Ollama. The
+// daemon's stdout/stderr remain attached to House's normal log capture.
+const LINUX_DAEMON_GUARD_SCRIPT = [
+  'set -u',
+  'daemon_pid=""',
+  'watchdog_pid=""',
+  'stop_children() {',
+  '  if [ -n "$daemon_pid" ]; then',
+  '    kill -TERM "$daemon_pid" 2>/dev/null || true',
+  '    wait "$daemon_pid" 2>/dev/null || true',
+  '  fi',
+  '  if [ -n "$watchdog_pid" ]; then',
+  '    kill -TERM "$watchdog_pid" 2>/dev/null || true',
+  '    wait "$watchdog_pid" 2>/dev/null || true',
+  '  fi',
+  '}',
+  "trap 'stop_children; exit 143' TERM INT HUP",
+  '"$@" 3<&- 4>&- &',
+  'daemon_pid=$!',
+  'printf "%s\\n" "$daemon_pid" >&4',
+  'exec 4>&-',
+  '(',
+  '  if ! IFS= read -r _ <&3; then',
+  '    kill -TERM "$daemon_pid" 2>/dev/null || true',
+  '  fi',
+  ') &',
+  'watchdog_pid=$!',
+  'wait "$daemon_pid"',
+  'daemon_status=$?',
+  'kill -TERM "$watchdog_pid" 2>/dev/null || true',
+  'wait "$watchdog_pid" 2>/dev/null || true',
+  'exit "$daemon_status"',
+].join('\\n');
+
 const INFERENCE_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 const HOUSE_ROOT = resolve(INFERENCE_SOURCE_DIR, '../..');
 
@@ -104,6 +140,9 @@ export class OllamaDaemonSupervisor {
     this.version = null;
     this.state = 'stopped';
     this.child = null;
+    this.daemonPid = null;
+    this.ownerPipe = null;
+    this.usesLinuxGuardian = false;
     this.exitPromise = null;
     this.exitResult = null;
     this.spawnError = null;
@@ -145,8 +184,11 @@ export class OllamaDaemonSupervisor {
     return Object.freeze({
       managed: true,
       state: this.state,
-      pid: this.child && !this.exitResult && !this.spawnError && Number.isInteger(this.child.pid)
-        ? this.child.pid : null,
+      pid: this.child && !this.exitResult && !this.spawnError
+        ? (Number.isInteger(this.daemonPid) ? this.daemonPid : Number.isInteger(this.child.pid) ? this.child.pid : null)
+        : null,
+      supervisor_pid: this.child && !this.exitResult && !this.spawnError &&
+        Number.isInteger(this.child.pid) ? this.child.pid : null,
       base_url: this.baseUrl,
       version: this.version,
       models_directory: this.modelsDirectory,
@@ -274,11 +316,31 @@ export class OllamaDaemonSupervisor {
 
   #attachChild(child) {
     this.child = child;
+    this.daemonPid = null;
+    this.ownerPipe = null;
     this.exitResult = null;
     this.spawnError = null;
     this.childError = null;
     this.#captureOutput(child.stdout, 'stdout');
     this.#captureOutput(child.stderr, 'stderr');
+    if (this.usesLinuxGuardian) {
+      this.ownerPipe = child.stdio?.[3] || null;
+      // Keep the write end open without flowing data. EOF is the parent-death signal.
+      this.ownerPipe?.pause?.();
+      const pidStream = child.stdio?.[4];
+      if (pidStream) {
+        let pendingPid = '';
+        pidStream.setEncoding?.('utf8');
+        pidStream.on('data', chunk => {
+          pendingPid += String(chunk);
+          const newline = pendingPid.indexOf('\\n');
+          if (newline < 0) return;
+          const candidate = Number(pendingPid.slice(0, newline).trim());
+          if (Number.isSafeInteger(candidate) && candidate > 0) this.daemonPid = candidate;
+          pendingPid = '';
+        });
+      }
+    }
     this.exitPromise = new Promise(resolveExit => {
       child.once('error', error => {
         // ChildProcess emits `error` both when spawn fails and when a signal
@@ -295,6 +357,9 @@ export class OllamaDaemonSupervisor {
       });
       child.once('exit', (code, signal) => {
         this.exitResult = { code, signal };
+        this.daemonPid = null;
+        try { this.ownerPipe?.destroy?.(); } catch {}
+        this.ownerPipe = null;
         if (this.state !== 'stopping') this.state = 'failed';
         resolveExit(this.exitResult);
       });
@@ -401,13 +466,33 @@ export class OllamaDaemonSupervisor {
       }
 
       const env = await this.#childEnvironment();
-      const child = this.spawnImpl(this.binaryPath, ['serve'], {
-        cwd: this.daemonDirectory,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        detached: false,
-      });
+      let child;
+      if (this.platform === 'linux') {
+        this.usesLinuxGuardian = true;
+        child = this.spawnImpl('/bin/sh', [
+          '-c',
+          LINUX_DAEMON_GUARD_SCRIPT,
+          'house-inference-daemon-guardian',
+          this.binaryPath,
+          'serve',
+        ], {
+          cwd: this.daemonDirectory,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+          // A dedicated process group lets confirmed House shutdown terminate
+          // the guardian, Ollama, and any same-group runner descendants together.
+          detached: true,
+        });
+      } else {
+        child = this.spawnImpl(this.binaryPath, ['serve'], {
+          cwd: this.daemonDirectory,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          detached: false,
+        });
+      }
       this.#attachChild(child);
 
       await this.#waitUntilReady();
@@ -463,14 +548,37 @@ export class OllamaDaemonSupervisor {
     this.state = 'stopping';
 
     if (!this.exitResult && !this.spawnError) {
-      try { child.kill('SIGTERM'); } catch { /* wait for the owned child and escalate below if needed */ }
+      try {
+        if (this.usesLinuxGuardian && Number.isInteger(child.pid)) {
+          try {
+            process.kill(-child.pid, 'SIGTERM');
+          } catch (error) {
+            if (error?.code !== 'ESRCH') throw error;
+            child.kill('SIGTERM');
+          }
+        } else {
+          child.kill('SIGTERM');
+        }
+      } catch { /* wait for the owned child and escalate below if needed */ }
       let outcome = await this.#waitForExit(this.shutdownTimeoutMs);
       let forceSignalError = null;
       if (!outcome) {
         console.warn('[House inference] Daemon did not exit after SIGTERM; terminating only the child process House launched.');
         try {
-          if (child.kill('SIGKILL') === false) {
-            forceSignalError = new Error('ChildProcess.kill returned false for SIGKILL');
+          let delivered;
+          if (this.usesLinuxGuardian && Number.isInteger(child.pid)) {
+            try {
+              process.kill(-child.pid, 'SIGKILL');
+              delivered = true;
+            } catch (error) {
+              if (error?.code !== 'ESRCH') throw error;
+              delivered = child.kill('SIGKILL');
+            }
+          } else {
+            delivered = child.kill('SIGKILL');
+          }
+          if (delivered === false) {
+            forceSignalError = new Error('Owned process or process group did not accept SIGKILL');
           }
         } catch (error) {
           forceSignalError = error;
@@ -492,6 +600,10 @@ export class OllamaDaemonSupervisor {
     }
 
     this.child = null;
+    this.daemonPid = null;
+    try { this.ownerPipe?.destroy?.(); } catch {}
+    this.ownerPipe = null;
+    this.usesLinuxGuardian = false;
     this.exitPromise = null;
     this.state = 'stopped';
     console.log('[House inference] Managed daemon stopped.');
