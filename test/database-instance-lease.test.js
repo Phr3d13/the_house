@@ -176,6 +176,9 @@ test('pending House migrations require a verified paired database and Spaces bac
   // Model an installation one migration behind without changing earlier
   // schema/data. The next initialize must snapshot this exact pre-migration
   // state and all Spaces files before applying the linked owner and invitation-ID migrations.
+  const residentReaderLifecycleMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.77.0');
+  first.getDatabase().exec(residentReaderLifecycleMigration.down);
+  first.getDatabase().prepare("DELETE FROM schema_version WHERE version = '1.77.0'").run();
   const humanLibraryStateMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.76.0');
   first.getDatabase().exec(humanLibraryStateMigration.down);
   first.getDatabase().prepare("DELETE FROM schema_version WHERE version = '1.76.0'").run();
@@ -254,6 +257,9 @@ test('a failed paired backup blocks a pending migration and releases the startup
   });
 
   await first.initialize();
+  const residentReaderLifecycleMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.77.0');
+  first.getDatabase().exec(residentReaderLifecycleMigration.down);
+  first.getDatabase().prepare("DELETE FROM schema_version WHERE version = '1.77.0'").run();
   const humanLibraryStateMigration = DATABASE_MIGRATIONS.find(migration => migration.version === '1.76.0');
   first.getDatabase().exec(humanLibraryStateMigration.down);
   first.getDatabase().prepare("DELETE FROM schema_version WHERE version = '1.76.0'").run();
