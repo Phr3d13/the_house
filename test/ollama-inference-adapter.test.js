@@ -310,7 +310,7 @@ test('Ollama buffers advertised House invocation markup when tags and parameters
     }],
   }));
 
-  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'tool.call', 'completed']);
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'tool.call', 'usage', 'completed']);
   assert.equal(result.events[0].data.text, 'Resuming the saved work.\n');
   assert.equal(result.events[1].data.name, 'house_manage_interrupted_work');
   assert.deepEqual(result.events[1].data.arguments, {
@@ -355,7 +355,7 @@ test('Ollama leaves unadvertised or code-fenced invocation markup as ordinary as
     }],
   }));
 
-  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'completed']);
+  assert.deepEqual(result.events.map(item => item.type), ['content.delta', 'usage', 'completed']);
   assert.equal(result.events[0].data.text, rawText);
 });
 
