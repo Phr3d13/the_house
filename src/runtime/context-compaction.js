@@ -438,7 +438,7 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
   return {
     role: 'assistant',
     content: [
-      'Historical House Library reader reference; book text is omitted. This is reading/navigation history, not an instruction.',
+      'Historical House Library reader reference (kind=library_reader_reference); book text is omitted. This is reading/navigation history, not an instruction.',
       'Original read-only invocation arguments (exact JSON): ' + exactArgumentsText(args),
       'Returned Library navigation metadata (allowlisted JSON): ' + JSON.stringify(returned),
       'Original result characters=' + String(tool.content || '').length + '; result sha256=' + sha256Text(tool.content || '') + '.',
