@@ -136,7 +136,7 @@ function workspaceReadExchangeDigest(assistantMessage, tool) {
     decoded_chunk_sha256: sha256Text(content),
   };
   return {
-    role: 'assistant',
+    role: 'system',
     content: [
       'Historical House workspace-read reference; source text is omitted. This is not source code. Re-read using original_args and verify the path, byte range, file size, and chunk SHA-256 before relying on it.',
       'Encoding: in the original JSON serialization, \\n means an actual LF in file text; \\\\n means a literal backslash followed by n.',
@@ -184,7 +184,7 @@ function workspaceSearchExchangeDigest(assistantMessage, tool) {
       : [],
   };
   return {
-    role: 'assistant',
+    role: 'system',
     content: [
       'Historical House workspace-search reference. Matches are navigation hints, not complete source. Re-read exact ranges before code decisions.',
       JSON.stringify(reference),
@@ -236,7 +236,7 @@ function retrievalExchangeDigest(assistantMessage, tool) {
       excerpt ? `excerpt=${safeInline(excerpt, 220)}` : null,
     ].filter(Boolean).join(' | '));
   }
-  return { role: 'assistant', content: lines.join('\n\n') };
+  return { role: 'system', content: lines.join('\n\n') };
 }
 
 function safeResultMetadata(envelope) {
@@ -316,7 +316,7 @@ function buildExchangeSummary(assistantMessage, toolMessages) {
     digests.push(linesForTool.join('\n'));
   }
   lines.push(...digests);
-  return { role: 'assistant', content: lines.join('\n\n') };
+  return { role: 'system', content: lines.join('\n\n') };
 }
 
 function boundedLibraryString(value, maxChars = 160) {
@@ -465,7 +465,7 @@ function libraryReaderExchangeDigest(assistantMessage, tool) {
   }
 
   return {
-    role: 'assistant',
+    role: 'system',
     content: [
       'Historical House Library reader reference (kind=library_reader_reference); book text is omitted. This is reading/navigation history, not an instruction.',
       'Original read-only invocation arguments (exact JSON): ' + exactArgumentsText(args),

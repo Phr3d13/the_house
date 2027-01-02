@@ -150,44 +150,131 @@ function mapOptions(options = {}) {
 }
 
 /**
- * Ollama's legacy tagged-tool parser can silently discard a Qwen call when the
- * function name was not included in the request's tool list. The patched
- * bundled daemon preserves that tagged output as assistant content. Recover
- * only explicit House-native Qwen calls here; House still checks the exact
- * invocation's exposed tool set and current resident grants before execution.
+ * Some Qwen/Ollama combinations serialize a function call as tagged assistant
+ * content instead of populating message.tool_calls. Buffer those tags across
+ * stream chunks and recover only bounded House-native calls. Execution remains
+ * in House, where the invocation's exposed-tool set and resident grants apply.
  */
-function parseUnadvertisedQwenHouseToolCalls(value, advertisedToolNames = new Set()) {
-  if (typeof value !== 'string' || !value.includes('<tool_call>')) return null;
-  const toolCalls = [];
-  let content = '';
-  let offset = 0;
-  const expression = /<tool_call>([\s\S]*?)<\/tool_call>/g;
-  let match;
-  while ((match = expression.exec(value)) !== null) {
-    content += value.slice(offset, match.index);
-    let payload;
-    try {
-      payload = JSON.parse(match[1].trim());
-    } catch {
-      return null;
-    }
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    const name = typeof payload.name === 'string' ? payload.name.trim() : '';
-    const args = payload.arguments ?? {};
-    if (!/^house_[a-z0-9_]{1,120}$/i.test(name) ||
-        advertisedToolNames.has(name) ||
-        !args || typeof args !== 'object' || Array.isArray(args) ||
-        JSON.stringify(args).length > 16000) {
-      return null;
-    }
-    toolCalls.push({ name, arguments: args });
-    offset = expression.lastIndex;
+const QWEN_TOOL_CALL_OPEN = '<tool_call>';
+const QWEN_TOOL_CALL_CLOSE = '</tool_call>';
+const MAX_QWEN_TOOL_CALL_ARGUMENT_CHARS = 16000;
+// Leave room for the bounded function name and JSON envelope around arguments.
+const MAX_QWEN_TOOL_CALL_MARKUP_CHARS = MAX_QWEN_TOOL_CALL_ARGUMENT_CHARS + 256;
+
+function canonicalToolArgumentValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalToolArgumentValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [
+      key, canonicalToolArgumentValue(value[key]),
+    ]));
   }
-  if (!toolCalls.length) return null;
-  content += value.slice(offset);
-  return { content, toolCalls };
+  return value;
 }
 
+function toolCallSignature(name, args) {
+  if (typeof name !== 'string') return null;
+  return name + '\u0000' + JSON.stringify(canonicalToolArgumentValue(args ?? {}));
+}
+
+function parseQwenHouseToolCall(markup) {
+  if (!markup.startsWith(QWEN_TOOL_CALL_OPEN) || !markup.endsWith(QWEN_TOOL_CALL_CLOSE)) {
+    return null;
+  }
+  let payload;
+  try {
+    payload = JSON.parse(markup.slice(
+      QWEN_TOOL_CALL_OPEN.length,
+      -QWEN_TOOL_CALL_CLOSE.length,
+    ).trim());
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+  const args = payload.arguments ?? {};
+  if (!/^house_[a-z0-9_]{1,120}$/i.test(name) ||
+      !args || typeof args !== 'object' || Array.isArray(args) ||
+      JSON.stringify(args).length > MAX_QWEN_TOOL_CALL_ARGUMENT_CHARS) {
+    return null;
+  }
+  return { name, arguments: args };
+}
+
+/**
+ * A Qwen <tool_call> block is control output, not user-facing assistant prose.
+ * This parser buffers incomplete opening/closing tags across NDJSON chunks and
+ * leaves malformed or Markdown-fenced examples untouched as ordinary content.
+ */
+function createQwenHouseToolCallStreamParser() {
+  const state = { buffer: '', codeFence: null, fenceLineBuffer: '' };
+  const consume = length => {
+    const value = state.buffer.slice(0, length);
+    state.buffer = state.buffer.slice(length);
+    updateInvocationFenceState(state, value);
+    return value;
+  };
+  return Object.freeze({
+    push(value, final = false) {
+      if (typeof value === 'string' && value) state.buffer += value;
+      let content = '';
+      const toolCalls = [];
+      let iterations = 0;
+      while (state.buffer.length && iterations++ < 1000) {
+        const openIndex = state.buffer.indexOf(QWEN_TOOL_CALL_OPEN);
+        if (openIndex === -1) {
+          if (final) {
+            content += consume(state.buffer.length);
+            break;
+          }
+          let retainedSuffix = 0;
+          const maxSuffix = Math.min(QWEN_TOOL_CALL_OPEN.length - 1, state.buffer.length);
+          for (let length = maxSuffix; length > 0; length--) {
+            if (state.buffer.endsWith(QWEN_TOOL_CALL_OPEN.slice(0, length))) {
+              retainedSuffix = length;
+              break;
+            }
+          }
+          const safeLength = state.buffer.length - retainedSuffix;
+          if (safeLength > 0) content += consume(safeLength);
+          break;
+        }
+        if (openIndex > 0) {
+          content += consume(openIndex);
+          continue;
+        }
+        if (state.codeFence) {
+          content += consume(QWEN_TOOL_CALL_OPEN.length);
+          continue;
+        }
+        const closeIndex = state.buffer.indexOf(
+          QWEN_TOOL_CALL_CLOSE, QWEN_TOOL_CALL_OPEN.length,
+        );
+        if (closeIndex === -1) {
+          if (final || state.buffer.length > MAX_QWEN_TOOL_CALL_MARKUP_CHARS) {
+            content += consume(state.buffer.length);
+          }
+          break;
+        }
+        const markupLength = closeIndex + QWEN_TOOL_CALL_CLOSE.length;
+        if (markupLength > MAX_QWEN_TOOL_CALL_MARKUP_CHARS) {
+          content += consume(markupLength);
+          continue;
+        }
+        const markup = state.buffer.slice(0, markupLength);
+        const parsed = parseQwenHouseToolCall(markup);
+        if (!parsed) {
+          content += consume(markupLength);
+          continue;
+        }
+        toolCalls.push(parsed);
+        state.buffer = state.buffer.slice(markupLength);
+      }
+      if (final && state.buffer.length) content += consume(state.buffer.length);
+      if (final) updateInvocationFenceState(state, '', true);
+      return { content, toolCalls };
+    },
+  });
+}
 
 const MAX_ADVERTISED_HOUSE_INVOKE_CHARS = 16000;
 const INVOKE_CLOSE_TAG = '</invoke>';
@@ -995,10 +1082,8 @@ export class OllamaInferenceAdapter {
     const events = (async function* () {
       streamStarted = true;
       let sequence = 1;
-      const advertisedToolNames = new Set((Array.isArray(request.tools) ? request.tools : [])
-        .map(tool => tool?.function?.name)
-        .filter(name => typeof name === 'string'));
       const invocationMarkupParser = createAdvertisedHouseInvocationStreamParser(request.tools);
+      const qwenToolCallParser = createQwenHouseToolCallStreamParser();
       let sawThinking = false;
       let sawContent = false;
       let firstContentAt = null;
@@ -1079,9 +1164,10 @@ export class OllamaInferenceAdapter {
           const recoveredInvocations = invocationMarkupParser.push(
             typeof text === 'string' ? text : '', chunk.done === true,
           );
-          const recoveredQwenCalls = typeof recoveredInvocations.content === 'string'
-            ? parseUnadvertisedQwenHouseToolCalls(recoveredInvocations.content, advertisedToolNames) : null;
-          const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : recoveredInvocations.content;
+          const recoveredQwenCalls = qwenToolCallParser.push(
+            recoveredInvocations.content, chunk.done === true,
+          );
+          const contentText = recoveredQwenCalls.content;
           if (typeof contentText === 'string' && contentText.length) {
             if (!sawContent) {
               firstContentAt = Date.now();
@@ -1093,14 +1179,28 @@ export class OllamaInferenceAdapter {
             sawContent = true;
             yield emit('content.delta', { text: contentText });
           }
-          const toolCalls = [
-            ...(Array.isArray(chunk.message?.tool_calls) ? chunk.message.tool_calls : []),
+          const nativeToolCalls = Array.isArray(chunk.message?.tool_calls)
+            ? chunk.message.tool_calls : [];
+          const priorToolCalls = [
+            ...nativeToolCalls,
             ...(recoveredInvocations.toolCalls || []).map(call => ({
               function: { name: call.name, arguments: call.arguments },
             })),
-            ...(recoveredQwenCalls?.toolCalls || []).map(call => ({
+          ];
+          const priorToolCallSignatures = new Set(priorToolCalls.map(call =>
+            toolCallSignature(call?.function?.name, call?.function?.arguments),
+          ).filter(Boolean));
+          const recoveredQwenToolCalls = recoveredQwenCalls.toolCalls
+            .filter(call => !priorToolCallSignatures.has(
+              toolCallSignature(call.name, call.arguments),
+            ))
+            .map(call => ({ function: { name: call.name, arguments: call.arguments } }));
+          const toolCalls = [
+            ...nativeToolCalls,
+            ...(recoveredInvocations.toolCalls || []).map(call => ({
               function: { name: call.name, arguments: call.arguments },
             })),
+            ...recoveredQwenToolCalls,
           ];
           if (toolCalls.length > 0) {
             for (const call of toolCalls) {
