@@ -90,23 +90,15 @@ test('Calibre UUIDs preserve House item IDs across folder moves and supply catal
   t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
 
   await server.libraryService.configureSource({ path: root });
-  const firstScan = await server.libraryService.scan();
-  assert.equal(firstScan.summary.calibre_catalog.books, 1);
-  assert.equal(firstScan.summary.calibre_catalog.format_records, 2);
-  assert.equal(firstScan.summary.calibre_catalog.matched_files, 2);
-
+  // Establish the pre-existing House-only catalog first. Calibre metadata is
+  // introduced afterwards, as it will be for an already-indexed collection.
+  await server.libraryService.scan();
   const before = server.storage.listLibraryItems(root, { limit: 10 });
   assert.equal(before.length, 2);
   const epubBefore = before.find(item => item.format === 'epub');
   const txtBefore = before.find(item => item.format === 'txt');
-  assert.equal(epubBefore.title, 'Calibre Book');
-  assert.equal(epubBefore.creator, 'Calibre Author');
-  assert.equal(epubBefore.series, 'Calibre Series');
-  assert.deepEqual(epubBefore.identifiers, ['isbn:9780000000000']);
-  assert.equal(epubBefore.metadata_provenance.calibre.library_uuid, 'calibre-library-uuid');
-  assert.equal(epubBefore.metadata_provenance.calibre.book_uuid, 'calibre-book-uuid');
 
-  // House-owned metadata must survive a Calibre path and title change too.
+  // House-owned metadata must survive Calibre identity adoption and later moves.
   server.storage.updateLibraryItemMetadata({
     source_root: root,
     item_id: epubBefore.id,
@@ -114,6 +106,25 @@ test('Calibre UUIDs preserve House item IDs across folder moves and supply catal
     actor_kind: 'owner',
     actor_id: 'owner',
   });
+
+  createCalibreDatabase(root);
+  const importScan = await server.libraryService.scan();
+  assert.equal(importScan.summary.calibre_catalog.books, 1);
+  assert.equal(importScan.summary.calibre_catalog.format_records, 2);
+  assert.equal(importScan.summary.calibre_catalog.matched_files, 2);
+
+  const afterImport = server.storage.listLibraryItems(root, { limit: 10 });
+  const importedEpub = afterImport.find(item => item.format === 'epub');
+  const importedTxt = afterImport.find(item => item.format === 'txt');
+  assert.equal(importedEpub.id, epubBefore.id);
+  assert.equal(importedTxt.id, txtBefore.id);
+  assert.equal(importedEpub.title, 'House-curated title');
+  assert.equal(importedEpub.metadata_provenance.calibre.library_uuid, 'calibre-library-uuid');
+  assert.equal(importedEpub.metadata_provenance.calibre.book_uuid, 'calibre-book-uuid');
+  assert.equal(importedTxt.title, 'Calibre Book');
+  assert.equal(importedTxt.creator, 'Calibre Author');
+  assert.equal(importedTxt.series, 'Calibre Series');
+  assert.deepEqual(importedTxt.identifiers, ['isbn:9780000000000']);
 
   const changedDirectory = join(root, 'Writer', 'Renamed Title (1)');
   await rename(originalDirectory, changedDirectory);
