@@ -90,7 +90,9 @@ test('House daemon supervisor starts the bundled child and waits for its version
   assert.match(args[1], /guardian_pid=\$\$/);
   assert.match(args[1], /read -r _ <&3/);
   assert.match(args[1], /kill -TERM -"\$guardian_pid"/);
-  assert.match(args[1], /sleep 10/);
+  assert.match(args[1], /attempts.*-lt 10/);
+  assert.match(args[1], /sleep 1/);
+  assert.match(args[1], /kill -KILL "\$daemon_pid"/);
   assert.match(args[1], /kill -TERM "\$daemon_pid"/);
   assert.equal(args[2], 'house-inference-daemon-guardian');
   assert.equal(args[3], '/opt/the-house/inference/daemon/ollama');
