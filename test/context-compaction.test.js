@@ -553,3 +553,75 @@ test('generic serialized tool outputs are omitted as a whole instead of slicing 
 test('context compaction keeps its bounded recent-history window', () => {
   assert.equal(DEFAULT_CONTEXT_COMPACTION_PRESERVE_RECENT_MESSAGES, 10);
 });
+
+
+test('context compaction bounds an oversized newest Library browse exchange inside the protected window', () => {
+  const shelves = Array.from({ length: 14_902 }, (_, index) => ({
+    name: 'Shelf ' + String(index).padStart(5, '0') + ' / ' + 'long-folder-name-'.repeat(3),
+    present_count: 1,
+  }));
+  const messages = [
+    { role: 'system', content: 'Resident identity and House policy.' },
+    { role: 'user', content: 'Browse the complete Library shelf catalogue.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{
+        id: 'library-browse-huge',
+        name: 'house_library_reader',
+        arguments: { action: 'browse', limit: 20, offset: 0, shelf_limit: 14_902, shelf_offset: 0 },
+      }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'library-browse-huge',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          summary: { present: 14_902 },
+          shelves,
+          shelf_total: 14_902,
+          shelf_limit: 14_902,
+          shelf_offset: 0,
+          shelf_has_more: false,
+          items: [],
+          limit: 20,
+          offset: 0,
+          has_more: true,
+        },
+      }),
+    },
+  ];
+
+  const result = compactCompletedToolHistory(messages, {
+    maxChars: 80_000,
+    preserveRecentMessages: 10,
+  });
+
+  assert.equal(result.changed, true);
+  assert.equal(result.compacted_groups, 1);
+  assert.ok(result.after_chars < 80_000);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+  assert.ok(digest, 'the newest oversized browse result must be compacted before inference');
+  assert.match(digest.content, /"total":14902/);
+  assert.match(digest.content, /"has_more":false/);
+  assert.match(digest.content, /Shelf 00000/);
+  assert.match(digest.content, /"omitted_shelves":14872/);
+  assert.equal(digest.content.includes('Shelf 14901'), false);
+});
+
+test('context compaction continues to preserve ordinary recent tool exchanges', () => {
+  const messages = [
+    { role: 'system', content: 'x'.repeat(5000) },
+    { role: 'user', content: 'Keep the recent result intact.' },
+    ...toolExchange('recent-small-call', 'house_workspace_list', { entries: ['one', 'two'] }),
+  ];
+  const result = compactCompletedToolHistory(messages, {
+    maxChars: 1000,
+    preserveRecentMessages: 10,
+  });
+  assert.equal(result.changed, false);
+  assert.equal(result.messages, messages);
+});
