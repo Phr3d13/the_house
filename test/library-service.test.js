@@ -371,9 +371,12 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.equal(earlyCompletion.reached_end_at, null);
   assert.ok(earlyCompletion.completed_at);
 
+  let readEffectsStarted = 0;
   const automaticRead = await server.libraryService.readTextItem({
     itemId: item.id, residentId: readerOne.id, offset: first.next_offset, limit: 10,
+    onProgressPersist: () => { readEffectsStarted += 1; },
   });
+  assert.equal(readEffectsStarted, 1);
   assert.equal(automaticRead.reading_progress.position, 15);
   assert.equal(automaticRead.reading_progress.status, 'in_progress');
   const finalRead = await server.libraryService.readTextItem({
@@ -414,12 +417,19 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   assert.ok(!JSON.stringify(librarianOverview).includes(readerOne.id));
 
   await writeFile(sourcePath, sourceText + ' changed after scan', 'utf8');
+  let failedReadEffectStarted = false;
   await assert.rejects(
-    server.libraryService.readTextItem({ itemId: item.id }),
+    server.libraryService.readTextItem({
+      itemId: item.id,
+      residentId: readerOne.id,
+      onProgressPersist: () => { failedReadEffectStarted = true; },
+    }),
     error => error.code === 'LIBRARY_SOURCE_CHANGED' &&
       /scan the Library again/i.test(error.message) &&
       !error.message.includes(root),
   );
+  assert.equal(failedReadEffectStarted, false,
+    'a failed file read must not be classified as a started progress mutation');
 
   const previousRoot = root;
   const replacementRoot = join(fixtures, 'replacement-collection');
