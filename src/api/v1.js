@@ -5790,6 +5790,8 @@ export class HouseAPI {
       this.libraryService.getReaderOverview({
         limit: query.limit === undefined ? 50 : Number(query.limit),
         offset: query.offset === undefined ? 0 : Number(query.offset),
+        shelfLimit: query.shelf_limit === undefined ? 50 : Number(query.shelf_limit),
+        shelfOffset: query.shelf_offset === undefined ? 0 : Number(query.shelf_offset),
       }),
     );
   }
