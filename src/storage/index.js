@@ -2308,12 +2308,14 @@ export class DatabaseStorage {
     source_fingerprint: sourceFingerprint = null,
     position,
     status = 'in_progress',
+    reached_end: reachedEnd = false,
   } = {}) {
     if (typeof residentId !== 'string' || !residentId.trim() ||
         typeof itemId !== 'string' || !itemId.trim() ||
         typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         !Number.isSafeInteger(position) || position < 0 || position > 1_000_000_000 ||
         !['in_progress', 'reached_end', 'completed'].includes(status) ||
+        typeof reachedEnd !== 'boolean' ||
         (sourceFingerprint !== null &&
           (typeof sourceFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(sourceFingerprint)))) {
       throw new TypeError('Library reading progress is invalid');
@@ -2325,6 +2327,7 @@ export class DatabaseStorage {
       code: 'LIBRARY_ITEM_NOT_FOUND',
     });
     const effectiveFingerprint = sourceFingerprint ?? item.source_fingerprint;
+    const hasReachedEnd = reachedEnd || status === 'reached_end';
     if (effectiveFingerprint !== item.source_fingerprint) {
       throw Object.assign(new Error('The Library item changed before reading progress could be saved'), {
         code: 'LIBRARY_SOURCE_CHANGED',
@@ -2335,7 +2338,7 @@ export class DatabaseStorage {
         (resident_id, item_id, position, status, source_fingerprint, reached_end_at, completed_at, updated_at)
       VALUES (
         :resident_id, :item_id, :position, :status, :source_fingerprint,
-        CASE WHEN :status = 'reached_end' THEN CURRENT_TIMESTAMP ELSE NULL END,
+        CASE WHEN :reached_end = 1 THEN CURRENT_TIMESTAMP ELSE NULL END,
         CASE WHEN :status = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
         CURRENT_TIMESTAMP
       )
@@ -2343,13 +2346,12 @@ export class DatabaseStorage {
         position = excluded.position,
         status = excluded.status,
         reached_end_at = CASE
-          WHEN excluded.status = 'reached_end' THEN COALESCE(
+          WHEN :reached_end = 1 THEN COALESCE(
             CASE WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
               THEN house_library_reading_progress.reached_end_at ELSE NULL END,
             CURRENT_TIMESTAMP
           )
-          WHEN excluded.status = 'completed' AND
-              excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
+          WHEN excluded.source_fingerprint = house_library_reading_progress.source_fingerprint
             THEN house_library_reading_progress.reached_end_at
           ELSE NULL
         END,
@@ -2368,6 +2370,7 @@ export class DatabaseStorage {
       ':item_id': itemId,
       ':position': position,
       ':status': status,
+      ':reached_end': hasReachedEnd ? 1 : 0,
       ':source_fingerprint': effectiveFingerprint,
     });
     return this.getLibraryReadingProgress(residentId, itemId, sourceRoot);
