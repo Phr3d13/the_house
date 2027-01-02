@@ -58,7 +58,7 @@ const SECRET_PATTERNS = Object.freeze([
 function redactSecrets(value) {
   let text = String(value ?? '');
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted secret]');
-  return text.slice(0, 6000);
+  return text;
 }
 
 function containsSecret(value) {
@@ -86,7 +86,15 @@ function timestamp(value) {
 }
 
 function safeText(value, limit = 1200) {
-  return typeof value === 'string' ? redactSecrets(value).trim().slice(0, limit) : '';
+  if (typeof value !== 'string') return '';
+  const text = redactSecrets(value).trim();
+  if (text.length <= limit) return text;
+  const marker = '\n\n[... middle of record omitted ...]\n\n';
+  if (limit <= marker.length + 2) return text.slice(0, limit);
+  const contentBudget = limit - marker.length;
+  const headLength = Math.ceil(contentBudget / 2);
+  const tailLength = contentBudget - headLength;
+  return text.slice(0, headLength).trimEnd() + marker + text.slice(-tailLength).trimStart();
 }
 
 function getTurnMessage(storage, turn, field) {
