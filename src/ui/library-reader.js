@@ -243,6 +243,7 @@ export function mountHouseLibraryWorkspace({
     residentSelect?.closest("label")?.remove();
     searchForm?.remove();
     shelfSelect?.closest("label")?.remove();
+    shelfLoadMoreButton?.remove();
     resourceList?.remove();
     residentSelect = null;
     searchForm = null;
@@ -386,6 +387,7 @@ export function mountHouseLibraryWorkspace({
     shelves = [];
     shelfOffset = 0;
     shelfHasMore = false;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.hidden = true;
     if (resourceList) resourceList.replaceChildren();
     setContextStatus(isCapability ? "Reader access needs to be enabled." : "Library is not available.", "error");
     mainContent.replaceChildren(emptyState(
@@ -408,6 +410,7 @@ export function mountHouseLibraryWorkspace({
     readerActive = false;
     if (residentSelect) residentSelect.disabled = true;
     if (shelfSelect) shelfSelect.disabled = true;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = true;
     if (searchButton) searchButton.disabled = true;
     if (searchInput) searchInput.disabled = true;
     if (clearSearchButton) clearSearchButton.disabled = true;
@@ -849,6 +852,7 @@ export function mountHouseLibraryWorkspace({
     if (searchInput) searchInput.disabled = true;
     if (clearSearchButton) clearSearchButton.disabled = true;
     if (shelfSelect) shelfSelect.disabled = true;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = true;
     clearReaderState();
     try {
       const [data, progress] = await Promise.all([
