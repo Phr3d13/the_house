@@ -270,7 +270,7 @@ function parseAdvertisedHouseInvocation(markup, tool) {
   const properties = parameters.properties && typeof parameters.properties === 'object'
     ? parameters.properties : {};
   const body = markup.slice(openEnd + 1, -INVOKE_CLOSE_TAG.length);
-  const args = Object.create(null);
+  const args = {};
   const parameterPattern = /<parameter\s+name=(["'])([A-Za-z_][A-Za-z0-9_.-]{0,127})\1\s*>([\s\S]*?)<\/parameter\s*>/gy;
   let offset = 0;
   while (offset < body.length) {
@@ -280,7 +280,8 @@ function parseAdvertisedHouseInvocation(markup, tool) {
     const match = parameterPattern.exec(body);
     if (!match) return null;
     const key = match[2];
-    if (Object.prototype.hasOwnProperty.call(args, key) || /<[^>]*>/.test(match[3])) return null;
+    if (key === '__proto__' || key === 'prototype' || key === 'constructor' ||
+        Object.prototype.hasOwnProperty.call(args, key) || /<[^>]*>/.test(match[3])) return null;
     const decoded = decodeInvocationXmlText(match[3]);
     if (decoded === null) return null;
     let schema;
