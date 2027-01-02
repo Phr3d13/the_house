@@ -188,6 +188,251 @@ function parseUnadvertisedQwenHouseToolCalls(value, advertisedToolNames = new Se
   return { content, toolCalls };
 }
 
+
+const MAX_ADVERTISED_HOUSE_INVOKE_CHARS = 16000;
+const INVOKE_CLOSE_TAG = '</invoke>';
+
+function decodeInvocationXmlText(value) {
+  let invalidCodePoint = false;
+  const decoded = value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, entity => {
+    const name = entity.slice(1, -1).toLowerCase();
+    if (name === 'amp') return '&';
+    if (name === 'lt') return '<';
+    if (name === 'gt') return '>';
+    if (name === 'quot') return '"';
+    if (name === 'apos') return "'";
+    const codePoint = name.startsWith('#x')
+      ? Number.parseInt(name.slice(2), 16)
+      : Number.parseInt(name.slice(1), 10);
+    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+      invalidCodePoint = true;
+      return '';
+    }
+    return String.fromCodePoint(codePoint);
+  });
+  if (invalidCodePoint || /&(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]+);/i.test(decoded)) return null;
+  return decoded;
+}
+
+function coerceInvocationParameter(value, schema) {
+  const types = Array.isArray(schema?.type) ? schema.type : [schema?.type];
+  const type = types.find(item => typeof item === 'string' && item !== 'null') ||
+    (types.includes('null') ? 'null' : 'string');
+  const trimmed = value.trim();
+  let converted;
+  if (type === 'string') {
+    converted = value;
+  } else if (type === 'integer') {
+    if (!/^-?\d+$/.test(trimmed)) return { ok: false };
+    converted = Number(trimmed);
+    if (!Number.isSafeInteger(converted)) return { ok: false };
+  } else if (type === 'number') {
+    if (!/^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return { ok: false };
+    converted = Number(trimmed);
+    if (!Number.isFinite(converted)) return { ok: false };
+  } else if (type === 'boolean') {
+    if (trimmed !== 'true' && trimmed !== 'false') return { ok: false };
+    converted = trimmed === 'true';
+  } else if (type === 'object' || type === 'array') {
+    try {
+      converted = JSON.parse(trimmed);
+    } catch {
+      return { ok: false };
+    }
+    if (type === 'object' && (!converted || typeof converted !== 'object' || Array.isArray(converted))) {
+      return { ok: false };
+    }
+    if (type === 'array' && !Array.isArray(converted)) return { ok: false };
+  } else if (type === 'null') {
+    if (trimmed !== 'null') return { ok: false };
+    converted = null;
+  } else {
+    return { ok: false };
+  }
+  if (Array.isArray(schema?.enum) && !schema.enum.some(item => Object.is(item, converted))) {
+    return { ok: false };
+  }
+  return { ok: true, value: converted };
+}
+
+function parseAdvertisedHouseInvocation(markup, tool) {
+  const openEnd = markup.indexOf('>');
+  if (openEnd < 0 || !markup.endsWith(INVOKE_CLOSE_TAG)) return null;
+  const openTag = markup.slice(0, openEnd + 1);
+  const opening = /^<invoke\s+name=(["'])(house_[a-z0-9_]{1,120})\1\s*>$/i.exec(openTag);
+  if (!opening) return null;
+  const parameters = tool?.function?.parameters;
+  if (!parameters || typeof parameters !== 'object') return null;
+  const properties = parameters.properties && typeof parameters.properties === 'object'
+    ? parameters.properties : {};
+  const body = markup.slice(openEnd + 1, -INVOKE_CLOSE_TAG.length);
+  const args = {};
+  const parameterPattern = /<parameter\s+name=(["'])([A-Za-z_][A-Za-z0-9_.-]{0,127})\1\s*>([\s\S]*?)<\/parameter\s*>/gy;
+  let offset = 0;
+  while (offset < body.length) {
+    offset += /^[\t\r\n ]*/.exec(body.slice(offset))[0].length;
+    if (offset >= body.length) break;
+    parameterPattern.lastIndex = offset;
+    const match = parameterPattern.exec(body);
+    if (!match) return null;
+    const key = match[2];
+    if (Object.prototype.hasOwnProperty.call(args, key) || /<[^>]*>/.test(match[3])) return null;
+    const decoded = decodeInvocationXmlText(match[3]);
+    if (decoded === null) return null;
+    let schema = properties[key];
+    if (!schema) {
+      if (parameters.additionalProperties === true) schema = { type: 'string' };
+      else if (parameters.additionalProperties && typeof parameters.additionalProperties === 'object') {
+        schema = parameters.additionalProperties;
+      } else {
+        return null;
+      }
+    }
+    const converted = coerceInvocationParameter(decoded, schema);
+    if (!converted.ok) return null;
+    args[key] = converted.value;
+    offset = parameterPattern.lastIndex;
+  }
+  if (Array.isArray(parameters.required) &&
+      parameters.required.some(key => !Object.prototype.hasOwnProperty.call(args, key))) return null;
+  if (JSON.stringify(args).length > MAX_ADVERTISED_HOUSE_INVOKE_CHARS) return null;
+  return { name: opening[2], arguments: args };
+}
+
+function findLineStartInvocation(buffer) {
+  let lineStart = 0;
+  while (lineStart <= buffer.length) {
+    const lineEnd = buffer.indexOf('\n', lineStart);
+    const completeLine = lineEnd !== -1;
+    const line = buffer.slice(lineStart, completeLine ? lineEnd : buffer.length);
+    const indentation = /^[ \t]*/.exec(line)[0].length;
+    const rest = line.slice(indentation);
+    const index = lineStart + indentation;
+    if (rest.startsWith('<invoke')) {
+      const boundary = rest[7];
+      if (!boundary || /[\s>]/.test(boundary)) return { index, partial: !boundary };
+    } else if (!completeLine && (rest.length === 0 || '<invoke'.startsWith(rest))) {
+      return { index, partial: true };
+    }
+    if (!completeLine) break;
+    lineStart = lineEnd + 1;
+  }
+  return null;
+}
+
+function updateInvocationFenceState(state, text, final = false) {
+  state.fenceLineBuffer += text;
+  const updateLine = lineValue => {
+    const line = lineValue.replace(/\r$/, '');
+    const marker = /^[ \t]{0,3}(\x60{3,}|~{3,})/.exec(line);
+    if (!state.codeFence && marker) {
+      state.codeFence = { character: marker[1][0], length: marker[1].length };
+    } else if (state.codeFence) {
+      const closing = /^[ \t]{0,3}(\x60{3,}|~{3,})[ \t]*$/.exec(line);
+      if (closing && closing[1][0] === state.codeFence.character &&
+          closing[1].length >= state.codeFence.length) state.codeFence = null;
+    }
+  };
+  let newline;
+  while ((newline = state.fenceLineBuffer.indexOf('\n')) !== -1) {
+    updateLine(state.fenceLineBuffer.slice(0, newline));
+    state.fenceLineBuffer = state.fenceLineBuffer.slice(newline + 1);
+  }
+  if (final && state.fenceLineBuffer) {
+    updateLine(state.fenceLineBuffer);
+    state.fenceLineBuffer = '';
+  }
+}
+
+/**
+ * Recover only complete, line-oriented invocation blocks for tools advertised
+ * to this exact inference request. House still applies its normal execution
+ * authorization, resident grants, argument validation, and approval workflow.
+ */
+function createAdvertisedHouseInvocationStreamParser(tools = []) {
+  const advertisedTools = new Map((Array.isArray(tools) ? tools : [])
+    .filter(tool => /^house_[a-z0-9_]{1,120}$/i.test(tool?.function?.name || ''))
+    .map(tool => [tool.function.name, tool]));
+  const state = { buffer: '', codeFence: null, fenceLineBuffer: '' };
+  const consume = length => {
+    const value = state.buffer.slice(0, length);
+    state.buffer = state.buffer.slice(length);
+    updateInvocationFenceState(state, value);
+    return value;
+  };
+  return Object.freeze({
+    push(value, final = false) {
+      if (typeof value === 'string' && value) state.buffer += value;
+      let content = '';
+      const toolCalls = [];
+      let iterations = 0;
+      while (state.buffer.length && iterations++ < 1000) {
+        const candidate = findLineStartInvocation(state.buffer);
+        if (!candidate) {
+          content += consume(state.buffer.length);
+          break;
+        }
+        if (candidate.index > 0) {
+          content += consume(candidate.index);
+          continue;
+        }
+        if (candidate.partial) break;
+        if (state.codeFence) {
+          const newline = state.buffer.indexOf('\n');
+          if (newline === -1) {
+            content += consume(state.buffer.length);
+            break;
+          }
+          content += consume(newline + 1);
+          continue;
+        }
+        const openEnd = state.buffer.indexOf('>');
+        if (openEnd === -1) {
+          if (final || state.buffer.length > MAX_ADVERTISED_HOUSE_INVOKE_CHARS) {
+            content += consume(state.buffer.length);
+          }
+          break;
+        }
+        const openTag = state.buffer.slice(0, openEnd + 1);
+        const opening = /^<invoke\s+name=(["'])(house_[a-z0-9_]{1,120})\1\s*>$/i.exec(openTag);
+        if (!opening) {
+          content += consume(openEnd + 1);
+          continue;
+        }
+        const tool = advertisedTools.get(opening[2]);
+        if (!tool) {
+          content += consume(openEnd + 1);
+          continue;
+        }
+        const closeIndex = state.buffer.indexOf(INVOKE_CLOSE_TAG, openEnd + 1);
+        if (closeIndex === -1) {
+          if (final || state.buffer.length > MAX_ADVERTISED_HOUSE_INVOKE_CHARS) {
+            content += consume(state.buffer.length);
+          }
+          break;
+        }
+        const markupLength = closeIndex + INVOKE_CLOSE_TAG.length;
+        if (markupLength > MAX_ADVERTISED_HOUSE_INVOKE_CHARS) {
+          content += consume(markupLength);
+          continue;
+        }
+        const markup = state.buffer.slice(0, markupLength);
+        const parsed = parseAdvertisedHouseInvocation(markup, tool);
+        if (!parsed) {
+          content += consume(markupLength);
+          continue;
+        }
+        toolCalls.push(parsed);
+        state.buffer = state.buffer.slice(markupLength);
+      }
+      if (final && state.buffer.length) content += consume(state.buffer.length);
+      if (final) updateInvocationFenceState(state, '', true);
+      return { content, toolCalls };
+    },
+  });
+}
+
 async function* readNdjson(response, signal, onChunk = null) {
   if (!response.body) throw new Error('Ollama response did not include a streaming body');
   const reader = response.body.getReader();
@@ -748,6 +993,7 @@ export class OllamaInferenceAdapter {
       const advertisedToolNames = new Set((Array.isArray(request.tools) ? request.tools : [])
         .map(tool => tool?.function?.name)
         .filter(name => typeof name === 'string'));
+      const invocationMarkupParser = createAdvertisedHouseInvocationStreamParser(request.tools);
       let sawThinking = false;
       let sawContent = false;
       let firstContentAt = null;
@@ -825,9 +1071,12 @@ export class OllamaInferenceAdapter {
             yield emit('activity', { kind: 'thinking' });
           }
           const text = chunk.message?.content;
-          const recoveredQwenCalls = typeof text === 'string'
-            ? parseUnadvertisedQwenHouseToolCalls(text, advertisedToolNames) : null;
-          const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : text;
+          const recoveredInvocations = invocationMarkupParser.push(
+            typeof text === 'string' ? text : '', chunk.done === true,
+          );
+          const recoveredQwenCalls = typeof recoveredInvocations.content === 'string'
+            ? parseUnadvertisedQwenHouseToolCalls(recoveredInvocations.content, advertisedToolNames) : null;
+          const contentText = recoveredQwenCalls ? recoveredQwenCalls.content : recoveredInvocations.content;
           if (typeof contentText === 'string' && contentText.length) {
             if (!sawContent) {
               firstContentAt = Date.now();
@@ -841,6 +1090,9 @@ export class OllamaInferenceAdapter {
           }
           const toolCalls = [
             ...(Array.isArray(chunk.message?.tool_calls) ? chunk.message.tool_calls : []),
+            ...(recoveredInvocations.toolCalls || []).map(call => ({
+              function: { name: call.name, arguments: call.arguments },
+            })),
             ...(recoveredQwenCalls?.toolCalls || []).map(call => ({
               function: { name: call.name, arguments: call.arguments },
             })),
