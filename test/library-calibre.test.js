@@ -86,7 +86,6 @@ test('Calibre UUIDs preserve House item IDs across folder moves and supply catal
   await mkdir(originalDirectory, { recursive: true });
   await writeFile(join(originalDirectory, 'book.epub'), 'epub source bytes');
   await writeFile(join(originalDirectory, 'book.txt'), 'plain text source bytes');
-  createCalibreDatabase(root);
   t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
 
   await server.libraryService.configureSource({ path: root });
