@@ -449,6 +449,18 @@ export class OllamaDaemonSupervisor {
     ]);
   }
 
+  async #waitForManagedDaemonPid() {
+    if (!this.usesLinuxGuardian) return;
+    const deadline = Date.now() + 1_000;
+    while (!Number.isSafeInteger(this.daemonPid) && !this.exitResult &&
+        !this.spawnError && Date.now() < deadline) {
+      await delay(10);
+    }
+    if (!Number.isSafeInteger(this.daemonPid)) {
+      throw new Error('House inference guardian did not report the managed daemon PID');
+    }
+  }
+
   async #start() {
     this.state = 'starting';
     this.stderrTail = '';
@@ -510,6 +522,7 @@ export class OllamaDaemonSupervisor {
       this.#attachChild(child);
 
       await this.#waitUntilReady();
+      await this.#waitForManagedDaemonPid();
       this.state = 'running';
       console.log(
         '[House inference] Managed daemon ready at ' + this.baseUrl +
