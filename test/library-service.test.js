@@ -383,6 +383,16 @@ test('Reading Room supports bounded TXT reading and resident-private progress an
   const completed = server.libraryService.markReaderCompleted(readerOne.id, item.id);
   assert.equal(completed.status, 'completed');
   assert.ok(completed.completed_at);
+
+  // Simulate a Library scan updating the source identity for this stable item.
+  server.storage.db.prepare(
+    'UPDATE house_library_items SET source_fingerprint = ? WHERE id = ?',
+  ).run('f'.repeat(64), item.id);
+  const changedEditionProgress = server.libraryService.getReaderProgress(readerOne.id, item.id);
+  assert.equal(changedEditionProgress.source_changed, true);
+  assert.equal(changedEditionProgress.position, 0);
+  assert.equal(changedEditionProgress.status, 'in_progress');
+  assert.equal(changedEditionProgress.completed_at, null);
   assert.equal(server.libraryService.getReaderProgress(readerTwo.id, item.id), null);
 
   const bookmark = server.libraryService.saveReaderBookmark(
