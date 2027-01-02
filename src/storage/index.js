@@ -2018,6 +2018,27 @@ export class DatabaseStorage {
     return this.getLibraryItem(sourceRoot, itemId);
   }
 
+  findLibraryItemsByTitleTerms(sourceRoot, { terms, limit = 100 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Array.isArray(terms) || terms.length < 1 || terms.length > 50 ||
+        terms.some(term => typeof term !== 'string' || term.trim().length < 2 || term.length > 64) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new TypeError('Library title lookup parameters are invalid');
+    }
+    const normalizedTerms = [...new Set(terms.map(term => term.trim().toLocaleLowerCase('en-US')))];
+    const predicates = normalizedTerms.map((_, index) => `instr(lower(title), :term_${index}) > 0`);
+    const bindings = { ':source_root': sourceRoot, ':limit': limit };
+    normalizedTerms.forEach((term, index) => { bindings[`:term_${index}`] = term; });
+    return this.db.prepare(`
+      SELECT id, title, creator, format
+      FROM house_library_items
+      WHERE source_root = :source_root AND availability = 'present'
+        AND (${predicates.join(' OR ')})
+      ORDER BY title COLLATE NOCASE, source_relative_path COLLATE NOCASE, id
+      LIMIT :limit
+    `).all(bindings);
+  }
+
   searchLibraryItems(sourceRoot, { query, limit = 25, offset = 0 } = {}) {
     if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
         typeof query !== 'string' || query.trim().length < 2 || query.length > 200 ||
