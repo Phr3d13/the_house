@@ -327,7 +327,7 @@ test('Ollama leaves unadvertised or code-fenced invocation markup as ordinary as
   ].join('\n');
   const fenced = [
     '\`\`\`xml',
-    '<invoke name="house_manage_interrupted_work">',
+    '<invoke name="house_other_tool">',
     '<parameter name="action">resume</parameter>',
     '</invoke>',
     '\`\`\`',
