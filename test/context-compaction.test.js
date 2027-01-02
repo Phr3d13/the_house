@@ -625,3 +625,49 @@ test('context compaction continues to preserve ordinary recent tool exchanges', 
   assert.equal(result.changed, false);
   assert.equal(result.messages, messages);
 });
+
+
+test('Library read compaction preserves legacy item identity while omitting legacy content text', () => {
+  const legacyContent = 'Legacy Library passage. '.repeat(2_500);
+  const result = compactCompletedToolHistory([
+    { role: 'system', content: 'Resident policy.' },
+    { role: 'user', content: 'Continue reading the Library item.' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{
+        id: 'legacy-library-read',
+        name: 'house_library_reader',
+        arguments: { action: 'read', item_id: 'legacy-book-42', offset: 12000, limit: 12000 },
+      }],
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'legacy-library-read',
+      name: 'house_library_reader',
+      content: JSON.stringify({
+        success: true,
+        data: {
+          content: legacyContent,
+          title: 'The House That Mind Built',
+          item_id: 'legacy-book-42',
+          next_offset: 24000,
+        },
+      }),
+    },
+  ], { maxChars: 1000, preserveRecentMessages: 10 });
+
+  assert.equal(result.changed, true);
+  assert.equal(result.compacted_groups, 1);
+  const digest = result.messages.find(message =>
+    message.role === 'assistant' && message.content.includes('library_reader_reference'));
+  assert.ok(digest);
+  assert.match(digest.content, /The House That Mind Built/);
+  assert.match(digest.content, /legacy-book-42/);
+  assert.match(digest.content, /"offset":12000/);
+  assert.match(digest.content, /"next_offset":24000/);
+  assert.match(digest.content, /"text_omitted":true/);
+  assert.match(digest.content, /"text_sha256":"[a-f0-9]{64}"/);
+  assert.equal(digest.content.includes('Legacy Library passage.'), false);
+  assert.equal(digest.content.includes(legacyContent), false);
+});
