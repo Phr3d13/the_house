@@ -494,3 +494,46 @@ test('human Reading Room progress and bookmarks belong to the House user, not th
     21,
   );
 });
+
+
+test('Reading Room and Librarian shelf lists are independently paginated', async t => {
+  const { server } = await startIsolatedServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-library-shelf-pages-'));
+  const root = join(fixtures, 'collection');
+  await mkdir(root, { recursive: true });
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  for (let index = 0; index < 75; index += 1) {
+    const shelf = join(root, 'Shelf ' + String(index).padStart(3, '0'));
+    await mkdir(shelf, { recursive: true });
+    await writeFile(join(shelf, 'Book.txt'), 'A small book. ' + index, 'utf8');
+  }
+
+  await server.libraryService.configureSource({ path: root });
+  await server.libraryService.scan();
+
+  const first = server.libraryService.getReaderOverview({
+    limit: 5, offset: 0, shelfLimit: 10, shelfOffset: 0,
+  });
+  assert.equal(first.items.length, 5, 'the catalogue page size remains independent');
+  assert.equal(first.shelves.length, 10, 'only the requested shelf page is returned');
+  assert.equal(first.shelf_total, 75);
+  assert.equal(first.shelf_limit, 10);
+  assert.equal(first.shelf_offset, 0);
+  assert.equal(first.shelf_has_more, true);
+
+  const last = server.libraryService.getReaderOverview({
+    limit: 5, offset: 0, shelfLimit: 10, shelfOffset: 70,
+  });
+  assert.equal(last.shelves.length, 5);
+  assert.equal(last.shelf_total, 75);
+  assert.equal(last.shelf_has_more, false);
+
+  const librarian = server.libraryService.getLibrarianOverview({
+    shelfLimit: 7, shelfOffset: 7,
+  });
+  assert.equal(librarian.shelves.length, 7);
+  assert.equal(librarian.shelf_total, 75);
+  assert.equal(librarian.shelf_offset, 7);
+  assert.equal(librarian.shelf_has_more, true);
+});
