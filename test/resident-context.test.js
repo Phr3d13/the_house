@@ -404,6 +404,38 @@ test('soft cutoff trims an oversized boundary message at a sentence or whole-wor
   assert.equal(context.experience_handoff.reason, 'message_truncated');
 });
 
+test('oversized history excerpts preserve both the beginning and the ending', () => {
+  const longMessage = 'BEGIN: a useful opening decision. ' +
+    'middle details are intentionally lengthy and repetitive. '.repeat(30) +
+    'END: still open.';
+  const messages = [
+    { id: 'long-assistant', conversation_id: 'conversation-a', role: 'assistant', content: longMessage },
+    { id: 'current', conversation_id: 'conversation-a', role: 'user', content: 'Continue.' },
+  ];
+  const storage = makeStorage({
+    countConversationMessages: () => 1,
+    listConversationMessages: () => [messages[0]],
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+    limits: {
+      history_messages: 2,
+      history_message_chars: 128,
+      history_message_soft_overrun_chars: 0,
+      history_total_chars: 128,
+      history_soft_overrun_chars: 0,
+    },
+  });
+  const excerpt = context.conversation_history[0];
+  assert.equal(excerpt.excerpted, true);
+  assert.ok(excerpt.content.startsWith('BEGIN: a useful opening decision.'));
+  assert.ok(excerpt.content.includes('middle of message omitted'));
+  assert.ok(excerpt.content.endsWith('END: still open.'));
+  assert.ok(excerpt.content.length <= 128);
+  assert.equal(context.experience_handoff.experience_id, 'message:long-assistant');
+});
+
 test('House context enforces history and content-size limits', () => {
   const messages = Array.from({ length: 8 }, (_, index) => ({
     id: `message-${index}`,
@@ -668,6 +700,75 @@ test('House work-run context isolates its own objective, intention, and checkpoi
   assert.equal(serialized.includes('Unrelated active project'), false);
   assert.equal(serialized.includes('General resident intention'), false);
   assert.equal(serialized.includes('Other resident data'), false);
+});
+
+test('private context surfaces only a uniquely title-matched Reader position', () => {
+  let progressReads = 0;
+  const storage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a', resident_id: 'resident-a', kind: 'private',
+      room_id: null, summary: 'A private reading thread.',
+    }),
+    getConversationParticipants: () => [{
+      participant_kind: 'resident', participant_id: 'resident-a', status: 'accepted',
+    }],
+    getConversationMessage: id => id === 'current' ? {
+      id: 'current', conversation_id: 'conversation-a', role: 'user',
+      content: 'Can we continue Quiet Orbit?',
+    } : null,
+    listConversationMessages: () => [{
+      id: 'prior-reading', conversation_id: 'conversation-a', role: 'assistant',
+      content: 'We were reading Quiet Orbit together.',
+    }],
+    countConversationMessages: () => 1,
+    getLibrarySource: () => ({ root_path: '/private/library/root' }),
+    listLibraryReadingProgress: (residentId, options) => {
+      progressReads += 1;
+      assert.equal(residentId, 'resident-a');
+      assert.equal(options.source_root, '/private/library/root');
+      return [{
+        item_id: 'book-quiet-orbit', title: 'Quiet Orbit', creator: 'A. Reader',
+        format: 'epub', position: 2400, status: 'reached_end',
+        updated_at: '2027-01-02T12:00:00Z', source_changed: false,
+      }];
+    },
+  });
+  const context = buildHouseResidentContext({
+    storage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(progressReads, 1);
+  assert.deepEqual(context.library_reading_continuity, {
+    item_id: 'book-quiet-orbit',
+    title: 'Quiet Orbit',
+    creator: 'A. Reader',
+    format: 'epub',
+    status: 'reached_end',
+    position: 2400,
+    source_changed: false,
+    updated_at: '2027-01-02T12:00:00Z',
+  });
+  assert.equal(JSON.stringify(context).includes('/private/library/root'), false);
+
+  let sharedProgressReads = 0;
+  const sharedStorage = makeStorage({
+    getConversation: () => ({
+      id: 'conversation-a', resident_id: 'resident-a', kind: 'commons',
+      room_id: 'commons-room',
+    }),
+    getConversationParticipants: () => [],
+    getLibrarySource: () => ({ root_path: '/private/library/root' }),
+    listLibraryReadingProgress: () => {
+      sharedProgressReads += 1;
+      return [];
+    },
+  });
+  const sharedContext = buildHouseResidentContext({
+    storage: sharedStorage, residentId: 'resident-a', conversationId: 'conversation-a',
+    currentMessageId: 'current',
+  });
+  assert.equal(sharedProgressReads, 0, 'shared rooms must not query or receive private Reader state');
+  assert.equal(sharedContext.library_reading_continuity, null);
 });
 
 test('House work-run context never exposes a run owned by another resident', () => {
