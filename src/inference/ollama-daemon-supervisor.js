@@ -25,7 +25,7 @@ const MAX_CAPTURED_STDERR_CHARS = 8_000;
 // daemon's stdout/stderr remain attached to House's normal log capture.
 export const LINUX_DAEMON_GUARD_SCRIPT = [
   'set -u',
-  'guardian_pid=$',
+  'guardian_pid=$$',
   'daemon_pid=""',
   'watchdog_pid=""',
   'stop_children() {',
