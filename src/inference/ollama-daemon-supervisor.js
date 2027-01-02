@@ -185,7 +185,9 @@ export class OllamaDaemonSupervisor {
       managed: true,
       state: this.state,
       pid: this.child && !this.exitResult && !this.spawnError
-        ? (Number.isInteger(this.daemonPid) ? this.daemonPid : Number.isInteger(this.child.pid) ? this.child.pid : null)
+        ? (this.usesLinuxGuardian
+          ? (Number.isInteger(this.daemonPid) ? this.daemonPid : null)
+          : Number.isInteger(this.child.pid) ? this.child.pid : null)
         : null,
       supervisor_pid: this.child && !this.exitResult && !this.spawnError &&
         Number.isInteger(this.child.pid) ? this.child.pid : null,
