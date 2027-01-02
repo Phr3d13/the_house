@@ -53,7 +53,7 @@ const LINUX_DAEMON_GUARD_SCRIPT = [
   'kill -TERM "$watchdog_pid" 2>/dev/null || true',
   'wait "$watchdog_pid" 2>/dev/null || true',
   'exit "$daemon_status"',
-].join('\\n');
+].join('\n');
 
 const INFERENCE_SOURCE_DIR = dirname(fileURLToPath(import.meta.url));
 const HOUSE_ROOT = resolve(INFERENCE_SOURCE_DIR, '../..');
