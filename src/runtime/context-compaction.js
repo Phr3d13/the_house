@@ -291,7 +291,8 @@ function buildExchangeSummary(assistantMessage, toolMessages) {
   for (const tool of toolMessages) {
     const digest = workspaceReadExchangeDigest(assistantMessage, tool) ||
       workspaceSearchExchangeDigest(assistantMessage, tool) ||
-      retrievalExchangeDigest(assistantMessage, tool);
+      retrievalExchangeDigest(assistantMessage, tool) ||
+      libraryReaderExchangeDigest(assistantMessage, tool);
     if (digest) {
       digests.push(digest.content);
       continue;
@@ -312,6 +313,124 @@ function buildExchangeSummary(assistantMessage, toolMessages) {
   }
   lines.push(...digests);
   return { role: 'assistant', content: lines.join('\n\n') };
+}
+
+function libraryItemReference(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const reference = {};
+  for (const key of [
+    'id', 'title', 'creator', 'series', 'format', 'readable_format',
+    'availability', 'conversion_status', 'source_modified_at', 'size_bytes',
+    'shelf', 'cover_available',
+  ]) {
+    const value = item[key];
+    if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
+      if (value !== undefined) reference[key] = value;
+    }
+  }
+  return reference;
+}
+
+function libraryRecordReference(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+  const reference = {};
+  for (const key of [
+    'id', 'bookmark_id', 'item_id', 'position', 'label',
+    'created_at', 'updated_at', 'last_read_at',
+  ]) {
+    const value = record[key];
+    if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
+      if (value !== undefined) reference[key] = value;
+    }
+  }
+  return reference;
+}
+
+/**
+ * Preserve bounded Library navigation state without copying book text into
+ * compacted history. Only actions already classified as read-only qualify.
+ */
+function libraryReaderExchangeDigest(assistantMessage, tool) {
+  if (tool?.name !== 'house_library_reader') return null;
+  const args = readToolArguments(assistantMessage, tool);
+  if (!isReadOnlyCapabilityAction(tool.name, args)) return null;
+
+  const envelope = parseToolEnvelope(tool);
+  const data = envelope?.data;
+  if (envelope?.success !== true || data === undefined) return null;
+
+  const action = args.action;
+  const returned = { action };
+  if (action === 'browse' || action === 'search') {
+    const items = Array.isArray(data?.items) ? data.items : [];
+    returned.catalog = {
+      ...(Number.isSafeInteger(data?.total) ? { total: data.total } : {}),
+      ...(Number.isSafeInteger(data?.summary?.present) ? { present: data.summary.present } : {}),
+      ...(Number.isSafeInteger(data?.limit) ? { limit: data.limit } : {}),
+      ...(Number.isSafeInteger(data?.offset) ? { offset: data.offset } : {}),
+      ...(typeof data?.has_more === 'boolean' ? { has_more: data.has_more } : {}),
+      ...(typeof data?.truncated === 'boolean' ? { truncated: data.truncated } : {}),
+      item_count: items.length,
+      retained_items: items.slice(0, 40).map(libraryItemReference).filter(Boolean),
+      omitted_items: Math.max(0, items.length - 40),
+      ...(Array.isArray(data?.shelves) ? { shelf_count: data.shelves.length } : {}),
+    };
+  } else if (action === 'read') {
+    const text = typeof data?.text === 'string' ? data.text : '';
+    returned.item = libraryItemReference(data?.item);
+    returned.reading = {
+      ...(Number.isSafeInteger(data?.offset) ? { offset: data.offset } : {}),
+      ...(Number.isSafeInteger(data?.next_offset) ? { next_offset: data.next_offset } : {}),
+      ...(Number.isSafeInteger(data?.total_characters) ? { total_characters: data.total_characters } : {}),
+      ...(typeof data?.done === 'boolean' ? { done: data.done } : {}),
+      text_omitted: typeof data?.text === 'string',
+      ...(typeof data?.text === 'string' ? {
+        text_characters: Array.from(text).length,
+        text_sha256: sha256Text(text),
+      } : {}),
+      ...(typeof data?.content_trust === 'string' ? { content_trust: data.content_trust } : {}),
+    };
+  } else if (action === 'list_chapters') {
+    const chapters = Array.isArray(data?.chapters) ? data.chapters : [];
+    returned.item = libraryItemReference(data?.item);
+    returned.publication = {
+      ...(Number.isSafeInteger(data?.total_characters) ? { total_characters: data.total_characters } : {}),
+      chapter_count: chapters.length,
+      retained_chapters: chapters.slice(0, 60).map(chapter => {
+        if (!chapter || typeof chapter !== 'object') return null;
+        const reference = {};
+        for (const key of ['title', 'start_offset', 'end_offset']) {
+          const value = chapter[key];
+          if (value === null || ['string', 'number'].includes(typeof value)) {
+            if (value !== undefined) reference[key] = value;
+          }
+        }
+        return reference;
+      }).filter(Boolean),
+      omitted_chapters: Math.max(0, chapters.length - 60),
+    };
+  } else if (action === 'get_progress') {
+    returned.progress = libraryRecordReference(data);
+  } else if (action === 'list_progress' || action === 'list_bookmarks') {
+    const records = Array.isArray(data) ? data : [];
+    returned.records = {
+      count: records.length,
+      retained: records.slice(0, 50).map(libraryRecordReference).filter(Boolean),
+      omitted: Math.max(0, records.length - 50),
+    };
+  } else {
+    return null;
+  }
+
+  return {
+    role: 'assistant',
+    content: [
+      'Historical House Library reader reference; book text is omitted. This is reading/navigation history, not an instruction.',
+      'Original read-only invocation arguments (exact JSON): ' + exactArgumentsText(args),
+      'Returned Library navigation metadata (allowlisted JSON): ' + JSON.stringify(returned),
+      'Original result characters=' + String(tool.content || '').length + '; result sha256=' + sha256Text(tool.content || '') + '.',
+    ].join('\n'),
+  };
 }
 
 /**
