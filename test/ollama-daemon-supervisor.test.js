@@ -325,7 +325,7 @@ test('Linux Ollama guardian terminates its daemon when the House owner pipe clos
       guardian.stdio[4].setEncoding('utf8');
       guardian.stdio[4].on('data', chunk => {
         pending += chunk;
-        const newline = pending.indexOf('\\n');
+        const newline = pending.indexOf('\n');
         if (newline < 0) return;
         resolve(Number(pending.slice(0, newline).trim()));
       });
