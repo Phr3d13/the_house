@@ -354,6 +354,35 @@ test('Librarian tools execute only from the appointed role private office', asyn
   assert.equal(allowed.success, true);
   assert.deepEqual(allowed.data, { configured: true });
   assert.equal(overviewCalls, 1);
+
+  let receivedPageOptions = null;
+  executor.libraryService.getLibrarianOverview = options => {
+    receivedPageOptions = options;
+    return {
+      shelves: [{ name: 'Second shelf', present_count: 4 }],
+      shelf_total: 5,
+      shelf_limit: 2,
+      shelf_offset: 2,
+      shelf_has_more: true,
+    };
+  };
+  const shelfPage = await executor.executeResidentCapability(
+    residentId,
+    'house_librarian',
+    { action: 'list_shelves', limit: 2, offset: 2 },
+    createResidentPrincipal(residentId),
+    undefined,
+    { conversation_id: 'conversation-in-office' },
+  );
+  assert.equal(shelfPage.success, true);
+  assert.deepEqual(receivedPageOptions, { shelfLimit: 2, shelfOffset: 2 });
+  assert.deepEqual(shelfPage.data, {
+    shelves: [{ name: 'Second shelf', present_count: 4 }],
+    total: 5,
+    limit: 2,
+    offset: 2,
+    has_more: true,
+  });
 });
 
 test('catalog resolves exact capability identifiers before broad relevance scoring', () => {

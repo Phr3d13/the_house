@@ -79,6 +79,10 @@ export function mountHouseLibraryWorkspace({
   let resourceList = null;
   let residentSelect = null;
   let shelfSelect = null;
+  let shelfLoadMoreButton = null;
+  let shelves = [];
+  let shelfOffset = 0;
+  let shelfHasMore = false;
   let searchForm = null;
   let searchInput = null;
   let searchButton = null;
@@ -158,6 +162,9 @@ export function mountHouseLibraryWorkspace({
       if (!nextId || nextId === activeResidentId) return;
       activeResidentId = nextId;
       overview = null;
+      shelves = [];
+      shelfOffset = 0;
+      shelfHasMore = false;
       catalogItems = [];
       progressRecords = [];
       readerActive = false;
@@ -222,16 +229,21 @@ export function mountHouseLibraryWorkspace({
       renderCatalog();
     });
     shelfLabel.append(shelfSelect);
+    shelfLoadMoreButton = make("button", "house-library-quiet-button", "Load more shelves");
+    shelfLoadMoreButton.type = "button";
+    shelfLoadMoreButton.hidden = true;
+    shelfLoadMoreButton.addEventListener("click", () => void loadMoreShelves());
 
     resourceList = make("div", "house-library-catalog-list");
     contextContent.insertBefore(residentLabel, contextEmpty);
-    contextEmpty.after(searchForm, shelfLabel, resourceList);
+    contextEmpty.after(searchForm, shelfLabel, shelfLoadMoreButton, resourceList);
   }
 
   function removeControls() {
     residentSelect?.closest("label")?.remove();
     searchForm?.remove();
     shelfSelect?.closest("label")?.remove();
+    shelfLoadMoreButton?.remove();
     resourceList?.remove();
     residentSelect = null;
     searchForm = null;
@@ -239,6 +251,10 @@ export function mountHouseLibraryWorkspace({
     searchButton = null;
     clearSearchButton = null;
     shelfSelect = null;
+    shelfLoadMoreButton = null;
+    shelves = [];
+    shelfOffset = 0;
+    shelfHasMore = false;
     resourceList = null;
     loadMoreButton = null;
     if (conversationList) conversationList.hidden = false;
@@ -265,7 +281,6 @@ export function mountHouseLibraryWorkspace({
     const prior = selectedShelf;
     shelfSelect.replaceChildren();
     shelfSelect.append(make("option", "", "All shelves"));
-    const shelves = Array.isArray(overview?.shelves) ? overview.shelves : [];
     for (const shelf of shelves) {
       const name = typeof shelf === "string" ? shelf : shelf?.name;
       if (!name) continue;
@@ -277,6 +292,42 @@ export function mountHouseLibraryWorkspace({
     }
     selectedShelf = [...shelfSelect.options].some(option => option.value === prior) ? prior : "";
     shelfSelect.value = selectedShelf;
+    if (shelfLoadMoreButton) {
+      shelfLoadMoreButton.hidden = !shelfHasMore;
+      shelfLoadMoreButton.disabled = busy;
+    }
+  }
+
+  async function loadMoreShelves() {
+    if (!active || !activeResidentId || busy || !shelfHasMore) return;
+    const current = generation;
+    const residentId = activeResidentId;
+    busy = true;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = true;
+    if (shelfSelect) shelfSelect.disabled = true;
+    setContextStatus("Loading more shelves…");
+    try {
+      const data = await api("/residents/" + encodeURIComponent(residentId) +
+        "/reading-room?limit=1&offset=0&shelf_limit=100&shelf_offset=" + shelfOffset);
+      if (!active || current !== generation || residentId !== activeResidentId) return;
+      const page = Array.isArray(data?.shelves) ? data.shelves : [];
+      shelves = [...shelves, ...page];
+      shelfOffset = Number(data?.shelf_offset || 0) + page.length;
+      shelfHasMore = Boolean(data?.shelf_has_more);
+      renderShelves();
+      setContextStatus(catalogItems.length + (catalogItems.length === 1 ? " book" : " books") +
+        (catalogHasMore ? " · more available" : ""));
+    } catch (error) {
+      if (!active || current !== generation || residentId !== activeResidentId) return;
+      setContextStatus(error.message || "More Library shelves could not be loaded.", "error");
+    } finally {
+      if (active && current === generation) {
+        busy = false;
+        if (shelfSelect) shelfSelect.disabled = false;
+        if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = false;
+        if (residentSelect) residentSelect.disabled = residents.length < 2;
+      }
+    }
   }
 
   function filteredCatalog() {
@@ -333,6 +384,10 @@ export function mountHouseLibraryWorkspace({
     catalogItems = [];
     progressRecords = [];
     overview = null;
+    shelves = [];
+    shelfOffset = 0;
+    shelfHasMore = false;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.hidden = true;
     if (resourceList) resourceList.replaceChildren();
     setContextStatus(isCapability ? "Reader access needs to be enabled." : "Library is not available.", "error");
     mainContent.replaceChildren(emptyState(
@@ -355,6 +410,7 @@ export function mountHouseLibraryWorkspace({
     readerActive = false;
     if (residentSelect) residentSelect.disabled = true;
     if (shelfSelect) shelfSelect.disabled = true;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = true;
     if (searchButton) searchButton.disabled = true;
     if (searchInput) searchInput.disabled = true;
     if (clearSearchButton) clearSearchButton.disabled = true;
@@ -362,17 +418,19 @@ export function mountHouseLibraryWorkspace({
     setContextStatus(searchQuery ? "Searching the catalog…" : "Loading the catalog…");
     try {
       let data;
+      const overviewWasMissing = !overview;
       if (searchQuery) {
         data = await api("/residents/" + encodeURIComponent(residentId) +
           "/reading-room/search?q=" + encodeURIComponent(searchQuery) +
           "&limit=50&offset=" + catalogOffset);
       } else if (replace && !overview) {
         data = await api("/residents/" + encodeURIComponent(residentId) +
-          "/reading-room?limit=100&offset=0");
+          "/reading-room?limit=100&offset=0&shelf_limit=100&shelf_offset=0");
         overview = data;
       } else {
         data = await api("/residents/" + encodeURIComponent(residentId) +
-          "/reading-room?limit=100&offset=" + catalogOffset);
+          "/reading-room?limit=100&offset=" + catalogOffset +
+          "&shelf_limit=100&shelf_offset=0");
       }
       if (!active || current !== generation || residentId !== activeResidentId) return;
       const pageItems = Array.isArray(data?.items) ? data.items : [];
@@ -382,6 +440,11 @@ export function mountHouseLibraryWorkspace({
         catalogHasMore = Boolean(data?.has_more);
       } else {
         if (!overview) overview = data;
+        if (overviewWasMissing) {
+          shelves = Array.isArray(data?.shelves) ? data.shelves : [];
+          shelfOffset = Number(data?.shelf_offset || 0) + shelves.length;
+          shelfHasMore = Boolean(data?.shelf_has_more);
+        }
         catalogHasMore = Boolean(data?.has_more);
         renderShelves();
       }
@@ -401,6 +464,7 @@ export function mountHouseLibraryWorkspace({
         if (clearSearchButton) clearSearchButton.disabled = false;
         if (loadMoreButton) loadMoreButton.disabled = false;
         if (shelfSelect) shelfSelect.disabled = false;
+        if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = false;
         if (residentSelect) residentSelect.disabled = residents.length < 2;
       }
     }
@@ -788,14 +852,19 @@ export function mountHouseLibraryWorkspace({
     if (searchInput) searchInput.disabled = true;
     if (clearSearchButton) clearSearchButton.disabled = true;
     if (shelfSelect) shelfSelect.disabled = true;
+    if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = true;
     clearReaderState();
     try {
       const [data, progress] = await Promise.all([
-        api("/residents/" + encodeURIComponent(residentId) + "/reading-room?limit=100&offset=0"),
+        api("/residents/" + encodeURIComponent(residentId) +
+          "/reading-room?limit=100&offset=0&shelf_limit=100&shelf_offset=0"),
         api("/residents/" + encodeURIComponent(residentId) + "/reading-room/progress?limit=100&offset=0"),
       ]);
       if (!active || current !== generation || residentId !== activeResidentId) return;
       overview = data;
+      shelves = Array.isArray(data?.shelves) ? data.shelves : [];
+      shelfOffset = Number(data?.shelf_offset || 0) + shelves.length;
+      shelfHasMore = Boolean(data?.shelf_has_more);
       catalogItems = Array.isArray(data?.items) ? data.items : [];
       progressRecords = Array.isArray(progress) ? progress : [];
       catalogOffset = catalogItems.length;
@@ -820,6 +889,7 @@ export function mountHouseLibraryWorkspace({
         if (searchInput) searchInput.disabled = false;
         if (clearSearchButton) clearSearchButton.disabled = false;
         if (shelfSelect) shelfSelect.disabled = false;
+        if (shelfLoadMoreButton) shelfLoadMoreButton.disabled = false;
         if (loadMoreButton) loadMoreButton.disabled = false;
       }
       if (loadedLibrary && active && current === generation && requestedBook) {
@@ -924,6 +994,9 @@ export function mountHouseLibraryWorkspace({
     residents = [];
     activeResidentId = "";
     overview = null;
+    shelves = [];
+    shelfOffset = 0;
+    shelfHasMore = false;
     catalogItems = [];
     progressRecords = [];
     searchQuery = "";
@@ -952,6 +1025,9 @@ export function mountHouseLibraryWorkspace({
       residents = [];
       activeResidentId = "";
       overview = null;
+      shelves = [];
+      shelfOffset = 0;
+      shelfHasMore = false;
       catalogItems = [];
       progressRecords = [];
       searchQuery = "";

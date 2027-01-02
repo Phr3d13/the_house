@@ -279,16 +279,19 @@ test('Librarian catalogue curation changes only House metadata and keeps an immu
     actorId: 'resident-librarian',
   });
   assert.equal(shelved.curated_shelf, 'Recommended Reads');
-  assert.deepEqual(
-    server.storage.listLibraryShelves(root),
-    [
-      { name: 'Recommended Reads', present_count: 1 },
-      { name: 'Unsorted', present_count: 1 },
-    ],
-  );
+  const shelfPage = server.storage.listLibraryShelves(root);
+  assert.deepEqual(shelfPage.shelves, [
+    { name: 'Recommended Reads', present_count: 1 },
+    { name: 'Unsorted', present_count: 1 },
+  ]);
+  assert.equal(shelfPage.total, 2);
+  assert.equal(shelfPage.has_more, false);
   const search = server.libraryService.searchCatalog({ query: 'curated title' });
   assert.equal(search.total, 1);
   assert.equal(search.items[0].id, target.id);
+  assert.deepEqual(search.items[0].identifiers, ['ISBN:9780000000000']);
+  assert.equal(Object.hasOwn(search.items[0], 'metadata_provenance'), false,
+    'full field-level provenance remains on exact-item inspect, not repeated in search pages');
   const inspected = server.libraryService.inspectCatalogItem(target.id);
   assert.equal(inspected.metadata_history.length, 2);
   assert.deepEqual(
@@ -493,4 +496,47 @@ test('human Reading Room progress and bookmarks belong to the House user, not th
     server.libraryService.getUserReaderProgress('house-owner', item.id).position,
     21,
   );
+});
+
+
+test('Reading Room and Librarian shelf lists are independently paginated', async t => {
+  const { server } = await startIsolatedServer(t);
+  const fixtures = await mkdtemp(join(tmpdir(), 'house-library-shelf-pages-'));
+  const root = join(fixtures, 'collection');
+  await mkdir(root, { recursive: true });
+  t.after(async () => { await rm(fixtures, { recursive: true, force: true }); });
+
+  for (let index = 0; index < 75; index += 1) {
+    const shelf = join(root, 'Shelf ' + String(index).padStart(3, '0'));
+    await mkdir(shelf, { recursive: true });
+    await writeFile(join(shelf, 'Book.txt'), 'A small book. ' + index, 'utf8');
+  }
+
+  await server.libraryService.configureSource({ path: root });
+  await server.libraryService.scan();
+
+  const first = server.libraryService.getReaderOverview({
+    limit: 5, offset: 0, shelfLimit: 10, shelfOffset: 0,
+  });
+  assert.equal(first.items.length, 5, 'the catalogue page size remains independent');
+  assert.equal(first.shelves.length, 10, 'only the requested shelf page is returned');
+  assert.equal(first.shelf_total, 75);
+  assert.equal(first.shelf_limit, 10);
+  assert.equal(first.shelf_offset, 0);
+  assert.equal(first.shelf_has_more, true);
+
+  const last = server.libraryService.getReaderOverview({
+    limit: 5, offset: 0, shelfLimit: 10, shelfOffset: 70,
+  });
+  assert.equal(last.shelves.length, 5);
+  assert.equal(last.shelf_total, 75);
+  assert.equal(last.shelf_has_more, false);
+
+  const librarian = server.libraryService.getLibrarianOverview({
+    shelfLimit: 7, shelfOffset: 7,
+  });
+  assert.equal(librarian.shelves.length, 7);
+  assert.equal(librarian.shelf_total, 75);
+  assert.equal(librarian.shelf_offset, 7);
+  assert.equal(librarian.shelf_has_more, true);
 });

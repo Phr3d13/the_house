@@ -1949,9 +1949,11 @@ export class DatabaseStorage {
     return { query: query.trim(), total, items, limit, offset, has_more: offset + items.length < total };
   }
 
-  listLibraryShelves(sourceRoot) {
-    if (typeof sourceRoot !== 'string' || !sourceRoot.trim()) {
-      throw new TypeError('A Library source root is required');
+  listLibraryShelves(sourceRoot, { limit = 50, offset = 0 } = {}) {
+    if (typeof sourceRoot !== 'string' || !sourceRoot.trim() ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new TypeError('Library shelf pagination is invalid');
     }
     const rows = this.db.prepare(`
       SELECT source_relative_path, curated_shelf, availability
@@ -1966,7 +1968,14 @@ export class DatabaseStorage {
       current.present_count += 1;
       shelves.set(name, current);
     }
-    return [...shelves.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const ordered = [...shelves.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      shelves: ordered.slice(offset, offset + limit),
+      total: ordered.length,
+      limit,
+      offset,
+      has_more: offset + limit < ordered.length,
+    };
   }
 
   listLibraryDuplicateGroups(sourceRoot, { limit = 50 } = {}) {
